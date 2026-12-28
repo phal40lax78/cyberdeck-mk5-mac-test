@@ -2,8 +2,9 @@
 //! [New-ChatqRsa](src/phone.ps1) uses it: the phone's answer opened by
 //! RSA-OAEP with SHA-256 for the hash and for MGF1 and an empty label
 //! ([open]), as WebCrypto's `RSA-OAEP-256` seals it, by CNG on Windows and by
-//! Security.framework on a Mac. A new pair ([generate]) is made on Windows
-//! only: elsewhere PowerShell makes it. The private half is kept as
+//! Security.framework on a Mac. A new pair ([generate]) is made by the same
+//! two, into no keychain; elsewhere it is unsupported. The private half is
+//! kept as
 //! [Start-ChatqReplyPairing](src/phone.ps1) writes it and
 //! [ConvertTo-ChatqRsaParameters](src/phone.ps1) reads it, so a pairing one
 //! engine began the other can finish.
@@ -38,7 +39,7 @@ const NOT_OPENED: &str = "could not be read: it does not open with this pairing'
 #[cfg(any(windows, target_os = "macos", test))]
 const FIELDS: [&str; 8] = ["Modulus", "Exponent", "D", "P", "Q", "DP", "DQ", "InverseQ"];
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn generate() -> Result<PairKey, String> {
     Err("Unsupported".into())
 }
@@ -49,14 +50,38 @@ pub fn open(_json: &str, _sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::open;
+pub use mac::{generate, open};
+
+/// The stored text of `values`, in the order of [FIELDS].
+#[cfg(any(windows, target_os = "macos", test))]
+fn stored(values: [&[u8]; 8]) -> PairKey {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD;
+    // reserved whole first, so no reallocation leaves a copy behind
+    let room: usize = values.iter().map(|v| v.len() * 2 + 16).sum();
+    let mut json = Zeroizing::new(String::with_capacity(room));
+    for (i, (name, value)) in FIELDS.iter().zip(values).enumerate() {
+        json.push(if i == 0 { '{' } else { ',' });
+        json.push('"');
+        json.push_str(name);
+        json.push_str("\":\"");
+        STANDARD.encode_string(value, &mut json);
+        json.push('"');
+    }
+    json.push('}');
+    PairKey {
+        modulus: values[0].to_vec(),
+        exponent: values[1].to_vec(),
+        json,
+    }
+}
 
 /// The stored key as a PKCS#1 `RSAPrivateKey` in DER, which
 /// Security.framework imports, and the modulus's length. It only lays the
 /// eight numbers out; .NET's `ExportRSAPrivateKey` writes the same bytes.
 #[cfg(any(target_os = "macos", test))]
 mod der {
-    use super::FIELDS;
+    use super::{FIELDS, PairKey, stored};
     use crate::json;
     use base64::Engine as _;
     use base64::engine::general_purpose::STANDARD;
@@ -91,6 +116,63 @@ mod der {
         put(out, 0x02, &content);
     }
 
+    /// The content of the DER value of tag `tag` at the front of `at`,
+    /// which moves past it.
+    fn take<'a>(at: &mut &'a [u8], tag: u8) -> Option<&'a [u8]> {
+        let (&found, rest) = at.split_first()?;
+        let (&first, mut rest) = rest.split_first()?;
+        if found != tag {
+            return None;
+        }
+        let mut len = usize::from(first);
+        if first >= 0x80 {
+            let count = usize::from(first & 0x7f);
+            if count == 0 || count > 4 {
+                return None;
+            }
+            len = 0;
+            for _ in 0..count {
+                let (&b, after) = rest.split_first()?;
+                len = (len << 8) | usize::from(b);
+                rest = after;
+            }
+        }
+        let content = rest.get(..len)?;
+        *at = &rest[len..];
+        Some(content)
+    }
+
+    /// A PKCS#1 `RSAPrivateKey`, as Security.framework exports one, as the
+    /// stored fields, each as wide as .NET's `ExportParameters` makes it: D
+    /// as the modulus, the primes' five half of it. None for anything else.
+    pub(super) fn from_pkcs1(der: &[u8]) -> Option<PairKey> {
+        let mut at = der;
+        let mut body = take(&mut at, 0x30)?;
+        if !at.is_empty() || take(&mut body, 0x02)? != [0] {
+            return None;
+        }
+        let mut numbers = [&[][..]; 8];
+        for number in &mut numbers {
+            let n = take(&mut body, 0x02)?;
+            let skip = n.iter().take_while(|b| **b == 0).count();
+            *number = &n[skip..];
+        }
+        if !body.is_empty() {
+            return None;
+        }
+        let n = numbers[0].len();
+        let h = n.div_ceil(2);
+        let widths = [n, numbers[1].len(), n, h, h, h, h, h];
+        let mut wide: Vec<Zeroizing<Vec<u8>>> = Vec::with_capacity(8);
+        for (number, width) in numbers.into_iter().zip(widths) {
+            let pad = width.checked_sub(number.len())?;
+            let mut out = Zeroizing::new(vec![0u8; width]);
+            out[pad..].copy_from_slice(number);
+            wide.push(out);
+        }
+        Some(stored(std::array::from_fn(|i| wide[i].as_slice())))
+    }
+
     pub(super) fn pkcs1(text: &str) -> Option<(Zeroizing<Vec<u8>>, usize)> {
         let o: Value = serde_json::from_str(text).ok()?;
         let field = |name: &str| -> Option<Zeroizing<Vec<u8>>> {
@@ -118,18 +200,30 @@ mod der {
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
 mod mac {
-    use super::{NOT_OPENED, der};
+    use super::{NOT_OPENED, PairKey, der};
     use core_foundation::base::TCFType;
     use core_foundation::data::CFData;
     use core_foundation::dictionary::CFDictionary;
     use core_foundation::error::CFError;
     use core_foundation::string::CFString;
-    use security_framework::key::{Algorithm, SecKey};
+    use security_framework::key::{Algorithm, GenerateKeyOptions, KeyType, SecKey};
     use security_framework_sys::item::{
         kSecAttrKeyClass, kSecAttrKeyClassPrivate, kSecAttrKeyType, kSecAttrKeyTypeRSA,
     };
     use security_framework_sys::key::SecKeyCreateWithData;
     use zeroize::Zeroizing;
+
+    /// A new RSA-2048 pair from the system's own random source. No place
+    /// is named for it, so it goes into no keychain.
+    pub fn generate() -> Result<PairKey, String> {
+        let mut options = GenerateKeyOptions::default();
+        options.set_key_type(KeyType::rsa()).set_size_in_bits(2048);
+        let key = SecKey::new(&options).map_err(|e| e.to_string())?;
+        let data = key
+            .external_representation()
+            .ok_or("the key could not be exported")?;
+        der::from_pkcs1(data.bytes()).ok_or_else(|| "the exported key is not as expected".into())
+    }
 
     /// The stored key imported, into no keychain, and the modulus's length.
     fn import(text: &str) -> Option<(SecKey, usize)> {
@@ -185,6 +279,42 @@ mod mac {
         };
         decrypt().ok_or_else(|| NOT_OPENED.to_string())
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// What the phone's WebCrypto does with the public half.
+        fn seal(json: &str, plain: &[u8], how: Algorithm) -> Vec<u8> {
+            let (key, _) = import(json).expect("the key imports");
+            let public = key.public_key().expect("its public half");
+            public.encrypt_data(how, plain).expect("sealed")
+        }
+
+        #[test]
+        fn a_new_key_opens_what_is_sealed_to_it_and_nothing_else() {
+            let (a, b) = (generate().unwrap(), generate().unwrap());
+            assert_ne!(a.modulus, b.modulus);
+            assert_eq!(a.modulus.len(), 256);
+            assert!(a.modulus[0] >= 0x80);
+            assert_eq!(a.exponent, [1, 0, 1]);
+            assert!(a.json.starts_with("{\"Modulus\""));
+            assert_eq!(format!("{a:?}"), "PairKey(<redacted>)");
+
+            let oaep = Algorithm::RSAEncryptionOAEPSHA256;
+            let sealed = seal(&a.json, b"an answer", oaep);
+            assert_eq!(open(&a.json, &sealed).unwrap().as_slice(), b"an answer");
+            let sha1 = seal(&a.json, b"an answer", Algorithm::RSAEncryptionOAEPSHA1);
+            for (json, sealed) in [
+                (&b.json[..], &sealed[..]),
+                (&a.json[..], &sealed[1..]),
+                (&a.json[..], &sha1[..]),
+                ("{}", &sealed[..]),
+            ] {
+                assert_eq!(open(json, sealed).unwrap_err(), NOT_OPENED);
+            }
+        }
+    }
 }
 
 /// tests/fixtures/pair-pwsh.json: a key, its DER and a message, all made by
@@ -215,6 +345,24 @@ mod pwsh_tests {
         assert!(super::der::pkcs1("{}").is_none());
     }
 
+    #[test]
+    fn a_der_key_is_stored_as_dotnet_stores_it() {
+        let f = fixture();
+        let der = bytes(&f["pkcs1"]);
+        let key = super::der::from_pkcs1(&der).expect("read");
+        let stored: Value = serde_json::from_str(&key.json).expect("JSON");
+        for name in super::FIELDS {
+            assert!(stored[name] == f["key"][name], "{name} differs");
+        }
+        assert_eq!(key.modulus, bytes(&f["key"]["Modulus"]));
+        assert_eq!(key.exponent, bytes(&f["key"]["Exponent"]));
+        let (back, _) = super::der::pkcs1(&key.json).expect("laid out");
+        assert_eq!(back.as_slice(), der);
+        for bad in [&der[..der.len() - 1], &[&der[..], &[0]].concat(), &der[1..]] {
+            assert!(super::der::from_pkcs1(bad).is_none());
+        }
+    }
+
     #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn what_pwsh_sealed_opens_with_the_key_it_stored() {
@@ -241,7 +389,7 @@ pub use win::{generate, open};
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod win {
-    use super::{FIELDS, NOT_OPENED, PairKey};
+    use super::{FIELDS, NOT_OPENED, PairKey, stored};
     use crate::json;
     use base64::Engine as _;
     use base64::engine::general_purpose::STANDARD;
@@ -343,25 +491,9 @@ mod win {
             at += l;
             part
         });
-        let values = [
+        Some(stored([
             modulus, exponent, private, prime1, prime2, exp1, exp2, coeff,
-        ];
-        // reserved whole first, so no reallocation leaves a copy behind
-        let mut json = Zeroizing::new(String::with_capacity(blob.len() * 2 + 128));
-        for (i, (name, value)) in FIELDS.iter().zip(values).enumerate() {
-            json.push(if i == 0 { '{' } else { ',' });
-            json.push('"');
-            json.push_str(name);
-            json.push_str("\":\"");
-            STANDARD.encode_string(value, &mut json);
-            json.push('"');
-        }
-        json.push('}');
-        Some(PairKey {
-            modulus: modulus.to_vec(),
-            exponent: exponent.to_vec(),
-            json,
-        })
+        ]))
     }
 
     /// [Resize-ChatqBigEndian](src/phone.ps1): padded or trimmed at the

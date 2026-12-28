@@ -502,7 +502,8 @@ fn run(case: &Case, i: usize, fl: Flavour, rep: &mut Report) {
     }
     // Rust starts no PowerShell watcher. Where the step started one, what
     // Rust does instead is checked here and then left out of the comparison
-    let says_ps = case.name.contains("says ps");
+    let starts_chatqd =
+        case.name.contains("says ps") || case.name.contains("a launch never acked is a strike");
     // chatqd.log: that no chatqd could be started is Rust's own line
     if let Some(Value::Array(lines)) = got.get_mut("chatqdLog") {
         lines.retain(|l| !s(l).starts_with("the watcher was not started: "));
@@ -510,8 +511,9 @@ fn run(case: &Case, i: usize, fl: Flavour, rep: &mut Report) {
             got.as_object_mut().unwrap().remove("chatqdLog");
         }
     }
-    // under `CHATQ_ENGINE=ps` or `watcher: ps` chatqd is started instead
-    if says_ps {
+    // under `CHATQ_ENGINE=ps` or `watcher: ps`, and after a strike this very
+    // start found, chatqd is started instead
+    if starts_chatqd {
         let l = got["spawns"].as_array().cloned().unwrap_or_default();
         if l.len() != 1 || !s(&l[0]["exe"]).contains("chatqd") {
             rep.fail(case, fl, format!("chatqd was to be started once: {l:?}"));
@@ -519,7 +521,7 @@ fn run(case: &Case, i: usize, fl: Flavour, rep: &mut Report) {
         }
     }
     // with none to start, `ask-watch` waits out its 10 s and says so
-    let failed = waits && !says_ps && got["request"] == json!({ "watcher": "failed" });
+    let failed = waits && !starts_chatqd && got["request"] == json!({ "watcher": "failed" });
     if failed && got["say"][0]["text"] != NOT_STARTED {
         rep.fail(case, fl, format!("not said: {}", got["say"]));
         return;
@@ -532,7 +534,7 @@ fn run(case: &Case, i: usize, fl: Flavour, rep: &mut Report) {
             v.insert("say".into(), said.clone().unwrap_or_default());
             v.insert("request".into(), json!({ "watcher": "failed" }));
         }
-        if says_ps {
+        if starts_chatqd {
             v.insert("spawns".into(), spawned.clone().unwrap_or_default());
         } else if let Some(Value::Array(a)) = v.get_mut("spawns") {
             a.retain(|l| l["engine"] != "ps");
@@ -815,6 +817,37 @@ fn the_words_that_picked_powershell_are_read_as_absent() {
         let v = seen.lock().unwrap();
         assert_eq!(v.len(), 1, "{env_word:?} {config}: {v:?}");
         assert!(v[0].exe.contains("chatqd"), "{v:?}");
+    }
+}
+
+/// A strike this very start finds does not stop it, there being nothing else
+/// to start; the one that blows the fuse does.
+#[test]
+fn a_strike_just_found_stops_only_the_third_start() {
+    for before in [0, 2] {
+        let root = fresh("overlay-actions-struck", before, Flavour::Core);
+        queued_job(&root);
+        let mut e = napping(&root);
+        let input = json!({ "native": true, "spawn": [], "ps": r"C:\fake\ps\powershell.exe" });
+        let _ = rig(&input, &root, &mut e);
+        let seen = counting(&mut e);
+        for _ in 0..before {
+            let now = (e.now)();
+            chatq_core::launch::record_strike(&e.paths, "9.9.9", "crash", None, now).unwrap();
+        }
+        // a launch long ago that no watcher acked
+        put(
+            &e.paths.pending(),
+            br#"{"version":"9.9.9","at":"2001-01-01T00:00:00.0000000Z"}"#,
+        );
+        let _ = actions::ask_watch(&e, true).unwrap();
+        let log = fs::read_to_string(data(&root).join("logs").join("chatqd.log")).unwrap();
+        assert!(
+            log.contains("fuse strike: a launch was never acked"),
+            "{log}"
+        );
+        let started = seen.lock().unwrap().len();
+        assert_eq!(started, usize::from(before == 0), "{before} before: {log}");
     }
 }
 

@@ -2641,7 +2641,8 @@ function Get-ChatqHookEngine {
     @{ Engine; Exe; Why }, Engine native only when all of these hold, else ps:
       - CHATQ_ENGINE_HOOKS, or else config's hooks, is not ps (each says
         native or ps; anything else is ignored; neither is native);
-      - a Windows PC, where both hooks exist;
+      - a Windows PC or a Mac, the systems with a chatqd, where both hooks
+        exist (Linux has none);
       - a binary the watcher's choice picks (Select-ChatqNativeBinary), for
         this process's ChatVersion, the plugin's own: the stable copy, else
         bin/<ChatVersion>/, preflighted once per build and version.
@@ -2656,7 +2657,7 @@ function Get-ChatqHookEngine {
     Set-StrictMode -Off
     $word = { param($s) $s = ([string]$s).Trim(); if ($s -eq 'native') { $true } elseif ($s -eq 'ps') { $false } else { $null } }
     $none = { param($why) [pscustomobject]@{ Engine = 'ps'; Exe = $null; Why = $why } }
-    if (-not $script:ChatqIsWindows -or -not $script:ChatqNativeTarget) { return (& $none 'no native hooks for this system') }
+    if (-not $script:ChatqNativeTarget) { return (& $none 'no native hooks for this system') }
     $want = & $word $env:CHATQ_ENGINE_HOOKS
     if ($null -ne $want -and -not $want) { return (& $none "the hooks' engine is set to ps") }
     if (-not ($env:CHATQ_CHATQD -or ($script:ChatRoot -and (Test-Path -LiteralPath (Join-Path $script:ChatRoot 'bin') -PathType Container)))) {

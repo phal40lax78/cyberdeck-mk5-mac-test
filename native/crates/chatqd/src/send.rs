@@ -199,7 +199,7 @@ impl ChatqdEnv {
 
     /// What `start_watcher` does: the permit hook's ([crate::watch]), whose
     /// answer needs a watcher to read it.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     pub fn with_starter(mut self, starter: Starter) -> ChatqdEnv {
         self.starter = Some(starter);
         self

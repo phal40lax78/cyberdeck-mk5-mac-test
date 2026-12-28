@@ -92,8 +92,8 @@ pub struct ListPlan {
 
 impl Poller {
     /// `list`, judged before the save. It starts no program. Where the index
-    /// cannot be synced first (no exe, a sync that failed before, not
-    /// Windows) the list is of the index as it stands.
+    /// cannot be synced first (no exe, a sync that failed before, neither
+    /// Windows nor a Mac) the list is of the index as it stands.
     pub(super) fn plan_list(&mut self, ctx: &Ctx, rc: &ReplyConfig, quick: bool) -> Option<Plan> {
         self.planning(ctx)?;
         let homes = Homes::read(&self.panel, &ctx.p.root);
@@ -101,7 +101,8 @@ impl Poller {
         if !quick {
             let hung = self.panel.index_hung_until.get();
             let hung = hung.is_some_and(|until| std::time::Instant::now() < until);
-            exe = panelexe::exe(&ctx.p).filter(|_| cfg!(windows) && !hung);
+            exe =
+                panelexe::exe(&ctx.p).filter(|_| cfg!(any(windows, target_os = "macos")) && !hung);
             if exe.is_none() {
                 ctx.dlog("list: the index is not synced first: the list may be incomplete");
             }
@@ -194,7 +195,7 @@ impl Poller {
             let board = board_of(ctx, snap, Source::Overlay, claude_home, links, now)?;
             return Ok(From::Overlay(Box::new(board)));
         }
-        if !cfg!(windows) {
+        if !cfg!(any(windows, target_os = "macos")) {
             return Err("no fresh overlay, and not Windows".into());
         }
         let Some(exe) = panelexe::exe(&ctx.p) else {

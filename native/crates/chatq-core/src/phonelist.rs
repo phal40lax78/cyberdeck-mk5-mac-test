@@ -537,10 +537,17 @@ mod tests {
             let pick = built.items[0].1.cwd.clone().unwrap();
             (built.body["chats"][0]["f"].clone(), pick)
         };
-        assert_eq!(
-            folder_of("C:\\work\\app"),
-            (json!("app"), "C:\\work\\app".into())
-        );
+        let app = if cfg!(windows) {
+            "C:\\work\\app"
+        } else {
+            "/work/app"
+        };
+        assert_eq!(folder_of(app), (json!("app"), app.into()));
+        // the rest is of drives, which Windows alone has
+        if !cfg!(windows) {
+            fs::remove_dir_all(&root).unwrap();
+            return;
+        }
         // a drive's root is named by its drive
         assert_eq!(folder_of("C:\\"), (json!("C:"), "C:\\".into()));
         // and as a folder for a new chat, known by a job, it keeps its root's

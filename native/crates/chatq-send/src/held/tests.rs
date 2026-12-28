@@ -28,6 +28,12 @@ struct Fix {
     now: Instant,
 }
 
+impl Drop for Fix {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.paths.root);
+    }
+}
+
 impl Fix {
     fn new(name: &str) -> Fix {
         let root =

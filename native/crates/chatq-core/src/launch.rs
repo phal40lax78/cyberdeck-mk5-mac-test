@@ -821,7 +821,8 @@ pub fn hooks_wanted(hooks_env: Option<&str>, cfg: &Value) -> bool {
 /// wrapper and the permit bridge's mcp.json name, or why the PowerShell
 /// hooks. The watcher's binary choice with no strike and no fuse: no
 /// [find_strikes], no [fuse_blown], and a failed preflight records nothing.
-/// `ask.native_os` is true on Windows only, where the two hooks exist.
+/// `ask.native_os` is true on Windows and on a Mac, where the question's
+/// hook and the permit bridge exist.
 pub fn hooks_native(
     p: &Paths,
     version: &str,
@@ -860,7 +861,7 @@ pub fn hooks_exe(p: &Paths, version: &str, now: Instant) -> Option<String> {
         Ask {
             engine_env: None,
             cfg: &json!({}),
-            native_os: cfg!(windows),
+            native_os: cfg!(any(windows, target_os = "macos")),
             bin: &bin,
             stable: (!named).then_some(stable.as_path()),
             runnable: &runnable,

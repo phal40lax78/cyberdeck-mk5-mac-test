@@ -24,5 +24,10 @@ windows = { version = "0.62.2", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+[target.'cfg(unix)'.dependencies]
+# src/ask.rs only, and its test's pseudo-terminal: the terminal's settings,
+# its bytes, the signals
+libc = "0.2.191"
+
 [build-dependencies]
 embed-resource = "3.0.12"

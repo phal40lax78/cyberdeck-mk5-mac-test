@@ -23,8 +23,9 @@ mod claudecli;
 mod cli;
 #[cfg(test)]
 mod fakecli;
-// the hooks' two arms: Windows only (native/SPEC.md 5.5.1)
-#[cfg(windows)]
+// the hooks' arms (native/SPEC.md 5.5.1): a Mac has the question's and a
+// queued run's permission bridge; the rest are Windows'
+#[cfg(any(windows, target_os = "macos"))]
 mod hooks;
 mod http;
 mod jobcli;
@@ -111,10 +112,11 @@ pub fn main() -> ExitCode {
         // Claude Code's hook and MCP server (native/SPEC.md 5.5.1, 5.5.2): on
         // another target the hook leaves the dialog alone and the server
         // is a failed one
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         Some("ask-hook") => hooks::ask_hook(&args[1..]),
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         Some("permit") => hooks::permit(&args[1..]),
+        // a live chat's approval from the phone: Windows only
         #[cfg(windows)]
         Some("permit-hook") => hooks::permit_hook(&args[1..]),
         // off Windows it is an unknown word: 64, and no command names it there
@@ -126,8 +128,11 @@ pub fn main() -> ExitCode {
         Some("hub-run") => std::process::exit(bridge::hub_run(&args[1..])),
         #[cfg(windows)]
         Some("sidebar-run") => std::process::exit(bridge::sidebar_run(&args[1..])),
+        // a live chat's approval is never held off Windows: the dialog stays
         #[cfg(not(windows))]
-        Some("ask-hook" | "permit-hook") => ExitCode::SUCCESS,
+        Some("permit-hook") => ExitCode::SUCCESS,
+        #[cfg(not(any(windows, target_os = "macos")))]
+        Some("ask-hook") => ExitCode::SUCCESS,
         _ => ExitCode::from(USAGE),
     }
 }

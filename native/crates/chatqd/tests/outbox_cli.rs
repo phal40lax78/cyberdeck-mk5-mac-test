@@ -245,7 +245,7 @@ fn a_waiting_question_goes_with_its_alert() {
 
 /// An alert that opened a reply window wants a watcher to hear the answer:
 /// none runs here, so one is started.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 #[test]
 fn a_reply_window_starts_a_watcher() {
     let paired = json!({"ntfy": {"topic": {"value": "t", "protected": false}}, "reply": {"on": true, "topic": {"value": "r", "protected": false},

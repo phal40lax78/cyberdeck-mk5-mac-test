@@ -111,7 +111,7 @@ fn send(paths: &Paths, seams: &Seams, culture: &Culture) {
         capture.clone(),
     )
     .with_reply_server(seams.ntfy_base.clone());
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     let env = {
         let (root, seams) = (paths.root.clone(), seams.clone());
         env.with_starter(Box::new(move || {
@@ -119,7 +119,7 @@ fn send(paths: &Paths, seams: &Seams, culture: &Culture) {
         }))
     };
     let transport = ChatqdTransport::new(capture);
-    let ps = chatq_core::askplugin::windows_ps(&std::env::var("SystemRoot").unwrap_or_default());
+    let ps = crate::watch::host_ps();
     let caller = Caller {
         kind: CallerKind::Host,
         ps: PathBuf::from(&ps),

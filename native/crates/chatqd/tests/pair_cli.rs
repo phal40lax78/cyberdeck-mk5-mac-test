@@ -1,12 +1,11 @@
 //! `chatqd pair`: each verb on a scratch root, every send to the capture seam
 //! and every watcher start recorded, not made. No server is reached.
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 use chatq_core::paths::Paths;
 use serde_json::{Value, json};
 use std::fs;
 use std::io::Write;
-use std::os::windows::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
@@ -52,6 +51,7 @@ impl Root {
             .env("CHATQ_NATIVE_SEAMS", self.dir.join("seams.json"))
             .env("CLAUDE_CONFIG_DIR", self.dir.join("home"))
             .env("CODEX_HOME", self.dir.join("home"))
+            .env("HOME", self.dir.join("home"))
             .env_remove("CHATQ_WATCHER")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -410,13 +410,7 @@ fn a_locked_config_is_an_ordinary_error() {
     let root = Root::new("locked", channels());
     assert_eq!(root.verb("start", ask()).0, 0);
     let lock = root.paths.config().with_file_name("config.lock");
-    let held = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .share_mode(0)
-        .open(lock)
-        .unwrap();
+    let held = chatq_core::fsx::try_lock(&lock).unwrap();
     for verb in ["cancel", "forget"] {
         let (code, a) = root.verb(verb, ask());
         assert_eq!((code, &a["code"]), (1, &json!("config-save")), "{verb} {a}");

@@ -201,6 +201,10 @@ pub fn data_rule(path: &str) -> String {
     let drive = b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':';
     let p = if drive && (b.len() == 2 || b[2] == b'/') {
         format!("//{}{}", char::from(b[0].to_ascii_lowercase()), &p[2..])
+    } else if p.starts_with('/') && !p.starts_with("//") {
+        // a Mac's path: one slash would be read from the settings file's own
+        // folder, so the rule would guard nothing
+        format!("/{p}")
     } else {
         p.to_string()
     };
@@ -220,7 +224,7 @@ pub struct BridgeEnv {
 
 impl BridgeEnv {
     /// This process's, as chatqd runs in the user's session. None of these
-    /// folders is a Mac's, so there the bridge gets `SystemRoot` alone.
+    /// is a Mac's, so there [bridge] names none.
     pub fn process() -> BridgeEnv {
         let var = |n: &str| cfg!(windows).then(|| std::env::var(n).ok()).flatten();
         BridgeEnv {
@@ -258,7 +262,12 @@ pub fn bridge(
 ) -> Result<Bridge, String> {
     let pick = |v: &Option<String>| v.clone().filter(|v| !v.is_empty());
     let Some(exe) = exe_seam.filter(|s| !s.is_empty()).or(native) else {
-        return Err("chatq-cli is missing or Windows blocked it - no permission bridge".into());
+        return Err(if cfg!(windows) {
+            "chatq-cli is missing or Windows blocked it - no permission bridge"
+        } else {
+            "chatqd is missing or will not run - no permission bridge"
+        }
+        .into());
     };
     // `permit --root R --job J --run N [--wait S]`, and the env names the
     // profile variables, which serve DPAPI
@@ -276,8 +285,11 @@ pub fn bridge(
     if wait_seconds > 0 {
         args.extend(["--wait".to_string(), wait_seconds.to_string()]);
     }
-    let root = pick(&env.system_root).unwrap_or_else(|| r"C:\Windows".into());
-    let mut vars = vec![("SystemRoot".to_string(), root)];
+    let mut vars = Vec::new();
+    if cfg!(windows) {
+        let root = pick(&env.system_root).unwrap_or_else(|| r"C:\Windows".into());
+        vars.push(("SystemRoot".to_string(), root));
+    }
     for (n, v) in [
         ("USERPROFILE", &env.user_profile),
         ("APPDATA", &env.app_data),
@@ -642,6 +654,9 @@ mod tests {
         assert_eq!(data_rule(r"C:\Users\a\data"), "//c/Users/a/data/**");
         assert_eq!(data_rule(r"D:\"), "//d/**");
         assert_eq!(data_rule("data/sub/"), "data/sub/**");
+        // a Mac's absolute path, which Claude Code takes only after `//`
+        assert_eq!(data_rule("/Users/a/data/"), "//Users/a/data/**");
+        assert_eq!(data_rule(r"\\srv\c\data"), "//srv/c/data/**");
         assert_eq!(data_rule("C:x"), "C:x/**");
     }
 

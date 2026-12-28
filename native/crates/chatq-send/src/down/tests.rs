@@ -100,6 +100,12 @@ struct Fix {
     err_at: Option<Instant>,
 }
 
+impl Drop for Fix {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.paths.root);
+    }
+}
+
 impl Fix {
     fn new(name: &str, more: Value) -> Fix {
         let root =

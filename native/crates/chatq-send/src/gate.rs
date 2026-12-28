@@ -221,11 +221,18 @@ mod tests {
     fn the_character_view_file_is_read_from_data() {
         let dir = std::env::temp_dir().join(format!("chatq-send-gate-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
+        // removed however the test ends
+        struct Gone<'a>(&'a std::path::Path);
+        impl Drop for Gone<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(self.0);
+            }
+        }
+        let _gone = Gone(&dir);
         let ui = dir.join("overlay-ui.json");
         assert!(!character_view_file(&ui, 5, Flavour::Desktop));
         std::fs::write(&ui, r#"{"hud":true,"at":1000}"#).unwrap();
         assert!(character_view_file(&ui, 5000, Flavour::Desktop));
         assert!(!character_view_file(&ui, 11_000, Flavour::Core));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

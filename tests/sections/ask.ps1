@@ -888,6 +888,24 @@ $wManual = Get-ChatqConfig; Set-ChatqProp $wManual.ask 'manual' $true; $wManualW
 $wCkOnly = Get-ChatqPluginWant (Get-ChatqConfig) $true $false
 Check 'the want: questions off and no checkpoint is none; the checkpoint alone wants the plugin, -Manual questions do not, and an override stands in for the setting' (
     -not $wOff.Any -and -not $wOff.Ask -and $wOn.Checkpoint -and -not $wOn.Ask -and $wOn.Any -and $wManualWant.Checkpoint -and -not $wManualWant.Ask -and $wCkOnly.Ask -and -not $wCkOnly.Checkpoint) "$($wOff | ConvertTo-Json -Compress) $($wOn | ConvertTo-Json -Compress)"
+# a Mac has a chatqd and the question's hook, but no approvals, checkpoint or saver, whatever is set
+$wMacCfg = Get-ChatqConfig
+Set-ChatqProp $wMacCfg 'permit' ([pscustomobject]@{ chats = $true })
+$wWas = @($script:ChatqIsWindows, $script:ChatqNativeTarget, $env:CHATQ_ENGINE_HOOKS, $env:CHATQ_CHATQD)
+try {
+    $env:CHATQ_ENGINE_HOOKS = $null; $env:CHATQ_CHATQD = $null
+    $script:ChatqIsWindows = $false; $script:ChatqNativeTarget = 'universal-apple-darwin'
+    $wMac = Get-ChatqPluginWant $wMacCfg $null $true $true
+    $wMacWhy = (Get-ChatqHookEngine $wMacCfg).Why
+    $script:ChatqNativeTarget = $null
+    $wLinuxWhy = (Get-ChatqHookEngine $wMacCfg).Why
+}
+finally {
+    $script:ChatqIsWindows = $wWas[0]; $script:ChatqNativeTarget = $wWas[1]
+    $env:CHATQ_ENGINE_HOOKS = $wWas[2]; $env:CHATQ_CHATQD = $wWas[3]
+}
+Check 'on a Mac the hooks may run chatqd, and no approval, checkpoint or saver hook is wanted though each is set; Linux has no chatqd' (
+    -not $wMac.Permits -and -not $wMac.Checkpoint -and -not $wMac.Saver -and $wMacWhy -ne 'no native hooks for this system' -and $wLinuxWhy -eq 'no native hooks for this system') "$($wMac | ConvertTo-Json -Compress) / $wMacWhy / $wLinuxWhy"
 # the watcher's start with the questions off and the checkpoint on: the plugin put in place, the gate made
 Remove-Item -LiteralPath (Join-Path $script:ChatqAskDir 'hook.json') -Force -EA SilentlyContinue
 Remove-Item -LiteralPath $script:ChatqCheckpointDir -Recurse -Force -EA SilentlyContinue

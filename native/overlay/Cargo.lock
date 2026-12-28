@@ -669,6 +669,7 @@ dependencies = [
  "chatq-overlay-collect",
  "chrono",
  "embed-resource",
+ "libc",
  "serde_json",
  "windows",
 ]

@@ -8,9 +8,10 @@
 //! One place is the machine's and is masked out of both sides: the case's
 //! data folder (`%D%`).
 //!
-//! The PowerShell paths are Windows ones, so this runs only there.
+//! The PowerShell paths are Windows ones: on a Mac the launch and new-run
+//! cases are left out, and a case of its own makes a run there.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 mod common;
 
@@ -44,7 +45,12 @@ fn opt_str(v: &Value) -> Option<String> {
 fn fresh(dir: &Path) -> Paths {
     let _ = fs::remove_dir_all(dir);
     fs::create_dir_all(dir).unwrap();
-    let root = dir.to_str().unwrap().replace('/', "\\");
+    let root = dir.to_str().unwrap().to_string();
+    let root = if cfg!(windows) {
+        root.replace('/', "\\")
+    } else {
+        root
+    };
     let root = root.as_str();
     assert!(
         !root.contains(['\'', '\u{2018}', '\u{2019}', '\u{201a}', '\u{201b}']),
@@ -331,9 +337,10 @@ fn run_close(p: &Paths, fl: Flavour, input: &Value) -> Value {
 fn run(report: &mut Report, case: &Case, fl: Flavour, dir: &Path) {
     let input = &case.input;
     let kind = input["kind"].as_str().unwrap();
-    // a launch of Windows PowerShell, by the seam or with no chatqd: no more
+    // a launch of Windows PowerShell, by the seam or with no chatqd: no
+    // more; off Windows the vectors' launches are not this system's
     if matches!(kind, "launch" | "new-run")
-        && (input["native"] != true || seam(&input["exeSeam"]).is_some())
+        && (!cfg!(windows) || input["native"] != true || seam(&input["exeSeam"]).is_some())
     {
         return;
     }
@@ -348,6 +355,50 @@ fn run(report: &mut Report, case: &Case, fl: Flavour, dir: &Path) {
         k => return report.fail(case, fl, format!("no kind '{k}'")),
     };
     report.check(case, fl, &got);
+}
+
+/// A Mac's run: `chatqd permit` with no Windows variable, and deny rules
+/// that name the data folder from the filesystem's root.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_mac_run_starts_chatqd_and_guards_the_data_folder_by_its_full_path() {
+    let p =
+        fresh(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-data/permit_run_mac"));
+    let cfg = json!({"permit": {"on": true}});
+    let exe = format!("{}/chatqd-under-test", p.data);
+    let mut io = Fake {
+        run_id: "abcdefghij".into(),
+        saved: Vec::new(),
+        log: Vec::new(),
+    };
+    let run = new_run(
+        &mut io,
+        &p,
+        Flavour::Core,
+        &cfg,
+        &json!({"id": "j1", "seq": 7}),
+        0,
+        None,
+        Some(&exe),
+        &BridgeEnv::process(),
+    )
+    .expect("a permit run");
+    assert_eq!(run.bridge.exe, exe);
+    assert_eq!(run.bridge.args[..2], ["permit", "--root"]);
+    assert!(run.bridge.env.is_empty(), "{:?}", run.bridge.env);
+    let rule = format!("/{}/**", p.data);
+    assert!(rule.starts_with("//") && !rule.starts_with("///"), "{rule}");
+    let deny = &run.settings["permissions"]["deny"];
+    for tool in ["Edit", "Write", "NotebookEdit"] {
+        assert!(
+            deny.as_array()
+                .unwrap()
+                .contains(&json!(format!("{tool}({rule})"))),
+            "{deny}"
+        );
+    }
+    let none = bridge(&p, "j1", "r1", 0, None, None, &BridgeEnv::process()).unwrap_err();
+    assert!(none.starts_with("chatqd is missing"), "{none}");
 }
 
 #[test]

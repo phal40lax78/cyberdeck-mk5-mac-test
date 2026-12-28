@@ -1017,6 +1017,62 @@ mod tests {
         }
     }
 
+    /// An update rewrites the PowerShell hook. Off Windows it adds nothing a
+    /// Mac never had: no approval, checkpoint or saver hook, and with the
+    /// questions switched off no hook at all.
+    #[test]
+    fn an_update_switches_no_approval_on_and_keeps_an_off_off() {
+        let old = "\"C:/ps.exe\" -File \"C:/r/src/ask-hook.ps1\"";
+        let lines = format!("PermissionRequest|AskUserQuestion|43260|{old}");
+        let hash = hex4(&Sha256::digest(lines.as_bytes()));
+        let hooks = json!({"hooks": {"PermissionRequest": [{"matcher": "AskUserQuestion",
+            "hooks": [{"type": "command", "command": old, "timeout": 43260}]}]}});
+        let plugin = json!({"name": PLUGIN, "version": format!("1.4.0-{hash}")});
+        // a paired phone, which turns approvals on where nobody chose
+        let paired = json!({"reply": {"on": true, "topic": {"value": "tt"},
+            "key": {"value": "A".repeat(43)}}, "usage": {"checkpoint": 90}});
+        let mut off = paired.clone();
+        off["ask"] = json!({"on": false});
+        off["permit"] = json!({"chats": false});
+        off["usage"] = json!({"checkpoint": 0});
+        for (name, cfg, saver) in [
+            ("update-paired", &paired, true),
+            ("update-off", &off, false),
+        ] {
+            let p = root(name);
+            let dir = Path::new(&p.data).join("claude-plugin").join(PLUGIN);
+            for (at, v) in [
+                ("hooks/hooks.json", &hooks),
+                (".claude-plugin/plugin.json", &plugin),
+            ] {
+                save_text(&dir.join(at), &v.to_string()).unwrap();
+            }
+            let mut f = Fake {
+                plugins: "[]".into(),
+                markets: "[]".into(),
+                ..Fake::default()
+            };
+            let want = wanted(cfg, saver, Flavour::Desktop);
+            go(&p, want, &mut f);
+            let after = fs::read_to_string(dir.join("hooks/hooks.json")).unwrap();
+            if name == "update-paired" {
+                assert!(want.ask);
+                assert_eq!(
+                    [want.checkpoint, want.saver, want.permits],
+                    [cfg!(windows); 3]
+                );
+                assert!(after.contains("ask-hook --root"), "{after}");
+                for hook in ["permit-hook", "checkpoint-hook", "PreToolUse"] {
+                    assert_eq!(after.contains(hook), cfg!(windows), "{hook}: {after}");
+                }
+            } else {
+                assert!(!want.ask && !want.permits && !want.checkpoint && !want.saver);
+                assert_eq!(after, hooks.to_string(), "left as it was");
+                assert!(f.ran.is_empty(), "{:?}", f.ran);
+            }
+        }
+    }
+
     #[test]
     fn a_write_cut_short_is_repaired_and_a_broken_hand_edit_is_left() {
         let old = "\"C:/ps.exe\" -File \"C:/r/src/ask-hook.ps1\"";

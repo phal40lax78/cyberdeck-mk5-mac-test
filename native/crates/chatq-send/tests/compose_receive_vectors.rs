@@ -737,7 +737,12 @@ fn run(report: &mut Report, case: &Case, fl: Flavour, dir: &Path) {
     let budget_now = (!day.is_null())
         .then(|| json!({"day": day["day"], "full": day["full"], "other": day["other"]}));
     // a new chat's folder comes back as Windows writes a full path
-    let full = std::path::absolute(dir).unwrap();
+    // (off Windows `absolute` keeps the `..` the chat's folder has lost)
+    let full = if cfg!(windows) {
+        std::path::absolute(dir).unwrap()
+    } else {
+        dir.canonicalize().unwrap()
+    };
     let back = |v: &Value| match v.as_str() {
         Some(s) => s
             .replace(full.to_str().unwrap(), "%ROOT%")

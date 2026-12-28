@@ -6,7 +6,8 @@
 //! flow calls them in is the flow's here, as section by section of
 //! src/phone.ps1.
 
-#![cfg(windows)] // DPAPI seals what is in the files
+// DPAPI seals what is in the files on Windows; a Mac keeps them as they are
+#![cfg(any(windows, target_os = "macos"))]
 
 mod common;
 

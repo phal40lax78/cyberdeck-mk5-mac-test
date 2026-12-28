@@ -28,8 +28,8 @@ use crate::actions::ActEnv;
 use chatq_core::culture::Culture;
 use chatq_core::jobstore::new_guid;
 use chatq_core::launch::{
-    self, Ask, Probes, ack_pending_id, add_pending_pid, binary_path, native_args, preflight,
-    read_loader_version, record_strike, runnable, stable_path, write_pending_id,
+    self, Ask, Probes, ack_pending_id, add_pending_pid, binary_path, fuse_blown, native_args,
+    preflight, read_loader_version, record_strike, runnable, stable_path, write_pending_id,
 };
 use chatq_core::log::add_log_line;
 use chatq_core::paths::{LOADER, Paths, join};
@@ -157,7 +157,9 @@ fn dlog(env: &ActEnv, text: &str) {
 }
 
 /// The decision (SPEC 4.2): the loader's version and the binary to start, or
-/// why none. Every strike it finds is logged, as the step logs it.
+/// why none. Every strike it finds is logged, as the step logs it. Asked
+/// again after a strike it found, unless that blew the fuse: there is nothing
+/// else to start, and the second look finds the strike already counted.
 fn decide(env: &ActEnv, script: &str) -> Result<(String, String), String> {
     let p = &env.paths;
     let Some(version) = read_loader_version(Path::new(script)) else {
@@ -170,20 +172,27 @@ fn decide(env: &ActEnv, script: &str) -> Result<(String, String), String> {
     let named = env.respawn.var("CHATQ_CHATQD");
     let bin = binary_path(p, &version, named.as_deref());
     let stable = stable_path(p);
-    let mut pre = |b: &Path| preflight(b, &p.root, &version);
-    let ask = Ask {
-        engine_env: None,
-        cfg: &serde_json::Value::Null,
-        native_os: cfg!(any(windows, target_os = "macos")),
-        bin: &bin,
-        stable: named.is_none().then_some(stable.as_path()),
-        runnable: &runnable,
-        preflight: &mut pre,
-        strike: true,
+    let look = || {
+        let mut pre = |b: &Path| preflight(b, &p.root, &version);
+        let ask = Ask {
+            engine_env: None,
+            cfg: &serde_json::Value::Null,
+            native_os: cfg!(any(windows, target_os = "macos")),
+            bin: &bin,
+            stable: named.is_none().then_some(stable.as_path()),
+            runnable: &runnable,
+            preflight: &mut pre,
+            strike: true,
+        };
+        let d = launch::decide(p, &version, (env.now)(), &probes, ask);
+        for s in &d.strikes {
+            dlog(env, &format!("fuse strike: {s}"));
+        }
+        d
     };
-    let d = launch::decide(p, &version, (env.now)(), &probes, ask);
-    for s in &d.strikes {
-        dlog(env, &format!("fuse strike: {s}"));
+    let mut d = look();
+    if d.native.is_err() && !d.strikes.is_empty() && !fuse_blown(p, &version, (env.now)()) {
+        d = look();
     }
     d.native.map(|bin| (version, bin))
 }

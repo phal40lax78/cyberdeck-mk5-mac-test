@@ -3470,7 +3470,16 @@ fn a_new_chat_powershell_would_refuse_makes_no_job() {
                 st["picks"][HANDLE]["expires"] = past.into();
             }
             "kind" => st["picks"][HANDLE]["kind"] = "chat".into(),
-            "gone" => st["picks"][HANDLE]["cwd"] = "C:\\no\\such\\folder-of-chatq".into(),
+            "gone" => {
+                let gone = if cfg!(windows) {
+                    "C:\\no\\such\\folder-of-chatq"
+                } else {
+                    "/no/such/folder-of-chatq"
+                };
+                st["picks"][HANDLE]["cwd"] = gone.into();
+            }
+            // a share is a path on Windows alone
+            "share" if !cfg!(windows) => continue,
             "share" => st["picks"][HANDLE]["cwd"] = "\\\\localhost\\nowhere".into(),
             // the neutral title's mark could not be written
             "held" => fs::write(ctx.p.held_titles(), "[1]").unwrap(),
@@ -3483,20 +3492,21 @@ fn a_new_chat_powershell_would_refuse_makes_no_job() {
         assert!(queued(&ctx).is_empty(), "{case}");
         no_text(&ctx);
     }
-    assert_eq!(
-        got,
-        [
-            "sixth: turned new: too many from the phone this hour - nothing done",
-            "changes: turned new: too many from the phone this hour - nothing done",
-            "off: turned new: the PC does not take chats from the phone - chatnotify -Compose on",
-            "expired: turned new: that list is out of date - refresh it",
-            "kind: turned new: that list is out of date - refresh it",
-            "gone: send: that folder is gone - nothing queued",
-            "share: send: that folder is gone - nothing queued",
-            "held: send: nothing queued: a held-titles.json it cannot rewrite",
-            "empty: send: an empty message - nothing queued"
-        ]
-    );
+    let want: Vec<&str> = [
+        "sixth: turned new: too many from the phone this hour - nothing done",
+        "changes: turned new: too many from the phone this hour - nothing done",
+        "off: turned new: the PC does not take chats from the phone - chatnotify -Compose on",
+        "expired: turned new: that list is out of date - refresh it",
+        "kind: turned new: that list is out of date - refresh it",
+        "gone: send: that folder is gone - nothing queued",
+        "share: send: that folder is gone - nothing queued",
+        "held: send: nothing queued: a held-titles.json it cannot rewrite",
+        "empty: send: an empty message - nothing queued",
+    ]
+    .into_iter()
+    .filter(|l| cfg!(windows) || !l.starts_with("share:"))
+    .collect();
+    assert_eq!(got, want);
 }
 
 #[test]
@@ -4626,7 +4636,7 @@ fn a_send_after_a_board_drops_the_kept_board_and_starts_no_step() {
 /// The board's `list` and `open`, which start the overlay's exe: fake-cli
 /// stands at its path, scripted by a `fake-script` beside it, and every home
 /// is under the test's root.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod panel_exe {
     use super::*;
     use crate::fakecli;
@@ -4781,12 +4791,14 @@ mod panel_exe {
                     queued(json!({"home": home.to_str()}));
                 }
                 "scan-tombstone" => {
-                    let line = format!("{}\tC:\\x\\\u{d55c}.jsonl\r\n", stamp_utc(Utc::now()));
+                    let top = if cfg!(windows) { "C:\\x\\" } else { "/x/" };
+                    let line = format!("{}\t{top}\u{d55c}.jsonl\r\n", stamp_utc(Utc::now()));
                     fs::write(ctx.p.tombstones(), line).unwrap();
                 }
-                "scan-drive-job" => queued(json!({"cwd": "C:"})),
+                "scan-drive-job" => queued(json!({"cwd": if cfg!(windows) { "C:" } else { "/" }})),
                 "scan-drive-console" => {
-                    let state = json!({"folders": ["C:\\"]});
+                    let top = if cfg!(windows) { "C:\\" } else { "/" };
+                    let state = json!({"folders": [top]});
                     fs::write(ctx.p.console_state(), state.to_string()).unwrap();
                 }
                 "scan-dated-job" => queued(json!({"title": "2026-10-15T10:00:00Z"})),
@@ -5132,8 +5144,14 @@ mod panel_exe {
             .iter()
             .any(|p| p.pid == pid);
         // this test's own grandchild, by its id
-        let _ = std::process::Command::new("taskkill")
-            .args(["/F", "/PID", &pid.to_string()])
+        let (kill, args): (&str, &[&str]) = if cfg!(windows) {
+            ("taskkill", &["/F", "/PID"])
+        } else {
+            ("kill", &["-9"])
+        };
+        let _ = std::process::Command::new(kill)
+            .args(args)
+            .arg(pid.to_string())
             .output();
         assert!(alive, "the child was ended with the wait");
         assert!(took < Duration::from_secs(60), "{took:?}");

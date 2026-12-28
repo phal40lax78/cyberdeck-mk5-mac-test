@@ -279,13 +279,16 @@ pub fn run(root: &str, job: &str, run_id: &str, wait: u32) -> ExitCode {
         }
     });
     log_line(&format!(
-        "bridge: up for job {job} run {run_id} in {} ms since the call - chatqd {}, SystemRoot {}, wait {} s",
+        "bridge: up for job {job} run {run_id} in {} ms since the call - chatqd {}{}, wait {} s",
         t0.elapsed().as_millis(),
         crate::VERSION,
-        if std::env::var_os("SystemRoot").is_some_and(|v| !v.is_empty()) {
-            "set"
+        // what a Windows server needs of the env claude hands it
+        if !cfg!(windows) {
+            ""
+        } else if std::env::var_os("SystemRoot").is_some_and(|v| !v.is_empty()) {
+            ", SystemRoot set"
         } else {
-            "missing"
+            ", SystemRoot missing"
         },
         b.st.wait_seconds
     ));

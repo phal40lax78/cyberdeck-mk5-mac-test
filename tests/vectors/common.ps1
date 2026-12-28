@@ -80,7 +80,9 @@ $script:NvZone = $null
 # checks both; the Rust side is src/maint/setup/export.rs and import.rs),
 # and the token saver's wait hook's, made by tests/setup/make-hook-vector.py
 # (the Rust side is src/maint/hook/wait.rs)
-$script:NvHandMade = @('launch', 'device-talk', 'skin-manifest', 'skin-moodfor', 'overlay-events', 'skin-pick', 'overlay-hostevents', 'overlay-verbs', 'skin-zip', 'setup-export', 'setup-import', 'hook-wait', 'hook-source')
+# and the Mac permission path rule's, written by hand since GetFullPath is
+# the machine's own (tests/permit-path-mac.ps1, chatq-core's permit_mac_vectors.rs)
+$script:NvHandMade = @('launch', 'device-talk', 'skin-manifest', 'skin-moodfor', 'overlay-events', 'skin-pick', 'overlay-hostevents', 'overlay-verbs', 'skin-zip', 'setup-export', 'setup-import', 'hook-wait', 'hook-source', 'permit-path-mac')
 $script:NvInv = [System.Globalization.CultureInfo]::InvariantCulture
 
 function Register-NvVector {

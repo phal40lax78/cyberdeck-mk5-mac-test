@@ -75,7 +75,7 @@ impl Panel {
     }
 
     /// The test's environment, in place of the process's.
-    #[cfg(all(test, windows))]
+    #[cfg(all(test, any(windows, target_os = "macos")))]
     pub fn set_env(&self, env: EnvVars) {
         *self.env.borrow_mut() = env;
     }

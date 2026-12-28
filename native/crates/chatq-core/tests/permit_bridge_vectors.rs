@@ -9,9 +9,12 @@
 //! case carries as `serverInfo.version`, and the files `<rid>.sent.json` and
 //! `<rid>.ans.json` held by a [Host] that keeps what each pass was given.
 //! The answer check is the generator's stub: the case says what each request
-//! hears. The PowerShell paths are Windows ones, so this runs only there.
+//! hears. The PowerShell paths are Windows ones: a Mac answers the `like` and
+//! `frame` cases alone, its path rule having vectors of its own
+//! (permit_mac_vectors.rs) and its server a process test (chatqd's
+//! tests/permit_hook.rs).
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
 mod common;
 
@@ -315,6 +318,9 @@ fn permit_bridge_vectors() {
 }
 
 fn check(report: &mut Report, n: usize, case: &Case) {
+    if !cfg!(windows) && !matches!(s(&case.input, "kind"), "like" | "frame") {
+        return;
+    }
     for fl in case.flavours() {
         let got = match s(&case.input, "kind") {
             "session" => run_session(n, fl, &case.input),

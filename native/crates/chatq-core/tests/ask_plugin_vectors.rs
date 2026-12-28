@@ -6,22 +6,27 @@
 //! The hooks' decision is the case's: native names input.exe, else
 //! PowerShell. The version is compared after its `<chatq version>-`.
 //!
-//! The PowerShell paths are Windows ones, so this runs only there.
+//! The vectors' paths are Windows ones, so they run only there; a Mac has a
+//! case of its own.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 
+#[cfg(windows)]
 mod common;
 
 use chatq_core::askplugin::{self, Site};
+#[cfg(windows)]
 use common::{Report, load, same};
 use serde_json::{Value, json};
 
+#[cfg(windows)]
 fn s(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
 
 /// PowerShell's text with the PowerShell line that stood behind chatqd's
 /// turned into the nothing that stands there now.
+#[cfg(windows)]
 fn no_ps(v: &Value, ps: &str) -> Value {
     match v {
         Value::String(t) => t
@@ -44,6 +49,7 @@ fn no_ps(v: &Value, ps: &str) -> Value {
 /// With chatqd in use, every text is PowerShell's but for what ran
 /// PowerShell. With none, only the token saver's hook is there to write, and
 /// PowerShell's other hooks are not.
+#[cfg(windows)]
 #[test]
 fn every_plugin_text_as_powershell_writes_it_but_the_powershell_line() {
     let cases = load("ask-plugin");
@@ -113,4 +119,34 @@ fn every_plugin_text_as_powershell_writes_it_but_the_powershell_line() {
         }
     }
     report.finish();
+}
+
+/// A paired Mac with the checkpoint and the token saver asked for: the plugin
+/// written there holds the question's hook and nothing that approves a tool.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_mac_plugin_is_the_questions_hook_alone() {
+    let cfg = json!({"reply": {"on": true, "topic": {"value": "tt"},
+        "key": {"value": "A".repeat(43)}}, "usage": {"checkpoint": 90}});
+    let exe = "/Users/a/My Apps/chatq/bin/9.9.9/chatqd";
+    let root = "/Users/a/My Apps/chatq";
+    let site = Site {
+        root,
+        data: "/Users/a/My Apps/chatq/data",
+        exe: Some(exe),
+    };
+    let fl = chatq_core::time::Flavour::Core;
+    let want = askplugin::wanted(&cfg, true, fl).at(&site);
+    assert!(want.ask && !want.checkpoint && !want.saver && !want.permits);
+    let files = askplugin::plugin_files("9.9.9", want, &site);
+    let hooks: &Value = &files[2].1["hooks"];
+    let events: Vec<&String> = hooks.as_object().expect("hooks").keys().collect();
+    assert_eq!(events, ["PermissionRequest"], "{hooks}");
+    let asked = hooks["PermissionRequest"].as_array().expect("a list");
+    assert_eq!(asked.len(), 1, "{hooks}");
+    assert_eq!(asked[0]["matcher"], "AskUserQuestion");
+    assert_eq!(
+        asked[0]["hooks"][0]["command"],
+        askplugin::ask_command(exe, root)
+    );
 }

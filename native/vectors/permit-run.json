@@ -673,7 +673,7 @@
     {
       "name": "rule: /home/a/data",
       "input": {"kind": "rule", "path": "/home/a/data"},
-      "expect": {"rule": "/home/a/data/**"}
+      "expect": {"rule": "//home/a/data/**"}
     },
     {"name": "rule: C", "input": {"kind": "rule", "path": "C"}, "expect": {"rule": "C/**"}},
     {

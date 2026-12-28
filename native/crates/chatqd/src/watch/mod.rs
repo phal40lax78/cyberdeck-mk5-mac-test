@@ -131,10 +131,10 @@ impl Ctx {
 /// A watcher for a one-shot that rang the phone (`permit-hook`), as
 /// [Send-ChatqAlert](src/alerts.ps1) starts one, so that the answer is read:
 /// the decision and the command are a respawn's ([spawn::respawn]).
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub(crate) fn start_watcher(root: &str, seams: Seams) {
     let p = Paths::new(root);
-    let ps = chatq_core::askplugin::windows_ps(&std::env::var("SystemRoot").unwrap_or_default());
+    let ps = host_ps();
     let ctx = Ctx {
         args: Args {
             root: root.to_string(),
@@ -149,6 +149,21 @@ pub(crate) fn start_watcher(root: &str, seams: Seams) {
         p,
     };
     spawn::respawn(&ctx);
+}
+
+/// The PowerShell a one-shot names as its host: Windows PowerShell on
+/// Windows, elsewhere pwsh at its usual places (a Mac app's PATH names
+/// neither), as the overlay looks for it.
+pub(crate) fn host_ps() -> String {
+    if cfg!(windows) {
+        let root = std::env::var("SystemRoot").unwrap_or_default();
+        return chatq_core::askplugin::windows_ps(&root);
+    }
+    ["/usr/local/bin/pwsh", "/opt/homebrew/bin/pwsh"]
+        .into_iter()
+        .find(|p| std::path::Path::new(p).is_file())
+        .unwrap_or("pwsh")
+        .to_string()
 }
 
 /// Lock tries, and the pause between them: a watcher handing over lets go

@@ -1,11 +1,12 @@
 //! `chatqd ask-hook` as a process, the way Claude Code starts it: piped
 //! stdio, one question on stdin (native/SPEC.md 5.5.1, 5.5.8). Throwaway roots
-//! under native/target/test-data (never %TEMP%). The chat is a copy of
-//! `cmd.exe` named `claude.exe`, which the hook's session check takes for
-//! one, with a registry file, a transcript holding the call and a config
-//! that pairs a phone. Nothing asserts on elapsed time: each case waits, with
-//! a generous bound, for a state.
-#![cfg(windows)]
+//! under native/target/test-data (never %TEMP%). The chat is a process
+//! named `claude`, which the hook's session check takes for one (on Windows a
+//! copy of `cmd.exe`, on a Mac a copy of chatqd left waiting for stdin), with
+//! a registry file, a transcript holding the call and a config that pairs a
+//! phone. Nothing asserts on elapsed time: each case waits, with a generous
+//! bound, for a state.
+#![cfg(any(windows, target_os = "macos"))]
 
 use chatq_core::fsx::lock_held;
 use chatq_core::live::procs;
@@ -17,6 +18,7 @@ use chatq_send::seal::seal;
 use serde_json::{Value, json};
 use std::fs;
 use std::io::{Read, Write};
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -29,6 +31,7 @@ const BIN: &str = match option_env!("CHATQD_TEST_BIN") {
     Some(b) => b,
     None => env!("CARGO_BIN_EXE_chatqd"),
 };
+#[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const SID: &str = "sessionaaaa";
 
@@ -76,17 +79,7 @@ fn world(name: &str) -> World {
     )
     .unwrap();
 
-    let exe = dir.join("claude.exe");
-    let sys = Path::new(&std::env::var("SystemRoot").unwrap()).join("System32/cmd.exe");
-    fs::copy(sys, &exe).unwrap();
-    let claude = Command::new(&exe)
-        .raw_arg("/c ping -n 120 127.0.0.1 >nul")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-        .unwrap();
+    let claude = fake_claude(&dir);
     let pid = claude.id();
     let start = procs::start_of(pid).unwrap();
 
@@ -131,6 +124,38 @@ fn world(name: &str) -> World {
     }
 }
 
+/// A process named claude that lives until the case ends.
+#[cfg(windows)]
+fn fake_claude(dir: &Path) -> Child {
+    let exe = dir.join("claude.exe");
+    let sys = Path::new(&std::env::var("SystemRoot").unwrap()).join("System32/cmd.exe");
+    fs::copy(sys, &exe).unwrap();
+    Command::new(&exe)
+        .raw_arg("/c ping -n 120 127.0.0.1 >nul")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .unwrap()
+}
+
+/// As on Windows: chatqd's own binary under claude's name (a copy of a
+/// system program is ended by macOS), reading a stdin nothing closes.
+#[cfg(target_os = "macos")]
+fn fake_claude(dir: &Path) -> Child {
+    let exe = dir.join("claude");
+    fs::copy(BIN, &exe).unwrap();
+    Command::new(&exe)
+        .args(["ask-hook", "--root"])
+        .arg(dir.join("idle"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
 /// `chatqd ask-hook [--root <root>]` with `stdin`, its stdout and stderr piped.
 fn start(w: Option<&World>, root: Option<&Path>, stdin: &str, wait_secs: u32) -> Child {
     let mut c = Command::new(BIN);
@@ -148,15 +173,14 @@ fn start(w: Option<&World>, root: Option<&Path>, stdin: &str, wait_secs: u32) ->
         fs::write(&seams, v.to_string()).unwrap();
         c.env("CHATQ_NATIVE_SEAMS", &seams);
     }
-    let mut child = c
-        .env("CHATQ_ASK_WAIT_SECONDS", wait_secs.to_string())
+    c.env("CHATQ_ASK_WAIT_SECONDS", wait_secs.to_string())
         .env("CHATQ_ASK_STEP_MS", "50")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-        .unwrap();
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    c.creation_flags(CREATE_NO_WINDOW);
+    let mut child = c.spawn().unwrap();
     child
         .stdin
         .take()
@@ -396,8 +420,10 @@ fn an_answer_at_the_pc_is_told_to_the_page_of_this_questions_alert() {
     }
 }
 
+/// The lock is another process's to see, held or not. Windows removes the
+/// file with the handle; an flock is let go and the file stays.
 #[test]
-fn the_lock_is_gone_after_a_kill() {
+fn the_lock_is_let_go_after_a_kill() {
     let w = world("kill");
     let mut hook = start(Some(&w), Some(&w.dir), &w.stdin, 120);
     let (_, lock) = wait_open(&w.paths);
@@ -405,8 +431,9 @@ fn the_lock_is_gone_after_a_kill() {
     hook.kill().unwrap();
     let _ = hook.wait();
     let until = Instant::now() + Duration::from_secs(10);
-    while lock.exists() && Instant::now() < until {
+    while lock_held(&lock) && Instant::now() < until {
         sleep(Duration::from_millis(50));
     }
-    assert!(!lock_held(&lock) && !lock.exists());
+    assert!(!lock_held(&lock));
+    assert_eq!(lock.exists(), cfg!(not(windows)));
 }

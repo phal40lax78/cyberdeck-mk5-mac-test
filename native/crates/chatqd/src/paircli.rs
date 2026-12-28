@@ -236,7 +236,7 @@ fn answer(args: &[String], stdin: &mut dyn Read, seams: &Seams) -> (u8, Option<S
     };
     let paths = Paths::new(root);
     // decided before the first write
-    if !cfg!(windows)
+    if !cfg!(any(windows, target_os = "macos"))
         || config_theirs(&paths, req.fl)
         || hours_theirs(&read_config(&paths.config(), req.fl))
     {
@@ -285,7 +285,7 @@ pub(crate) fn with_sender<T>(
         capture.clone(),
     )
     .with_reply_server(seams.ntfy_base.clone());
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     let env = {
         let (root, seams) = (paths.root.clone(), seams.clone());
         env.with_starter(Box::new(move || {
@@ -293,7 +293,7 @@ pub(crate) fn with_sender<T>(
         }))
     };
     let transport = ChatqdTransport::new(capture);
-    let ps = chatq_core::askplugin::windows_ps(&std::env::var("SystemRoot").unwrap_or_default());
+    let ps = crate::watch::host_ps();
     let caller = Caller {
         kind: CallerKind::Host,
         ps: PathBuf::from(ps),

@@ -116,10 +116,13 @@ function Get-ChatqPermitStatusText {
 
 function Get-ChatqPermitDataRule {
     # chatq's data folder as a Claude Code permission rule path: an absolute
-    # path is //c/Users/... there, forward slashes, the drive letter lower case
+    # path is //c/Users/... there, forward slashes, the drive letter lower case.
+    # A Mac's takes the second slash too: with one, Claude Code reads it from
+    # the settings file's own folder, and the rule guards nothing
     param([string]$Path = $script:ChatqData)
     $p = ([string]$Path).Replace('\', '/').TrimEnd('/')
     if ($p -match '^([A-Za-z]):(/.*)?$') { $p = '//' + $Matches[1].ToLowerInvariant() + $Matches[2] }
+    elseif ($p -match '^/(?!/)') { $p = '/' + $p }
     return $p + '/**'
 }
 

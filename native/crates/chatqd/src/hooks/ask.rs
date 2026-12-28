@@ -37,13 +37,17 @@ use chatq_send::answer::{self, AskReq, Used};
 use chrono::{TimeDelta, Utc};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::fs::{self, File, OpenOptions};
+#[cfg(windows)]
+use std::fs::OpenOptions;
+use std::fs::{self, File};
+#[cfg(windows)]
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::channel;
 use std::time::{Duration, SystemTime};
 
 /// `FILE_FLAG_DELETE_ON_CLOSE`: `FileOptions.DeleteOnClose`.
+#[cfg(windows)]
 const DELETE_ON_CLOSE: u32 = 0x0400_0000;
 /// How long telling the phone may keep the hook, and so the chat, waiting.
 const TELL_FOR: Duration = Duration::from_secs(5);
@@ -59,7 +63,7 @@ pub struct Host {
     pub config_dir: String,
     /// `$HOME`
     pub user_home: PathBuf,
-    /// `$env:COMPUTERNAME`
+    /// `$env:COMPUTERNAME`, "" on a Mac, as PowerShell reads it there
     pub machine: String,
     /// `$env:CHATQ_ASK_WAIT_SECONDS -as [int]`
     pub wait_secs: Option<i32>,
@@ -81,7 +85,7 @@ impl Host {
             fl: Flavour::Desktop,
             zone: Zone::Local,
             config_dir: std::env::var("CLAUDE_CONFIG_DIR").unwrap_or_default(),
-            user_home: std::env::var_os("USERPROFILE")
+            user_home: std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
                 .map(PathBuf::from)
                 .unwrap_or_default(),
             machine: std::env::var("COMPUTERNAME").unwrap_or_default(),
@@ -154,7 +158,11 @@ pub(super) fn config_stamp(config: &Path) -> Option<SystemTime> {
 /// The hook's own lock: `<rid>.lock` opened with no sharing and deleted when
 /// its handle closes, held to the end. The OS lets go of it if the process
 /// dies, which is what [Test-ChatqAskHookAlive](src/ask.ps1) reads.
-pub(super) fn take_lock(path: &Path) -> std::io::Result<File> {
+#[cfg(windows)]
+pub(super) type Lock = File;
+
+#[cfg(windows)]
+pub(super) fn take_lock(path: &Path) -> std::io::Result<Lock> {
     OpenOptions::new()
         .read(true)
         .write(true)
@@ -162,6 +170,31 @@ pub(super) fn take_lock(path: &Path) -> std::io::Result<File> {
         .share_mode(0)
         .custom_flags(DELETE_ON_CLOSE)
         .open(path)
+}
+
+/// The same lock off Windows: an `flock` ([fsx::try_lock], which
+/// [fsx::lock_held] asks) on a file removed when this is dropped. The OS lets
+/// go of the lock if the process dies; the file then stays, held by no one.
+#[cfg(not(windows))]
+pub(super) struct Lock {
+    _held: File,
+    path: PathBuf,
+}
+
+#[cfg(not(windows))]
+impl Drop for Lock {
+    // removed while still held: no one can take it in between
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+#[cfg(not(windows))]
+pub(super) fn take_lock(path: &Path) -> std::io::Result<Lock> {
+    Ok(Lock {
+        _held: fsx::try_lock(path)?,
+        path: path.to_path_buf(),
+    })
 }
 
 /// [Get-ChatqAskTranscript](src/ask.ps1): where Claude Code keeps the chat's

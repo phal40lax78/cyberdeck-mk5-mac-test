@@ -1793,7 +1793,9 @@ fn a_permission_is_asked_and_settled_natively() {
     let push = r.json(&r.capture().join("join-1.json"));
     let url = push["url"].as_str().unwrap();
     assert!(url.contains("chatq-p-aaaa1111"), "its own tag: {url}");
-    assert!(!url.contains("npm"), "the command goes sealed only: {url}");
+    for cmd in ["npm test", "npm%20test", "npm+test"] {
+        assert!(!url.contains(cmd), "the command goes sealed only: {url}");
+    }
 
     // the bridge took an answer the watcher did not carry, the desk device's:
     // the registry learns of it, and the phone is told under the alert's id

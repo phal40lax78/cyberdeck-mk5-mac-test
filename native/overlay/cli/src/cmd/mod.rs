@@ -49,6 +49,10 @@ fn probe_keys(r: &Request) -> i32 {
             Some(ref k) => out::line(&format!("key {k:?}")),
             None => return 1,
         }
+        // for the pseudo-terminal test: a panic while the terminal is held
+        if key == Some(Key::Char('!')) {
+            panic!("probe");
+        }
         if key == Some(Key::Enter) {
             return 0;
         }
@@ -98,5 +102,9 @@ pub fn end_with_ctrl_c(child: &std::process::Child) {
     let _ = unsafe { SetConsoleCtrlHandler(Some(handler), true) };
 }
 
+/// A Mac's child stays in the terminal's foreground process group, so
+/// Ctrl+C there sends SIGINT to the shell, this process and the child alike:
+/// nothing to pass on. While a key is awaited it is a key instead
+/// ([Keys](crate::ask::Keys)).
 #[cfg(not(windows))]
 pub fn end_with_ctrl_c(_: &std::process::Child) {}

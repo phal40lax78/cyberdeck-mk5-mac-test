@@ -357,7 +357,7 @@ impl Poller {
             let say = cannot(ctx, "open", why);
             Some(Plan::Open(Box::new(Opening::Say(say))))
         };
-        if !cfg!(windows) {
+        if !cfg!(any(windows, target_os = "macos")) {
             return decline("not Windows");
         }
         let Some(exe) = panelexe::exe(&ctx.p) else {
@@ -426,7 +426,7 @@ impl Poller {
             let say = cannot(ctx, verb, why);
             Some(Plan::Act(Box::new(Acting::Say(say))))
         };
-        if !cfg!(windows) {
+        if !cfg!(any(windows, target_os = "macos")) {
             return decline("not Windows");
         }
         let Some(exe) = panelexe::exe(&ctx.p) else {

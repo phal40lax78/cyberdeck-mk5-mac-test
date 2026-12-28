@@ -4,15 +4,20 @@
 //! console; stdout carries only what the arm writes with [write_stdout].
 
 pub mod ask;
+#[cfg(windows)]
 pub mod checkpoint;
 pub mod permit;
+#[cfg(windows)]
 pub mod permit_live;
 
 use chatq_core::log::add_log_line;
 use chatq_core::paths::Paths;
+#[cfg(windows)]
 use chatq_core::permitcli;
+#[cfg(windows)]
 use chatq_core::provider::Cli;
 use chrono::Utc;
+#[cfg(windows)]
 use std::cell::Cell;
 use std::io::{self, Read, Write};
 use std::panic::{self, AssertUnwindSafe};
@@ -80,6 +85,7 @@ pub fn ask_hook(args: &[String]) -> ExitCode {
 /// `chatqd permit-hook --root <R> [--provider codex|copilotcli]` (native/
 /// SPEC.md 5.5.9). Exit 0 always, as
 /// the question's: the PC's prompt stays whatever happens here.
+#[cfg(windows)]
 pub fn permit_hook(args: &[String]) -> ExitCode {
     // none is Claude's; a word this does not know holds nothing
     let cli = match flag_value(args, "--provider") {
@@ -96,6 +102,7 @@ pub fn permit_hook(args: &[String]) -> ExitCode {
 /// call handled, whatever came of it; 64 for a bad argv, a panic or a gate
 /// that cannot be written, and the command then runs the PowerShell hook.
 /// Never 2, which Claude Code takes as blocking feedback.
+#[cfg(windows)]
 pub fn checkpoint_hook(args: &[String]) -> ExitCode {
     let handled = Cell::new(false);
     guarded(args, "ask.log", |root| {

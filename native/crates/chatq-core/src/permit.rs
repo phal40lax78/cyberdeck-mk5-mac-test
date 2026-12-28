@@ -71,11 +71,36 @@ impl Where {
         w
     }
 
-    /// Off Windows the bridge is not started; `here` stands in.
+    /// `here`, with the home folder asked of the OS where `$HOME` is not
+    /// set, so a server with a thin env still knows the `~` form of the data
+    /// folder. A Mac's path has no `\\<machine>\` form to know; its name is
+    /// asked all the same, for what a pairing calls this computer.
     #[cfg(not(windows))]
     pub fn from_os() -> Where {
-        Where::here()
+        let mut w = Where::here();
+        #[cfg(target_os = "macos")]
+        if let Some(name) = mac_name() {
+            w.machine = name;
+        }
+        if w.home.is_empty()
+            && let Some(h) = std::env::home_dir()
+        {
+            w.home = h.to_string_lossy().into_owned();
+        }
+        w
     }
+}
+
+/// `gethostname` up to its first dot, as .NET's `MachineName` is.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn mac_name() -> Option<String> {
+    let mut buf = [0u8; 256];
+    // SAFETY: buf is as long as it is said to be; its last byte is left to
+    // end a name that was cut.
+    let got = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len() - 1) };
+    let name = buf.split(|b| *b == 0 || *b == b'.').next()?;
+    (got == 0 && !name.is_empty()).then(|| String::from_utf8_lossy(name).into_owned())
 }
 
 /// [Test-ChatqPermitCommandDir](src/permit.ps1): does `command` name the
@@ -219,14 +244,18 @@ fn dir_forms(dir: &str, w: &Where) -> Vec<String> {
     forms
 }
 
-/// [ConvertTo-ChatqPermitPath](src/permit.ps1), on Windows: a path as the file
-/// system would open it, for comparing, lower case. Backslashes; a `\\?\` or
+/// [ConvertTo-ChatqPermitPath](src/permit.ps1): a path as the file system
+/// would open it, for comparing, lower case; off Windows as [canon_unix] says.
+/// On Windows: backslashes; a `\\?\` or
 /// `\\.\` prefix off; `\\localhost\c$\` (or this machine's name) as `c:\`; an
 /// NTFS stream cut; each part's trailing dots and spaces off; then made full
 /// against where claude runs, which also expands 8.3 short names where the
 /// path, or a folder above it, is there. A path on another machine is only
 /// tidied, never looked at. None when it cannot be made full.
 pub fn canon(path: &str, w: &Where) -> Option<String> {
+    if !cfg!(windows) {
+        return canon_unix(path, &w.cwd);
+    }
     let mut p = path.trim().replace('/', "\\");
     if p.is_empty() {
         return None;
@@ -265,6 +294,40 @@ pub fn canon(path: &str, w: &Where) -> Option<String> {
     }
     let full = full_path(&p, &w.cwd)?;
     Some(long_form(&full).trim_end_matches('\\').to_lowercase())
+}
+
+/// [ConvertTo-ChatqPermitPath](src/permit.ps1)'s other branch, a Mac's:
+/// `[IO.Path]::GetFullPath` (against `cwd`; `.`, `..` and doubled slashes
+/// settled), then backslashes, the trailing ones off, lower case. Nothing
+/// else: a colon, a trailing dot or space and a backslash are all parts of a
+/// Mac name, so none is cut - by the Windows rule `/x:/../<data>/config.json`
+/// was `/x`, and passed. No symlink is resolved, as PowerShell resolves none.
+/// Built on every target, so every test run holds it to
+/// native/vectors/permit-path-mac.json.
+pub fn canon_unix(path: &str, cwd: &str) -> Option<String> {
+    let p = path.trim();
+    if p.is_empty() || p.contains('\0') {
+        return None;
+    }
+    let joined = if p.starts_with('/') {
+        p.to_string()
+    } else if cwd.is_empty() {
+        return None;
+    } else {
+        format!("{cwd}/{p}")
+    };
+    let mut keep: Vec<&str> = Vec::new();
+    for part in joined.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                keep.pop();
+            }
+            s => keep.push(s),
+        }
+    }
+    let full = format!("\\{}", keep.join("\\"));
+    Some(full.trim_end_matches('\\').to_lowercase())
 }
 
 fn has_drive(p: &str) -> bool {
@@ -409,6 +472,13 @@ mod tests {
             os.machine
         );
         assert_eq!(os.cwd, env.cwd);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_macs_name_is_asked_of_the_os_with_no_domain() {
+        let name = super::Where::from_os().machine;
+        assert!(!name.is_empty() && !name.contains('.'), "{name}");
     }
 
     #[cfg(windows)]

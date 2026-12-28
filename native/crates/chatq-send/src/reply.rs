@@ -313,13 +313,29 @@ mod tests {
         Zone::Fixed(FixedOffset::east_opt(9 * 3600).unwrap())
     }
 
+    /// A data folder of one test, removed with it.
+    struct Root(Paths);
+
+    impl std::ops::Deref for Root {
+        type Target = Paths;
+        fn deref(&self) -> &Paths {
+            &self.0
+        }
+    }
+
+    impl Drop for Root {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0.root);
+        }
+    }
+
     /// A data folder of this test's own, emptied first.
-    fn paths(name: &str) -> Paths {
+    fn paths(name: &str) -> Root {
         let root =
             std::env::temp_dir().join(format!("chatq-send-reply-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("data")).unwrap();
-        Paths::new(root.to_str().unwrap())
+        Root(Paths::new(root.to_str().unwrap()))
     }
 
     fn config(more: Value) -> ReplyConfig {
