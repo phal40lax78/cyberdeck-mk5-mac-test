@@ -1,5 +1,5 @@
 // The terminal half. This package carries the PowerShell scripts - payload/,
-// which build.js fills - and, on Windows, the native panel's exe
+// which build.js fills - and, on Windows and a Mac, the native exe
 // (copyBin), and puts them in the tool folder, where data/ lives:
 // never into a git checkout, never over a copy it cannot read the version of
 // or a newer one, never into a folder of someone else's, one window at a
@@ -237,41 +237,76 @@ function hasWatcher(payload) {
     catch (e) { return false; }
 }
 
-// The native exe and its licence notices - payload/bin/<version>/
-// x86_64-pc-windows-msvc/, which build.js stages - into the tool folder's
-// bin/, the exe under the name chatqd.exe too when it is the watcher
-// (hasWatcher): two copies, not a link, as Windows can refuse to replace one
-// name of a running linked exe. All before the scripts: the loader, last, is
-// what moves a launch onto the new version's folder (Get-ChatOverlayPanelExe),
-// and by then the exe is there. Windows only: the exe is Windows', and a Mac
-// or Linux has no use for it. Each file best-effort: one that cannot be written - held by
-// an antivirus, or the same version's exe running - is logged and left,
-// and the scripts still land; no exe, no overlay. The
-// files that failed, by their path under bin/.
+// What each system's part of bin/ is: its folder under bin/<version>/ and
+// bin/current/, and the one program's two names. Linux has none, and gets no
+// exe.
+const WINDOWS_BIN = { target: 'x86_64-pc-windows-msvc', panel: 'chatq-overlay.exe', watcher: 'chatqd.exe', sep: '\\' };
+const MAC_BIN = { target: 'universal-apple-darwin', panel: 'chatq-overlay', watcher: 'chatqd', sep: '/' };
+const binOf = (platform) => platform === 'win32' ? WINDOWS_BIN : platform === 'darwin' ? MAC_BIN : null;
+
+// A Mac's program, written by read, write, chmod and rename: a VSIX keeps no
+// exec bit and the umask may take one from writeFile; the rename gives the
+// name a new file, so what runs from the old one goes on; and a file this
+// process wrote carries no quarantine attribute. The signature is inside it.
+function putExec(from, to) {
+    const tmp = to + '.new';
+    try {
+        fs.writeFileSync(tmp, fs.readFileSync(from), { mode: 0o755 });
+        module.exports._chmod(tmp, 0o755);
+        fs.renameSync(tmp, to);
+    } catch (e) {
+        try { fs.unlinkSync(tmp); } catch (e2) { }
+        throw e;
+    }
+}
+
+// The native exe and its licence notices - payload/bin/<version>/<target>/,
+// which build.js stages - into the tool folder's bin/, this system's target
+// alone, the exe under the name chatqd too when it is the watcher: on Windows
+// where build.json says so (hasWatcher), on a Mac always, as the one Mac
+// build holds both. Two copies, not a link, as Windows can refuse to replace
+// one name of a running linked exe. All before the scripts: the loader, last,
+// is what moves a launch onto the new version's folder
+// (Get-ChatOverlayPanelExe), and by then the exe is there. Each file
+// best-effort: one that cannot be written - held by an antivirus, or the same
+// version's exe running on Windows - is logged and left, and the scripts
+// still land; no exe, no overlay. The files that failed, by their path under
+// bin/.
 // Deferred: DEFERRED.md "Signing chatq-overlay.exe"
 function copyBin(payload, folder, log, platform) {
     const from = path.join(payload, 'bin');
-    if (platform !== 'win32' || !fs.existsSync(from)) return [];
+    const os = binOf(platform);
+    if (!os || !fs.existsSync(from)) return [];
+    const mac = os === MAC_BIN;
     const failed = [];
-    const watcher = hasWatcher(payload);
-    const copy = (src, r) => {
+    const watcher = mac || hasWatcher(payload);
+    const copy = (src, r, exec) => {
         try {
             fs.mkdirSync(path.dirname(path.join(folder, 'bin', r)), { recursive: true });
-            module.exports._put(src, path.join(folder, 'bin', r));
+            (exec ? module.exports._putExec : module.exports._put)(src, path.join(folder, 'bin', r));
         } catch (err) {
             failed.push(r);
-            log('setup: could not put bin\\' + r + ' - left as it was: ' + (err && err.message));
+            log('setup: could not put bin' + os.sep + r + ' - left as it was: ' + (err && err.message));
         }
     };
-    const walk = (rel) => {
+    // ours: whether rel is inside a folder this system takes - on a Mac its
+    // target's alone; on Windows everything but the Mac's (the desk device's
+    // firmware goes with it)
+    const walk = (rel, ours) => {
         for (const e of fs.readdirSync(path.join(from, rel), { withFileTypes: true })) {
             const r = path.join(rel, e.name);
-            if (e.isDirectory()) { walk(r); continue; }
-            copy(path.join(from, r), r);
-            if (watcher && e.name === 'chatq-overlay.exe') copy(path.join(from, r), path.join(rel, 'chatqd.exe'));
+            if (e.isDirectory()) {
+                if (mac) walk(r, ours || e.name === os.target);
+                else if (e.name !== MAC_BIN.target) walk(r, true);
+                continue;
+            }
+            if (mac && !ours) continue;
+            const exec = mac && e.name === os.panel;
+            copy(path.join(from, r), r, exec);
+            if (watcher && e.name === os.panel) copy(path.join(from, r), path.join(rel, os.watcher), exec);
         }
     };
-    try { walk(''); } catch (err) { failed.push(''); log('setup: could not read the package\'s bin: ' + (err && err.message)); }
+    try { walk('', !mac); } catch (err) { failed.push(''); log('setup: could not read the package\'s bin: ' + (err && err.message)); }
     return failed;
 }
 
@@ -310,24 +345,33 @@ function exeInUse(dir) {
 // answers (the hook's contract does not change with a release). pruneBin
 // never touches current (VERSION_DIR names versions only). Best-effort:
 // nothing here throws. native/stage.ps1 does the same for a build in place.
+// On a Mac the same two paths under bin/current/universal-apple-darwin/, by
+// putExec's rename, which a running program does not stop: nothing goes
+// aside there.
 // Deferred: DEFERRED.md "Signing chatq-overlay.exe"
-const STABLE_TARGET = 'x86_64-pc-windows-msvc';
-const STABLE_EXES = ['chatq-overlay.exe', 'chatqd.exe'];
-function stableExe(folder, version, log) {
+function stableExe(folder, version, log, platform) {
     log = log || (() => { });
-    const dir = path.join(folder, 'bin', 'current', STABLE_TARGET);
+    const os = binOf(platform || 'win32');
+    if (!os) return;
+    const dir = path.join(folder, 'bin', 'current', os.target);
     const m = module.exports;
-    for (const name of STABLE_EXES) {
-        const from = path.join(folder, 'bin', version, STABLE_TARGET, name);
+    for (const name of [os.panel, os.watcher]) {
+        const from = path.join(folder, 'bin', version, os.target, name);
         const to = path.join(dir, name);
         const base = name.replace(/\.exe$/, '');
         const asideOf = (n) => path.join(dir, base + '.old-' + n + '.exe');
-        const shown = 'bin\\current\\' + STABLE_TARGET + '\\' + name;
+        const shown = ['bin', 'current', os.target, name].join(os.sep);
         try {
             if (!fs.existsSync(from)) continue;
             fs.mkdirSync(dir, { recursive: true });
             let same = false;
             try { same = fs.existsSync(to) && fs.readFileSync(from).equals(fs.readFileSync(to)); } catch (e) { }
+            if (os === MAC_BIN) {
+                // the same bytes may have lost their exec bit
+                if (same) m._chmod(to, 0o755);
+                else m._putExec(from, to);
+                continue;
+            }
             if (!same) {
                 try { m._stablePut(from, to); }
                 catch (e) {
@@ -357,13 +401,15 @@ function stableExe(folder, version, log) {
 // that differs from the exe beside it is left from an earlier install - this
 // package has no watcher, or one of the two could not be written - and is
 // said, in the release's folder and in bin/current. Nothing is changed.
-function sayOddWatcher(folder, version, log) {
+function sayOddWatcher(folder, version, log, platform) {
+    const os = binOf(platform || 'win32');
+    if (!os) return;
     for (const v of [version, 'current']) {
-        const dir = path.join(folder, 'bin', v, STABLE_TARGET);
-        const watcher = path.join(dir, 'chatqd.exe'), panel = path.join(dir, 'chatq-overlay.exe');
+        const dir = path.join(folder, 'bin', v, os.target);
+        const watcher = path.join(dir, os.watcher), panel = path.join(dir, os.panel);
         try {
             if (fs.existsSync(watcher) && fs.existsSync(panel) && !fs.readFileSync(watcher).equals(fs.readFileSync(panel))) {
-                log('setup: bin\\' + v + '\\' + STABLE_TARGET + '\\chatqd.exe and the panel\'s exe beside it are not the same file - one is left from an earlier install');
+                log('setup: ' + ['bin', v, os.target, os.watcher].join(os.sep) + ' and the panel\'s exe beside it are not the same file - one is left from an earlier install');
             }
         } catch (e) { }
     }
@@ -425,7 +471,16 @@ function copyPayload(payload, folder, log, platform) {
         try { fs.writeFileSync(tmp, stubText(bundled)); fs.renameSync(tmp, old); log('setup: ' + OLD_LOADER + ' now loads ' + LOADER); }
         catch (e) { try { fs.unlinkSync(tmp); } catch (e2) { } log('setup: could not write the stand-in ' + OLD_LOADER + ': ' + (e && e.message)); }
     }
-    if (platform === 'win32' && bundled) { stableExe(folder, bundled, log); sayOddWatcher(folder, bundled, log); pruneBin(folder, bundled, log); }
+    // On a Mac only where this version's program landed: a package with no
+    // Mac part, or a copy that failed, prunes nothing there. No program of a
+    // Mac counts as in use (exeInUse): removing a running one's file leaves it
+    // running.
+    const os = binOf(platform);
+    if (os && bundled && (os !== MAC_BIN || fs.existsSync(path.join(folder, 'bin', bundled, os.target, os.panel)))) {
+        stableExe(folder, bundled, log, platform);
+        sayOddWatcher(folder, bundled, log, platform);
+        pruneBin(folder, bundled, log);
+    }
 }
 
 // Windows PowerShell on Windows, where it is; PowerShell 7 wherever it is on
@@ -776,7 +831,7 @@ module.exports = {
     _inGitCheckout: inGitCheckout, _isForeign: isForeign, _findLoader: findLoader, _stubText: stubText,
     // replaced by the tests, which start no PowerShell - and stand in for
     // an exe Windows holds, which no file of node's own can be
-    _put: put, _stablePut: put, _renameFile: (a, b) => fs.renameSync(a, b), _unlinkFile: (p) => fs.unlinkSync(p),
+    _put: put, _stablePut: put, _putExec: putExec, _chmod: (p, m) => fs.chmodSync(p, m), _renameFile: (a, b) => fs.renameSync(a, b), _unlinkFile: (p) => fs.unlinkSync(p),
     _renameDir: (a, b) => fs.renameSync(a, b),
     _openForWrite: (p) => fs.closeSync(fs.openSync(p, 'r+')), _rmDir: (p) => fs.rmSync(p, { recursive: true, force: true }),
     _hosts: hosts, _runPs: runPs, _policyOf: policyOf, _allowScripts: allowScripts, _profileStep: profileStep, _usable: usable,

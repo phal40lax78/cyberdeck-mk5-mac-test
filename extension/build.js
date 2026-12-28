@@ -1,8 +1,9 @@
 // Builds what the package carries besides the extension itself: payload/ -
 // the loader and exactly the parts its list names, the native exe (the panel
-// and the watcher in one) where CHATQ_OVERLAY_EXE names it (stageBin), and
-// build.json, the stamp of the commit and changes it was built from (stamp)
-// and whether that exe is the watcher too - and the two files the Marketplace
+// and the watcher in one) where CHATQ_OVERLAY_EXE names it (stageBin), the
+// Mac's where CHATQ_OVERLAY_MAC_EXE names it (stageMac), and build.json, the
+// stamp of the commit and changes it was built from (stamp), whether the
+// Windows exe is the watcher too, and which Mac exe it carries - and the two files the Marketplace
 // listing shows: the repo's LICENSE, and its CHANGELOG cut short
 // (publicChangelog). vsce runs it before every package and publish
 // (vscode:prepublish); so can you:
@@ -16,10 +17,11 @@
 //
 // It fails, and nothing gets packed, when the extension's version is not the
 // script's, a script is not pure ASCII, the listing's README or CHANGELOG
-// holds an SVG image, which the Marketplace refuses, or the exe named is
+// holds an SVG image, which the Marketplace refuses, or an exe named is
 // not this version's.
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const setup = require('./setup');
 
 const here = __dirname;
@@ -170,6 +172,71 @@ function stageBin(payload, version, env, o) {
     return to;
 }
 
+const MAC_TARGET = 'universal-apple-darwin';
+
+// A universal Mach-O with both an arm64 and an x86_64 slice, each inside the
+// file: what lipo writes (native/stage-mac.sh). The header is big-endian,
+// cafebabe, the count, then 20 bytes a slice: cpu type, subtype, offset,
+// size, align. Pure.
+function isUniversalMac(buf) {
+    if (!buf || buf.length < 8 || buf.readUInt32BE(0) !== 0xcafebabe) return false;
+    const n = buf.readUInt32BE(4);
+    if (n < 2 || n > 8 || buf.length < 8 + n * 20) return false;
+    const cpus = [];
+    for (let i = 0; i < n; i++) {
+        const at = 8 + i * 20;
+        const offset = buf.readUInt32BE(at + 8), size = buf.readUInt32BE(at + 12);
+        if (!size || offset + size > buf.length) return false;
+        cpus.push(buf.readUInt32BE(at));
+    }
+    return cpus.includes(0x0100000c) && cpus.includes(0x01000007);
+}
+
+// The Mac's exe, the panel and the watcher in one file for both its
+// processors, into payload/bin/<version>/universal-apple-darwin/chatq-overlay
+// from the file CHATQ_OVERLAY_MAC_EXE names - the artifact mac-exe of
+// .github/workflows/build.yml, which holds it with its
+// THIRD-PARTY-NOTICES.html and a build.json {version, tree, sha256} beside
+// it. No PC that packs can run it, so instead of --version it is checked
+// against that build.json: the version, the file's sha256, and both slices.
+// Anything wrong fails the build and writes nothing. o.facts.mac is set to
+// the build.json's three, for payload/build.json: tools/sync-public.ps1
+// releases it only where tree is the native/ being released. None named: the
+// package has no Mac part, warned, and with CHATQ_REQUIRE_MAC=1 - a release's
+// build (publish.yml) - an error. Not CHATQ_REQUIRE_BIN, which every local
+// Package sets, before any Mac has built anything. Chat Manager's package
+// (CHATQ_NO_CHATQD=1) is Windows'. Returns the folder staged, or null.
+function stageMac(payload, version, env, o) {
+    o = o || {};
+    const warn = o.warn || ((m) => console.warn('build: warning: ' + m));
+    const exe = env.CHATQ_OVERLAY_MAC_EXE;
+    if (env.CHATQ_NO_CHATQD === '1') return null;
+    const miss = (m) => {
+        if (env.CHATQ_REQUIRE_MAC === '1') throw new Error(m + ' (CHATQ_REQUIRE_MAC=1)');
+        warn(m + ' - packing no Mac part; this package brings a Mac no overlay and no native watcher');
+        return null;
+    };
+    if (!exe) return miss('CHATQ_OVERLAY_MAC_EXE names no Mac exe');
+    if (!fs.existsSync(exe)) return miss(exe + ' is not there');
+    const buf = fs.readFileSync(exe);
+    if (!isUniversalMac(buf)) throw new Error(exe + ' is not a universal Mach-O with arm64 and x86_64 slices');
+    const beside = (n) => path.join(path.dirname(exe), n);
+    let said;
+    try { said = JSON.parse(fs.readFileSync(beside('build.json'), 'utf8').replace(/^\uFEFF/, '')); }
+    catch (e) { throw new Error('no readable build.json beside ' + exe + ': ' + e.message); }
+    if (!said || said.version !== version) throw new Error('the build.json beside ' + exe + ' says version ' + (said && said.version) + ', not ' + version);
+    const sha = crypto.createHash('sha256').update(buf).digest('hex');
+    if (said.sha256 !== sha) throw new Error(exe + ' is not the file its build.json describes: sha256 ' + sha + ', not ' + said.sha256);
+    if (!/^[0-9a-f]{40}$/.test(said.tree)) throw new Error('the build.json beside ' + exe + ' names no native tree');
+    if (!fs.existsSync(beside(NOTICES))) throw new Error('no ' + NOTICES + ' beside ' + exe);
+    const to = path.join(payload, 'bin', version, MAC_TARGET);
+    fs.mkdirSync(to, { recursive: true });
+    fs.writeFileSync(path.join(to, 'chatq-overlay'), buf);
+    fs.copyFileSync(beside(NOTICES), path.join(to, NOTICES));
+    if (o.facts) o.facts.mac = { version, tree: said.tree, sha256: sha };
+    return to;
+}
+
 // git's answer in the extension's parent folder, or a throw where it is no
 // checkout (a staged copy has no .git) or git is not installed. <dir>/.git is
 // looked for before git is asked, so a staged copy inside another repo does not
@@ -243,6 +310,8 @@ function build() {
     // tools/install-local.ps1 read without starting it
     stampOf.watcher = false;
     try { bin = stageBin(payload, version, process.env, { facts: stampOf }); } catch (e) { fail(e.message); }
+    let mac = null;
+    try { mac = stageMac(payload, version, process.env, { facts: stampOf }); } catch (e) { fail(e.message); }
     fs.writeFileSync(path.join(payload, 'build.json'), JSON.stringify(stampOf) + '\n');
     fs.writeFileSync(path.join(here, 'CHANGELOG.md'), publicChangelog(fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8')));
     copy(path.join(root, 'LICENSE'), path.join(here, 'LICENSE'));
@@ -250,7 +319,7 @@ function build() {
         const svg = svgImages(fs.readFileSync(path.join(here, md), 'utf8'));
         if (svg.length) fail(md + ' shows SVG images, which the Marketplace refuses: ' + svg.join(', '));
     }
-    console.log('build: ' + version + ', the loader and ' + parts.length + ' parts in payload/' + (bin ? ', and the native exe in ' + path.relative(here, bin) : ''));
+    console.log('build: ' + version + ', the loader and ' + parts.length + ' parts in payload/' + (bin ? ', and the native exe in ' + path.relative(here, bin) : '') + (mac ? ', the Mac\'s in ' + path.relative(here, mac) : ', no Mac part'));
     return { version, parts, bin, stamp: stampOf };
 }
 
@@ -259,4 +328,4 @@ if (require.main === module) {
     if (verb === '--public-changelog') fs.writeFileSync(to, publicChangelog(fs.readFileSync(from, 'utf8')));
     else build();
 }
-module.exports = { build, _partsOf: partsOf, _extras: EXTRAS, _svgImages: svgImages, _publicChangelog: publicChangelog, _milestones: MILESTONES, _isAscii: isAscii, _isWinX64Exe: isWinX64Exe, _stageBin: stageBin, _exeVersion: exeVersion, _stamp: stamp };
+module.exports = { build, _partsOf: partsOf, _extras: EXTRAS, _svgImages: svgImages, _publicChangelog: publicChangelog, _milestones: MILESTONES, _isAscii: isAscii, _isWinX64Exe: isWinX64Exe, _stageBin: stageBin, _isUniversalMac: isUniversalMac, _stageMac: stageMac, _exeVersion: exeVersion, _stamp: stamp };

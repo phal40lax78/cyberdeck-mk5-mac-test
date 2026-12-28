@@ -6835,7 +6835,7 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
     fs.mkdirSync(path.join(bt4, 'bin', '0.6.0'), { recursive: true });
     su._copyPayload(binPay, bt4, blog, 'darwin');
     su._copyPayload(binPay, bt4, blog, 'linux');
-    check('bin: off Windows no exe is copied and nothing in bin/ is pruned; the scripts still land',
+    check('bin: a package with no Mac part copies no exe on a Mac, nor any on Linux, and nothing in bin/ is pruned there; the scripts still land',
         !fs.existsSync(path.join(bt4, 'bin', '0.7.1')) && fs.existsSync(path.join(bt4, 'bin', '0.6.0')) &&
         fs.existsSync(path.join(bt4, su.LOADER)) && su._copyBin(binPay, bt4, blog, 'darwin').length === 0);
 
@@ -7014,6 +7014,74 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
     check('bin: the same version with no watcher leaves the folder\'s chatqd.exe and says so for that folder',
         fs.readFileSync(qdVer(cq6, '0.7.2'), 'latin1') === 'exe 0.7.2' && fs.readFileSync(exeAt(cq6, '0.7.2'), 'latin1') === 'panel 0.7.2' &&
         binLog.some(m => /bin\\0\.7\.2\\x86_64-pc-windows-msvc\\chatqd\.exe and the panel's exe beside it are not the same file/.test(m)), binLog.join(' | '));
+
+    // the Mac's part of the same package (setup.js MAC_BIN): the platform is passed in, and as Windows
+    // stores no mode the calls that set one are recorded
+    const MT = 'universal-apple-darwin';
+    const mkMacPayload = (at, v) => {
+        const p = mkBinPayload(at, v, true);
+        const b = path.join(p, 'bin', v, MT);
+        fs.mkdirSync(b, { recursive: true });
+        fs.writeFileSync(path.join(b, 'chatq-overlay'), 'mac ' + v);
+        fs.writeFileSync(path.join(b, 'THIRD-PARTY-NOTICES.html'), 'mac notices ' + v);
+        return p;
+    };
+    const macPay1 = mkMacPayload(path.join(sbx, 'macbin1'), '0.7.1');
+    const macPay2 = mkMacPayload(path.join(sbx, 'macbin2'), '0.7.2');
+    const macDir = (f, v) => path.join(f, 'bin', v, MT);
+    const read = (p) => fs.existsSync(p) ? fs.readFileSync(p, 'latin1') : null;
+    const names = (d) => fs.existsSync(d) ? fs.readdirSync(d).sort().join() : '';
+    const modes = [];
+    const realWrite = fs.writeFileSync, realMove = fs.renameSync, realChmod = su._chmod;
+    const recording = (run) => {
+        fs.writeFileSync = (p, data, o) => { if (/chatq(d|-overlay)(\.new)?$/.test(String(p))) modes.push('write ' + path.basename(String(p)) + ' ' + (o && o.mode && o.mode.toString(8))); return realWrite.call(fs, p, data, o); };
+        fs.renameSync = (a, b) => { if (/chatq(d|-overlay)$/.test(String(b))) modes.push('rename ' + path.basename(String(a)) + '>' + path.basename(String(b))); return realMove.call(fs, a, b); };
+        su._chmod = (p, m) => { modes.push('chmod ' + path.basename(p) + ' ' + m.toString(8)); };
+        try { run(); } finally { fs.writeFileSync = realWrite; fs.renameSync = realMove; su._chmod = realChmod; }
+    };
+    const mc1 = path.join(sbx, 'mc1');
+    fs.mkdirSync(macDir(mc1, '0.6.0'), { recursive: true });
+    fs.writeFileSync(path.join(macDir(mc1, '0.6.0'), 'chatq-overlay'), 'mac 0.6.0');
+    binLog.length = 0;
+    recording(() => su._copyPayload(macPay1, mc1, blog, 'darwin'));
+    const count = (s) => modes.filter(x => x === s).length;
+    check('mac: both names in the version\'s folder and in bin/current, each written 0755 beside its name, set 0755 and renamed over it; no Windows file; the old version pruned',
+        names(macDir(mc1, '0.7.1')) === 'THIRD-PARTY-NOTICES.html,chatq-overlay,chatqd' && names(macDir(mc1, 'current')) === 'chatq-overlay,chatqd' &&
+        ['chatq-overlay', 'chatqd'].every(n => read(path.join(macDir(mc1, '0.7.1'), n)) === 'mac 0.7.1' && read(path.join(macDir(mc1, 'current'), n)) === 'mac 0.7.1' &&
+            count('write ' + n + '.new 755') === 2 && count('chmod ' + n + '.new 755') === 2 && count('rename ' + n + '.new>' + n) === 2 &&
+            count('write ' + n + ' 755') === 0) &&
+        !fs.existsSync(path.join(mc1, 'bin', '0.7.1', TGT)) && !fs.existsSync(path.join(mc1, 'bin', 'current', TGT)) &&
+        names(path.join(mc1, 'bin')) === '0.7.1,current' && !binLog.some(m => /could not|not the same/.test(m)),
+        modes.join(' ; ') + ' | ' + names(path.join(mc1, 'bin')) + ' | ' + binLog.join(' | '));
+    modes.length = 0;
+    recording(() => su._copyPayload(macPay2, mc1, blog, 'darwin'));
+    check('mac: a later release replaces both names by rename, nothing set aside, and the version before is pruned',
+        read(path.join(macDir(mc1, 'current'), 'chatqd')) === 'mac 0.7.2' && read(path.join(macDir(mc1, 'current'), 'chatq-overlay')) === 'mac 0.7.2' &&
+        names(macDir(mc1, 'current')) === 'chatq-overlay,chatqd' && names(path.join(mc1, 'bin')) === '0.7.2,current' &&
+        count('rename chatqd.new>chatqd') === 2, names(path.join(mc1, 'bin')) + ' | ' + modes.join(' ; '));
+    modes.length = 0;
+    recording(() => su._stableExe(mc1, '0.7.2', blog, 'darwin'));
+    check('mac: a stable copy that is already the release\'s gets its exec bit set again',
+        count('chmod chatqd 755') === 1 && count('chmod chatq-overlay 755') === 1, modes.join(' ; '));
+    // the Mac's exe could not be written: the version before stays, scripts still land
+    const mc2 = path.join(sbx, 'mc2');
+    su._copyPayload(macPay1, mc2, blog, 'darwin');
+    const realExec = su._putExec;
+    su._putExec = () => { throw new Error('ENOSPC: no space left on device'); };
+    binLog.length = 0;
+    let mc2Threw = false;
+    try { su._copyPayload(macPay2, mc2, blog, 'darwin'); } catch (e) { mc2Threw = true; } finally { su._putExec = realExec; }
+    check('mac: a program that cannot be written is logged by its path; the scripts land and no older version is pruned',
+        !mc2Threw && fs.readFileSync(path.join(mc2, su.LOADER), 'latin1').includes("'0.7.2'") && read(path.join(macDir(mc2, '0.7.1'), 'chatqd')) === 'mac 0.7.1' &&
+        read(path.join(macDir(mc2, 'current'), 'chatqd')) === 'mac 0.7.1' && binLog.some(m => /could not put bin\/0\.7\.2.universal-apple-darwin.chatqd /.test(m)), binLog.join(' | '));
+    const mc3 = path.join(sbx, 'mc3');
+    su._copyPayload(macPay1, mc3, blog, 'win32');
+    const mc4 = path.join(sbx, 'mc4');
+    su._copyPayload(macPay1, mc4, blog, 'linux');
+    check('mac: Windows copies no Mac file, nor makes its folder, and Linux copies no program at all',
+        names(path.join(mc3, 'bin', '0.7.1')) === TGT && names(path.join(mc3, 'bin', 'current')) === TGT &&
+        names(path.join(mc3, 'bin', '0.7.1', TGT)) === 'THIRD-PARTY-NOTICES.html,chatq-overlay.exe,chatqd.exe' && !fs.existsSync(path.join(mc4, 'bin')),
+        names(path.join(mc3, 'bin', '0.7.1')) + ' | ' + names(path.join(mc3, 'bin', 'current')));
 
     // the profile step itself, with PowerShell stood in for: hosts A and B,
     // what each answers, and every command recorded
@@ -7242,6 +7310,50 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
     check('build: a local build with no exe warns, naming the panel and the watcher, and packs none',
         !sb4.err && sb4.r === null && sb4.facts.watcher === undefined && stgWarn.length === 1 && /will not start on Windows/.test(stgWarn[0]) && /script watcher stays/.test(stgWarn[0]) &&
         !fs.existsSync(path.join(sb4.p, 'bin')), sb4.err + ' / ' + stgWarn.join(' | '));
+    // stageMac: the Mac's exe from the artifact mac-exe, checked against the build.json beside it
+    const fat = (cpus, cut) => {
+        const b = Buffer.alloc(0x100);
+        b.writeUInt32BE(0xcafebabe, 0);
+        b.writeUInt32BE(cpus.length, 4);
+        cpus.forEach((c, i) => { b.writeUInt32BE(c, 8 + i * 20); b.writeUInt32BE(0x80 + i * 0x20, 16 + i * 20); b.writeUInt32BE(0x20, 20 + i * 20); });
+        return cut ? b.subarray(0, cut) : b;
+    };
+    const ARM = 0x0100000c, X64 = 0x01000007;
+    check('mac: a universal file with both slices is told from a one-slice one, a thin one, a text file and one cut short',
+        bj._isUniversalMac(fat([X64, ARM])) && !bj._isUniversalMac(fat([ARM])) && !bj._isUniversalMac(fat([ARM, ARM])) && !bj._isUniversalMac(fat([X64, X64])) &&
+        !bj._isUniversalMac(peOf(0x8664)) && !bj._isUniversalMac(fat([X64, ARM], 0x90)));
+    const tree = 'd'.repeat(40);
+    const shaOf = (b) => require('crypto').createHash('sha256').update(b).digest('hex');
+    const macStage = (name, o) => {
+        const dir = path.join(sbx, 'mac-' + name), p = path.join(dir, 'payload');
+        fs.mkdirSync(dir, { recursive: true });
+        const buf = o.buf || fat([X64, ARM]);
+        const file = path.join(dir, 'chatq-overlay');
+        fs.writeFileSync(file, buf);
+        if (o.notices !== false) fs.writeFileSync(path.join(dir, 'THIRD-PARTY-NOTICES.html'), '<html>mac</html>');
+        fs.writeFileSync(path.join(dir, 'build.json'), '\uFEFF' + JSON.stringify(Object.assign({ version: '0.7.1', tree, sha256: shaOf(buf) }, o.said)));
+        const facts = {}, warned = [];
+        let r, err = null;
+        try { r = bj._stageMac(p, '0.7.1', Object.assign({ CHATQ_OVERLAY_MAC_EXE: file }, o.env), { facts, warn: (m) => warned.push(m) }); } catch (e) { err = e.message; }
+        return { p, r, err, facts, warned };
+    };
+    const ms1 = macStage('ok', {});
+    check('mac: the exe and notices are staged in payload/bin/<version>/universal-apple-darwin, and build.json\'s three go into the stamp\'s mac',
+        !ms1.err && ms1.r === path.join(ms1.p, 'bin', '0.7.1', 'universal-apple-darwin') && fs.readdirSync(ms1.r).sort().join() === 'THIRD-PARTY-NOTICES.html,chatq-overlay' &&
+        fs.readFileSync(path.join(ms1.r, 'chatq-overlay')).equals(fat([X64, ARM])) && ms1.facts.mac.version === '0.7.1' && ms1.facts.mac.tree === tree &&
+        ms1.facts.mac.sha256 === shaOf(fat([X64, ARM])) && ms1.warned.length === 0, ms1.err || JSON.stringify(ms1.facts));
+    const msBad = [
+        macStage('sha', { said: { sha256: 'e'.repeat(64) } }), macStage('version', { said: { version: '0.7.0' } }), macStage('slice', { buf: fat([ARM]) }),
+        macStage('tree', { said: { tree: 'HEAD' } }), macStage('notices', { notices: false })];
+    check('mac: a wrong sha256, another version, one slice, no tree hash or no notices fails the build, and nothing is staged',
+        /sha256/.test(msBad[0].err) && /version 0\.7\.0, not 0\.7\.1/.test(msBad[1].err) && /arm64 and x86_64/.test(msBad[2].err) && /native tree/.test(msBad[3].err) &&
+        /THIRD-PARTY/.test(msBad[4].err) && msBad.every(x => !fs.existsSync(path.join(x.p, 'bin')) && x.facts.mac === undefined), msBad.map(x => x.err).join(' / '));
+    const ms2 = macStage('none', { env: { CHATQ_OVERLAY_MAC_EXE: '', CHATQ_REQUIRE_BIN: '1' } });
+    const ms3 = macStage('required', { env: { CHATQ_OVERLAY_MAC_EXE: '', CHATQ_REQUIRE_MAC: '1' } });
+    const ms4 = macStage('manager', { env: { CHATQ_NO_CHATQD: '1', CHATQ_REQUIRE_MAC: '1' } });
+    check('mac: with no Mac exe named the package says it holds no Mac part - an error with CHATQ_REQUIRE_MAC=1 alone, never with CHATQ_REQUIRE_BIN; Chat Manager\'s takes none',
+        !ms2.err && ms2.r === null && ms2.facts.mac === undefined && ms2.warned.length === 1 && /no Mac part/.test(ms2.warned[0]) &&
+        /CHATQ_REQUIRE_MAC=1/.test(ms3.err || '') && !ms4.err && ms4.r === null && ms4.warned.length === 0, ms2.warned.join() + ' / ' + ms3.err + ' / ' + ms4.err);
     const txt = path.join(stg, 'text.exe');
     fs.writeFileSync(txt, 'echo not an exe');
     const sb5 = stage('text', { CHATQ_OVERLAY_EXE: txt });

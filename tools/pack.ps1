@@ -12,7 +12,11 @@
 #   data/package/target - outside the worktree, which every run cleans, so
 #   the build is incremental - and vsce packs dist/Chat-Session-Agent-Mk5-<v>.vsix,
 #   the Marketplace upload. The VSIX's own build stamp must say clean, else
-#   a tracked file was written during the build and the run fails.
+#   a tracked file was written during the build and the run fails. A Head VSIX
+#   also takes the Mac's exe: the artifact mac-exe of a green run in the test
+#   repo built from HEAD's public native/, downloaded into data/package/mac by
+#   gh and checked (Get-MacPart in tools/publish.ps1). Where there is none, a
+#   yellow line says why, the VSIX has no Mac part, and Publish refuses it.
 # -ChatManager (Head only): the same worktree, check and stage, then the
 #   panel-only exe and tools/make-chat-manager.js into data/chat-manager/.
 #   Head means HEAD's own build.js and make-chat-manager.js run, so a change
@@ -160,13 +164,26 @@ function Copy-OneImage([string]$From, [string]$To, [string]$Tree, [string]$File,
     Write-Host "desk device: $Ui firmware $($facts.fw)"
 }
 
-function Invoke-Vsce([string]$Dir, [string]$Exe, [string]$Out) {
+function Get-HeadMacExe([string]$Repo, [string]$Sha, [string]$Version) {
+    # the Mac's exe for this commit, or '' with why in yellow
+    . (Join-Path $Repo 'tools\publish.ps1')
+    $got = Get-MacPart $Version (Get-NativeTree $Repo $Sha) (Join-Path $Repo 'data\package\mac')
+    if ($got.Exe) {
+        Write-Host "Mac: $($got.Exe)"
+        return $got.Exe
+    }
+    Write-Host "Mac: no Mac part in this VSIX, and Publish will refuse it - $($got.Why)" -ForegroundColor Yellow
+    return ''
+}
+
+function Invoke-Vsce([string]$Dir, [string]$Exe, [string]$Out, [string]$MacExe) {
     # vsce runs extension/build.js (vscode:prepublish), which stages the exe
     # CHATQ_OVERLAY_EXE names, the panel and the watcher in one, and, with
     # CHATQ_REQUIRE_BIN=1, fails without it
-    $save = @{ exe = $env:CHATQ_OVERLAY_EXE; req = $env:CHATQ_REQUIRE_BIN }
+    $save = @{ exe = $env:CHATQ_OVERLAY_EXE; req = $env:CHATQ_REQUIRE_BIN; mac = $env:CHATQ_OVERLAY_MAC_EXE }
     $env:CHATQ_OVERLAY_EXE = $Exe
     $env:CHATQ_REQUIRE_BIN = '1'
+    $env:CHATQ_OVERLAY_MAC_EXE = $MacExe
     Push-Location (Join-Path $Dir 'extension')
     try {
         $null = New-Item -ItemType Directory -Path (Split-Path -Parent $Out) -Force
@@ -176,6 +193,7 @@ function Invoke-Vsce([string]$Dir, [string]$Exe, [string]$Out) {
         Pop-Location
         $env:CHATQ_OVERLAY_EXE = $save.exe
         $env:CHATQ_REQUIRE_BIN = $save.req
+        $env:CHATQ_OVERLAY_MAC_EXE = $save.mac
     }
     if (-not (Test-Path -LiteralPath $Out)) { throw "vsce wrote no $Out" }
 }
@@ -322,7 +340,9 @@ Copy-DeviceImage (Join-Path $repo 'data\device-image') (Join-Path $dir "bin\$v\e
 
 if ($From -eq 'Tree') { $vsix = Join-Path $repo "data\try\$name-$v.vsix" }
 else { $vsix = Join-Path $repo "dist\$name-$v.vsix" }
-Invoke-Vsce $dir (Join-Path $stage 'chatq-overlay.exe') $vsix
+# the Try task's build is Windows' alone: the runner builds committed files
+$macExe = if ($From -eq 'Head') { Get-HeadMacExe $repo $sha $v } else { '' }
+Invoke-Vsce $dir (Join-Path $stage 'chatq-overlay.exe') $vsix $macExe
 
 # what the VSIX says it was built from, read back out of it
 $stampText = Read-VsixText $vsix 'extension/payload/build.json'

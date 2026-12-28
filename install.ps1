@@ -22,7 +22,8 @@
 # of the version the zip holds, checked against its SHA256SUMS, and is put
 # twice: as chatqd.exe (the watcher) and chatq-overlay.exe (the panel), one
 # file that does what its name says. When it cannot be had nothing stops: the
-# PowerShell watcher runs, and there is no overlay.
+# PowerShell watcher runs, and there is no overlay. On a Mac the same with its
+# one universal exe, as chatqd and chatq-overlay.
 #
 # Set CHAT_MANAGER_DIR beforehand to install somewhere other than
 # ~/Tools/Chat-Session-Agent-Mk5. Where that does not exist and the folder
@@ -141,6 +142,77 @@ if ($env:OS -eq 'Windows_NT') {
         }
     } $chatManagerDir $chatManagerFrom $chatManagerTmp ($chatManagerUrl -replace '/archive/.*$', '/releases/download')
 }
+# The Mac's: one universal file in the release's own zip, checked against
+# SHA256SUMS, against the build.json inside it, for both its slices, and by
+# asking it its version, which this machine can. It is put under both names by
+# a copy made beside the target and moved over it, so what runs keeps its old
+# file; Invoke-WebRequest and the copy set no quarantine attribute. The last
+# two arguments are chmod and the version question, for the tests.
+elseif ($IsMacOS) {
+    & {
+        param($Root, $From, $Tmp, $Releases, $Chmod, $Ask)
+        $ErrorActionPreference = 'Stop'
+        $ProgressPreference = 'SilentlyContinue'
+        $target = 'universal-apple-darwin'
+        $hash = { param($f) [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($f))) -replace '-' }
+        # cafebabe, big-endian: the count, then 20 bytes a slice, its cpu type first
+        $slices = {
+            param($f)
+            $b = [IO.File]::ReadAllBytes($f)
+            $u = { param($at) [long]$b[$at] * 16777216 + [long]$b[$at + 1] * 65536 + [long]$b[$at + 2] * 256 + $b[$at + 3] }
+            if ($b.Length -lt 48 -or (& $u 0) -ne 3405691582) { return $false }
+            $n = & $u 4
+            if ($n -lt 2 -or $n -gt 8 -or $b.Length -lt 8 + 20 * $n) { return $false }
+            $cpus = @()
+            for ($i = 0; $i -lt $n; $i++) {
+                if ((& $u (16 + 20 * $i)) + (& $u (20 + 20 * $i)) -gt $b.Length) { return $false }
+                $cpus += & $u (8 + 20 * $i)
+            }
+            $cpus -contains 16777228 -and $cpus -contains 16777223
+        }
+        $put = {
+            param($a, $b, $exec)
+            $dir = [IO.Path]::GetDirectoryName($b)
+            [void][IO.Directory]::CreateDirectory($dir)
+            $new = "$b.new"
+            Copy-Item -LiteralPath $a -Destination $new -Force
+            if ($exec) { & $Chmod $new }
+            if ([IO.File]::Exists($b)) { [IO.File]::Replace($new, $b, [NullString]::Value) } else { [IO.File]::Move($new, $b) }
+        }
+        $v = ''
+        try {
+            $v = [regex]::Match([IO.File]::ReadAllText((Join-Path $From 'Chat-Session-Agent-Mk5.ps1')), '(?m)^\$script:ChatVersion = ''(\d+\.\d+\.\d+)''').Groups[1].Value
+            Write-Host "  downloading chatq-overlay $v, which is chatqd too" -ForegroundColor DarkGray
+            Invoke-WebRequest "$Releases/v$v/SHA256SUMS" -OutFile (Join-Path $Tmp 'SHA256SUMS') -UseBasicParsing
+            $zip = "chatq-overlay-$v-$target.zip"
+            $sum = [regex]::Match([IO.File]::ReadAllText((Join-Path $Tmp 'SHA256SUMS')), '(?m)^([0-9a-fA-F]{64}) [ *]' + [regex]::Escape($zip) + '\r?$').Groups[1].Value
+            if (-not $sum) { throw "release $v has no $zip" }
+            $file = Join-Path $Tmp $zip
+            Invoke-WebRequest "$Releases/v$v/$zip" -OutFile $file -UseBasicParsing
+            if ((& $hash $file) -ne $sum) { throw "$zip is not what SHA256SUMS says" }
+            $out = Join-Path $Tmp 'exe'
+            Expand-Archive -LiteralPath $file -DestinationPath $out -Force
+            $exe = Join-Path $out 'chatq-overlay'
+            $built = [IO.File]::ReadAllText((Join-Path $out 'build.json')) | ConvertFrom-Json
+            if ($built.version -ne $v) { throw "$zip holds version $($built.version), not $v" }
+            if ((& $hash $exe) -ne $built.sha256) { throw "$zip holds another chatq-overlay than its build.json says" }
+            if (-not (& $slices $exe)) { throw "$zip holds no universal chatq-overlay: it needs arm64 and x86_64" }
+            & $Chmod $exe
+            $said = "$(& $Ask $exe)".Trim()
+            if ($said -ne "chatq-overlay $v") { throw "macOS did not run the downloaded chatq-overlay as $v (it said '$said')" }
+            & $put (Join-Path $out 'THIRD-PARTY-NOTICES.html') "$Root/bin/$v/$target/THIRD-PARTY-NOTICES.html" $false
+            foreach ($name in 'chatqd', 'chatq-overlay') {
+                & $put $exe "$Root/bin/$v/$target/$name" $true
+                & $put $exe "$Root/bin/current/$target/$name" $true
+            }
+        }
+        catch {
+            Write-Host "  $(if ([IO.File]::Exists("$Root/bin/$v/$target/chatq-overlay")) { "chatq-overlay $v not downloaded again - the one already here stays" } else { 'native overlay and watcher unavailable - the PowerShell watcher runs' })" -ForegroundColor Yellow
+            Write-Host "    $($_.Exception.Message)" -ForegroundColor DarkGray
+            Write-Host '    run the installer again to try again' -ForegroundColor DarkGray
+        }
+    } $chatManagerDir $chatManagerFrom $chatManagerTmp ($chatManagerUrl -replace '/archive/.*$', '/releases/download') { param($f) & /bin/chmod 755 $f } { param($f) & $f --version }
+}
 New-Item -ItemType Directory -Path (Join-Path $chatManagerDir 'src') -Force -ErrorAction Stop | Out-Null
 Copy-Item -Path (Join-Path (Join-Path $chatManagerFrom 'src') '*.ps1') -Destination (Join-Path $chatManagerDir 'src') -Force -ErrorAction Stop
 Copy-Item -LiteralPath (Join-Path $chatManagerFrom 'Chat-Session-Agent-Mk5.ps1') -Destination $chatManagerFile -Force -ErrorAction Stop
@@ -159,6 +231,17 @@ Remove-Item -LiteralPath $chatManagerTmp -Recurse -Force -ErrorAction SilentlyCo
         catch { Write-Host "  kept bin\$($d.Name), in use" -ForegroundColor DarkGray }
     }
 } (Join-Path $chatManagerDir 'bin') $chatManagerFile
+# A Mac's: other versions' bin/ folders, once this version's exe is in. One
+# that runs goes on running without its file.
+if ($env:OS -ne 'Windows_NT' -and $IsMacOS) {
+    & {
+        param($Bin, $Loader)
+        $v = [regex]::Match([IO.File]::ReadAllText($Loader), '(?m)^\$script:ChatVersion = ''(\d+\.\d+\.\d+)''').Groups[1].Value
+        if (-not $v -or -not [IO.File]::Exists("$Bin/$v/universal-apple-darwin/chatq-overlay")) { return }
+        Get-ChildItem -LiteralPath $Bin -Directory | Where-Object { $_.Name -match '^\d+\.\d+\.\d+(\.prune)?$' -and $_.Name -ne $v } |
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+    } (Join-Path $chatManagerDir 'bin') $chatManagerFile
+}
 # The loader's name before 0.11.11, there from an older install: a stand-in
 # that loads this one, as extension/setup.js writes, so whatever still names
 # it - a watcher of the old version starting itself again, a profile line

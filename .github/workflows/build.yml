@@ -293,7 +293,9 @@ jobs:
         run: |
           set +e
           bad=0
-          exe="$RUNNER_TEMP/root/bin/current/universal-apple-darwin/chatq-overlay"
+          # bin/current holds chatqd alone
+          v=$("$RUNNER_TEMP/root/bin/current/universal-apple-darwin/chatqd" version --root "$RUNNER_TEMP/root" | awk '{print $2}')
+          exe="$RUNNER_TEMP/root/bin/$v/universal-apple-darwin/chatq-overlay"
           out="$RUNNER_TEMP/shots"
           mkdir -p "$out"
           screencapture -x "$out/before.png"

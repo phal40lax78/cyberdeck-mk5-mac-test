@@ -195,6 +195,7 @@ end() {
 }
 # the pid a file under data/ names, when that process is still ours
 pid_in() {
+    [ -f "$1" ] || return 1
     p=$(tr -dc '0-9' < "$1" 2>/dev/null)
     ours "$p" && echo "$p"
 }
@@ -305,6 +306,7 @@ proxy_back() {
     if [ "$PROXY_WAS" = Yes ]; then
         sudo -n networksetup -setsecurewebproxy "$PROXY_SERVICE" "$PROXY_HOST" "$PROXY_PORT"
     else
+        [ -z "$PROXY_HOST" ] || sudo -n networksetup -setsecurewebproxy "$PROXY_SERVICE" "$PROXY_HOST" "$PROXY_PORT"
         sudo -n networksetup -setsecurewebproxystate "$PROXY_SERVICE" off
     fi
     PROXY_SERVICE=''
@@ -427,7 +429,7 @@ verdict 4 "the host restarts on version $v2"
 stop_overlay
 rm -rf "$ROOT/bin/$v2"
 
-# ---- case 5: chatqd runs a job, its steps under pwsh --------------------------------
+# ---- case 5: chatqd runs a job, with no help from pwsh ------------------------------
 config
 forget_native
 touch "$SMOKE/fake/hold"
@@ -439,11 +441,10 @@ elif [ "$(name_of "$w")" != chatqd ]; then no "the watcher is $(name_of "$w"), n
 fi
 rm -f "$SMOKE/fake/hold"
 until_true 90 job_is smokefive 'done' || no "the job ended $(job_state smokefive), not done"
-grep -q 'step [0-9][0-9]* .* exited 0 after' "$ROOT/data/logs/chatqd.log" 2>/dev/null ||
-    no 'chatqd.log has no step that exited 0'
-if grep -q 'helper step' "$ROOT/data/logs/chatqd.log" 2>/dev/null; then no 'chatqd.log says a helper step failed'; fi
+# every step of a plain run is chatqd's own
+if grep -qE 'helper step|step [0-9]+ ' "$ROOT/data/logs/chatqd.log" 2>/dev/null; then no 'chatqd.log names a PowerShell step'; fi
 show "$LOGS/job-smokefive.txt" "$ROOT/data/logs/chatqd.log" "$ROOT/data/logs/watcher.log"
-verdict 5 'chatqd runs a job with pwsh steps and outlives its shell'
+verdict 5 'chatqd runs a job without PowerShell and outlives its shell'
 stop_watcher
 
 # ---- case 8: a run's environment, chatqd's and PowerShell's ----------------------------
@@ -528,6 +529,8 @@ service=$(networksetup -listnetworkserviceorder 2>/dev/null | awk -v d="$dev" '
     index($0, "Device: " d ")") { print name; exit }')
 if ! sudo -n true 2>/dev/null; then
     echo 'SKIP case 7b: the system proxy - sudo wants a password'
+elif networksetup -getsecurewebproxy "$service" 2>/dev/null | grep -q '^Authenticated Proxy Enabled: 1'; then
+    echo 'SKIP case 7b: the system proxy - it has a password, which could not be put back'
 elif [ -z "$dev" ] || [ -z "$service" ]; then
     no 'no network service found for the default route'
     verdict 7b "chatqd asks through the system's secure web proxy"

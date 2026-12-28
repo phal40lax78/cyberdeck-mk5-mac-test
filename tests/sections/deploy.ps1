@@ -311,5 +311,132 @@ Section 'deploy'
         @($dpListed).Count -eq 1 -and $dpListed.version -eq '9.9.9' -and $dpListed.relativeLocation -eq 'redaechan.chat-session-agent-mk5-9.9.9') "got $(@($dpListed).Count): $($dpListed.version)"
     Check 'Get-ListedExtension finds a lone entry, and says nothing for an id not listed' (
         (Get-ListedExtension '[{"identifier":{"id":"a.b"},"version":"1.2.3"}]' 'a.b').version -eq '1.2.3' -and $null -eq (Get-ListedExtension $dpExtJson 'no.such') -and $null -eq (Get-ListedExtension '[]' 'a.b')) 'lone or missing wrong'
+
+    # install.ps1's Mac parts: its two script blocks, taken by their
+    # parameters (the prune's are the Windows one's too, so the Mac's by its
+    # target name), run here against a release in a folder, with the download,
+    # chmod and the version question stood in for. Never the script itself.
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $dpAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'install.ps1'), [ref]$null, [ref]$null)
+    function Get-DpBlock([string[]]$Params) {
+        $found = @($dpAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.ScriptBlockExpressionAst] -and $n.ScriptBlock.ParamBlock -and
+                    (@($n.ScriptBlock.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath }) -join ',') -eq ($Params -join ',') -and
+                    $n.ScriptBlock.Extent.Text.Contains('universal-apple-darwin') }, $true))
+        if ($found.Count -ne 1) { throw "install.ps1 has $($found.Count) blocks of $($Params -join ',')" }
+        $text = $found[0].ScriptBlock.Extent.Text
+        [scriptblock]::Create($text.Substring(1, $text.Length - 2))
+    }
+    $dpMac = Get-DpBlock @('Root', 'From', 'Tmp', 'Releases', 'Chmod', 'Ask')
+    $dpPrune = Get-DpBlock @('Bin', 'Loader')
+
+    function New-DpFat([uint32[]]$Cpus, [string]$Mark) {
+        $b = New-Object byte[] 256
+        $w = { param($at, [long]$v) foreach ($i in 0..3) { $b[$at + $i] = [byte](($v -shr (24 - 8 * $i)) -band 255) } }
+        & $w 0 3405691582
+        & $w 4 $Cpus.Count
+        for ($i = 0; $i -lt $Cpus.Count; $i++) { & $w (8 + 20 * $i) $Cpus[$i]; & $w (16 + 20 * $i) (128 + 32 * $i); & $w (20 + 20 * $i) 32 }
+        $t = [Text.Encoding]::ASCII.GetBytes($Mark)
+        [Array]::Copy($t, 0, $b, 200, $t.Length)
+        , $b
+    }
+    $dpBoth = [uint32[]]@(16777223, 16777228)
+    function New-DpRelease([string]$Name, [byte[]]$Exe, [string]$BuiltVer = '1.2.3', [string]$BuiltSha, [string]$ListedSum) {
+        $at = Join-Path $dp "rel-$Name"
+        $in = Join-Path $at 'in'
+        Write-DpFile (Join-Path $in 'chatq-overlay') $Exe
+        Write-DpFile (Join-Path $in 'THIRD-PARTY-NOTICES.html') 'mac notices'
+        if (-not $BuiltSha) { $BuiltSha = (Get-FileHash -LiteralPath (Join-Path $in 'chatq-overlay') -Algorithm SHA256).Hash.ToLowerInvariant() }
+        Write-DpFile (Join-Path $in 'build.json') ('{"version":"' + $BuiltVer + '","tree":"' + ('a' * 40) + '","sha256":"' + $BuiltSha + '"}')
+        $zip = Join-Path $at 'chatq-overlay-1.2.3-universal-apple-darwin.zip'
+        Compress-Archive -Path (Join-Path $in '*') -DestinationPath $zip
+        if (-not $ListedSum) { $ListedSum = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() }
+        Write-DpFile (Join-Path $at 'SHA256SUMS') "$ListedSum  chatq-overlay-1.2.3-universal-apple-darwin.zip`n"
+        $at
+    }
+    function Invoke-DpMac([string]$Name, [string]$Release, [string]$Says = 'chatq-overlay 1.2.3') {
+        $top = Join-Path $dp "mac-$Name"
+        $from = Join-Path $top 'from'
+        $tmp = Join-Path $top 'tmp'
+        $tool = Join-Path $top 'tool'
+        Write-DpFile (Join-Path $from $dpLoader) (New-DpLoader '1.2.3')
+        $null = New-Item -ItemType Directory -Path $tmp -Force
+        # not $chmod: the block's own $Chmod would hide it
+        $asked = New-Object System.Collections.Generic.List[string]
+        $said = @(& {
+                function Invoke-WebRequest($Uri, [string]$OutFile, [switch]$UseBasicParsing) { Copy-Item -LiteralPath (Join-Path $Release ($Uri -replace '^.*/', '')) -Destination $OutFile -ErrorAction Stop }
+                & $dpMac $tool $from $tmp 'https://example.invalid/releases/download' { param($f) $asked.Add($f) } { param($f) $Says }
+            } *>&1 | ForEach-Object { "$_" }) -join "`n"
+        [pscustomobject]@{ Tool = $tool; Said = $said; Chmod = $asked; Bin = (Join-Path $tool 'bin') }
+    }
+    $dpT = 'universal-apple-darwin'
+    $dpExe1 = New-DpFat $dpBoth 'new'
+    $dpRel = New-DpRelease 'good' $dpExe1
+    # one already there, as a running one would be: replaced
+    Write-DpFile (Join-Path $dp "mac-good\tool\bin\current\$dpT\chatqd") 'old'
+    $dpM = Invoke-DpMac 'good' $dpRel
+    $dpNames = @("1.2.3\$dpT\chatqd", "1.2.3\$dpT\chatq-overlay", "current\$dpT\chatqd", "current\$dpT\chatq-overlay")
+    $dpWant = [Convert]::ToBase64String($dpExe1)
+    $dpHave = @($dpNames | Where-Object { $p = Join-Path $dpM.Bin $_; (Test-Path -LiteralPath $p) -and [Convert]::ToBase64String([IO.File]::ReadAllBytes($p)) -eq $dpWant })
+    Check 'install.ps1 on a Mac puts the one exe under both names, in the version''s folder and in bin/current, each chmodded before it is moved over its target, with the notices and no .new left' (
+        $dpHave.Count -eq 4 -and @($dpM.Chmod | Where-Object { $_ -match '/chatq(d|-overlay)\.new$' }).Count -eq 4 -and (Read-DpFile (Join-Path $dpM.Bin "1.2.3\$dpT\THIRD-PARTY-NOTICES.html")) -eq 'mac notices' -and
+        -not @(Get-ChildItem -LiteralPath $dpM.Bin -Recurse -Filter '*.new').Count) "have $($dpHave.Count); chmod $($dpM.Chmod -join ', '); said $($dpM.Said)"
+    $dpBadCases = @(
+        @('sum', (New-DpRelease 'sum' $dpExe1 -ListedSum ('0' * 64)), 'chatq-overlay 1.2.3', 'not what SHA256SUMS says'),
+        @('ver', (New-DpRelease 'ver' $dpExe1 -BuiltVer '1.2.2'), 'chatq-overlay 1.2.3', 'holds version 1\.2\.2'),
+        @('sha', (New-DpRelease 'sha' $dpExe1 -BuiltSha ('0' * 64)), 'chatq-overlay 1.2.3', 'another chatq-overlay than its build\.json'),
+        @('slice', (New-DpRelease 'slice' (New-DpFat ([uint32[]]@(16777228)) 'arm')), 'chatq-overlay 1.2.3', 'arm64 and x86_64'),
+        @('run', $dpRel, 'zsh: killed', 'macOS did not run'))
+    $dpBad = @(foreach ($c in $dpBadCases) {
+            Write-DpFile (Join-Path $dp "mac-$($c[0])\tool\bin\1.2.3\$dpT\chatq-overlay") 'there before'
+            $r = Invoke-DpMac $c[0] $c[1] $c[2]
+            $kept = (Read-DpFile (Join-Path $r.Bin "1.2.3\$dpT\chatq-overlay")) -eq 'there before'
+            if (-not $kept -or (Test-Path -LiteralPath (Join-Path $r.Bin 'current')) -or $r.Said -notmatch $c[3] -or $r.Said -notmatch 'the one already here stays') { "$($c[0]): kept $kept, said $($r.Said)" }
+        })
+    $dpNone = Invoke-DpMac 'none' (Join-Path $dp 'no-release')
+    Check 'install.ps1 on a Mac refuses a download whose sum, version, sha256 or slices are wrong, or that does not run as this version, and keeps what is there; with no release it says the PowerShell watcher runs' (
+        -not $dpBad.Count -and $dpNone.Said -match 'the PowerShell watcher runs' -and -not (Test-Path -LiteralPath $dpNone.Bin)) "$($dpBad -join ' / ') / none $($dpNone.Said)"
+    $dpPb = Join-Path $dp 'prune'
+    foreach ($v in '1.0.0', '1.2.3', '1.1.0.prune', 'mine', 'current') { Write-DpFile (Join-Path $dpPb "bin\$v\$dpT\chatq-overlay") 'x' }
+    Write-DpFile (Join-Path $dpPb $dpLoader) (New-DpLoader '1.2.4')
+    & $dpPrune (Join-Path $dpPb 'bin') (Join-Path $dpPb $dpLoader)
+    $dpKept = @(Get-ChildItem -LiteralPath (Join-Path $dpPb 'bin') -Name | Sort-Object) -join ','
+    Write-DpFile (Join-Path $dpPb $dpLoader) (New-DpLoader '1.2.3')
+    & $dpPrune (Join-Path $dpPb 'bin') (Join-Path $dpPb $dpLoader)
+    $dpLeft = @(Get-ChildItem -LiteralPath (Join-Path $dpPb 'bin') -Name | Sort-Object) -join ','
+    Check 'install.ps1 on a Mac prunes other versions only once this version''s exe is in; current and other names stay' (
+        $dpKept -eq '1.0.0,1.1.0.prune,1.2.3,current,mine' -and $dpLeft -eq '1.2.3,current,mine') "before $dpKept / after $dpLeft"
+
+    # pack.ps1's Mac part (Get-HeadMacExe -> Get-MacPart in publish.ps1), gh
+    # stood in for: the run list, each run's native/ tree, and the artifact
+    $dpTree = 'c' * 40
+    $dpGhRan = New-Object System.Collections.Generic.List[string]
+    $dpArt = New-DpRelease 'art' $dpExe1
+    $dpGot = & {
+        . (Join-Path $root 'tools\publish.ps1')
+        function gh {
+            $global:LASTEXITCODE = 0
+            $line = "$($args -join ' ')"
+            $dpGhRan.Add($line)
+            if ($line -like 'run list*') { return '[{"databaseId":5,"headSha":"mine","event":"pull_request","headBranch":"main"},{"databaseId":6,"headSha":"mine","event":"push","headBranch":"x"},{"databaseId":7,"headSha":"other","event":"push","headBranch":"main"},{"databaseId":8,"headSha":"mine","event":"push","headBranch":"main"},{"databaseId":9,"headSha":"mine","event":"push","headBranch":"main"}]' }
+            if ($line -like 'api *') { return '{"tree":[{"path":"native","sha":"' + $(if ($line -like '*/mine') { $dpTree } else { 'd' * 40 }) + '"}]}' }
+            $to = $args[[Array]::IndexOf($args, '-D') + 1]
+            foreach ($f in 'chatq-overlay', 'THIRD-PARTY-NOTICES.html') { Copy-Item -LiteralPath (Join-Path $dpArt "in\$f") -Destination $to }
+            $sha = (Get-FileHash -LiteralPath (Join-Path $to 'chatq-overlay') -Algorithm SHA256).Hash.ToLowerInvariant()
+            # run 8's artifact is of another version
+            $v = if ($args[2] -eq '8') { '1.2.2' } else { '1.2.3' }
+            [IO.File]::WriteAllText((Join-Path $to 'build.json'), ('{"version":"' + $v + '","tree":"' + $dpTree + '","sha256":"' + $sha + '"}'))
+        }
+        @{
+            Good = Get-MacPart '1.2.3' $dpTree (Join-Path $dp 'got')
+            Ran  = @($dpGhRan)
+            Tree = Get-MacPart '1.2.3' ('e' * 40) (Join-Path $dp 'got-e')
+            None = Get-MacPart '1.2.3' $null (Join-Path $dp 'got-n')
+        }
+    }
+    Check 'the Mac part comes from the newest green run of the test repo that built this native/ and holds this version; nothing is downloaded from another tree''s run' (
+        $dpGot.Good.Exe -eq (Join-Path $dp 'got\9\chatq-overlay') -and @($dpGot.Ran | Where-Object { $_ -like 'run download*' }).Count -eq 2 -and -not @($dpGot.Ran | Where-Object { $_ -like 'run download 7 *' }).Count -and
+        -not @($dpGot.Ran | Where-Object { $_ -notmatch 'cyberdeck-mk5-mac-test' }).Count) "exe $($dpGot.Good.Exe) why $($dpGot.Good.Why); ran $($dpGot.Ran -join ' | ')"
+    Check 'with no run of this native/, or no tree to ask for, there is no Mac part and the reason is said' (
+        -not $dpGot.Tree.Exe -and $dpGot.Tree.Why -match 'no green run' -and -not $dpGot.None.Exe -and $dpGot.None.Why -match 'native/ tree') "$($dpGot.Tree.Why) / $($dpGot.None.Why)"
     Remove-Item -LiteralPath $dp -Recurse -Force -EA SilentlyContinue
 }
