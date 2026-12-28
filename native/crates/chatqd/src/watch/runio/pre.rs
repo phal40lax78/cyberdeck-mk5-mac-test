@@ -473,7 +473,7 @@ impl PreIo for RunWorld<'_> {
         let native = if ctx.seams.permit_exe.is_some() {
             None
         } else {
-            launch::hooks_exe(&ctx.p, crate::VERSION, Utc::now(), &cfg)
+            launch::hooks_exe(&ctx.p, crate::VERSION, Utc::now())
         };
         let mut io = PermitAdapter {
             w: self,
@@ -485,12 +485,11 @@ impl PreIo for RunWorld<'_> {
             ctx.fl,
             &cfg,
             &whole,
-            &ctx.args.script,
             // the harness's permitWait and permitExe
             ctx.seams.permit_wait.unwrap_or(0),
             ctx.seams.permit_exe.as_deref(),
             native.as_deref(),
-            &BridgeEnv::process(&ctx.args.ps),
+            &BridgeEnv::process(),
         );
         // runId and permitWaiting, as the adapter saved them
         *job = io.job;

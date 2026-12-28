@@ -667,7 +667,6 @@ impl PreIo for Scripted {
                 exe: String::new(),
                 args: Vec::new(),
                 env: Vec::new(),
-                command: String::new(),
             },
         })
     }

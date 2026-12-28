@@ -13,8 +13,8 @@
 //! by the overlay's exe ([super::panelexe]), as `archive` and `delete` are:
 //! judged here only for the provider and a chat that is gone, decided and
 //! done by `--chat-act`, and never tried a second time - an exe that dies is
-//! answered from what is on disk. An act not in [TAKEN] is the
-//! `reply` step's, as is one with no plan and one the save would refuse.
+//! answered from what is on disk. A message the save refuses is answered in
+//! PowerShell's words ([Phone::turned]).
 
 use super::boardlist::{ListPlan, Listing};
 use super::looping::lanes_of;
@@ -23,7 +23,7 @@ use super::replyact::Phone;
 use super::{Ctx, panelexe};
 use chatq_core::board::Block;
 use chatq_core::config::read_config;
-use chatq_core::jobs::get_jobs;
+use chatq_core::jobs::{get_jobs, ps_int};
 use chatq_core::json::{get, ieq, to_ps_string};
 use chatq_core::live::procs;
 use chatq_core::live::registry::{RegistryCache, read_registry, registry_dir};
@@ -55,6 +55,8 @@ pub(super) fn takes(act: &str) -> bool {
 
 /// What an act is planned to do.
 pub enum Plan {
+    /// nothing: refused, in these words
+    Say(String),
     /// `status`: the lanes its report names
     Status(Vec<(String, Block)>),
     /// `answer`: the handle's chat
@@ -107,6 +109,20 @@ pub enum Opening {
     },
 }
 
+/// A message saved and refused, and what is still said of it. No Debug: its
+/// words can quote the phone's.
+pub struct Turned {
+    pub cid: String,
+    /// the act as the phone sent it; empty for one that did not open
+    pub act: String,
+    /// None for a message seen before, or a second refusal within a minute
+    pub say: Option<String>,
+    pub budget: bool,
+    pub limited: Option<i64>,
+    /// the handle was out of date: the board kept for a resend holds no more
+    pub drop_board: bool,
+}
+
 /// An act saved, and what is left of it. It holds the phone's message: no
 /// Debug.
 pub struct Composed {
@@ -139,34 +155,23 @@ pub(super) struct Done {
 pub(super) struct Saved {
     pub budget: bool,
     pub limited: Option<i64>,
-    /// replies.log's: the rate limit the phone reported, the message taken,
-    /// and that it goes unanswered
     pub lines: Vec<String>,
-}
-
-/// Why a message was not saved.
-enum Unkept {
-    /// PowerShell refuses it, in its own words
-    Refused,
-    State(StateError),
-}
-
-impl From<StateError> for Unkept {
-    fn from(e: StateError) -> Unkept {
-        Unkept::State(e)
-    }
+    /// refused: nothing is done but what [Turned] says
+    pub refused: Option<Turned>,
 }
 
 impl Poller {
     /// The one save [Receive-ChatqCompose](src/phone-board.ps1) makes of the
-    /// message `payload`, ntfy's `id`, before anything is acted on
-    /// ([replystate::ReplyState::receive_compose]). Err is what became of a
-    /// message not saved.
+    /// message `payload`, ntfy's `id`, sealed under `cid`, before anything is
+    /// acted on ([replystate::ReplyState::receive_compose]). `unread` is why
+    /// one whose payload did not open. Err is what became of a message not
+    /// saved: it comes back.
     pub(super) fn keep_compose(
         &mut self,
         ctx: &Ctx,
         rc: &ReplyConfig,
-        (id, payload): (&str, &Value),
+        (id, cid, payload): (&str, &str, &Value),
+        unread: Option<&str>,
         now: Instant,
     ) -> Result<Saved, Box<Took>> {
         let zone = Zone::Local;
@@ -179,36 +184,53 @@ impl Poller {
             act: &act,
             handle: &handle,
             short_id: &short_id,
-            n: get(Some(payload), "n").and_then(Value::as_i64),
+            // `$pl.n -as [int]`
+            n: ps_int(get(Some(payload), "n"), ctx.fl).map(i64::from),
             sent: ts_double(get(Some(payload), "ts"), ctx.fl),
             on: rc.compose,
             kept: rc.keep.is_some(),
             down_per_day: rc.down_per_day,
             zone,
+            unread,
         };
         let hours = rc.hours.unwrap_or(0.0);
         let got = replystate::try_use_state(&ctx.p, hours, now, ctx.fl, zone, |s| {
-            s.receive_compose(&m, now).ok_or(Unkept::Refused)
+            Ok::<_, StateError>(s.receive_compose(&m, now))
         });
-        let budget = match got {
-            Ok(budget) => budget,
-            Err(Unkept::Refused) => return Err(Box::new(Took::HandOver)),
-            Err(Unkept::State(e @ StateError::PsOnly(_))) => {
-                self.say_ps_only(ctx, &e);
-                return Err(Box::new(Took::HandOver));
-            }
-            Err(Unkept::State(e)) => return Err(Box::new(Took::Unsaved(e))),
+        let got = match got {
+            Ok(got) => got,
+            Err(e) => return Err(Box::new(Took::Unsaved(e))),
         };
-        let limited = acts::limited_count(payload, ctx.fl);
+        let seen = got.fail.as_deref() == Some("seen before");
+        let limited = acts::limited_count(payload, ctx.fl).filter(|_| !seen);
         let mut lines: Vec<String> = limited.map(acts::limited_line).into_iter().collect();
-        lines.push(acts::compose_line(id, &act, get(Some(payload), "h")));
-        if !budget {
-            lines.push(acts::compose_unanswered(id));
-        }
+        let refused = match &got.fail {
+            Some(fail) => {
+                if !seen {
+                    lines.push(format!("compose {id} refused - {act} - {fail}"));
+                }
+                Some(Turned {
+                    cid: cid.to_string(),
+                    act,
+                    say: got.say,
+                    budget: got.budget,
+                    limited,
+                    drop_board: fail.starts_with("handle "),
+                })
+            }
+            None => {
+                lines.push(acts::compose_line(id, &act, get(Some(payload), "h")));
+                if !got.budget {
+                    lines.push(acts::compose_unanswered(id));
+                }
+                None
+            }
+        };
         Ok(Saved {
-            budget,
+            budget: got.budget,
             limited,
             lines,
+            refused,
         })
     }
 
@@ -225,19 +247,27 @@ impl Poller {
     ) -> Took {
         let field = |n: &str| to_ps_string(get(Some(&payload), n));
         let (nonce, act) = (field("nonce"), field("act"));
-        if nonce.is_empty() {
-            return Took::HandOver;
-        }
-        if w.reply_seen(&nonce) {
+        if !nonce.is_empty() && w.reply_seen(&nonce) {
             return replayed(ctx, rc, id, nonce, now);
         }
-        let Some(plan) = self.plan_act(ctx, rc, (&act, &payload, quick), now) else {
-            return Took::HandOver;
-        };
-        let saved = match self.keep_compose(ctx, rc, (id, &payload), now) {
+        // read before the save, which refuses whatever has no plan for want
+        // of a handle
+        let plan = self.plan_act(ctx, rc, (&act, &payload, quick), now);
+        let saved = match self.keep_compose(ctx, rc, (id, &cid, &payload), None, now) {
             Ok(saved) => saved,
             Err(took) => return *took,
         };
+        if let Some(turned) = saved.refused {
+            return Took::Saved {
+                nonce,
+                lines: saved.lines,
+                reply: Some(Reply::Turned(Box::new(turned))),
+            };
+        }
+        let plan = plan.unwrap_or_else(|| {
+            let verb = act.to_ascii_lowercase();
+            Plan::Say(cannot(ctx, &verb, "the reply state cannot be read"))
+        });
         Took::Saved {
             nonce,
             lines: saved.lines,
@@ -253,7 +283,8 @@ impl Poller {
         }
     }
 
-    /// Everything that can leave an act to the step, read before the save.
+    /// Everything read of an act before the save; None where the state cannot
+    /// be read or the handle is no good.
     fn plan_act(
         &mut self,
         ctx: &Ctx,
@@ -275,12 +306,8 @@ impl Poller {
         }
     }
 
-    /// The handle's chat. None too for an answer with text this PowerShell
-    /// reads as a time.
+    /// The handle's chat.
     fn plan_answer(&mut self, ctx: &Ctx, payload: &Value, now: Instant) -> Option<Plan> {
-        if acts::dated(payload, ctx.fl) {
-            return None;
-        }
         let (st, _, _) = self.planning(ctx)?;
         let h = to_ps_string(get(Some(payload), "h"));
         let pick = st.compose_pick("answer", &h, now)?;
@@ -307,15 +334,16 @@ impl Poller {
             let of = (&pick, replystate::is_alert_id(&h));
             plan_earlier(&ctx.p, &env, of, from, full, max)
         };
-        Some(Plan::Look(Box::new(look?), now))
+        let look = look.unwrap_or(Look::Refused(UNREADABLE_TALK));
+        Some(Plan::Look(Box::new(look), now))
     }
 }
 
 impl Poller {
-    /// `open`, judged now: PowerShell's two refusals, then None, which hands
-    /// it over, where `CHATQ_OPEN` asks for PowerShell, the release's exe is
-    /// not there, or the chat's registry or the process table cannot be read
-    /// (the chip would then have nothing to judge by).
+    /// `open`, judged now: PowerShell's two refusals, then this PC's own,
+    /// with the reason: not Windows, the release's exe is not there, or the
+    /// chat's registry or the process table cannot be read (the chip would
+    /// then have nothing to judge by).
     fn plan_open(&mut self, ctx: &Ctx, act: &str, payload: &Value, now: Instant) -> Option<Plan> {
         let (st, _, mut env) = self.planning(ctx)?;
         let h = to_ps_string(get(Some(payload), "h"));
@@ -326,14 +354,11 @@ impl Poller {
             OpenPlan::Chat(chat) => chat,
         };
         let decline = |why: &str| {
-            ctx.dlog(&format!("open: not done here: {why}"));
-            None
+            let say = cannot(ctx, "open", why);
+            Some(Plan::Open(Box::new(Opening::Say(say))))
         };
         if !cfg!(windows) {
             return decline("not Windows");
-        }
-        if self.panel.says_ps("CHATQ_OPEN") {
-            return decline("CHATQ_OPEN=ps");
         }
         let Some(exe) = panelexe::exe(&ctx.p) else {
             return decline("the overlay's exe is not there");
@@ -374,9 +399,9 @@ impl Poller {
         Some(Plan::Open(Box::new(Opening::Run { exe, args, sid })))
     }
 
-    /// `archive` or `delete`: the two refusals an open makes too, then None,
-    /// which hands it over, where the release's exe is not there. Everything
-    /// else is the exe's, all of it before its first write.
+    /// `archive` or `delete`: the two refusals an open makes too, then this
+    /// PC's own where the release's exe is not there. Everything else is the
+    /// exe's, all of it before its first write.
     fn plan_chat_act(
         &mut self,
         ctx: &Ctx,
@@ -392,15 +417,20 @@ impl Poller {
             OpenPlan::Refused(say) => return Some(Plan::Act(Box::new(Acting::Say(say)))),
             OpenPlan::Chat(chat) => chat,
         };
+        let decline = |why: &str| {
+            let verb = if ieq(act, "archive") {
+                "archive"
+            } else {
+                "delete"
+            };
+            let say = cannot(ctx, verb, why);
+            Some(Plan::Act(Box::new(Acting::Say(say))))
+        };
         if !cfg!(windows) {
-            ctx.dlog(&format!("{act}: not done here: not Windows"));
-            return None;
+            return decline("not Windows");
         }
         let Some(exe) = panelexe::exe(&ctx.p) else {
-            ctx.dlog(&format!(
-                "{act}: not done here: the overlay's exe is not there"
-            ));
-            return None;
+            return decline("the overlay's exe is not there");
         };
         let OpenChat {
             sid,
@@ -453,15 +483,30 @@ impl Poller {
         let (st, cap, env) = self.planning(ctx)?;
         let h = to_ps_string(get(Some(payload), "h"));
         let pick = st.compose_pick(act, &h, now)?;
-        let plan = plan_job_act(&ctx.p, &pick, act, &cap, &env, now)?;
+        let plan = plan_job_act(&ctx.p, &pick, act, &cap, &env, now);
         Some(Plan::Job(Box::new(plan)))
     }
 }
 
-/// The lanes, as an alert's `status` reads them; None where the scan fails.
+const UNREADABLE_TALK: &str =
+    "cannot read it from here: the chat's transcript is in a form this PC's program does not read";
+
+/// The phone's words for an act this PC cannot do, and its log line.
+fn cannot(ctx: &Ctx, verb: &str, why: &str) -> String {
+    ctx.dlog(&format!("{verb}: not done here: {why}"));
+    format!("cannot {verb} it from here: {why}")
+}
+
+/// The lanes, as an alert's `status` reads them; where the scan fails, why.
 fn plan_status(ctx: &Ctx, now: Instant) -> Option<Plan> {
     let jobs = get_jobs(&ctx.p.queue_dir(), ctx.fl, Zone::Local);
-    lanes_of(ctx, &jobs, now).map(Plan::Status)
+    Some(lanes_of(ctx, &jobs, now).map_or_else(
+        || {
+            let why = "the queue's limits could not be read in time - ask again";
+            Plan::Say(cannot(ctx, "status", why))
+        },
+        Plan::Status,
+    ))
 }
 
 impl Phone<'_, '_> {
@@ -476,6 +521,12 @@ impl Phone<'_, '_> {
             return Ok(());
         }
         let done = match &c.plan {
+            Plan::Say(say) => Done {
+                ok: false,
+                say: say.clone(),
+                push: None,
+                job: None,
+            },
             Plan::Status(lanes) => self.board_status(lanes)?,
             Plan::Answer(pick) => self.board_answer(w, c, pick)?,
             Plan::Look(look, at) => return self.board_look(w, c, look, *at),
@@ -489,6 +540,35 @@ impl Phone<'_, '_> {
             Plan::Act(act) => self.board_chat_act(act),
         };
         self.compose_done(w, &c.cid, &c.act, c.budget, done)
+    }
+
+    /// A refused message: the toast of the rate limit the phone reported, the
+    /// ack, and the push a refused change gets too - the page may be closed
+    /// by now. A look is not pushed: the page that asked waits for it.
+    pub(super) fn turned(&mut self, w: &mut WatchState, t: &Turned) -> Result<(), String> {
+        if let Some(n) = t.limited {
+            self.toast_limited(n);
+        }
+        if t.drop_board {
+            self.live.board_cache = None;
+            self.live.board_scan = None;
+        }
+        let Some(say) = &t.say else {
+            return Ok(());
+        };
+        if t.budget {
+            let tag = self.job.as_deref();
+            let spent = self.live.sending(tag, None, |sender, carry| {
+                sender.compose_ack(carry, &t.cid, &t.act, false, say, 0)
+            })?;
+            if let Some(line) = spent {
+                self.log(&line);
+            }
+        }
+        if !replystate::compose_row(&t.act).is_some_and(|r| r.quiet) {
+            self.push(w, say, None, true);
+        }
+        Ok(())
     }
 
     fn board_status(&mut self, lanes: &[(String, Block)]) -> Result<Done, String> {
@@ -709,16 +789,19 @@ impl Phone<'_, '_> {
     ) -> Result<(), String> {
         self.log(&format!("-> {}", done.say));
         let end = acts::compose_end(act, done.ok, &done.say);
-        self.live.board_stale |= end.drop_board;
         if end.drop_board {
             self.live.board_cache = None;
             self.live.board_scan = None;
         }
         if budget {
-            let seq = done.job.as_ref().and_then(|j| j["seq"].as_i64());
+            let fl = self.live.ctx.fl;
+            let seq = done
+                .job
+                .as_ref()
+                .and_then(|j| ps_int(get(Some(j), "seq"), fl));
             let tag = self.job.as_deref();
             let spent = self.live.sending(tag, None, |sender, carry| {
-                sender.compose_ack(carry, cid, act, done.ok, &done.say, seq.unwrap_or(0))
+                sender.compose_ack(carry, cid, act, done.ok, &done.say, seq.unwrap_or(0).into())
             })?;
             if let Some(line) = spent {
                 self.log(&line);

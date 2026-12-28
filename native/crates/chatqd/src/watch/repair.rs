@@ -125,10 +125,24 @@ fn told(h: &mut dyn Host, ctx: &Ctx, live: &RunLive, job: &Value) {
     runstate::end_left(p, fl, job, live.user_away(&live.config()), &at);
 }
 
+/// A question hook the user put in Claude's settings themselves, which
+/// still runs PowerShell: theirs, so only said.
+fn own_ask_hook(claude_home: &Path) -> Option<&'static str> {
+    let settings = std::fs::read(claude_home.join("settings.json")).ok()?;
+    String::from_utf8_lossy(&settings)
+        .contains("ask-hook.ps1")
+        .then_some(
+            "your Claude settings have a hook of your own naming ask-hook.ps1 - left as it is",
+        )
+}
+
 /// [askplugin::sync] with the real `claude`, and the line for watcher.log.
 fn sync_plugin(ctx: &Ctx) -> Option<String> {
     let (p, fl, now) = (&ctx.p, ctx.fl, Utc::now());
     let cfg = read_config(&p.config(), fl);
+    if let Some(line) = own_ask_hook(&claude_home(ctx)) {
+        ctx.wlog(line);
+    }
     let want = askplugin::wanted(&cfg, askplugin::saver_on(p), fl);
     if !want.any() {
         return None;
@@ -139,5 +153,5 @@ fn sync_plugin(ctx: &Ctx) -> Option<String> {
         claude_home: claude_home(ctx),
         spool: spool(ctx),
     };
-    claude.with_setup(p, now, &cfg, want, &ctx.args.ps, askplugin::sync)
+    claude.with_setup(p, now, want, askplugin::sync)
 }

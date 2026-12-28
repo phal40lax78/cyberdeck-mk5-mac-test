@@ -49,7 +49,7 @@ fn who(job: &Value) -> Value {
 }
 
 impl Outlet for Stub<'_> {
-    fn theirs(&mut self, _next: Option<&Path>) -> Option<String> {
+    fn theirs(&mut self) -> Option<String> {
         None
     }
 

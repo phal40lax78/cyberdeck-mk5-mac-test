@@ -842,7 +842,7 @@ fn timers() {
                 );
             }
             let respawn = finish(&mut h, &w, &exit);
-            if matches!(exit, Exit::Handoff(_) | Exit::Restart) || respawn || w.handoff {
+            if matches!(exit, Exit::Restart) || respawn || w.handoff {
                 r.fail(&case, fl, "the loop did not end as it does in PS");
                 continue;
             }

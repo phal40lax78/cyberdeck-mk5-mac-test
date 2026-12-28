@@ -9,7 +9,7 @@ mod common;
 
 use chatq_core::askchange::{self, Line};
 use chatq_core::askhook::config::ask_config;
-use chatq_core::askplugin::{Setup, Site, Want, windows_ps};
+use chatq_core::askplugin::{Setup, Site, Want};
 use chatq_core::config::read_config;
 use chatq_core::paths::Paths;
 use chatq_core::time::{Flavour, Instant};
@@ -69,7 +69,6 @@ fn change(dir: &Path, i: &Value, fl: Flavour) -> Value {
     if i["mark"] == true {
         fs::write(&mark, r#"{"version":"x"}"#).expect("hook.json");
     }
-    let ps = windows_ps("C:\\Windows");
     let setup = Setup {
         paths: &p,
         version: "9.9.9",
@@ -77,7 +76,6 @@ fn change(dir: &Path, i: &Value, fl: Flavour) -> Value {
         site: Site {
             root: &p.root,
             data: &p.data,
-            ps: &ps,
             exe: (i["native"] == true).then_some("C:\\Users\\me\\Chat\\bin\\chatqd.exe"),
         },
         claude_home: &claude_home,
@@ -162,8 +160,64 @@ fn ask_change_vectors() {
         let i = &case.input;
         for fl in case.flavours() {
             let dir = scratch(&case.name, fl);
-            report.check(&case, fl, &change(&dir, i, fl));
+            let got = change(&dir, i, fl);
+            // PowerShell hooks in place of chatqd's are no more, so with no
+            // chatqd the plugin's own side differs: `on` is refused with
+            // nothing run or written, and `off` leaves config.json as
+            // PowerShell does, with no hook of another engine
+            if i["native"] != true && i["op"] == "ask" {
+                let want = case.expect(fl);
+                let right = if i["on"] == true {
+                    got["lines"][0]["code"] == "ask-no-chatqd" && got["trace"] == json!([])
+                } else {
+                    ["ask", "permit", "on", "ok"]
+                        .iter()
+                        .all(|k| common::same(&got[*k], &want[*k]))
+                        && !got["hooks"].to_string().contains("other")
+                };
+                if right {
+                    report.pass();
+                } else {
+                    report.fail(&case, fl, &got);
+                }
+                continue;
+            }
+            report.check(&case, fl, &got);
         }
     }
     report.finish();
+}
+
+/// With chatqd not there, turning the question off leaves a plugin that
+/// approvals still use: nothing of it is run, rewritten or removed.
+#[test]
+fn off_with_no_chatqd_leaves_the_approvals_plugin() {
+    let dir = scratch("off keeps approvals", Flavour::Core);
+    let p = Paths::new(dir.to_str().expect("a UTF-8 path"));
+    let kept = dir.join("data/claude-plugin/chatq-ask/hooks/hooks.json");
+    fs::create_dir_all(kept.parent().expect("a folder")).expect("the plugin");
+    fs::write(&kept, "kept").expect("hooks.json");
+    fs::write(p.config(), r#"{"ask":{"on":true},"permit":{"chats":true}}"#).expect("config.json");
+    let setup = Setup {
+        paths: &p,
+        version: "9.9.9",
+        want: Want::default(),
+        site: Site {
+            root: &p.root,
+            data: &p.data,
+            exe: None,
+        },
+        claude_home: &dir,
+        now: Instant::from_timestamp(1_800_000_000, 0).expect("a time"),
+        fl: Flavour::Core,
+    };
+    let mut ran = 0;
+    let mut cli = |_: &[&str]| {
+        ran += 1;
+        (0, String::new())
+    };
+    askchange::set_ask(&setup, &mut cli, false).expect("done");
+    assert_eq!(ran, 0);
+    assert_eq!(fs::read_to_string(&kept).expect("kept"), "kept");
+    assert!(!ask_config(&read_config(&p.config(), Flavour::Core), Flavour::Core).on);
 }

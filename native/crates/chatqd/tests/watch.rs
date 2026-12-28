@@ -1,14 +1,13 @@
 //! The built chatqd against throwaway roots under native/target/test-data
 //! (never a real data folder, never %TEMP%). Every launch it makes is
-//! recorded through the `spawn` seam, so no PowerShell watcher starts. A case
-//! with a job has a real PowerShell for its helper steps, against a stub
-//! R/src/native-step.ps1 ([STUB]) that keeps each `In` and sends W back as it
-//! came, so that a case can say that none ran. The lane's probe runs the
-//! case's own fake CLIs ([write_fakes]), never a real one.
+//! recorded through the `spawn` seam, so nothing is started by it. chatqd
+//! runs no PowerShell; a case with a job still lays a stub
+//! R/src/native-step.ps1 ([STUB]) down, the tripwire that would record a
+//! step, and is left out where there is no PowerShell to run it. The lane's
+//! probe runs the case's own fake CLIs ([write_fakes]), never a real one.
 
-use chatq_core::askplugin;
 use chatq_core::fsx::{lock_held, try_lock};
-use chatq_core::launch::{Identity, encode_command};
+use chatq_core::launch::Identity;
 use chatq_core::paths::{NEWLINE, Paths};
 use chatq_core::time::stamp_utc;
 use serde_json::{Value, json};
@@ -185,30 +184,6 @@ impl Root {
         fs::write(self.p.loader(), text).unwrap();
     }
 
-    /// The plugin marked in place, so that a start runs no `claude plugin`:
-    /// its version, as the PowerShell hooks run by `ps` and an empty config
-    /// make it.
-    fn mark_plugin(&self, ps: &str) {
-        let ps = if cfg!(windows) {
-            askplugin::windows_ps(&std::env::var("SystemRoot").unwrap_or_default())
-        } else {
-            ps.to_string()
-        };
-        let site = askplugin::Site {
-            root: &self.p.root,
-            data: &self.p.data,
-            ps: &ps,
-            exe: None,
-        };
-        let want = askplugin::Want {
-            ask: true,
-            ..askplugin::Want::default()
-        };
-        let mark = json!({"version": askplugin::version(VER, want, &site)});
-        fs::create_dir_all(self.p.ask_dir()).unwrap();
-        fs::write(self.p.ask_dir().join("hook.json"), mark.to_string()).unwrap();
-    }
-
     /// The `claude plugin` commands the fake was given.
     fn plugin_calls(&self) -> Vec<String> {
         fs::read_to_string(self.dir.join("claude.plugin"))
@@ -273,16 +248,16 @@ impl Root {
         for n in ["CHATQ_ENGINE", "CHATQ_CHATQD"] {
             c.env_remove(n);
         }
-        // the hooks stay PowerShell, the plugin version marked
-        // (native/SPEC.md 5.5.3); no case probes a real CLI or reads the
-        // real Claude Code's settings and chats. The block scan reads
+        // no case probes a real CLI or reads the real Claude Code's settings
+        // and chats. The block scan reads `.claude` and `.codex` under the
+        // user's home whatever CLAUDE_CONFIG_DIR says (blockscan::home_dir),
+        // so the home is stood in too: this PC's own spent limit held every
+        // case's job
         // `.claude` and `.codex` under the user's home whatever
         // CLAUDE_CONFIG_DIR says (blockscan::home_dir), so the home is
         // stood in too: this PC's own spent limit held every case's job
-        self.mark_plugin(ps);
         let home = self.dir.join("home");
-        c.env("CHATQ_ENGINE_HOOKS", "ps")
-            .env("CLAUDE_CONFIG_DIR", self.dir.join("claude-home"))
+        c.env("CLAUDE_CONFIG_DIR", self.dir.join("claude-home"))
             .env("USERPROFILE", &home)
             .env("HOME", &home);
         c.env("CHATQ_CLAUDE", fake_path(&self.dir, "claude"))
@@ -528,14 +503,17 @@ fn plugin_hooks(r: &Root) -> Value {
     r.json(&dir.join("hooks").join("hooks.json"))["hooks"].clone()
 }
 
-/// No data/ask/hook.json for this version: the start puts the question hook
-/// in place (1.2.4 never did), with no step.
+/// No data/ask/hook.json for this version: with a chatqd for its hooks, the
+/// start puts the question hook in place, with no step.
 #[test]
 fn a_start_with_no_hook_mark_installs_the_plugin() {
+    if !cfg!(windows) {
+        return;
+    }
     let Some((r, mut c)) = waiting("hook-mark") else {
         return;
     };
-    fs::remove_file(r.p.ask_dir().join("hook.json")).unwrap();
+    c.env("CHATQ_CHATQD", BIN);
     to_the_wait(&r, &mut c);
     assert!(r.ops().is_empty(), "{:?}", r.ops());
     let calls = r.plugin_calls();
@@ -552,28 +530,12 @@ fn a_start_with_no_hook_mark_installs_the_plugin() {
         r.lines()
     );
     let command = &plugin_hooks(&r)["PermissionRequest"][0]["hooks"][0]["command"];
-    assert!(command.as_str().unwrap().contains("ask-hook.ps1"));
+    let command = command.as_str().unwrap();
+    assert!(command.contains(" ask-hook --root "), "{command}");
+    assert!(!command.contains(".ps1"), "{command}");
     // marked: the next start runs no claude
     to_the_wait(&r, &mut c);
     assert_eq!(r.plugin_calls().len(), 5);
-}
-
-/// The hooks' default is native (native/SPEC.md 5.5.4): with a chatqd to run
-/// and no `hooks` key or env, the plugin's version is no longer the
-/// PowerShell one marked, so the start writes it anew.
-#[test]
-fn a_native_hooks_decision_makes_the_ps_marked_plugin_due() {
-    if !cfg!(windows) {
-        return;
-    }
-    let Some((r, mut c)) = waiting("hook-native") else {
-        return;
-    };
-    c.env_remove("CHATQ_ENGINE_HOOKS").env("CHATQ_CHATQD", BIN);
-    to_the_wait(&r, &mut c);
-    assert!(r.ops().is_empty(), "{:?}", r.ops());
-    let command = &plugin_hooks(&r)["PermissionRequest"][0]["hooks"][0]["command"];
-    assert!(command.as_str().unwrap().contains(" ask-hook --root "));
 }
 
 /// The token saver turned on makes the plugin due as well, on Windows.
@@ -633,6 +595,7 @@ fn left_running(r: &Root, more: Value) {
     fs::create_dir_all(r.p.permit_dir().join(ID)).unwrap();
     let ask = json!({"rid": "q1", "state": "open", "at": ago(5),
         "until": stamp_utc(chrono::Utc::now() + chrono::Duration::hours(1)), "lock": true});
+    fs::create_dir_all(r.p.ask_dir()).unwrap();
     fs::write(r.p.ask_dir().join("q1.req.json"), ask.to_string()).unwrap();
 }
 
@@ -1742,8 +1705,10 @@ fn a_permission_is_asked_and_settled_natively() {
     let Some(mut c) = r.stepping_with(s) else {
         return;
     };
+    // no `ask`: its plugin's sync would be the fake's first call, not the probe
     let cfg = json!({
         "permit": {"on": true},
+        "ask": {"on": false},
         "join": {"apiKey": {"value": "k1", "protected": false}, "device": "d1"},
         "reply": {"on": true,
             "topic": {"value": TOPIC, "protected": false},
@@ -1751,7 +1716,8 @@ fn a_permission_is_asked_and_settled_natively() {
     fs::write(r.p.config(), cfg.to_string()).unwrap();
     native_job(&r, json!({}));
     // the lane's probe is the fake's first call and answers; the run is its
-    // second, which shows one tool call and then waits for the case
+    // second, which shows one tool call and then waits for the case. The
+    // calls that keep chatqd's plugin in are neither
     let call = json!({"type": "assistant", "message": {"role": "assistant", "content": [
         {"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": "npm test"}}]}});
     fs::write(r.dir.join("claude.call"), format!("{call}\n")).unwrap();
@@ -1759,6 +1725,7 @@ fn a_permission_is_asked_and_settled_natively() {
         concat!(
             "@echo off\r\n",
             "if \"%~1\"==\"--version\" (echo 2.1.300& exit /b 0)\r\n",
+            "if \"%~1\"==\"plugin\" exit /b 0\r\n",
             "if not exist \"%~dp0claude.probed\" goto probe\r\n",
             "type \"%~dp0claude.call\"\r\n",
             ":wait\r\n",
@@ -1775,6 +1742,7 @@ fn a_permission_is_asked_and_settled_natively() {
             "#!/bin/sh\n",
             "d=$(dirname \"$0\")\n",
             "[ \"$1\" = \"--version\" ] && echo 2.1.300 && exit 0\n",
+            "[ \"$1\" = \"plugin\" ] && exit 0\n",
             "if [ -f \"$d/claude.probed\" ]; then\n",
             "  cat \"$d/claude.call\"\n",
             "  while [ ! -f \"$d/claude.go\" ]; do sleep 1; done\n",
@@ -1784,6 +1752,8 @@ fn a_permission_is_asked_and_settled_natively() {
         )
     };
     fs::write(fake_path(&r.dir, "claude"), fake).unwrap();
+    // the run's permission bridge is this chatqd's
+    c.env("CHATQ_CHATQD", BIN);
     let mut w = r.start(&mut c);
 
     let dir = r.p.permit_dir().join(ID);
@@ -1871,11 +1841,10 @@ fn a_permission_is_asked_and_settled_natively() {
 }
 
 /// A firewall that blocks programs by default refuses chatqd its connect
-/// (WSAEACCES, the `connectForbidden` seam here): the window goes to the PS
-/// watcher with W, as up to 0.10.20, and no step runs. The PS watcher
-/// carrying on is the harness's (tests/sections/native.ps1).
+/// (WSAEACCES, the `connectForbidden` seam here): chatqd stays, says so
+/// once, and starts no other watcher.
 #[test]
-fn a_connect_the_system_refuses_hands_the_window_over() {
+fn a_connect_the_system_refuses_is_said_and_starts_nothing() {
     const TOPIC: &str = "chatqtest-sekrit-topic";
     let r = root("forbidden");
     let cfg = json!({"reply": {"on": true,
@@ -1885,31 +1854,14 @@ fn a_connect_the_system_refuses_hands_the_window_over() {
     let soon = stamp_utc(chrono::Utc::now() + chrono::Duration::minutes(30));
     fs::write(r.p.replies(), json!({"openUntil": soon}).to_string()).unwrap();
     let s = json!({"spawn": true, "capture": r.capture(), "connectForbidden": true});
-    assert_eq!(r.run(&mut r.cmd_with(&s)), 0);
-    let lines = r.lines();
-    assert_eq!(lines.len(), 3, "{lines:?}");
-    assert!(lines[1].starts_with("the firewall blocks chatqd, so the PowerShell watcher listens"));
-    let st = r.json(&r.p.state());
-    assert_eq!(st["handoff"], true);
-    assert_eq!(r.json(&r.p.last())["state"], "handed-over");
-    let h = r.json(&r.p.handoff());
-    assert_eq!(h["w"]["handoff"], true);
-    let d = r.log("chatqd.log");
-    let why = if cfg!(windows) {
-        "Windows"
-    } else {
-        "the system"
-    };
-    assert!(
-        d.contains(&format!(
-            "handing over to the PowerShell watcher: {why} does not let chatqd connect (a firewall?)"
-        )),
-        "{d}"
-    );
-    let s = r.spawns();
-    assert_eq!(s.len(), 1, "{s:?}");
-    assert_eq!(s[0]["engine"], "ps");
-    assert!(!d.contains("step 1 "), "no step: {d}");
+    let mut w = r.start(&mut r.cmd_with(&s));
+    r.until(60, || {
+        fs::read_to_string(r.p.log_dir().join("watcher.log"))
+            .is_ok_and(|t| t.contains("a firewall blocks chatqd"))
+    });
+    fs::write(r.p.stop(), "").unwrap();
+    assert_eq!(w.exit_within(30), 0);
+    assert!(r.spawns().is_empty(), "no other watcher");
     for e in fs::read_dir(r.p.log_dir()).unwrap().flatten() {
         let text = fs::read_to_string(e.path()).unwrap();
         assert!(!text.contains(TOPIC), "the topic in {:?}", e.file_name());
@@ -1922,7 +1874,7 @@ fn a_connect_the_system_refuses_hands_the_window_over() {
 /// files - not alerts.log, replies.json or held.jsonl - whatever the gates
 /// say.
 #[test]
-fn a_panic_pages_once_through_the_preloaded_channel_and_writes_no_alert_file() {
+fn a_panic_pages_through_the_preloaded_channel_and_writes_no_alert_file() {
     let r = root("panic-page");
     let cfg = json!({
         "ntfy": {"topic": {"value": "dying-topic", "protected": false}},
@@ -1943,7 +1895,17 @@ fn a_panic_pages_once_through_the_preloaded_channel_and_writes_no_alert_file() {
             .starts_with("chatqd panicked: the panic seam"),
         "{body}"
     );
-    assert!(!r.capture().join("ntfy-2.json").exists(), "one page");
+    // no chatqd here to start after it: the second page says so, and there
+    // is no third
+    let next = r.json(&r.capture().join("ntfy-2.json"));
+    assert!(
+        next["body"]
+            .as_str()
+            .unwrap()
+            .contains("could not be started again"),
+        "{next}"
+    );
+    assert!(!r.capture().join("ntfy-3.json").exists(), "two pages");
     let d = r.log("chatqd.log");
     assert!(d.contains("pager: ready (ntfy)"), "{d}");
     assert!(d.contains("pager: chatqd-panic sent (ntfy)"), "{d}");
@@ -1963,13 +1925,12 @@ fn a_panic_with_no_channel_says_so_in_the_log_and_pages_nothing() {
 }
 
 #[test]
-fn a_panic_strikes_runs_the_finally_and_hands_over() {
+fn a_panic_strikes_runs_the_finally_and_starts_chatqd_again() {
     let r = root("panic");
     let s = json!({"spawn": true, "capture": r.capture(), "panic": true});
-    assert_eq!(r.run(&mut r.cmd_with(&s)), 0);
+    assert_eq!(r.run(r.cmd_with(&s).env("CHATQ_CHATQD", BIN)), 0);
     let d = r.log("chatqd.log");
     assert!(d.contains("chatqd panicked: the panic seam"), "{d}");
-    assert!(d.contains("handing over to the PowerShell watcher: chatqd panicked"));
     let last = r.json(&r.p.last());
     assert_eq!(last["state"], "handed-over");
     let fuse = r.json(&r.p.fuse());
@@ -1979,40 +1940,29 @@ fn a_panic_strikes_runs_the_finally_and_hands_over() {
     assert!(!lock_held(&r.p.lock()));
     assert!(!r.p.pid().exists());
     assert_eq!(r.json(&r.p.state())["handoff"], true);
-    assert!(
-        r.p.handoff().exists(),
-        "a panic hands W over too (SPEC 4.4)"
-    );
+    assert!(!r.p.handoff().exists());
     assert!(r.lines().last().unwrap().ends_with(" stopped"));
-    let h = r.json(&r.p.handoff());
-    assert_eq!(h["v"], 1);
-    assert_eq!(h["watcherPid"], last["pid"]);
-    assert_eq!(h["w"]["handoff"], true);
-    assert!(h["w"]["caches"]["ChatqAskSent"].is_array());
     let s = r.spawns();
     assert_eq!(s.len(), 1, "{s:?}");
-    assert_eq!(s[0]["engine"], "ps");
-    assert_eq!(s[0]["exe"], PS);
-    let cmd = s[0]["command"].as_str().unwrap();
-    let script = r.p.loader().to_string_lossy().into_owned();
-    assert!(
-        cmd.starts_with(&format!(
-            "$env:CHATQ_WATCHER='1'; $env:CHATQ_CLAUDE='{}'; $env:CHATQ_CODEX='{}'; $env:CHATQ_ANTIGRAVITY='{}'; $env:CHATQ_COPILOTCLI='{}'; try {{ . '{script}' }}",
-            fake_path(&r.dir, "claude").display(),
-            fake_path(&r.dir, "codex").display(),
-            fake_path(&r.dir, "agy").display(),
-            fake_path(&r.dir, "copilot").display()
-        )),
-        "{cmd}"
-    );
-    assert!(cmd.ends_with("; Invoke-ChatqWatchLoop"));
-    let line = format!(
-        "\"{PS}\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {}",
-        encode_command(cmd)
-    );
-    assert_eq!(s[0]["cmdline"], line);
-    // spawn::home: the case's stand-in
-    assert_eq!(s[0]["cwd"], r.dir.join("home").to_string_lossy().as_ref());
+    assert_eq!(s[0]["engine"], "native");
+}
+
+/// With no chatqd to start after a panic, nothing else is: down.json says
+/// why, and the next chatqd to hold the lock takes it away.
+#[test]
+fn with_nothing_to_start_the_why_is_kept_until_a_chatqd_runs() {
+    let r = root("down");
+    let s = json!({"spawn": true, "capture": r.capture(), "panic": true});
+    assert_eq!(r.run(&mut r.cmd_with(&s)), 0);
+    assert!(r.spawns().is_empty(), "no other engine");
+    let down = r.json(&r.p.down());
+    assert_eq!(down["version"], VER);
+    let why = down["why"].as_str().unwrap();
+    assert!(why.starts_with("no runnable chatqd at "), "{why}");
+    let line = r.log("watcher.log");
+    assert!(line.contains("no watcher started: no runnable"), "{line}");
+    assert_eq!(r.run(&mut r.cmd()), 0);
+    assert!(!r.p.down().exists(), "a watcher runs again");
 }
 
 #[test]
@@ -2098,28 +2048,40 @@ fn respawn_from_the_stable_copy_checks_its_version() {
     assert_eq!(v["passed"][0]["version"], VER);
 
     // the scripts since bumped, the copy not yet staged again: a plain
-    // look, so PowerShell with no strike, and not this copy again
+    // look, so nothing is started, with no strike, and not this copy again
     let r = root("restart-stable-bump");
     fs::write(r.p.restart(), "").unwrap();
     r.loader("9.9.9");
     let (mut c, _) = from_stable(&r);
     assert_eq!(r.run(&mut c), 0);
-    assert_eq!(r.spawns()[0]["engine"], "ps");
+    assert!(r.spawns().is_empty(), "{:?}", r.spawns());
+    went_on(&r);
     assert!(!r.p.fuse().exists());
     assert!(!r.p.verified().exists());
-    let log = r.log("chatqd.log");
+    let log = r.log("watcher.log");
     assert!(log.contains("no runnable chatqd at"), "{log}");
     assert!(log.contains("is not 9.9.9"), "{log}");
 }
 
+/// The watcher asked to hand over with no successor that can start keeps the
+/// lock and ends as it would have, saying why in watcher.log.
+fn went_on(r: &Root) {
+    let log = r.log("watcher.log");
+    assert!(log.contains("cannot be started yet"), "{log}");
+    assert!(!log.contains("handing over"), "{log}");
+    assert_eq!(r.json(&r.p.last())["state"], "empty");
+    assert!(!r.p.down().exists());
+}
+
 #[test]
-fn respawn_goes_to_ps_when_native_may_not_run() {
+fn respawn_starts_nothing_else_when_native_may_not_run() {
     // no binary at R/bin/<version>/<target>/
     let r = root("restart-nobin");
     fs::write(r.p.restart(), "").unwrap();
     assert_eq!(r.run(&mut r.cmd()), 0);
-    assert_eq!(r.spawns()[0]["engine"], "ps");
-    assert!(r.log("chatqd.log").contains("no runnable chatqd at"));
+    assert!(r.spawns().is_empty(), "{:?}", r.spawns());
+    assert!(r.log("watcher.log").contains("no runnable chatqd at"));
+    went_on(&r);
 
     let r = root("restart-engine");
     fs::write(r.p.restart(), "").unwrap();
@@ -2127,9 +2089,10 @@ fn respawn_goes_to_ps_when_native_may_not_run() {
         r.run(r.cmd().env("CHATQ_CHATQD", BIN).env("CHATQ_ENGINE", "ps")),
         0
     );
-    assert_eq!(r.spawns()[0]["engine"], "ps");
+    assert_eq!(r.spawns()[0]["engine"], "native");
 
-    // a launch before this one that was never acked: a strike, so PS
+    // a launch before this one that was never acked: a strike, and with the
+    // fuse not blown the next is started all the same
     let r = root("restart-noack");
     fs::write(r.p.restart(), "").unwrap();
     fs::create_dir_all(r.p.native_dir()).unwrap();
@@ -2140,7 +2103,7 @@ fn respawn_goes_to_ps_when_native_may_not_run() {
     )
     .unwrap();
     assert_eq!(r.run(r.cmd().env("CHATQ_CHATQD", BIN)), 0);
-    assert_eq!(r.spawns()[0]["engine"], "ps");
+    assert_eq!(r.spawns()[0]["engine"], "native");
     assert_eq!(r.json(&r.p.fuse())["strikes"][0]["why"], "no ack");
     assert!(!r.p.pending().exists());
 
@@ -2153,17 +2116,19 @@ fn respawn_goes_to_ps_when_native_may_not_run() {
     let fuse = json!({"version": VER, "strikes": [strike, strike, strike], "alerted": false});
     fs::write(r.p.fuse(), fuse.to_string()).unwrap();
     assert_eq!(r.run(r.cmd().env("CHATQ_CHATQD", BIN)), 0);
-    assert_eq!(r.spawns()[0]["engine"], "ps");
-    assert!(r.log("chatqd.log").contains("failed 3 times"));
+    assert!(r.spawns().is_empty(), "{:?}", r.spawns());
+    assert!(r.log("watcher.log").contains("failed 3 times"));
+    went_on(&r);
 
     // the scripts were updated to a version this binary is not
     let r = root("restart-newver");
     fs::write(r.p.restart(), "").unwrap();
     r.loader("99.0.0");
     assert_eq!(r.run(r.cmd().env("CHATQ_CHATQD", BIN)), 0);
-    assert_eq!(r.spawns()[0]["engine"], "ps");
-    assert!(r.log("chatqd.log").contains("preflight failed"));
-    assert_eq!(r.json(&r.p.fuse())["version"], "99.0.0");
+    assert!(r.spawns().is_empty(), "{:?}", r.spawns());
+    assert!(r.log("watcher.log").contains("preflight failed"));
+    assert!(!r.p.fuse().exists(), "a look is no strike");
+    went_on(&r);
 }
 
 #[test]

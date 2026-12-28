@@ -65,8 +65,10 @@ fn run(report: &mut Report, case: &Case, fl: Flavour, dir: &Path) {
         kept: false,
         down_per_day: 150,
         zone: zone(),
+        unread: None,
     };
-    let taken = st.receive_compose(&m, now);
+    let got = st.receive_compose(&m, now);
+    let taken = got.fail.is_none().then_some(got.budget);
     let count = taken.map(|_| {
         let (full, other) = st.down_count("2026-10-15");
         json!({"full": full, "other": other})

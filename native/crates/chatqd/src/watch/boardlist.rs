@@ -33,7 +33,7 @@ use chatq_core::state::WatchState;
 use chatq_core::time::{Instant, Zone};
 use chatq_send::SystemEnv;
 use chrono::{TimeDelta, Utc};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -54,6 +54,23 @@ enum From {
     Overlay(Box<Board>),
     /// no overlay is running: the exe's scan, made after the save
     Scan { exe: PathBuf, homes: Homes },
+    /// none can be built here: why, for the log
+    Cannot(String),
+}
+
+/// How long no sync is tried after one that hung.
+const SYNC_PAUSE: std::time::Duration = std::time::Duration::from_secs(300);
+/// A list's `note` where the index was not synced for it.
+const UNSYNCED: &str = "the PC could not refresh its index - the list may be incomplete";
+
+/// The phone's answer where the board is not built: what can be done about
+/// the one cause that is known to be a chat's own words.
+fn unbuilt(why: &str) -> &'static str {
+    if why.contains("a time where text goes") {
+        "the PC could not build its board - a chat there is titled with a bare date and time: rename it"
+    } else {
+        "the PC could not build its board"
+    }
 }
 
 /// A `list` judged, its sync and its build not yet done, with what of the
@@ -62,6 +79,8 @@ pub struct ListPlan {
     /// the exe that syncs the index first; None inside a run, which syncs
     /// nothing
     exe: Option<PathBuf>,
+    /// a sync was due and none is tried: the phone is told
+    unsynced: bool,
     homes: Homes,
     /// the chats read for the plan, not read again where unchanged
     metas: RefCell<Metas>,
@@ -72,42 +91,26 @@ pub struct ListPlan {
 }
 
 impl Poller {
-    /// `list`, judged before the save. None, which hands it over, where a
-    /// list outside a run cannot have its index synced here
-    /// (`CHATQ_ENGINE_INDEX=ps`, no exe, a sync refused before), where the
-    /// list as the index stands now is in doubt, and off Windows. It starts
-    /// no program.
+    /// `list`, judged before the save. It starts no program. Where the index
+    /// cannot be synced first (no exe, a sync that failed before, not
+    /// Windows) the list is of the index as it stands.
     pub(super) fn plan_list(&mut self, ctx: &Ctx, rc: &ReplyConfig, quick: bool) -> Option<Plan> {
         self.planning(ctx)?;
-        let decline = |why: &str| {
-            ctx.dlog(&format!("list: not built here: {why}"));
-            None
-        };
-        if !cfg!(windows) {
-            return decline("not Windows");
-        }
         let homes = Homes::read(&self.panel, &ctx.p.root);
         let mut exe = None;
         if !quick {
-            if self.panel.says_ps("CHATQ_ENGINE_INDEX") {
-                return decline("CHATQ_ENGINE_INDEX=ps");
+            let hung = self.panel.index_hung_until.get();
+            let hung = hung.is_some_and(|until| std::time::Instant::now() < until);
+            exe = panelexe::exe(&ctx.p).filter(|_| cfg!(windows) && !hung);
+            if exe.is_none() {
+                ctx.dlog("list: the index is not synced first: the list may be incomplete");
             }
-            let Some(found) = panelexe::exe(&ctx.p) else {
-                return decline("the overlay's exe is not there");
-            };
-            if self.panel.index_refused.get() {
-                return decline("its index sync failed before");
-            }
-            exe = Some(found);
-        }
-        let mut metas = Metas::default();
-        if let Err(why) = list_of(ctx, &homes, &mut metas, true) {
-            return decline(&why);
         }
         Some(Plan::List(Box::new(ListPlan {
+            unsynced: !quick && exe.is_none(),
             exe,
             homes,
-            metas: RefCell::new(metas),
+            metas: RefCell::new(Metas::default()),
             new_mode: rc.new_mode.clone(),
             compose: rc.compose,
             down_per_day: rc.down_per_day,
@@ -139,8 +142,9 @@ fn open_sessions(ctx: &Ctx, claude_home: &Path) -> Vec<Entry> {
     live_sessions(registry, &table, Zone::Local, seam, &machine_name(), ctx.fl)
 }
 
-/// [build_list] over the machine as it is now.
-fn list_of(ctx: &Ctx, homes: &Homes, metas: &mut Metas, strict: bool) -> Result<Board, String> {
+/// [build_list] over the machine as it is now, with what can be read of it:
+/// a chat in doubt shows with less, and only an unreadable index is an Err.
+fn list_of(ctx: &Ctx, homes: &Homes, metas: &mut Metas) -> Result<Board, String> {
     let live = open_sessions(ctx, &homes.claude);
     let list = ListIn {
         paths: &ctx.p,
@@ -151,61 +155,24 @@ fn list_of(ctx: &Ctx, homes: &Homes, metas: &mut Metas, strict: bool) -> Result<
         fl: ctx.fl,
         zone: Zone::Local,
     };
-    build_list(&list, metas, strict)
+    build_list(&list, metas, false)
 }
 
 impl Poller {
     /// `board`, judged before the save: built out of a fresh snapshot, or
-    /// with none left to the exe's scan. None, which hands it over, on a
-    /// failed lane scan or something in the files only PowerShell reads as it
-    /// does, and with no snapshot off Windows, with no exe or with a scan
-    /// refused before. It starts no program.
+    /// with none left to the exe's scan. Where neither can be, the plan says
+    /// why, and the phone is told no board was built. It starts no program.
     pub(super) fn plan_board(&mut self, ctx: &Ctx, now: Instant) -> Option<Plan> {
         let (_, _, env) = self.planning(ctx)?;
-        let decline = |why: &str| {
-            ctx.dlog(&format!("board: not built here: {why}"));
-            None::<Plan>
-        };
-        let snap = match phoneboard::fresh_overlay(&ctx.p, now, ctx.fl) {
-            Ok(snap) => snap,
-            Err(why) => return decline(&why),
-        };
         let rc: ReplyConfig = replyconfig::read_in(
             &read_config(&ctx.p.config(), ctx.fl),
             now,
             ctx.fl,
             Zone::Local,
         );
-        let from = match snap {
-            Some(snap) => {
-                match board_of(ctx, snap, Source::Overlay, &env.claude_home, rc.links, now) {
-                    Ok(board) => From::Overlay(Box::new(board)),
-                    Err(why) => return decline(&why),
-                }
-            }
-            None => {
-                if !cfg!(windows) {
-                    return decline("no fresh overlay, and not Windows");
-                }
-                let Some(exe) = panelexe::exe(&ctx.p) else {
-                    return decline("no fresh overlay, and its exe is not there");
-                };
-                if self.panel.scan_refused.get() {
-                    return decline("its board scan failed before");
-                }
-                // built of no rows: every doubt of the queue, the lanes, the
-                // settings and the tombstones is raised now, before the save
-                let empty = json!({"rows": [], "recent": [], "header": {"usage": []},
-                    "ui": {"windows": []}});
-                let none = Map::new();
-                let source = Source::Scan { cut_info: &none };
-                if let Err(why) = board_of(ctx, empty, source, &env.claude_home, rc.links, now) {
-                    return decline(&why);
-                }
-                let homes = Homes::read(&self.panel, &ctx.p.root);
-                From::Scan { exe, homes }
-            }
-        };
+        let from = self
+            .board_from(ctx, &env.claude_home, rc.links, now)
+            .unwrap_or_else(From::Cannot);
         Some(Plan::Board(Box::new(Listing {
             from,
             new_mode: rc.new_mode,
@@ -213,6 +180,28 @@ impl Poller {
             down_per_day: rc.down_per_day,
             hours: rc.hours,
         })))
+    }
+
+    /// What a board is built out of, or why none can be.
+    fn board_from(
+        &self,
+        ctx: &Ctx,
+        claude_home: &Path,
+        links: bool,
+        now: Instant,
+    ) -> Result<From, String> {
+        if let Some(snap) = phoneboard::fresh_overlay(&ctx.p, now, ctx.fl)? {
+            let board = board_of(ctx, snap, Source::Overlay, claude_home, links, now)?;
+            return Ok(From::Overlay(Box::new(board)));
+        }
+        if !cfg!(windows) {
+            return Err("no fresh overlay, and not Windows".into());
+        }
+        let Some(exe) = panelexe::exe(&ctx.p) else {
+            return Err("no fresh overlay, and its exe is not there".into());
+        };
+        let homes = Homes::read(&self.panel, &ctx.p.root);
+        Ok(From::Scan { exe, homes })
     }
 }
 
@@ -322,7 +311,7 @@ impl Phone<'_, '_> {
                     self.log(&format!("board not built: {e}"));
                     let done = Done {
                         ok: false,
-                        say: "the PC could not build its board".into(),
+                        say: unbuilt(&e).into(),
                         push: None,
                         job: None,
                     };
@@ -348,19 +337,16 @@ impl Phone<'_, '_> {
         l: &ListPlan,
     ) -> Result<(), String> {
         let ctx = self.live.ctx;
+        let mut unsynced = l.unsynced;
         if let Some(exe) = &l.exe {
             let wait = self.live.panel.sync_wait.get();
             let args = panelexe::sync_args(&ctx.p.data, &l.homes);
             let end = panelexe::run(exe, &args, wait);
-            // 1 is an index not saved, which the next sync may do. Any other
-            // end would come again (3 a row format or a provider it does not
-            // have, 64 arguments it does not read, 101 an exe from before the
-            // verb, a crash on one transcript), and a hang would hold the
-            // next one as long
-            if !matches!(end, End::Exit(0 | 1)) {
-                self.live.panel.index_refused.set(true);
-            }
+            // a hang would hold the next request as long
+            let until = (end == End::TimedOut).then(|| std::time::Instant::now() + SYNC_PAUSE);
+            self.live.panel.index_hung_until.set(until);
             if end != End::Exit(0) {
+                unsynced = true;
                 ctx.dlog(&format!(
                     "list: the index was not synced ({})",
                     end.words(wait)
@@ -368,7 +354,7 @@ impl Phone<'_, '_> {
             }
         }
         let now = Utc::now();
-        let built = list_of(ctx, &l.homes, &mut l.metas.borrow_mut(), false).and_then(|b| {
+        let built = list_of(ctx, &l.homes, &mut l.metas.borrow_mut()).and_then(|b| {
             self.register_handles(&b, l.hours, &l.homes.claude, now)
                 .map_err(|e| e.to_string())
         });
@@ -385,6 +371,9 @@ impl Phone<'_, '_> {
                 return self.compose_done(w, &c.cid, &c.act, c.budget, done);
             }
         };
+        if unsynced {
+            body["note"] = json!(UNSYNCED);
+        }
         let head = (l.new_mode.as_str(), l.compose, l.down_per_day);
         self.send_listing(c, &mut body, head)
     }
@@ -435,6 +424,7 @@ impl Phone<'_, '_> {
                 self.board_handles(board, l.hours, now)
                     .map_err(|e| e.to_string())
             }
+            From::Cannot(why) => Err(why.clone()),
             From::Scan { exe, homes } => {
                 let kept = self
                     .live
@@ -461,9 +451,8 @@ impl Phone<'_, '_> {
         }
     }
 
-    /// The exe's `--board-scan`, its file read and removed. Any end but done
-    /// and "not written" would come again, and a hang would hold the next one
-    /// as long: the next board with no overlay is the step's.
+    /// The exe's `--board-scan`, its file read and removed. A failed one is
+    /// answered as such, and the next request scans again.
     fn board_scan_run(&mut self, exe: &Path, homes: &Homes) -> Result<Value, String> {
         let ctx = self.live.ctx;
         let data = std::path::absolute(&ctx.p.data).unwrap_or_else(|_| ctx.p.data.clone().into());
@@ -472,9 +461,6 @@ impl Phone<'_, '_> {
         let _ = std::fs::remove_file(&out);
         let wait = self.live.panel.scan_wait.get();
         let end = panelexe::run(exe, &panelexe::scan_args(&ctx.p.data, homes, &out), wait);
-        if !matches!(end, End::Exit(0 | 1)) {
-            self.live.panel.scan_refused.set(true);
-        }
         let text = std::fs::read_to_string(&out);
         let _ = std::fs::remove_file(&out);
         if end != End::Exit(0) {

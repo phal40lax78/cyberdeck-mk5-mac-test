@@ -460,11 +460,7 @@ pub fn read(
         return Err("not Windows");
     }
     let cfg = config(paths, fl)?;
-    let state = match replystate::read(&paths.replies(), fl, zone) {
-        Ok(s) => Some(s),
-        Err(replystate::Error::PsOnly(_)) => return Err("replies.json did not read as written"),
-        Err(_) => None,
-    };
+    let state = replystate::read(&paths.replies(), fl, zone).ok();
     if matches!(
         replystate::reply_hours(&cfg),
         Err(replystate::Error::PsOnly(_))

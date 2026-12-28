@@ -238,12 +238,42 @@ mod win {
     }
 }
 
+/// How long [folder_there] is given by whoever cannot wait longer.
+pub const FOLDER_WAIT: Duration = Duration::from_secs(3);
+
+/// What [folder_there] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Folder {
+    There,
+    /// answered: no folder there
+    Gone,
+    /// no answer in time, which says nothing of the folder
+    NoAnswer,
+}
+
+/// Whether `dir` is a folder, asked on a thread of its own and waited for no
+/// longer than `wait`: a share or a mapped drive whose server is gone holds
+/// the call for the network's timeout. A thread that never comes back is left
+/// to itself.
+pub fn folder_there(dir: &Path, wait: Duration) -> Folder {
+    let dir = dir.to_path_buf();
+    asked(wait, move || dir.is_dir())
+}
+
+fn asked(wait: Duration, ask: impl FnOnce() -> bool + Send + 'static) -> Folder {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tx.send(ask()));
+    match rx.recv_timeout(wait) {
+        Ok(true) => Folder::There,
+        Ok(false) => Folder::Gone,
+        Err(_) => Folder::NoAnswer,
+    }
+}
+
 /// A drive Windows answers a folder test on at once: `GetDriveTypeW` says
 /// fixed. A mapped drive whose server is gone (or a card reader, a disc) can
-/// hold a `Path::is_dir` for the network's timeout, and neither the console's
-/// write thread nor chatqd's loop, which plans a new chat from the phone
-/// ([phonejob](crate::phonejob)), has a bound of its own: both leave such a
-/// folder to a step.
+/// hold a `Path::is_dir` for the network's timeout: [folder_there] is the
+/// test with a limit.
 #[cfg(windows)]
 pub fn is_fixed_drive(letter: char) -> bool {
     letter.is_ascii_alphabetic() && win::fixed_drive(letter.to_ascii_uppercase())
@@ -706,5 +736,25 @@ mod tests {
         fs::write(&p, b"\xEF\xBB\xBF{\"id\":\"a\"}").unwrap();
         assert_eq!(read_json(&p, Flavour::Core).unwrap()["id"], "a");
         assert!(read_json(&d.join("missing.json"), Flavour::Core).is_none());
+    }
+}
+
+#[cfg(test)]
+mod folder_tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_that_does_not_answer_is_neither_there_nor_gone() {
+        let quick = Duration::from_millis(20);
+        assert_eq!(asked(quick, || true), Folder::There);
+        assert_eq!(asked(quick, || false), Folder::Gone);
+        let slow = asked(quick, || {
+            std::thread::sleep(Duration::from_secs(1));
+            true
+        });
+        assert_eq!(slow, Folder::NoAnswer);
+        let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+        assert_eq!(folder_there(here, FOLDER_WAIT), Folder::There);
+        assert_eq!(folder_there(&here.join("nope"), FOLDER_WAIT), Folder::Gone);
     }
 }

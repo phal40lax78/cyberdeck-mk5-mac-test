@@ -26,7 +26,7 @@ use crate::autostreak::cut_key;
 use crate::board::read_prompt;
 use crate::codexinfo::{chat_info, sandbox_rank, sandbox_sticks};
 use crate::culture::Culture;
-use crate::fsx::write_ascii_line;
+use crate::fsx::{Folder, write_ascii_line};
 use crate::jobedit::{Stopped, set_first, stop_run};
 use crate::jobs::{
     self, Updated, Written, find_exact, get_jobs, ps_int, read_jobs, set_prop, state_in,
@@ -56,6 +56,8 @@ const MOST: usize = 8000;
 
 /// What [New-ChatqPhoneJob](src/phone-board.ps1) is given.
 pub struct Ask<'a> {
+    /// what the text was: `message`, or an alert's `reply`
+    pub noun: &'static str,
     pub row: &'a NewRow,
     /// [Kind::Continue] sends its own words: `text` is then empty
     pub kind: Kind,
@@ -221,7 +223,8 @@ pub struct Requeued {
 /// chat you run yourself is refused, a chat or job that went on at the PC
 /// since the alert does nothing, then the job's own refusals, the mode under
 /// the cap, and [requeue::judge]. `name` is the act as the phone sent it.
-/// Nothing of the message picks the job or the mode. None hands it over.
+/// Nothing of the message picks the job or the mode. Where this PC cannot
+/// judge it, the words say so.
 pub fn plan_requeue(
     p: &Paths,
     entry: &AlertEntry,
@@ -230,9 +233,10 @@ pub fn plan_requeue(
     cap: &str,
     env: &Env,
     now: Instant,
-) -> Option<RequeuePlan> {
+) -> RequeuePlan {
     let (fl, zone) = (env.fl, env.zone);
-    let say = |say: String| Some(RequeuePlan::Say { say, moved: false });
+    let say = |say: String| RequeuePlan::Say { say, moved: false };
+    let unable = |why: &str| say(cannot(&name.to_ascii_lowercase(), why));
     if entry.live {
         return say(live_refused_say(name));
     }
@@ -242,32 +246,40 @@ pub fn plan_requeue(
         .as_deref()
         .filter(|id| !id.is_empty())
         .and_then(|id| find_exact(&jobs, id));
-    if let Some(why) = moved_since(p, env, entry, job, false, now)?.why {
+    let Some(moved) = moved_since(p, env, entry, job, false, now) else {
+        return unable("the job or its chat cannot be read");
+    };
+    if let Some(why) = moved.why {
         let said = match (why, job) {
             (Why::Answered, Some(job)) => {
                 // PowerShell's write throws with no history, so it never says
-                // the job is closed: hand it over
-                get(Some(job), "history")?;
-                return Some(RequeuePlan::Close {
+                // the job is closed
+                if get(Some(job), "history").is_none() {
+                    return unable(NO_HISTORY);
+                }
+                return RequeuePlan::Close {
                     id: to_ps_string(get(Some(job), "id")),
                     say: answered_say(job, name),
-                });
+                };
             }
             (Why::Job, Some(job)) => moved_say(job, name),
             _ => typed_say(job, entry, name),
         };
-        return Some(RequeuePlan::Say {
+        return RequeuePlan::Say {
             say: said,
             moved: true,
-        });
+        };
     }
     let label = job_label(job, entry);
     if let Err(why) = requeue_check(act, job, &label) {
         return say(why);
     }
-    let job = job?;
-    Some(match requeue_on(p, job, act, cap, env, now)? {
-        Ok(go) => RequeuePlan::Go {
+    // requeue_check refuses no job
+    let Some(job) = job else {
+        return say(gone_say(&label, act));
+    };
+    match requeue_on(p, job, act, cap, env, now) {
+        Some(Ok(go)) => RequeuePlan::Go {
             id: go.id,
             act: name.to_string(),
             kind: act,
@@ -275,12 +287,17 @@ pub fn plan_requeue(
             say: go.say,
             known: go.known,
         },
-        Err(why) => RequeuePlan::Say {
-            say: why,
-            moved: false,
-        },
-    })
+        Some(Err(why)) => say(why),
+        None if get(Some(job), "history").is_none() => unable(NO_HISTORY),
+        None => unable(UNJUDGED),
+    }
 }
+
+/// Set-ChatqJobState throws with no history.
+const NO_HISTORY: &str = "the job's file has no history";
+
+/// What [requeue::judge] leaves unjudged.
+const UNJUDGED: &str = "its prompt, chat or sandbox cannot be read";
 
 /// A retry or an allow to be written: the job, the mode it is queued again in
 /// (empty: its own), and the words once it is.
@@ -295,7 +312,7 @@ struct Requeueing {
 /// [Reset-ChatqPhoneJob](src/phone.ps1) of `job`, found in a state the act
 /// takes, up to its write: the mode under `cap`, [requeue::judge] and the
 /// words, the alert's reply and the board's alike. Err is the queue's
-/// refusal; None hands it over.
+/// refusal; None where this PC cannot judge it.
 fn requeue_on(
     p: &Paths,
     job: &Value,
@@ -335,10 +352,6 @@ fn requeue_on(
             (mode, format!(" in {}", lim.mode), note)
         }
         Requeue::Retry if ieq(&field("provider"), "codex") => {
-            // PowerShell compares these words by its culture
-            if !field("sandbox").is_ascii() {
-                return None;
-            }
             // the cap set as the job's own pick, its chat's left as it is on
             // the job; the run then leaves the chat in it (spike S11)
             let (mut mode, mut note) = (String::new(), String::new());
@@ -503,8 +516,8 @@ fn not_queued(job: &Value) -> String {
 /// the handle `pick`: found by its id and `#n`, not gone on since the board
 /// showed it ([moved_on]; `now`, `skip` and `stop` read no transcript), then
 /// the act's own state check, in the board's words. `act` is as the phone
-/// sent it; `cap` is `reply.maxMode`. None hands it over, a job PowerShell's
-/// write would throw on too.
+/// sent it; `cap` is `reply.maxMode`. A job this cannot judge, or whose write
+/// PowerShell would throw on, is refused with why.
 pub fn plan_job_act(
     p: &Paths,
     pick: &Pick,
@@ -512,27 +525,20 @@ pub fn plan_job_act(
     cap: &str,
     env: &Env,
     now: Instant,
-) -> Option<JobActPlan> {
+) -> JobActPlan {
     let (fl, zone) = (env.fl, env.zone);
-    let seq = pick.seq?;
+    let seq = pick.seq.unwrap_or(0);
     let jobs = get_jobs(&p.queue_dir(), fl, zone);
     let mut job = find_exact(&jobs, pick.job_id.as_deref().unwrap_or(""));
-    if let Some(j) = job {
-        // never another under its id; a `#n` that is no number throws there
-        if ps_int(get(Some(j), "seq"), fl)? != seq {
-            job = None;
-        } else if !get(Some(j), "seq").is_some_and(Value::is_i64) {
-            // the ack would not name it as PowerShell's cast does
-            return None;
-        }
+    // never another under its id; a `#n` that is no number is none
+    if job.is_some_and(|j| ps_int(get(Some(j), "seq"), fl) != Some(seq)) {
+        job = None;
     }
-    let plan = |job: Option<&Value>, does| {
-        Some(JobActPlan {
-            job: job.cloned(),
-            seq,
-            act: act.to_string(),
-            does,
-        })
+    let plan = |job: Option<&Value>, does| JobActPlan {
+        job: job.cloned(),
+        seq,
+        act: act.to_string(),
+        does,
     };
     let Some(job) = job else {
         let say = format!("#{seq} is gone - nothing to {act}");
@@ -554,12 +560,18 @@ pub fn plan_job_act(
     };
     let n = field("seq");
     let refuse = |say: String| plan(Some(job), JobDo::Refuse(say));
+    let cannot_act = |why: &str| refuse(cannot(&act.to_ascii_lowercase(), why));
     // Set-ChatqJobState throws with no history
-    let writes = || get(Some(job), "history").map(|_| ());
-    match moved_on(p, &shown, fl, zone, now)?.why {
+    let writes = || get(Some(job), "history").is_some();
+    let Some(moved) = moved_on(p, &shown, fl, zone, now) else {
+        return cannot_act("the job or its chat cannot be read");
+    };
+    match moved.why {
         Some(Why::Job) => return refuse(now_say(job)),
         Some(Why::Answered) => {
-            writes()?;
+            if !writes() {
+                return cannot_act(NO_HISTORY);
+            }
             let say = format!(
                 "#{n} was answered in the chat at the PC and is closed - the list is out of date, refresh it"
             );
@@ -583,7 +595,9 @@ pub fn plan_job_act(
         if let Err(say) = skip_check(Some(job), &label) {
             return refuse(say);
         }
-        writes()?;
+        if !writes() {
+            return cannot_act(NO_HISTORY);
+        }
         return plan(Some(job), JobDo::Skip);
     }
     if is("stop") {
@@ -597,15 +611,23 @@ pub fn plan_job_act(
     } else if is("allow") {
         Requeue::Allow
     } else {
-        return None;
+        return refuse(format!("nothing to {act}"));
     };
     if let Err(say) = requeue_check(kind, Some(job), &label) {
         return refuse(say);
     }
-    match requeue_on(p, job, kind, cap, env, now)? {
-        Ok(go) => plan(Some(job), JobDo::Requeue(Box::new(go))),
-        Err(say) => refuse(say),
+    match requeue_on(p, job, kind, cap, env, now) {
+        Some(Ok(go)) => plan(Some(job), JobDo::Requeue(Box::new(go))),
+        Some(Err(say)) => refuse(say),
+        None if get(Some(job), "history").is_none() => cannot_act(NO_HISTORY),
+        None => cannot_act(UNJUDGED),
     }
+}
+
+/// The phone's words for what this PC cannot do, where
+/// [Invoke-ChatqCompose](src/phone-board.ps1) has none of its own.
+fn cannot(verb: &str, why: &str) -> String {
+    format!("cannot {verb} it from here: {why}")
 }
 
 impl JobActPlan {
@@ -707,22 +729,20 @@ impl JobActPlan {
 
 /// [New-ChatqPhoneJob](src/phone-board.ps1) up to its write: a prompt's text
 /// and the same words still to run (a continue has neither), the chat's info,
-/// and its mode (a Codex chat's sandbox) brought down to the cap. None for
-/// each of its refusals, and where the chat or a queued prompt cannot be read.
-/// `chat` is [chat_info] of the row; `var` reads an environment variable.
+/// and its mode (a Codex chat's sandbox) brought down to the cap. Err is its
+/// refusal in its words, and why where the chat cannot be read. `chat` is
+/// [chat_info] of the row; `var` reads an environment variable.
 pub fn plan_prompt(
     p: &Paths,
     ask: &Ask,
     chat: impl FnOnce() -> Option<Result<Info, String>>,
     var: &dyn Fn(&str) -> Option<String>,
     fl: Flavour,
-) -> Option<Plan> {
+) -> Result<Plan, String> {
     let row = ask.row;
     if ask.kind == Kind::Prompt {
+        check_text(ask.text, ask.noun)?;
         let want = net_trim(ask.text);
-        if want.is_empty() || ask.text.encode_utf16().count() > MOST {
-            return None;
-        }
         // the same words for the same chat while the first is still to run
         let queue = p.queue_dir().to_string_lossy().into_owned();
         for j in read_jobs(&p.queue_dir(), fl) {
@@ -731,13 +751,21 @@ pub fn plan_prompt(
                 && ieq(&field("sessionId"), &row.id)
                 && ieq(&field("provider"), &row.provider)
                 && !ieq(&field("kind"), "continue")
-                && read_prompt(&queue, &j).ok()?.as_deref() == Some(want)
+                && read_prompt(&queue, &j).ok().flatten().as_deref() == Some(want)
             {
-                return None;
+                return Err(format!(
+                    "the same {} is already queued as #{} - nothing queued",
+                    ask.noun,
+                    field("seq")
+                ));
             }
         }
     }
-    let info = chat()?.ok()?;
+    let info = match chat() {
+        Some(Ok(info)) => info,
+        Some(Err(why)) => return Err(format!("nothing queued: {why}")),
+        None => return Err("nothing queued: the chat cannot be read".into()),
+    };
     let mut note = String::new();
     let mode = if ieq(&row.provider, "codex") {
         // a sandbox word here; a Claude mode an older chatq stored is none
@@ -793,13 +821,39 @@ pub fn plan_prompt(
         note,
     };
     match refusal(&plan.new_job()) {
-        Some(_) => None,
-        None => Some(plan),
+        Some(why) => Err(format!("nothing queued: {why}")),
+        None => Ok(plan),
     }
 }
 
+/// [New-ChatqPhoneJob](src/phone-board.ps1)'s checks of a text: not empty,
+/// [MOST] UTF-16 units at most. `noun` is what it was.
+fn check_text(text: &str, noun: &str) -> Result<(), String> {
+    if net_trim(text).is_empty() {
+        return Err(format!("an empty {noun} - nothing queued"));
+    }
+    let units = text.encode_utf16().count();
+    if units > MOST {
+        return Err(format!(
+            "that {noun} is {units} characters, {MOST} at most - nothing queued"
+        ));
+    }
+    Ok(())
+}
+
 /// A reply's prompt, planned. It holds the phone's text: no Debug.
-pub struct ReplyPlan {
+pub enum ReplyPlan {
+    /// queued
+    Go(Box<PromptGo>),
+    /// words only; `moved` where the chat or the job went on at the PC
+    Say { say: String, moved: bool },
+    /// the job was answered in its chat: closed, as the overlay would close
+    /// it, then said
+    Close { id: String, say: String },
+}
+
+/// A reply's prompt to be queued. It holds the phone's text: no Debug.
+pub struct PromptGo {
     plan: Plan,
     /// the job the alert was about, as it was read
     job: Option<Value>,
@@ -809,8 +863,8 @@ pub struct ReplyPlan {
 
 /// The `prompt` branch of [Invoke-ChatqReply](src/phone.ps1) up to its job,
 /// for the alert `entry`: the chat did not move on at the PC since it
-/// ([moved_on]), and [plan_prompt] takes it. None hands the message over.
-/// `cap` is [max_mode](crate::askhook::config::max_mode).
+/// ([moved_on]), and [plan_prompt] takes it; else the words that say why
+/// not. `cap` is [max_mode](crate::askhook::config::max_mode).
 pub fn plan_reply(
     p: &Paths,
     entry: &AlertEntry,
@@ -819,11 +873,16 @@ pub fn plan_reply(
     env: &Env,
     var: &dyn Fn(&str) -> Option<String>,
     now: Instant,
-) -> Option<ReplyPlan> {
+) -> ReplyPlan {
     let (fl, zone) = (env.fl, env.zone);
-    let text = string_of(payload, "text")?;
+    // `[string]$Payload.text`
+    let text = &to_ps_string(get(Some(payload), "text"));
     let held = |v: &Option<String>| v.clone().unwrap_or_default();
-    let sid = entry.session_id.as_deref().filter(|s| !s.is_empty())?;
+    let sid = entry.session_id.as_deref().filter(|s| !s.is_empty());
+    let say = |say: &str| ReplyPlan::Say {
+        say: say.to_string(),
+        moved: false,
+    };
     let provider = held(&entry.provider);
     let jobs = get_jobs(&p.queue_dir(), fl, zone);
     let job = entry
@@ -834,15 +893,51 @@ pub fn plan_reply(
         .cloned();
     let job = job.as_ref();
     let field = |n: &str| to_ps_string(get(job, n));
-    let moved = moved_since(p, env, entry, job, true, now)?;
-    if moved.why.is_some() {
-        return None;
+    let Some(moved) = moved_since(p, env, entry, job, true, now) else {
+        return say("nothing queued: the chat cannot be read");
+    };
+    if let Some(why) = moved.why {
+        const TAIL: &str = "nothing queued; answer this push if it still stands";
+        let said = match (why, job) {
+            (Why::Answered, Some(_)) => {
+                // PowerShell's write throws with no history
+                if get(job, "history").is_none() {
+                    return say(&format!("nothing queued: {NO_HISTORY}"));
+                }
+                let n = field("seq");
+                return ReplyPlan::Close {
+                    id: field("id"),
+                    say: format!("#{n} was answered in the chat at the PC and is closed - {TAIL}"),
+                };
+            }
+            (Why::Job, Some(_)) => format!(
+                "#{} is {} now, not as that alert saw it - {TAIL}",
+                field("seq"),
+                field("state")
+            ),
+            _ => {
+                let name = [field("title"), held(&entry.title)]
+                    .into_iter()
+                    .find(|s| !s.is_empty())
+                    .unwrap_or_else(|| "that chat".into());
+                format!("{name} moved on at the PC since that alert - {TAIL}")
+            }
+        };
+        return ReplyPlan::Say {
+            say: said,
+            moved: true,
+        };
     }
+    let Some(sid) = sid else {
+        return say("that alert is not about a chat - nothing queued");
+    };
     let (at, cwd) = match job {
         Some(_) => (field("path"), field("cwd")),
         None => (held(&entry.path), held(&entry.cwd)),
     };
-    let row = row_by_id(p, env, sid, &provider, &at, &cwd)?;
+    let Some(row) = row_by_id(p, env, sid, &provider, &at, &cwd) else {
+        return say("that chat is gone - nothing queued");
+    };
     // the job's mode no higher than the chat's own once a prompt went into it
     // after the job ended, or it was closed as answered there
     let ended = job.and_then(|j| ms_of(get(Some(j), "endedAt"), fl, zone));
@@ -872,13 +967,16 @@ pub fn plan_reply(
             Some(_) => Some(Some(field("home"))),
             None => entry.home.clone(),
         },
+        noun: "reply",
     };
-    let plan = plan_prompt(p, &ask, || chat_info(p, &row, env), var, fl)?;
-    Some(ReplyPlan {
-        plan,
-        job: job.cloned(),
-        live: entry.live,
-    })
+    match plan_prompt(p, &ask, || chat_info(p, &row, env), var, fl) {
+        Ok(plan) => ReplyPlan::Go(Box::new(PromptGo {
+            plan,
+            job: job.cloned(),
+            live: entry.live,
+        })),
+        Err(why) => say(&why),
+    }
 }
 
 /// A board's send, planned. It holds the phone's text: no Debug.
@@ -886,14 +984,16 @@ pub struct SendPlan {
     plan: Plan,
 }
 
-/// The chat of the board's handle `pick` as it is now. None where it is gone
+/// The chat of the board's handle `pick` as it is now. Err where it is gone,
 /// or cannot be read, or a prompt went into it since the board showed it
 /// ([moved_on]).
-fn row_of(p: &Paths, pick: &Pick, env: &Env, now: Instant) -> Option<NewRow> {
+fn row_of(p: &Paths, pick: &Pick, env: &Env, now: Instant) -> Result<NewRow, String> {
     let held = |v: &Option<String>| v.clone().unwrap_or_default();
-    let sid = pick.session_id.as_deref().filter(|s| !s.is_empty())?;
+    let sid = pick.session_id.as_deref().filter(|s| !s.is_empty());
     let (provider, path, cwd) = (held(&pick.provider), held(&pick.path), held(&pick.cwd));
-    let row = row_by_id(p, env, sid, &provider, &path, &cwd)?;
+    let Some(row) = sid.and_then(|sid| row_by_id(p, env, sid, &provider, &path, &cwd)) else {
+        return Err("that chat is gone - nothing queued".into());
+    };
     let shown = Shown {
         since: pick.at,
         since_len: pick.len,
@@ -902,18 +1002,21 @@ fn row_of(p: &Paths, pick: &Pick, env: &Env, now: Instant) -> Option<NewRow> {
         session_id: &row.id,
         ..Shown::default()
     };
-    if moved_on(p, &shown, env.fl, env.zone, now)?.why.is_some() {
-        return None;
+    match moved_on(p, &shown, env.fl, env.zone, now) {
+        None => Err("nothing queued: the chat cannot be read".into()),
+        Some(moved) if moved.why.is_some() => {
+            Err("that chat moved on at the PC - the list is out of date, refresh it".into())
+        }
+        Some(_) => Ok(row),
     }
-    Some(row)
 }
 
 /// The `send` branch of [Invoke-ChatqCompose](src/phone-board.ps1) up to its
 /// job, for the handle's record `pick`: its chat is as the board showed it
 /// ([row_of]), and [plan_prompt] takes the text. Nothing else of the payload
 /// is read: the chat and its config dir are the pick's, the mode the chat's
-/// own under `cap` ([max_mode](crate::askhook::config::max_mode)). None hands
-/// the message over.
+/// own under `cap` ([max_mode](crate::askhook::config::max_mode)). Err is the
+/// refusal in its words.
 pub fn plan_send(
     p: &Paths,
     pick: &Pick,
@@ -922,8 +1025,9 @@ pub fn plan_send(
     env: &Env,
     var: &dyn Fn(&str) -> Option<String>,
     now: Instant,
-) -> Option<SendPlan> {
-    let text = string_of(payload, "text")?;
+) -> Result<SendPlan, String> {
+    // `[string]$Payload.text`
+    let text = &to_ps_string(get(Some(payload), "text"));
     let row = row_of(p, pick, env, now)?;
     let ask = Ask {
         row: &row,
@@ -933,9 +1037,10 @@ pub fn plan_send(
         mode: "",
         own_if_lower: false,
         home: pick.home.clone(),
+        noun: "message",
     };
     let plan = plan_prompt(p, &ask, || chat_info(p, &row, env), var, env.fl)?;
-    Some(SendPlan { plan })
+    Ok(SendPlan { plan })
 }
 
 /// The chat a board's `open` is for, as Show-ChatFresh is given it.
@@ -990,8 +1095,8 @@ pub struct ContinuePlan {
 
 /// The `continue` branch of [Invoke-ChatqCompose](src/phone-board.ps1) up to
 /// its job: the chat of `pick` is as the board showed it ([row_of]) and no job
-/// of it is queued or running. Nothing of the payload is read. None hands the
-/// message over.
+/// of it is queued or running. Nothing of the payload is read. Err is the
+/// refusal in its words.
 pub fn plan_continue(
     p: &Paths,
     pick: &Pick,
@@ -999,15 +1104,21 @@ pub fn plan_continue(
     env: &Env,
     var: &dyn Fn(&str) -> Option<String>,
     now: Instant,
-) -> Option<ContinuePlan> {
+) -> Result<ContinuePlan, String> {
     let row = row_of(p, pick, env, now)?;
     // of any kind, rule or provider, as PowerShell asks
-    let busy = get_jobs(&p.queue_dir(), env.fl, env.zone).iter().any(|j| {
+    let jobs = get_jobs(&p.queue_dir(), env.fl, env.zone);
+    let busy = jobs.iter().find(|j| {
         ieq(&to_ps_string(get(Some(j), "sessionId")), &row.id)
             && state_in(j, &["queued", "running"])
     });
-    if busy {
-        return None;
+    if let Some(j) = busy {
+        let field = |n: &str| to_ps_string(get(Some(j), n));
+        return Err(format!(
+            "#{} is {} for that chat already - nothing queued",
+            field("seq"),
+            field("state")
+        ));
     }
     let ask = Ask {
         row: &row,
@@ -1017,9 +1128,10 @@ pub fn plan_continue(
         mode: "",
         own_if_lower: false,
         home: pick.home.clone(),
+        noun: "message",
     };
     let plan = plan_prompt(p, &ask, || chat_info(p, &row, env), var, env.fl)?;
-    Some(ContinuePlan { plan })
+    Ok(ContinuePlan { plan })
 }
 
 impl ContinuePlan {
@@ -1084,16 +1196,6 @@ fn mark_cut(
     Ok(())
 }
 
-/// `[string]$Payload.<name>`; None for what is no string, which is left to the
-/// step.
-fn string_of<'a>(payload: &'a Value, name: &str) -> Option<&'a str> {
-    match get(Some(payload), name) {
-        None | Some(Value::Null) => Some(""),
-        Some(Value::String(s)) => Some(s),
-        Some(_) => None,
-    }
-}
-
 impl SendPlan {
     /// The rest of the `send` branch, once the message is saved: the job and
     /// the words, with what it goes after or waits on. A job of the chat's
@@ -1142,6 +1244,20 @@ impl SendPlan {
     }
 }
 
+/// Whether the phone's folder is a whole path, so that it is the same folder
+/// wherever a process is: a drive's or a share's on Windows - no device path
+/// and no bare `C:` - and one from the root elsewhere.
+fn whole_folder(cwd: &str, windows: bool) -> bool {
+    if !windows {
+        return cwd.starts_with('/');
+    }
+    match cwd.as_bytes() {
+        [d, b':', b'\\' | b'/', ..] => d.is_ascii_alphabetic(),
+        [b'\\' | b'/', b'\\' | b'/', server, ..] => !matches!(server, b'?' | b'.' | b'\\' | b'/'),
+        _ => false,
+    }
+}
+
 /// What [plan_new_chat] is given besides the folder's handle and the payload.
 pub struct NewAsk<'a> {
     /// `reply.newMode`
@@ -1150,9 +1266,9 @@ pub struct NewAsk<'a> {
     pub cap: &'a str,
     /// whose time separator the neutral title's `HH:mm` takes
     pub culture: &'a Culture,
-    /// whether a drive letter's is a fixed drive
-    /// ([is_fixed_drive](crate::fsx::is_fixed_drive))
-    pub fixed: fn(char) -> bool,
+    /// whether the folder is there, asked under a limit
+    /// ([folder_there](crate::fsx::folder_there))
+    pub there: fn(&Path) -> Folder,
 }
 
 /// A board's `new`, planned. It holds the phone's text: no Debug.
@@ -1171,13 +1287,9 @@ pub struct NewPlan {
 /// [New-ChatqPhoneNewChat](src/phone-board.ps1) up to its write: a text, the
 /// folder of the handle `pick` - never one the payload names - a title of the
 /// name or a neutral one, and `reply.newMode` brought down to the cap, in the
-/// default config dir. None for each of its refusals and for what
-/// [check_new_chat_job] would not write. chatqd plans on its loop thread, so
-/// no disk is asked of a folder but one on a lettered fixed drive: a share,
-/// or a mapped drive whose server is gone, would hold the loop, and is the
-/// step's.
-///
-/// Deferred: DEFERRED.md "What the console still leaves to steps"
+/// default config dir. Err is each of its refusals in its words, and that of
+/// what [check_new_chat_job] would not write. chatqd plans on its loop thread,
+/// so the folder, a share's too, is asked about only so long.
 pub fn plan_new_chat(
     p: &Paths,
     pick: &Pick,
@@ -1185,18 +1297,27 @@ pub fn plan_new_chat(
     ask: &NewAsk,
     env: &Env,
     now: Instant,
-) -> Option<NewPlan> {
-    let text = string_of(payload, "text")?;
-    if net_trim(text).is_empty() || text.encode_utf16().count() > MOST {
-        return None;
+) -> Result<NewPlan, String> {
+    const GONE: &str = "that folder is gone - nothing queued";
+    let text = &to_ps_string(get(Some(payload), "text"));
+    let cwd = pick.cwd.as_deref().filter(|c| !c.is_empty()).ok_or(GONE)?;
+    if !whole_folder(cwd, cfg!(windows)) {
+        return Err("cannot queue it from here: not a full folder path".into());
     }
-    let cwd = pick.cwd.as_deref()?;
-    let fixed = matches!(cwd.as_bytes(), [d, b':', b'\\' | b'/', ..]
-        if d.is_ascii_alphabetic() && (ask.fixed)(char::from(*d)));
-    if !fixed {
-        return None;
+    match (ask.there)(Path::new(cwd)) {
+        Folder::There => {}
+        Folder::Gone => return Err(GONE.into()),
+        Folder::NoAnswer => {
+            return Err("that folder did not answer in time - nothing queued".into());
+        }
     }
-    let spaced = blank_controls(string_of(payload, "name")?, env.fl)?;
+    check_text(text, "message")?;
+    // 5.1 keeps the soft hyphen; a character it may class otherwise goes by
+    // 7's table
+    let name = to_ps_string(get(Some(payload), "name"));
+    let spaced = blank_controls(&name, env.fl)
+        .or_else(|| blank_controls(&name, Flavour::Core))
+        .unwrap_or(name);
     // Limit-ChatqText $title 60: UTF-16 units, never half of a pair
     let mut units = 0;
     let cut: String = net_trim(&spaced)
@@ -1224,9 +1345,11 @@ pub fn plan_new_chat(
         mode: mode.to_string(),
         capped,
     };
-    plan.with_job(|chat, job| check_new_chat_job(p, chat, job, env.fl))
-        .ok()?;
-    Some(plan)
+    match plan.with_job(|chat, job| check_new_chat_job(p, chat, job, env.fl)) {
+        Ok(()) => Ok(plan),
+        Err(NewChatErr::Refused(why)) => Err(format!("nothing queued: {why}")),
+        Err(NewChatErr::Step(why)) => Err(format!("nothing queued: {why}")),
+    }
 }
 
 impl NewPlan {
@@ -1307,6 +1430,11 @@ pub enum BoardPlan {
     Send(Box<SendPlan>),
     Continue(Box<ContinuePlan>),
     New(NewPlan),
+    /// refused, in these words
+    Refused {
+        say: String,
+        new: bool,
+    },
 }
 
 impl BoardPlan {
@@ -1323,6 +1451,15 @@ impl BoardPlan {
             BoardPlan::Send(send) => send.run(p, fl, zone, now, waits),
             BoardPlan::Continue(go) => go.run(p, fl, zone, now),
             BoardPlan::New(new) => new.run(p, fl, zone, now),
+            BoardPlan::Refused { say, new } => Replied {
+                say: say.clone(),
+                // New-ChatqJob's own words can name the folder, which the
+                // push never carries
+                push: (*new && say.starts_with("nothing queued:"))
+                    .then(|| "no new chat queued - the folder could not be used".into()),
+                about: None,
+                trouble: None,
+            },
         }
     }
 }
@@ -1365,6 +1502,16 @@ pub struct Replied {
 }
 
 impl Replied {
+    /// Words with nothing queued.
+    fn said(say: &str) -> Replied {
+        Replied {
+            say: say.to_string(),
+            push: None,
+            about: None,
+            trouble: None,
+        }
+    }
+
     /// Saved, and then the job did not write.
     fn nothing(why: &str) -> Replied {
         Replied {
@@ -1377,6 +1524,15 @@ impl Replied {
 }
 
 impl ReplyPlan {
+    /// Whether the chat or the job went on at the PC, so that nothing was
+    /// queued.
+    pub fn moved(&self) -> bool {
+        matches!(
+            self,
+            ReplyPlan::Say { moved: true, .. } | ReplyPlan::Close { .. }
+        )
+    }
+
     /// The rest of the `prompt` branch, once the message is saved: the job,
     /// the old one closed where it waited on input, and the words. `waits`
     /// says whether the chat `sid` under the config dir `home` is on a prompt
@@ -1389,16 +1545,34 @@ impl ReplyPlan {
         now: Instant,
         waits: impl FnOnce(&str, &str) -> bool,
     ) -> Replied {
-        let made = match self.plan.make(p, fl, zone, now) {
+        let go = match self {
+            ReplyPlan::Go(go) => go,
+            ReplyPlan::Say { say, .. } => return Replied::said(say),
+            ReplyPlan::Close { id, say } => {
+                const ANSWERED: &str = "answered in the chat";
+                let result = json!({"kind": "skipped", "reason": ANSWERED});
+                let to = (&["needs-input"][..], "skipped", ANSWERED);
+                // one that left needs-input meanwhile is left as it is
+                return match jobs::finish_job(p, id, to, result, (fl, now, Some(zone))) {
+                    Ok(_) => Replied::said(say),
+                    Err(e) => {
+                        let mut r = Replied::nothing("the job's file will not write");
+                        r.trouble = Some(format!("job {id} could not be closed: {e}"));
+                        r
+                    }
+                };
+            }
+        };
+        let made = match go.plan.make(p, fl, zone, now) {
             Ok(made) => made,
             Err(why) => return Replied::nothing(&why),
         };
         let mut new = made.job;
         let seq = made.seq;
         let title = to_ps_string(get(Some(&new), "title"));
-        let note = &self.plan.note;
+        let note = &go.plan.note;
         let mut trouble = None;
-        if let Some(old) = self.job.as_ref().filter(|j| state_in(j, &["needs-input"])) {
+        if let Some(old) = go.job.as_ref().filter(|j| state_in(j, &["needs-input"])) {
             let id = to_ps_string(get(Some(old), "id"));
             let reason = format!("answered from the phone with #{seq}");
             if let Err(e) = jobs::finish_job(
@@ -1414,7 +1588,7 @@ impl ReplyPlan {
         let mut say = format!("queued #{seq} for {title}{note}");
         // a chat you run yourself, still on a prompt at the PC
         let field = |n: &str| to_ps_string(get(Some(&new), n));
-        if self.live && waits(&field("home"), &field("sessionId")) {
+        if go.live && waits(&field("home"), &field("sessionId")) {
             say = held_at_pc(p, &made.id, &mut new, note, fl, zone);
         }
         Replied {
@@ -1429,12 +1603,39 @@ impl ReplyPlan {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+    use crate::fsx::{FOLDER_WAIT, folder_there};
     use std::fs;
 
-    /// The drive is asked about before the disk: chatqd plans on its loop
-    /// thread.
     #[test]
-    fn a_new_chat_is_planned_only_for_a_folder_on_a_fixed_drive() {
+    fn a_folder_is_whole_from_a_drive_a_share_or_the_root() {
+        for cwd in [r"C:\x", "c:/x", r"\\srv\x", "//srv/x"] {
+            assert!(whole_folder(cwd, true), "{cwd}");
+        }
+        for cwd in [
+            r"\\?\C:\x",
+            r"\\.\pipe",
+            r"\\",
+            r"\x",
+            "/x",
+            "work",
+            "C:work",
+            "C:",
+            "",
+        ] {
+            assert!(!whole_folder(cwd, true), "{cwd}");
+        }
+        for cwd in ["/", "/Users/a/work", "//srv/x"] {
+            assert!(whole_folder(cwd, false), "{cwd}");
+        }
+        for cwd in ["work", "./work", r"C:\x", "~/work", ""] {
+            assert!(!whole_folder(cwd, false), "{cwd}");
+        }
+    }
+
+    /// Any whole folder that is there, a share's too; no device path or bare
+    /// drive, and no answer is not "gone".
+    #[test]
+    fn a_new_chat_is_planned_only_for_a_whole_folder_that_answers() {
         let root = std::env::temp_dir().join(format!("chatq-plan-new-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("work")).unwrap();
@@ -1445,7 +1646,7 @@ mod tests {
             claude_home: root.join("claude"),
         };
         let culture = Culture::invariant();
-        let plan = |cwd: &str, fixed: fn(char) -> bool| {
+        let plan = |cwd: &str, there: fn(&Path) -> Folder| {
             let pick = Pick {
                 cwd: Some(cwd.to_string()),
                 ..Default::default()
@@ -1454,27 +1655,39 @@ mod tests {
                 mode: "default",
                 cap: KEEP,
                 culture: &culture,
-                fixed,
+                there,
             };
             let payload = json!({"text": "x"});
-            plan_new_chat(&p, &pick, &payload, &ask, &env, Instant::default()).is_some()
+            plan_new_chat(&p, &pick, &payload, &ask, &env, Instant::default()).err()
         };
+        let real: fn(&Path) -> Folder = |d| folder_there(d, FOLDER_WAIT);
         let work = root.join("work");
         let work = work.to_str().unwrap();
-        assert!(plan(work, |_| true));
-        assert!(!plan(work, |_| false), "a network or removable drive");
-        for share in [
-            r"\\srv\x",
-            "//srv/x",
-            r"\\?\C:\Windows",
-            "work",
-            "C:work",
-            "",
-        ] {
-            assert!(
-                !plan(share, |_| panic!("asked of no drive letter")),
+        assert_eq!(plan(work, real), None);
+        for share in [r"\\?\C:\Windows", "work", "C:work", "C:"] {
+            assert_eq!(
+                plan(share, |_| panic!("asked of no whole folder")).as_deref(),
+                Some("cannot queue it from here: not a full folder path"),
                 "{share:?}"
             );
+        }
+        // a share is asked, and what no answer says is not "gone"
+        for share in [r"\\srv\x", work] {
+            assert_eq!(
+                plan(share, |_| Folder::NoAnswer).as_deref(),
+                Some("that folder did not answer in time - nothing queued"),
+                "{share}"
+            );
+            assert_eq!(
+                plan(share, |_| Folder::Gone).as_deref(),
+                Some("that folder is gone - nothing queued"),
+                "{share}"
+            );
+        }
+        // the folder's own share of this PC, where it is reachable
+        let unc = format!(r"\\localhost\{}$\{}", &work[..1], &work[3..]);
+        if Path::new(&unc).is_dir() {
+            assert_eq!(plan(&unc, real), None);
         }
         assert!(!p.queue_dir().exists(), "a plan writes nothing");
         let _ = fs::remove_dir_all(&root);

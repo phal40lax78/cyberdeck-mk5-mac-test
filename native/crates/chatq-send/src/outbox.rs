@@ -30,7 +30,7 @@ const MAX_AGE_MINUTES: f64 = 30.0;
 pub trait Outlet {
     /// Why `next` is left to PowerShell's sender, None for one sent here.
     /// `next` is None for the held summary.
-    fn theirs(&mut self, next: Option<&Path>) -> Option<String>;
+    fn theirs(&mut self) -> Option<String>;
     /// Send-ChatqHeldSummary
     fn summary(&mut self);
     /// Send-ChatqAlert, and what it left in `$script:ChatqAlertReport`
@@ -61,7 +61,7 @@ pub struct Left {
 pub fn send_all(cx: &Cx, outlet: &mut dyn Outlet) -> Result<usize, Left> {
     // quiet hours over with alerts held: the summary first
     if gates::held_waiting(cx.paths, SystemTime::from((cx.now)())) {
-        if let Some(why) = outlet.theirs(None) {
+        if let Some(why) = outlet.theirs() {
             return Err(Left {
                 name: "the held summary".into(),
                 why,
@@ -102,13 +102,14 @@ pub fn send_all(cx: &Cx, outlet: &mut dyn Outlet) -> Result<usize, Left> {
                 // once each, whatever happens: a file that cannot be deleted
                 // is not sent again and again
                 done.insert(name.clone());
-                if let Some(why) = outlet.theirs(Some(&f)) {
+                if let Some(why) = outlet.theirs() {
                     return Err(Left { name, why });
                 }
                 match catch_unwind(AssertUnwindSafe(|| one(cx, outlet, &f, &name))) {
                     Ok(Ok(sent)) => n += usize::from(sent),
                     Ok(Err(why)) => (cx.log)(&format!("{name}: {why}")),
-                    Err(p) => (cx.log)(&format!("{name}: {}", panic_text(&*p))),
+                    // what a panic says can quote the alert
+                    Err(_) => (cx.log)(&format!("{name}: a panic, left as it is")),
                 }
             }
         }
@@ -130,7 +131,7 @@ fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
 
 /// `[int]$a.priority`
 fn priority(v: Option<&Value>) -> Result<i32, String> {
-    let bad = || format!("the priority is no number: {}", to_ps_string(v));
+    let bad = || "the priority is no number".to_string();
     let n = match v {
         None | Some(Value::Null) => 0.0,
         Some(Value::Bool(b)) => f64::from(u8::from(*b)),
@@ -178,8 +179,7 @@ fn one(cx: &Cx, outlet: &mut dyn Outlet, path: &Path, name: &str) -> Result<bool
                 ));
             }
         }
-        // PsOnly is asked about before this: a file changed since
-        Read::NotAnAlert | Read::PsOnly => (cx.log)(&format!("{name}: not an alert - dropped")),
+        Read::NotAnAlert => (cx.log)(&format!("{name}: not an alert - dropped")),
     }
     let _ = fs::remove_file(path);
     Ok(sent)
@@ -229,7 +229,7 @@ mod tests {
     }
 
     impl Outlet for Late<'_> {
-        fn theirs(&mut self, _next: Option<&Path>) -> Option<String> {
+        fn theirs(&mut self) -> Option<String> {
             None
         }
 

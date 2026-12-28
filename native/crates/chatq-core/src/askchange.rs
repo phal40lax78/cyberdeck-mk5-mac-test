@@ -18,6 +18,7 @@ use crate::paths::Paths;
 use crate::replyconfig;
 use crate::time::Flavour;
 use serde_json::{Map, Value, json};
+use std::path::Path;
 
 /// One line of what was done, as the window takes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,6 +87,15 @@ fn want(s: &Setup, change: impl FnOnce(&mut Want)) -> Want {
     w.at(&s.site)
 }
 
+/// What the config still wants of the plugin and cannot be written, chatqd
+/// not being here: a plugin that holds it is neither rewritten nor removed.
+fn needs_chatqd(s: &Setup) -> Option<Want> {
+    let cfg = read_config(&s.paths.config(), s.fl);
+    let w = askplugin::wanted(&cfg, askplugin::saver_on(s.paths), s.fl);
+    let there = Path::new(&s.paths.data).join("claude-plugin").is_dir();
+    (s.site.exe.is_none() && there && (w.permits || w.checkpoint)).then_some(w)
+}
+
 /// The plugin installed or updated to hold `want`; the inner Err is its own
 /// words, the outer one a file that could not be written.
 fn install(s: &Setup, want: Want, cli: Cli) -> Result<Result<(), String>, String> {
@@ -98,6 +108,13 @@ pub fn set_ask(s: &Setup, cli: Cli, on: bool) -> Result<Vec<Line>, String> {
     let mut out = Vec::new();
     if on {
         let w = want(s, |w| w.ask = true);
+        if !w.ask {
+            return Ok(vec![line(
+                "questions from the phone need chatqd, which is not in use here - not switched on",
+                "warn",
+                Some("ask-no-chatqd"),
+            )]);
+        }
         if let Err(say) = install(s, w, &mut *cli)? {
             let text = format!("questions from the phone stay off - {say}");
             return Ok(vec![line(text, "warn", None)]);
@@ -125,6 +142,17 @@ pub fn set_ask(s: &Setup, cli: Cli, on: bool) -> Result<Vec<Line>, String> {
     if manual {
         out.push(line(
             "questions from the phone off - take the PermissionRequest hook naming ask-hook.ps1 out of your Claude settings",
+            "dim",
+            None,
+        ));
+        return Ok(out);
+    }
+    if let Some(left) = needs_chatqd(s) {
+        out.push(line(
+            format!(
+                "questions from the phone off - the plugin chatq-ask is left as it is for {}: chatqd is not here to write it again",
+                askplugin::holds_text(&left)
+            ),
             "dim",
             None,
         ));
@@ -209,6 +237,16 @@ pub fn set_permit_chats(s: &Setup, cli: Cli, on: bool) -> Result<Vec<Line>, Stri
         return Ok(out);
     }
     put(s, "permit", "chats", false)?;
+    if let Some(left) = needs_chatqd(s) {
+        return Ok(vec![line(
+            format!(
+                "approvals in your own chats off - the plugin chatq-ask is left as it is for {}: chatqd is not here to write it again",
+                askplugin::holds_text(&left)
+            ),
+            "dim",
+            None,
+        )]);
+    }
     let left = want(s, |_| {});
     let said = if left.any() {
         match install(s, left, cli)? {

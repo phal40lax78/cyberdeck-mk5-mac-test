@@ -109,6 +109,9 @@ fn world(name: &str) -> World {
         "message": {"content": [{"type": "tool_use", "id": "toolu_it", "name": "Bash",
             "input": {"command": "cargo build"}}]}});
     fs::write(&transcript, format!("{call}\n")).unwrap();
+    let ver = env!("CARGO_PKG_VERSION");
+    let loader = format!("$script:ChatVersion = '{ver}'\r\n");
+    fs::write(paths.loader(), loader).unwrap();
 
     let stdin = json!({
         "session_id": SID, "transcript_path": transcript, "cwd": cwd,
@@ -151,6 +154,8 @@ impl World {
             .env("CHATQ_ASK_WAIT_SECONDS", wait_secs.to_string())
             .env("CHATQ_ASK_STEP_MS", "50")
             .env("CHATQ_NATIVE_SEAMS", &seams_file)
+            // the chatqd a watcher would be started from
+            .env("CHATQ_CHATQD", BIN)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -588,6 +593,8 @@ impl World {
             .env("CHATQ_ASK_WAIT_SECONDS", wait_secs.to_string())
             .env("CHATQ_ASK_STEP_MS", "50")
             .env("CHATQ_NATIVE_SEAMS", &seams_file)
+            // the chatqd a watcher would be started from
+            .env("CHATQ_CHATQD", BIN)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

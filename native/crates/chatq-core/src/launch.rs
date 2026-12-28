@@ -236,6 +236,9 @@ pub fn ps_watcher_args(cmd: &str) -> Vec<String> {
 /// How long preflight's `chatqd version` may take.
 const PREFLIGHT: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// [preflight]'s answer for a binary that did not answer in time.
+pub const NO_ANSWER: &str = "no answer within 5 s";
+
 /// `chatqd version --root R`, at most 5 s, must exit 0 printing exactly
 /// `chatqd <version> <target>` ([Invoke-ChatqNativePreflight](src/watcher.ps1)).
 /// No console window, whoever asks.
@@ -263,7 +266,7 @@ pub fn preflight(bin: &Path, root: &str, version: &str) -> Result<(), String> {
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err("no answer within 5 s".into());
+                return Err(NO_ANSWER.into());
             }
         }
     };
@@ -499,6 +502,17 @@ fn strike(
         &p.fuse(),
         &pretty(&json!({"version": version, "strikes": strikes, "alerted": alerted})),
     )
+}
+
+/// fuse.json gone: what `chatqrun -Now` and `chatinstall` ask, by
+/// `chatqd unfuse`. A new version clears it by itself. One that is not there
+/// is cleared.
+pub fn clear_fuse(p: &Paths) -> std::io::Result<()> {
+    let _held = launch_lock(p);
+    match fs::remove_file(p.fuse()) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
 }
 
 /// 3 strikes within 24 h for the same version: PowerShell until the version
@@ -827,9 +841,10 @@ pub fn hooks_native(
 }
 
 /// [hooks_native] over this machine: the environment, the files and the
-/// real preflight. `cfg` is config.json as read. The binary's full path, or
-/// None for the PowerShell hooks.
-pub fn hooks_exe(p: &Paths, version: &str, now: Instant, cfg: &Value) -> Option<String> {
+/// real preflight. An old `hooks: "ps"` or `CHATQ_ENGINE_HOOKS=ps` is read
+/// as if absent: chatqd has no PowerShell hooks to leave them to. The
+/// binary's full path, or None where none can be used.
+pub fn hooks_exe(p: &Paths, version: &str, now: Instant) -> Option<String> {
     let env = |n: &str| std::env::var(n).ok();
     let chatqd = env("CHATQ_CHATQD");
     let bin = binary_path(p, version, chatqd.as_deref());
@@ -840,11 +855,11 @@ pub fn hooks_exe(p: &Paths, version: &str, now: Instant, cfg: &Value) -> Option<
         p,
         version,
         now,
-        env("CHATQ_ENGINE_HOOKS").as_deref(),
-        cfg,
+        None,
+        &json!({}),
         Ask {
             engine_env: None,
-            cfg,
+            cfg: &json!({}),
             native_os: cfg!(windows),
             bin: &bin,
             stable: (!named).then_some(stable.as_path()),
@@ -1029,6 +1044,13 @@ mod tests {
         assert!(!fuse_blown(&p, "1.0.1", now), "a new version starts clean");
         record_strike(&p, "1.0.1", "crash", Some(4), now).unwrap();
         assert!(!fuse_blown(&p, "1.0.0", now), "and the old record is gone");
+        for _ in 0..3 {
+            record_strike(&p, "1.0.1", "crash", None, now).unwrap();
+        }
+        assert!(fuse_blown(&p, "1.0.1", now));
+        clear_fuse(&p).unwrap();
+        assert!(!fuse_blown(&p, "1.0.1", now), "cleared by hand");
+        clear_fuse(&p).unwrap();
     }
 
     #[test]

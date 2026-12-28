@@ -205,15 +205,13 @@ fn what_is_not_a_request_is_usage_and_another_format_says_nothing() {
 #[test]
 fn what_only_powershell_reads_is_left_to_it_untouched() {
     // replies off, so the outbox's check would not have looked
-    let root = Root::new("psonly", channels());
-    fs::write(root.paths.replies(), r#"[{"since": 1}]"#).unwrap();
     let hours = Root::new(
         "psonly-hours",
         json!({"toast": false, "ntfy": {"topic": "t"}, "reply": {"hours": "0x10"}}),
     );
     let lossy = Root::new("psonly-config", channels());
     fs::write(lossy.paths.config(), b"{\"toast\": false, \"x\": \"\xff\"}").unwrap();
-    for r in [&root, &hours, &lossy] {
+    for r in [&hours, &lossy] {
         let before = r.files();
         for verb in ["start", "qr", "cancel", "forget", "test", "trusted"] {
             let (code, out, _) = r.call(&[verb, "--format", "1"], &ask().to_string());
@@ -223,6 +221,19 @@ fn what_only_powershell_reads_is_left_to_it_untouched() {
         assert_eq!(r.captured(""), 0);
         assert_eq!(r.logs(), "");
     }
+}
+
+/// A replies.json that is a list reads as one that does not parse: a new
+/// pairing puts it aside, and nothing in it is lost.
+#[test]
+fn a_replies_file_that_is_a_list_is_put_aside() {
+    let root = Root::new("replies-list", channels());
+    let list = r#"[{"since": 1}]"#;
+    fs::write(root.paths.replies(), list).unwrap();
+    let (code, out, _) = root.call(&["start", "--format", "1"], &ask().to_string());
+    assert_eq!(code, 0, "{out}");
+    let bad = root.paths.replies().with_file_name("replies.json.bad");
+    assert_eq!(fs::read_to_string(bad).unwrap(), list);
 }
 
 #[test]

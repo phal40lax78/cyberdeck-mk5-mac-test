@@ -16,7 +16,6 @@ use super::boardact::Done;
 use super::looping::{Live, holds_of};
 use super::reply::{Effects, Reply, Sending, Taken};
 use super::runio::RunLive;
-use super::step::{self, Outcome};
 use super::{Ctx, probe};
 use chatq_core::answered::close_answered;
 use chatq_core::askhook::leftovers::alive_by_process;
@@ -43,7 +42,7 @@ use chatq_send::Alert;
 use chatq_send::answer::ts_double;
 use chatq_send::pairing;
 use chatq_send::reply::job_mark;
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{TimeDelta, Utc};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -52,8 +51,6 @@ use std::{fmt, io};
 /// The effects of one poll.
 pub(super) struct Phone<'h, 'c> {
     pub live: &'h mut Live<'c>,
-    /// the loop's pass, which a step's record names
-    pub pass: u32,
     /// the poll's `-Quick`
     pub quick: bool,
     /// `"#<seq>"` of the run the poll happens inside
@@ -61,23 +58,6 @@ pub(super) struct Phone<'h, 'c> {
 }
 
 impl Effects for Phone<'_, '_> {
-    fn step(&mut self, op: &str, w: &WatchState, args: Value) -> Outcome {
-        // one Send now throttle and one rate limit toast a day for both: the
-        // step is told chatqd's last of each, and says its own back
-        let mut args = args;
-        time_to_step("wakeAt", self.live.wake_asked, &mut args);
-        time_to_step("limitedAt", self.live.limited_toasted, &mut args);
-        board_to_step(self.live.board_stale, &mut args);
-        let out = step::run(self.live.ctx, self.pass, op, self.job.as_deref(), w, args);
-        time_from_step("wakeAt", &out, &mut self.live.wake_asked);
-        time_from_step("limitedAt", &out, &mut self.live.limited_toasted);
-        board_from_step(&out, &mut self.live.board_stale);
-        // a step may have changed what the kept board shows
-        self.live.board_cache = None;
-        self.live.board_scan = None;
-        out
-    }
-
     fn act(&mut self, w: &mut WatchState, reply: &Reply) -> Result<(), String> {
         match reply {
             // a refusal gets no new link
@@ -105,6 +85,7 @@ impl Effects for Phone<'_, '_> {
             Reply::Read(r) => self.read(&r.0, &r.1)?,
             Reply::Status(r) => self.status(w, &r.0, &r.1)?,
             Reply::Send(s) => self.send(w, s)?,
+            Reply::Turned(t) => self.turned(w, t)?,
             Reply::Board(c) => self.composed(w, c)?,
             // its own lines go to replies.log; nothing comes of a pairing
             // that is not trusted
@@ -117,42 +98,6 @@ impl Effects for Phone<'_, '_> {
             }
         }
         Ok(())
-    }
-}
-
-/// A time chatqd and the `reply` step each keep of what is done only so
-/// often, as the step's arg `name`: `wakeAt`, PowerShell's
-/// `$script:ChatqPhoneWakeAt`, and `limitedAt`, its
-/// `$script:ChatqPhoneLimitedAt`.
-fn time_to_step(name: &str, last: Option<Instant>, args: &mut Value) {
-    if let Some(at) = last {
-        args[name] = stamp_utc(at).into();
-    }
-}
-
-/// The later of chatqd's time and the `name` a step answered with.
-fn time_from_step(name: &str, out: &Outcome, last: &mut Option<Instant>) {
-    if let Outcome::Ok(_, result) = out
-        && let Some(at) = result.get(name).and_then(Value::as_str)
-        && let Ok(at) = DateTime::parse_from_rfc3339(at)
-    {
-        *last = (*last).max(Some(at.with_timezone(&Utc)));
-    }
-}
-
-/// The `reply` step's `dropBoard`: chatqd changed the queue since the step
-/// that kept a board for a resend (`$script:ChatqBoardCache`), so that one is
-/// not sent again.
-fn board_to_step(stale: bool, args: &mut Value) {
-    if stale {
-        args["dropBoard"] = true.into();
-    }
-}
-
-/// A step that answered has dropped it.
-fn board_from_step(out: &Outcome, stale: &mut bool) {
-    if let Outcome::Ok(..) = out {
-        *stale = false;
     }
 }
 
@@ -224,8 +169,9 @@ impl Phone<'_, '_> {
         self.log(&format!("-> {}", got.say));
         let queued = got.about.is_some();
         let about = got.about.or_else(|| {
-            self.find(entry)
-                .or_else(|| entry.live.then(|| acts::live_job(entry)))
+            self.find(entry).or_else(|| {
+                acts::about_live(false, entry, plan.moved()).then(|| acts::live_job(entry))
+            })
         });
         self.push(w, &got.say, about, queued);
     }
@@ -676,61 +622,5 @@ impl Phone<'_, '_> {
                 (true, say)
             }
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_step_drops_the_board_until_one_answers() {
-        let mut args = json!({});
-        board_to_step(false, &mut args);
-        assert_eq!(args, json!({}));
-        board_to_step(true, &mut args);
-        assert_eq!(args, json!({"dropBoard": true}));
-        let mut stale = true;
-        board_from_step(&Outcome::NoAnswer(5), &mut stale);
-        assert!(stale, "that step kept nothing new");
-        let answered = Outcome::Ok(Box::default(), Default::default());
-        board_from_step(&answered, &mut stale);
-        assert!(!stale);
-    }
-
-    #[test]
-    fn a_step_is_told_the_last_time_and_says_its_own_back() {
-        let at = |s: &str| DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc);
-        let (first, second) = (at("2026-10-18T10:00:00Z"), at("2026-10-18T10:01:00Z"));
-        let mut args = json!({});
-        time_to_step("wakeAt", None, &mut args);
-        assert_eq!(args, json!({}));
-        time_to_step("wakeAt", Some(first), &mut args);
-        time_to_step("limitedAt", Some(second), &mut args);
-        assert_eq!(args["wakeAt"], stamp_utc(first));
-        assert_eq!(args["limitedAt"], stamp_utc(second));
-
-        let ok = |result: Value| {
-            let Value::Object(m) = result else {
-                panic!("{result}")
-            };
-            Outcome::Ok(Box::default(), m)
-        };
-        let mut last = None;
-        time_from_step("wakeAt", &ok(json!({"acted": 1})), &mut last);
-        assert_eq!(last, None);
-        let answered = ok(json!({"wakeAt": stamp_utc(second)}));
-        time_from_step("limitedAt", &answered, &mut last);
-        assert_eq!(last, None, "each clock takes its own");
-        time_from_step("wakeAt", &answered, &mut last);
-        assert_eq!(last, Some(second));
-        // an older one does not turn the throttle back
-        time_from_step(
-            "wakeAt",
-            &ok(json!({"wakeAt": stamp_utc(first)})),
-            &mut last,
-        );
-        time_from_step("wakeAt", &Outcome::NoAnswer(5), &mut last);
-        assert_eq!(last, Some(second));
     }
 }

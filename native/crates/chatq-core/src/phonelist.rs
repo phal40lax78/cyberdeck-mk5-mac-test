@@ -22,8 +22,8 @@ use crate::live::tail::read_chunk_in;
 use crate::live::types::Entry;
 use crate::paths::{Paths, folder_key};
 use crate::phoneboard::{
-    Board, chat_acts, console_folders, field, first8, folder_there, job_holds, other_home, seq,
-    split_path,
+    Board, as_folder, chat_acts, console_folders, field, first8, folder_there, job_holds,
+    other_home, seq, split_path,
 };
 use crate::phonejob::{limit_phone_mode, phone_sandbox_ok};
 use crate::replystate::Pick;
@@ -218,10 +218,6 @@ fn read_meta(i: &ListIn, r: &Row, metas: &mut Metas) -> Result<Meta, String> {
             None => Meta::default(),
         }
     };
-    // a bare drive's leaf is the process's own folder on it
-    if let Some(c) = meta.cwd.as_deref().filter(|c| !c.is_empty()) {
-        split_path(c.trim_end_matches(['\\', '/']), fl)?;
-    }
     Ok(meta)
 }
 
@@ -351,10 +347,7 @@ pub fn build_list(i: &ListIn, metas: &mut Metas, strict: bool) -> Result<Board, 
             Ok(m) => m,
             Err(e) if strict => return Err(e),
             Err(_) if ieq(&r.provider, "antigravity") => Meta {
-                cwd: r
-                    .cwd
-                    .clone()
-                    .filter(|c| split_path(c.trim_end_matches(['\\', '/']), fl).is_ok()),
+                cwd: r.cwd.clone(),
                 mode: Some("default".into()),
             },
             Err(_) => Meta::default(),
@@ -419,7 +412,7 @@ pub fn build_list(i: &ListIn, metas: &mut Metas, strict: bool) -> Result<Board, 
         let (leaf, parent) = if cwd.is_empty() {
             (String::new(), Some(String::new()))
         } else {
-            split_path(cwd.trim_end_matches(['\\', '/']), fl)?
+            split_path(cwd.trim_end_matches(['\\', '/']), fl)
         };
         chats.push(json!({"h": key, "id": first8(sid), "p": r.provider,
             "t": format_title(&r.title, 60), "f": leaf, "w": parent, "m": mode,
@@ -442,14 +435,14 @@ pub fn build_list(i: &ListIn, metas: &mut Metas, strict: bool) -> Result<Board, 
         }
         let k = folder_key(dir);
         // a folder from a transcript can be a share, asleep: not asked
-        if seen.iter().any(|s| ieq(s, &k)) || !folder_there(dir) {
+        if seen.iter().any(|s| ieq(s, &k)) || !folder_there(&as_folder(dir)) {
             continue;
         }
         seen.push(k.clone());
-        let (leaf, parent) = split_path(dir, fl)?;
+        let (leaf, parent) = split_path(dir, fl);
         let pick = Pick {
             kind: "folder".into(),
-            cwd: Some(dir.into()),
+            cwd: Some(as_folder(dir).into_owned()),
             title: Some(leaf.clone()),
             ..Pick::default()
         };
@@ -548,8 +541,17 @@ mod tests {
             folder_of("C:\\work\\app"),
             (json!("app"), "C:\\work\\app".into())
         );
-        // a drive's root stays in doubt
-        assert_eq!(folder_of("C:\\"), (json!(""), String::new()));
+        // a drive's root is named by its drive
+        assert_eq!(folder_of("C:\\"), (json!("C:"), "C:\\".into()));
+        // and as a folder for a new chat, known by a job, it keeps its root's
+        // separator: `C:` alone is wherever a process is on that drive
+        fs::create_dir_all(p.queue_dir()).unwrap();
+        let job = r#"{"id":"j1","seq":1,"state":"queued","cwd":"C:\\"}"#;
+        fs::write(p.queue_dir().join("j1.json"), job).unwrap();
+        let built = build_list(&i, &mut Metas::default(), false).expect("a list");
+        let folder = built.items.iter().find(|(_, p)| p.kind == "folder");
+        let cwd = folder.and_then(|f| f.1.cwd.as_deref());
+        assert_eq!(cwd, Some("C:\\"));
         fs::remove_dir_all(&root).unwrap();
     }
 

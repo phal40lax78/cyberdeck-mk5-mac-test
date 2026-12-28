@@ -2,39 +2,35 @@
 //! [Invoke-ChatqReplyPoll](src/phone.ps1) as the loop calls it. chatqd
 //! fetches, triages and logs a batch of junk itself, and writes where
 //! polling got to. A batch with anything worth acting on is walked line by
-//! line: chatqd saves and acts on the replies it can take itself
-//! ([acts::route], a prompt, a retry, an allow, a read and a status only with
-//! their plan made first, [chatq_core::phonejob]), and the board's `push`, `send`,
-//! `continue` and `new`; at the first message it cannot, the lines from the
-//! last save on go
-//! to one `reply` step, which acts on them as PowerShell would on a fetch of
-//! its own. A message chatqd has saved is never handed over, and one it hands
-//! over it has not saved.
+//! line: each reply is planned ([chatq_core::phonejob], [super::boardact]),
+//! saved, and only then acted on. One this PC cannot do is refused in words.
 //!
 //! A phone's answer to a pairing is chatqd's own too: opened here, judged and
 //! kept as a candidate, and after the batch paired at once where the pairing
 //! alert went through Join alone ([Reply::Trusted]).
 //!
-//! The topic is a secret: it is in the URL and in the `reply` step's `In`,
-//! and in no log line ([http::Fail] texts are fixed for that).
+//! A replies.json that does not read is left as it is and no reply is taken:
+//! one log line, one page, and D/native/blocked.json for the panel.
+//!
+//! The topic is a secret: it is in the URL and in no log line ([http::Fail] texts are fixed for that).
 //!
 //! The board's other acts chatqd takes are [super::boardact]'s.
 
-use super::boardact::{self, Composed};
+use super::boardact::{self, Composed, Turned};
 use super::looping::lanes_of;
 use super::panelexe::Panel;
-use super::step::Outcome;
 use super::{Ctx, probe};
 use crate::http::{self, Fail};
+use crate::pager;
 use crate::seams::{Get, Seams};
 use chatq_core::askhook::config::max_mode;
 use chatq_core::autoscan;
 use chatq_core::board::Block;
 use chatq_core::config::read_config;
 use chatq_core::configfile;
-use chatq_core::fsx::{is_fixed_drive, read_json_raw};
+use chatq_core::fsx::{FOLDER_WAIT, folder_there, read_json_raw, save_text};
 use chatq_core::jobs::get_jobs;
-use chatq_core::json::{get, ieq, to_ps_string};
+use chatq_core::json::{get, ieq, to_pretty, to_ps_string, truthy};
 use chatq_core::log::write_reply_log;
 use chatq_core::pairing;
 use chatq_core::phonejob::{
@@ -48,9 +44,9 @@ use chatq_core::replystate::{
     self, Added, AlertEntry, Candidate, Error as StateError, Receive, ReplyState, is_kept_id,
 };
 use chatq_core::state::WatchState;
-use chatq_core::time::{Instant, Zone};
+use chatq_core::time::{Instant, Zone, parse_stamp_in, stamp_utc};
 use chatq_core::wire::{self, Feed, Kind, Line, Pass, Passed, PollCaches, Save};
-use chatq_send::answer::{open_compose, open_reply, ts_double};
+use chatq_send::answer::{compose_failure, open_compose, open_reply, ts_double};
 use chatq_send::{Env, SystemEnv};
 use chrono::TimeDelta;
 use serde_json::{Value, json};
@@ -66,26 +62,26 @@ enum Planned {
     Read,
     /// a `status`, with the lanes its report names
     Status(Vec<(String, Block)>),
+    /// words only: it cannot be done here
+    Say(String),
 }
 
-/// The `reply` step's `-MaxMessages` as the loop's own poll has it
-/// (SPEC 3.6 "Ops"): [PollArgs::loop_poll].
+/// `-MaxMessages` as the loop's own poll has it: [PollArgs::loop_poll].
 const MAX_MESSAGES: u32 = 10;
 
 /// What a poll is asked for, which the caller knows and the poller does
 /// not: the loop's own poll, or a run's tick.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PollArgs {
-    /// the batch's size: the `reply` step's `maxMessages`
+    /// the most messages acted on at once
     pub max_messages: u32,
-    /// the fetch's deadline, and the `reply` step's `timeoutSec`
+    /// the fetch's deadline
     pub timeout: Duration,
-    /// the `reply` step's `quick`: its alerts go out as `-Quick` sends them
+    /// its alerts go out as `-Quick` sends them
     pub quick: bool,
-    /// `"#<seq>"` of the run a poll happens inside: the `alertJob` of the
-    /// `reply` step (PowerShell's `ChatqAlertJob`). The poller does not
-    /// read it: the caller's `step` puts it on the step's `In`. None for
-    /// the loop's own poll.
+    /// `"#<seq>"` of the run a poll happens inside (PowerShell's
+    /// `ChatqAlertJob`), read by the caller's [Effects]. None for the loop's
+    /// own poll.
     pub alert_job: Option<String>,
 }
 
@@ -101,49 +97,6 @@ impl PollArgs {
     }
 }
 
-/// A step that failed is tried again after this, doubling.
-const BACKOFF_FIRST: TimeDelta = TimeDelta::minutes(1);
-/// ... up to this.
-const BACKOFF_MAX: TimeDelta = TimeDelta::minutes(10);
-/// A failed step's watcher.log line, at most this often.
-const SAY_EVERY: TimeDelta = TimeDelta::minutes(10);
-
-/// The failed-step policy (accepted 2026-10-20): the next step of its kind
-/// held back from 1 minute, doubling to 10, until one answers well; one
-/// line at most every 10 minutes. It is no fuse strike.
-#[derive(Default)]
-struct Backoff {
-    until: Option<Instant>,
-    wait: TimeDelta,
-    said_at: Option<Instant>,
-}
-
-impl Backoff {
-    fn holds(&self, now: Instant) -> bool {
-        self.until.is_some_and(|u| now < u)
-    }
-
-    /// A step failed at `now`: the next one waits; says whether to log it.
-    fn failed(&mut self, now: Instant) -> bool {
-        self.wait = if self.wait.is_zero() {
-            BACKOFF_FIRST
-        } else {
-            (self.wait * 2).min(BACKOFF_MAX)
-        };
-        self.until = Some(now + self.wait);
-        let say = self.said_at.is_none_or(|t| now - t >= SAY_EVERY);
-        if say {
-            self.said_at = Some(now);
-        }
-        say
-    }
-
-    fn ok(&mut self) {
-        self.until = None;
-        self.wait = TimeDelta::zero();
-    }
-}
-
 /// The one HTTPS GET under the poll's deadline: [http::get_within], or a
 /// test's stand-in.
 pub type Fetch = Get;
@@ -151,13 +104,14 @@ pub type Fetch = Get;
 /// What the poll keeps across the loop's passes, beside the caches `w`
 /// carries.
 pub struct Poller {
-    reply: Backoff,
-    ps_only_said: bool,
     proxy_auth_said: bool,
-    /// a poll's connect was refused by the system ([Fail::Forbidden])
-    forbidden: bool,
+    /// why replies are not read, once it is in watcher.log
+    blocked_said: Option<&'static str>,
     kept: Kept,
     fetch: Fetch,
+    /// a test's: the registry does not read when a plan is made
+    #[cfg(test)]
+    pub(super) no_plan: bool,
     /// what a `list` and an `open` are planned by
     pub(super) panel: Rc<Panel>,
 }
@@ -201,26 +155,90 @@ struct Peek {
 impl Default for Poller {
     fn default() -> Poller {
         Poller {
-            reply: Backoff::default(),
-            ps_only_said: false,
             proxy_auth_said: false,
-            forbidden: false,
+            blocked_said: None,
             kept: Kept::default(),
             fetch: http::get_within,
+            #[cfg(test)]
+            no_plan: false,
             panel: Rc::default(),
         }
     }
 }
 
 /// watcher.log's line when the system refuses chatqd its connect.
-pub const FORBIDDEN_LINE: &str = "the firewall blocks chatqd, so the PowerShell watcher listens for phone replies instead - allowing chatqd.exe out saves the memory that watcher takes";
+pub const FORBIDDEN_LINE: &str =
+    "a firewall blocks chatqd, so phone replies cannot be read - allow chatqd.exe out";
 
-/// What a poll has done for it by the loop: the `reply` step for what chatqd
-/// hands over, and the act of a reply chatqd saved itself
+/// watcher.log's line and the page where replies.json does not read.
+const STATE_LINE: &str = "phone replies are not taken: data/replies.json does not read - \
+                          it is left as it is; mend it or delete it";
+/// The same where `reply.hours` is no number every PowerShell reads alike.
+const HOURS_LINE: &str = "phone replies are not taken: reply.hours in data/config.json \
+                          cannot be read - set a plain number";
+
+/// Between two pages of a block no page has got out for. A firewall that
+/// stops the poll may stop the page too.
+const RETELL: TimeDelta = TimeDelta::hours(1);
+
+/// D/native/blocked.json for the panel, and a page until one is sent: `told`
+/// in the file says so, to a chatqd after this one too. On Windows, where
+/// this chatqd meets `why` for the first time (`new`), a toast as well, which
+/// needs no network.
+fn note_blocked(
+    ctx: &Ctx,
+    pager: Option<&pager::Pager>,
+    why: &str,
+    text: &str,
+    now: Instant,
+    new: bool,
+) {
+    let file = ctx.p.blocked();
+    let held = read_json_raw(&file, ctx.fl)
+        .and_then(|(_, t)| t.value)
+        .filter(|v| to_ps_string(get(Some(v), "why")) == why);
+    let same = held.is_some();
+    let mut at = stamp_utc(now);
+    if let Some(v) = &held {
+        let stamp = |n: &str| {
+            let s = to_ps_string(get(Some(v), n));
+            parse_stamp_in(&s, ctx.fl, Zone::Local).map(|t| (t, s))
+        };
+        if truthy(get(Some(v), "told")) || stamp("tried").is_some_and(|(t, _)| now - t < RETELL) {
+            return;
+        }
+        if let Some((_, s)) = stamp("at") {
+            at = s;
+        }
+    }
+    let mut v = json!({"why": why, "at": at, "told": false, "tried": stamp_utc(now)});
+    let _ = save_text(&file, &to_pretty(&v));
+    if new && !same && cfg!(windows) {
+        blocked_toast(ctx, text);
+    }
+    if pager::blocked_page(pager, text) == pager::Outcome::Sent {
+        v["told"] = json!(true);
+        let _ = save_text(&file, &to_pretty(&v));
+    }
+}
+
+/// The toast of [note_blocked], to the capture seam where there is one. A
+/// unit test without the seam shows none.
+fn blocked_toast(ctx: &Ctx, text: &str) {
+    let title = "chatq: phone replies cannot be read";
+    let shown = match &ctx.seams.alert_capture {
+        Some(c) => c.save("toast", &json!({"title": title, "text": text})),
+        None if cfg!(test) => Ok(()),
+        None => chatq_send::toast::show(title, text),
+    };
+    if let Err(e) = shown {
+        ctx.dlog(&format!("the blocked toast did not show: {e}"));
+    }
+}
+
+/// What a poll has done for it by the loop: the act of a saved reply
 /// ([super::replyact]).
 pub trait Effects {
-    /// One step over `w`: op, W, args.
-    fn step(&mut self, op: &str, w: &WatchState, args: Value) -> Outcome;
     /// What `reply`, saved, comes to. Its Err is logged and ends the poll.
     fn act(&mut self, w: &mut WatchState, reply: &Reply) -> Result<(), String>;
 }
@@ -244,6 +262,8 @@ pub enum Reply {
     Status(Box<(AlertEntry, Vec<(String, Block)>)>),
     /// taken: the board's `send`, `continue` or `new`
     Send(Box<Sending>),
+    /// a message saved and refused
+    Turned(Box<Turned>),
     /// taken: another act of the board's ([super::boardact])
     Board(Box<Composed>),
     /// an answer to the pairing was taken in this batch: paired now, where
@@ -282,8 +302,9 @@ pub struct Taken {
 
 /// What became of one candidate of a batch.
 pub(super) enum Took {
-    /// not chatqd's, and nothing saved
-    HandOver,
+    /// nothing that can be taken: this line for replies.log, and polling
+    /// moves past it
+    Junk(String),
     /// the save failed: it comes back with the next poll
     Unsaved(StateError),
     /// a refused pairing answer whose save failed: its junk line, when the
@@ -326,13 +347,6 @@ pub(super) fn replayed(ctx: &Ctx, rc: &ReplyConfig, id: &str, nonce: String, now
     }
 }
 
-/// Can a pairing answer be opened and taken here: Windows' RSA, and a
-/// config.json that reads as written. Elsewhere it is the step's.
-fn opens_here(ctx: &Ctx) -> bool {
-    cfg!(windows)
-        && !read_json_raw(&ctx.p.config(), ctx.fl).is_some_and(|(_, t)| t.repaired || t.lossy)
-}
-
 /// Where the poll starts: `lastId`, else the state's `since` (0 is none, as
 /// PowerShell's `elseif` has it), else a minute ago.
 fn since_of(st: &ReplyState, now: Instant) -> String {
@@ -359,12 +373,6 @@ impl Poller {
         }
     }
 
-    /// A poll's connect was refused by the system: the loop hands the
-    /// window to the PS watcher, which that system lets out.
-    pub fn forbidden(&self) -> bool {
-        self.forbidden
-    }
-
     /// A poller whose fetch is `fetch`, for tests.
     #[cfg(test)]
     fn with_fetch(fetch: Fetch) -> Poller {
@@ -376,10 +384,8 @@ impl Poller {
 
     /// [Invoke-ChatqReplyPoll](src/phone.ps1) `-MinSeconds <min_seconds>`,
     /// the window already found open: how many messages were acted on.
-    /// `args` is what the caller asked for: the fetch's deadline, and the
-    /// `reply` step's `maxMessages`, `timeoutSec` and `quick`. Never fails;
-    /// steps and acts go through `fx`, which the caller gives
-    /// `args.alert_job`.
+    /// `args` is what the caller asked for. Never fails; acts go through
+    /// `fx`, which the caller gives `args.alert_job`.
     pub fn poll(
         &mut self,
         ctx: &Ctx,
@@ -395,8 +401,6 @@ impl Poller {
         let min = TimeDelta::seconds(i64::from(min_seconds));
         // taken whatever comes of it, so that it brings one poll forward
         let peeked = self.kept.peek.text.take();
-        // a failed step holds back the next step, not the poll: PowerShell
-        // polls each pass, so junk is still logged and saved (SPEC 8)
         if peeked.is_none()
             && caches
                 .polled_at
@@ -409,15 +413,17 @@ impl Poller {
         if !rc.on {
             return 0;
         }
-        let prior = caches.polled_at;
         caches.polled_at = Some(now);
         w.set_poll_caches(&caches);
         let st = match replystate::read(&ctx.p.replies(), ctx.fl, zone) {
-            Ok(st) => st,
-            Err(e @ StateError::PsOnly(_)) => {
-                self.say_ps_only(ctx, &e);
-                let args = self.step_args(args, json!({"fetch": true}));
-                return self.reply_step(ctx, w, args, now, fx);
+            Ok(st) if rc.hours.is_some() => st,
+            Ok(_) => {
+                self.blocked(ctx, HOURS_LINE, "Phone replies are not read: set reply.hours in data/config.json on the PC to a plain number.", now);
+                return 0;
+            }
+            Err(StateError::Unreadable(_) | StateError::Invalid(_) | StateError::PsOnly(_)) => {
+                self.blocked(ctx, STATE_LINE, "Phone replies are not read: data/replies.json on the PC does not read. Mend it or delete it.", now);
+                return 0;
             }
             Err(e) => {
                 write_reply_log(&ctx.p.log_dir(), &format!("poll error: {e}"), now, zone);
@@ -428,15 +434,15 @@ impl Poller {
         let url = self.url(ctx, &rc, &since_of(&st, now));
         let body = (self.fetch)(&url, args.timeout);
         drop(url);
-        // the system lets PowerShell out but not chatqd (a firewall that
-        // blocks programs by default): this poll did not happen, and the
-        // PS watcher the loop hands over to polls at once
+        // a firewall that blocks programs by default refuses the connect:
+        // said once, and asked again no sooner than any other poll
         if matches!(body, Err(Fail::Forbidden)) && kept.is_empty() {
-            self.forbidden = true;
-            caches.polled_at = prior;
-            w.set_poll_caches(&caches);
-            ctx.wlog(FORBIDDEN_LINE);
+            self.blocked(ctx, FORBIDDEN_LINE, "A firewall rule on the PC keeps chatqd from listening, so replies from the phone are not read. Allow chatqd.exe out.", now);
             return 0;
+        }
+        if body.is_ok() {
+            self.blocked_said = None;
+            let _ = std::fs::remove_file(ctx.p.blocked());
         }
         // the relay's go first, so that lastId ends on one of ntfy.sh's
         let body = if kept.is_empty() {
@@ -447,6 +453,15 @@ impl Poller {
         let acted = self.batch(ctx, w, (&rc, body, caches), args, now, fx);
         self.step_kept(w, &rc, &kept);
         acted
+    }
+
+    /// Replies are not read: one line in watcher.log and [note_blocked].
+    fn blocked(&mut self, ctx: &Ctx, why: &'static str, text: &str, now: Instant) {
+        let new = self.blocked_said.replace(why) != Some(why);
+        if new {
+            ctx.wlog(why);
+        }
+        note_blocked(ctx, pager::shared(), why, text, now, new);
     }
 
     /// The rest of [Poller::poll], over what was fetched.
@@ -488,21 +503,15 @@ impl Poller {
                 self.walk(ctx, w, (rc, &text, caches), args, now, fx)
             }
             Pass::Done { log, save } => {
-                if self.end_pass(ctx, w, rc, (caches, log, save), now) {
-                    0
-                } else {
-                    let text = body.unwrap_or_default();
-                    let args = self.step_args(args, json!({"text": text}));
-                    self.reply_step(ctx, w, args, now, fx)
-                }
+                self.end_pass(ctx, w, rc, (caches, log, save), now);
+                0
             }
         }
     }
 
     /// A batch with a message that checked out, line by line as
     /// [Invoke-ChatqReplyPoll](src/phone.ps1)'s loop goes. `w` is written
-    /// only where a save was made, so what is handed over finds it as at the
-    /// first line no save covers (`mark`). Where an answer to a pairing was
+    /// only where a save was made. Where an answer to a pairing was
     /// taken, the trusted pairing is tried once, after the batch.
     fn walk(
         &mut self,
@@ -538,13 +547,13 @@ impl Poller {
         let logs = ctx.p.log_dir();
         let say = |line: &str| write_reply_log(&logs, line, now, zone);
         let lines: Vec<&str> = text.split('\n').collect();
-        let (mut mark, mut acted, mut unsaved) = (0, 0u32, false);
-        // the lines and junk since `mark`
+        let (mut acted, mut unsaved) = (0u32, false);
+        // the lines and junk since the last save
         let mut log = Vec::new();
         let mut passed = Passed::default();
         // the pairing's private key, opened at the first answer
         let mut pair_key = None;
-        for (i, line) in lines.iter().enumerate() {
+        for line in lines {
             let Some(seen) = wire::look_line(line, &tc, &caches.handled, ctx.fl) else {
                 continue;
             };
@@ -564,13 +573,18 @@ impl Poller {
             // a pairing answer is opened before it is counted: one that does
             // not open is junk, as Test-ChatqReplyMessage has it
             let mut answer = None;
-            if kind == Kind::Pair && opens_here(ctx) {
+            if kind == Kind::Pair {
                 let key = pair_key.get_or_insert_with(|| {
                     let cfg = read_config(&ctx.p.config(), ctx.fl);
                     replyconfig::pair_key(&cfg, rc.pair_id.as_deref()).unwrap_or_default()
                 });
                 let pair_id = rc.pair_id.as_deref().unwrap_or("");
-                match pairing::open_answer(&message, key, pair_id) {
+                let opened = if key.is_empty() {
+                    Err("the pairing key cannot be read here".to_string())
+                } else {
+                    pairing::open_answer(&message, key, pair_id)
+                };
+                match opened {
                     Ok(payload) => answer = Some(payload),
                     Err(why) => {
                         log.extend(wire::write_junk(
@@ -598,8 +612,17 @@ impl Poller {
                 None => self.take(ctx, w, rc, (&id, &message, kind, args.quick), now),
             };
             match took {
-                Took::HandOver => {
-                    return self.hand_over(ctx, w, &lines[mark..], acted, args, now, fx);
+                Took::Junk(line) => {
+                    log.extend(wire::write_junk(
+                        &mut caches.junk_log,
+                        "reply",
+                        &line,
+                        now,
+                        zone,
+                        &ctx.culture,
+                    ));
+                    passed.tags.push(format!("{}|{id}", tc.topic.as_str()));
+                    passed.id = Some(id);
                 }
                 Took::Unsaved(e) => {
                     for l in &log {
@@ -639,7 +662,6 @@ impl Poller {
                     if !nonce.is_empty() {
                         w.add_reply_seen(&nonce);
                     }
-                    mark = i + 1;
                     acted += 1;
                     if let Some(reply) = reply
                         && let Err(e) = fx.act(w, &reply)
@@ -655,17 +677,11 @@ impl Poller {
         // after a failure no junk save: the PolledAt one alone, as there
         let tail = if unsaved { Passed::default() } else { passed };
         let save = wire::end_save(&mut caches, tail, acted > 0, now, zone);
-        let rest = &lines[mark..];
-        if !self.end_pass(ctx, w, rc, (caches, log, save), now)
-            && !unsaved
-            && (mark == 0 || rest.iter().any(|l| !l.trim().is_empty()))
-        {
-            return self.hand_over(ctx, w, rest, acted, args, now, fx);
-        }
+        self.end_pass(ctx, w, rc, (caches, log, save), now);
         acted
     }
 
-    /// One candidate: whose it is, and for chatqd's own, the one save
+    /// One candidate: what it is, and the one save
     /// [Receive-ChatqReply](src/phone.ps1) makes before anything is done.
     /// Writes nothing into `w`.
     fn take(
@@ -678,30 +694,38 @@ impl Poller {
     ) -> Took {
         let zone = Zone::Local;
         let master = rc.master.as_deref().map(Vec::as_slice);
-        if kind == Kind::Compose
-            && let Some((cid, payload)) = open_compose(message, master, ctx.fl)
-        {
-            let act = to_ps_string(get(Some(&payload), "act"));
-            if ieq(&act, "push") {
-                return self.take_push(ctx, w, rc, (id, cid, payload), now);
+        if kind == Kind::Compose {
+            if let Some((cid, payload)) = open_compose(message, master, ctx.fl) {
+                let act = to_ps_string(get(Some(&payload), "act"));
+                if ieq(&act, "push") {
+                    return self.take_push(ctx, w, rc, (id, cid, payload), now);
+                }
+                if ["send", "continue", "new"].iter().any(|a| ieq(&act, a)) {
+                    return self.take_send(ctx, w, rc, (id, cid, payload), now);
+                }
+                if boardact::takes(&act) {
+                    return self.take_act(ctx, w, rc, (id, message, cid, payload), quick, now);
+                }
+                // an act this PC does not know, refused by the save
+                return self.take_refused(ctx, w, rc, (id, &cid, &payload), None, now);
             }
-            if ["send", "continue", "new"].iter().any(|a| ieq(&act, a)) {
-                return self.take_send(ctx, w, rc, (id, cid, payload), now);
-            }
-            if boardact::takes(&act) {
-                return self.take_act(ctx, w, rc, (id, message, cid, payload), quick, now);
+            if let Some((cid, why)) = compose_failure(message, master, ctx.fl) {
+                return self.take_refused(ctx, w, rc, (id, &cid, &Value::Null), Some(&why), now);
             }
         }
-        // any other compose is PowerShell's, and a pairing answer this
-        // computer or its config cannot take here
+        // a compose message that did not open (a pairing answer was opened
+        // by the caller)
         if kind != Kind::Reply {
-            return Took::HandOver;
+            return Took::Junk(format!("reply {id} refused - it does not open"));
         }
         let (aid, payload) = match open_reply(message, master, ctx.fl) {
             Ok((aid, p)) => (aid, Ok(p)),
             Err(f) => match f.aid {
                 Some(aid) => (aid, Err((f.stage, f.error))),
-                None => return Took::HandOver,
+                None => {
+                    let why = format!("{}: {}", f.stage, f.error);
+                    return Took::Junk(format!("reply {id} refused - {why}"));
+                }
             },
         };
         let field = |n: &str| {
@@ -716,18 +740,20 @@ impl Poller {
             return replayed(ctx, rc, id, nonce, now);
         }
         // a prompt, a retry, an allow, a read and a status are planned before
-        // the save: without a plan it is the step's, unsaved, and the step
-        // answers it
+        // the save; where there is no alert to plan for, the save refuses
         let planned = matches!(
             route,
             Route::Prompt | Route::Requeue(_) | Route::Read | Route::Status
         );
         let plan = match &payload {
             Ok(p) if planned && !nonce.is_empty() => {
-                match self.plan_of(ctx, &aid, p, (route, &name), now) {
-                    Some(plan) => Some(plan),
-                    None => return Took::HandOver,
-                }
+                // saved with no plan, it would be spent and never done
+                let Some(state) = self.planning(ctx) else {
+                    return Took::Unsaved(StateError::Unreadable(
+                        "it did not read when the reply was to be planned".into(),
+                    ));
+                };
+                self.plan_of(ctx, state, &aid, p, (route, &name), now)
             }
             _ => None,
         };
@@ -745,14 +771,9 @@ impl Poller {
             hours,
             zone,
         };
-        let got =
-            replystate::try_use_state(&ctx.p, hours, now, ctx.fl, zone, |s| s.receive(&m, now));
+        let got = replystate::use_state(&ctx.p, hours, now, ctx.fl, zone, |s| s.receive(&m, now));
         let got = match got {
             Ok(got) => got,
-            Err(e @ StateError::PsOnly(_)) => {
-                self.say_ps_only(ctx, &e);
-                return Took::HandOver;
-            }
             Err(e) => return Took::Unsaved(e),
         };
         let mut lines = Vec::new();
@@ -775,6 +796,10 @@ impl Poller {
                 (_, Some(Planned::Requeue(plan))) => Some(Reply::Requeue(Box::new((entry, *plan)))),
                 (_, Some(Planned::Read)) => Some(Reply::Read(Box::new((aid, entry)))),
                 (_, Some(Planned::Status(lanes))) => Some(Reply::Status(Box::new((entry, lanes)))),
+                (_, Some(Planned::Say(say))) => {
+                    lines.push(format!("-> {say}"));
+                    Some(Reply::Refused(say))
+                }
                 _ => {
                     lines.push(acts::UNKNOWN_ACT.into());
                     None
@@ -787,6 +812,32 @@ impl Poller {
             nonce,
             lines,
             reply,
+        }
+    }
+
+    /// [Poller::take] of a message only the save has anything to say about:
+    /// one that did not open (`unread`), or an act this PC does not know.
+    fn take_refused(
+        &mut self,
+        ctx: &Ctx,
+        w: &WatchState,
+        rc: &ReplyConfig,
+        (id, cid, payload): (&str, &str, &Value),
+        unread: Option<&str>,
+        now: Instant,
+    ) -> Took {
+        let nonce = to_ps_string(get(Some(payload), "nonce"));
+        if !nonce.is_empty() && w.reply_seen(&nonce) {
+            return replayed(ctx, rc, id, nonce, now);
+        }
+        let saved = match self.keep_compose(ctx, rc, (id, cid, payload), unread, now) {
+            Ok(saved) => saved,
+            Err(took) => return *took,
+        };
+        Took::Saved {
+            nonce,
+            lines: saved.lines,
+            reply: saved.refused.map(|t| Reply::Turned(Box::new(t))),
         }
     }
 
@@ -810,7 +861,7 @@ impl Poller {
         };
         // a message triaged as a pairing answer has a pairing waiting
         let (Some(pid), Some(until)) = (rc.pair_id.as_deref(), rc.pair_until) else {
-            return Took::HandOver;
+            return Took::Junk(format!("pairing {id} refused - no pairing is waiting"));
         };
         let answer = match pairing::judge(payload, now, ctx.fl) {
             Ok(a) => a,
@@ -829,10 +880,6 @@ impl Poller {
                         lines: line.into_iter().collect(),
                         reply: None,
                     },
-                    Err(e @ StateError::PsOnly(_)) => {
-                        self.say_ps_only(ctx, &e);
-                        Took::HandOver
-                    }
                     Err(e) => Took::Unmarked(line, e),
                 };
             }
@@ -858,10 +905,6 @@ impl Poller {
         });
         let added = match got {
             Ok(added) => added,
-            Err(e @ StateError::PsOnly(_)) => {
-                self.say_ps_only(ctx, &e);
-                return Took::HandOver;
-            }
             Err(e) => return Took::Unsaved(e),
         };
         let from = format!("pairing answer from {}", answer.label);
@@ -883,18 +926,14 @@ impl Poller {
     }
 
     /// What a plan is made of: the registry as it is now, read with no lock
-    /// held, and the phone's mode cap. None where the registry cannot be
-    /// read here.
+    /// held, and the phone's mode cap. None where the registry does not read.
     pub(super) fn planning(&mut self, ctx: &Ctx) -> Option<(ReplyState, String, autoscan::Env)> {
+        #[cfg(test)]
+        if self.no_plan {
+            return None;
+        }
         let zone = Zone::Local;
-        let st = match replystate::read(&ctx.p.replies(), ctx.fl, zone) {
-            Ok(st) => st,
-            Err(e @ StateError::PsOnly(_)) => {
-                self.say_ps_only(ctx, &e);
-                return None;
-            }
-            Err(_) => return None,
-        };
+        let st = replystate::read(&ctx.p.replies(), ctx.fl, zone).ok()?;
         let cap = max_mode(&read_config(&ctx.p.config(), ctx.fl));
         let env = autoscan::Env {
             fl: ctx.fl,
@@ -905,42 +944,49 @@ impl Poller {
     }
 
     /// [plan_reply] of the prompt `payload`, [plan_requeue] of the act `name`,
-    /// that a `read` is chatqd's to send, as each one is, or the lanes
-    /// of a `status` ([lanes_of]), for the alert `aid` as the registry has it
-    /// now. None too where the registry
-    /// cannot be read here or holds no such alert.
+    /// that a `read` is to be sent, as each one is, or the lanes of a `status`
+    /// ([lanes_of]), for the alert `aid` as [Poller::planning] read the
+    /// registry. None where it holds no such alert.
     fn plan_of(
         &mut self,
         ctx: &Ctx,
+        (st, cap, env): (ReplyState, String, autoscan::Env),
         aid: &str,
         payload: &Value,
         (route, name): (Route, &str),
         now: Instant,
     ) -> Option<Planned> {
-        let (st, cap, env) = self.planning(ctx)?;
         let entry = st.alert(aid)?;
-        if let Route::Requeue(act) = route {
-            let plan = plan_requeue(&ctx.p, entry, act, name, &cap, &env, now);
-            return plan.map(Box::new).map(Planned::Requeue);
-        }
-        if route == Route::Status {
-            let jobs = get_jobs(&ctx.p.queue_dir(), env.fl, env.zone);
-            return lanes_of(ctx, &jobs, now).map(Planned::Status);
-        }
-        if route == Route::Read {
-            return Some(Planned::Read);
-        }
-        let var = |name: &str| std::env::var(name).ok();
-        plan_reply(&ctx.p, entry, payload, &cap, &env, &var, now)
-            .map(Box::new)
-            .map(Planned::Prompt)
+        Some(match route {
+            Route::Requeue(act) => Planned::Requeue(Box::new(plan_requeue(
+                &ctx.p, entry, act, name, &cap, &env, now,
+            ))),
+            Route::Status => {
+                let jobs = get_jobs(&ctx.p.queue_dir(), env.fl, env.zone);
+                lanes_of(ctx, &jobs, now).map_or_else(
+                    || {
+                        Planned::Say(
+                            "cannot status it from here: the queue's limits could not be read \
+                             in time - ask again"
+                                .into(),
+                        )
+                    },
+                    Planned::Status,
+                )
+            }
+            Route::Read => Planned::Read,
+            _ => {
+                let var = |name: &str| std::env::var(name).ok();
+                Planned::Prompt(Box::new(plan_reply(
+                    &ctx.p, entry, payload, &cap, &env, &var, now,
+                )))
+            }
+        })
     }
 
     /// [Poller::take] of the board's `send`, `continue` or `new`: planned
     /// first, then the one save [Receive-ChatqCompose](src/phone-board.ps1)
-    /// makes. Without a plan, or where that save would refuse it, it is the
-    /// step's, unsaved, and the step says why. A replay this process has seen
-    /// is only moved past.
+    /// makes. A replay this process has seen is only moved past.
     fn take_send(
         &mut self,
         ctx: &Ctx,
@@ -951,37 +997,47 @@ impl Poller {
     ) -> Took {
         let field = |n: &str| to_ps_string(get(Some(&payload), n));
         let (nonce, act, handle) = (field("nonce"), field("act"), field("h"));
-        if nonce.is_empty() {
-            return Took::HandOver;
-        }
-        if w.reply_seen(&nonce) {
+        if !nonce.is_empty() && w.reply_seen(&nonce) {
             return replayed(ctx, rc, id, nonce, now);
         }
         let plan = self.planning(ctx).and_then(|(st, cap, env)| {
             let pick = st.pick(&handle)?;
-            if ieq(&act, "new") {
+            let var = |name: &str| std::env::var(name).ok();
+            Some(if ieq(&act, "new") {
                 let ask = NewAsk {
                     mode: &rc.new_mode,
                     cap: &cap,
                     culture: &ctx.culture,
-                    fixed: is_fixed_drive,
+                    there: |dir| folder_there(dir, FOLDER_WAIT),
                 };
-                return plan_new_chat(&ctx.p, pick, &payload, &ask, &env, now).map(BoardPlan::New);
-            }
-            let var = |name: &str| std::env::var(name).ok();
-            if ieq(&act, "continue") {
-                let go = plan_continue(&ctx.p, pick, &cap, &env, &var, now)?;
-                return Some(BoardPlan::Continue(Box::new(go)));
-            }
-            let send = plan_send(&ctx.p, pick, &payload, &cap, &env, &var, now)?;
-            Some(BoardPlan::Send(Box::new(send)))
+                plan_new_chat(&ctx.p, pick, &payload, &ask, &env, now).map(BoardPlan::New)
+            } else if ieq(&act, "continue") {
+                plan_continue(&ctx.p, pick, &cap, &env, &var, now)
+                    .map(|go| BoardPlan::Continue(Box::new(go)))
+            } else {
+                plan_send(&ctx.p, pick, &payload, &cap, &env, &var, now)
+                    .map(|send| BoardPlan::Send(Box::new(send)))
+            })
         });
-        let Some(plan) = plan else {
-            return Took::HandOver;
-        };
-        let saved = match self.keep_compose(ctx, rc, (id, &payload), now) {
+        let saved = match self.keep_compose(ctx, rc, (id, &cid, &payload), None, now) {
             Ok(saved) => saved,
             Err(took) => return *took,
+        };
+        if let Some(turned) = saved.refused {
+            return Took::Saved {
+                nonce,
+                lines: saved.lines,
+                reply: Some(Reply::Turned(Box::new(turned))),
+            };
+        }
+        let new = ieq(&act, "new");
+        let plan = match plan {
+            Some(Ok(plan)) => plan,
+            Some(Err(say)) => BoardPlan::Refused { say, new },
+            None => BoardPlan::Refused {
+                say: "nothing queued: the reply state cannot be read".into(),
+                new,
+            },
         };
         Took::Saved {
             nonce,
@@ -994,18 +1050,6 @@ impl Poller {
                 plan,
             }))),
         }
-    }
-
-    /// A compose message's id and payload when it is a `push` act.
-    fn push_of(
-        &self,
-        rc: &ReplyConfig,
-        message: &str,
-        fl: chatq_core::time::Flavour,
-    ) -> Option<(String, Value)> {
-        let master = rc.master.as_deref().map(Vec::as_slice);
-        open_compose(message, master, fl)
-            .filter(|(_, o)| ieq(&to_ps_string(get(Some(o), "act")), "push"))
     }
 
     /// [Poller::take] of a `push` act: its nonce spent and the save made. One
@@ -1036,10 +1080,6 @@ impl Poller {
         });
         let taken = match got {
             Ok(taken) => taken,
-            Err(e @ StateError::PsOnly(_)) => {
-                self.say_ps_only(ctx, &e);
-                return Took::HandOver;
-            }
             Err(e) => return Took::Unsaved(e),
         };
         let again = replay || matches!(&taken, Err(why) if why == "seen before");
@@ -1062,96 +1102,7 @@ impl Poller {
         }
     }
 
-    /// The `push` acts among the lines a `reply` step is about to take, taken
-    /// here first: PowerShell then finds their nonces spent and passes them
-    /// over, where it would answer that push needs the native program.
-    fn pushes_in(
-        &mut self,
-        ctx: &Ctx,
-        w: &mut WatchState,
-        rc: &ReplyConfig,
-        rest: &[&str],
-        now: Instant,
-        fx: &mut dyn Effects,
-    ) {
-        let tc = rc.triage();
-        let caches = w.poll_caches();
-        for line in rest {
-            let Some(Line::Candidate {
-                id,
-                message,
-                kind: Kind::Compose,
-            }) = wire::look_line(line, &tc, &caches.handled, ctx.fl)
-            else {
-                continue;
-            };
-            let Some((cid, payload)) = self.push_of(rc, &message, ctx.fl) else {
-                continue;
-            };
-            let zone = Zone::Local;
-            let field = |n: &str| to_ps_string(get(Some(&payload), n));
-            let (nonce, op) = (field("nonce"), field("op"));
-            let sent = ts_double(get(Some(&payload), "ts"), ctx.fl);
-            let hours = rc.hours.unwrap_or(0.0);
-            // where polling got to is the step's to move, or nothing before
-            // this line would be looked at again after a step that failed
-            let taken = replystate::try_use_state(&ctx.p, hours, now, ctx.fl, zone, |s| {
-                let (last, at) = (s.last_id.clone(), s.last_polled_at);
-                let taken = s.take_push(&id, &nonce, sent, now);
-                (s.last_id, s.last_polled_at) = (last, at);
-                Ok::<_, StateError>(taken)
-            });
-            let Ok(taken) = taken else {
-                continue;
-            };
-            if w.reply_seen(&nonce) || matches!(&taken, Err(why) if why == "seen before") {
-                continue;
-            }
-            // a refused one too: the step finds its nonce spent and says nothing
-            if let Some(line) = acts::limited_count(&payload, ctx.fl).map(acts::limited_line) {
-                write_reply_log(&ctx.p.log_dir(), &line, now, zone);
-            }
-            if taken.is_err() {
-                continue;
-            }
-            write_reply_log(
-                &ctx.p.log_dir(),
-                &format!("compose {id} - push {op}"),
-                now,
-                zone,
-            );
-            w.add_reply_seen(&nonce);
-            if let Err(e) = fx.act(w, &Reply::Push(cid, payload)) {
-                write_reply_log(&ctx.p.log_dir(), &format!("push: error {e}"), now, zone);
-            }
-        }
-    }
-
-    /// The lines from the first chatqd does not take, to one `reply` step:
-    /// how many messages were acted on, `acted` of them chatqd's.
-    #[allow(clippy::too_many_arguments)]
-    fn hand_over(
-        &mut self,
-        ctx: &Ctx,
-        w: &mut WatchState,
-        rest: &[&str],
-        acted: u32,
-        args: &PollArgs,
-        now: Instant,
-        fx: &mut dyn Effects,
-    ) -> u32 {
-        let rc = replyconfig::read(&read_config(&ctx.p.config(), ctx.fl), now, ctx.fl);
-        self.pushes_in(ctx, w, &rc, rest, now, fx);
-        let more = json!({
-            "text": rest.join("\n"),
-            "maxMessages": args.max_messages.saturating_sub(acted),
-        });
-        let args = self.step_args(args, more);
-        acted + self.reply_step(ctx, w, args, now, fx)
-    }
-
-    /// The save a pass ends with, and its lines. False where only PowerShell
-    /// can make it: nothing is written, and `w` is as it was.
+    /// The save a pass ends with, and its lines.
     fn end_pass(
         &mut self,
         ctx: &Ctx,
@@ -1159,11 +1110,9 @@ impl Poller {
         rc: &ReplyConfig,
         (mut caches, log, save): (PollCaches, Vec<String>, Save),
         now: Instant,
-    ) -> bool {
+    ) {
         let zone = Zone::Local;
         let hours = rc.hours.unwrap_or(0.0);
-        // the save before the lines: a save PowerShell must make is a step
-        // that writes the lines itself
         let failed = match &save {
             Save::LastId { id, tags } => {
                 let r = replystate::use_state(&ctx.p, hours, now, ctx.fl, zone, |s| {
@@ -1178,23 +1127,14 @@ impl Poller {
                         caches.saved(tags, now);
                         None
                     }
-                    Err(e @ StateError::PsOnly(_)) => {
-                        self.say_ps_only(ctx, &e);
-                        return false;
-                    }
                     Err(e) => Some(format!("could not save where polling got to: {e}")),
                 }
             }
             Save::PolledAt => {
-                let r = replystate::use_state(&ctx.p, hours, now, ctx.fl, zone, |s| {
+                // a failure is silent, as PowerShell's
+                let _ = replystate::use_state(&ctx.p, hours, now, ctx.fl, zone, |s| {
                     s.last_polled_at = Some(now);
                 });
-                // any other failure is silent, as PowerShell's; a file only
-                // PowerShell reads goes to a step, which saves it there
-                if let Err(e @ StateError::PsOnly(_)) = r {
-                    self.say_ps_only(ctx, &e);
-                    return false;
-                }
                 None
             }
             Save::None => None,
@@ -1204,7 +1144,6 @@ impl Poller {
             write_reply_log(&logs, line, now, zone);
         }
         w.set_poll_caches(&caches);
-        true
     }
 
     /// [Get-ChatqKeptReplies](src/phone.ps1): what the relay kept of the
@@ -1333,19 +1272,6 @@ impl Poller {
         }
     }
 
-    /// The `reply` step's args: `more` with the poll's three.
-    fn step_args(&self, args: &PollArgs, more: Value) -> Value {
-        let mut a = json!({
-            "maxMessages": args.max_messages,
-            "quick": args.quick,
-            "timeoutSec": args.timeout.as_secs(),
-        });
-        for (k, v) in more.as_object().into_iter().flatten() {
-            a[k] = v.clone();
-        }
-        a
-    }
-
     /// `$rc.Server/$rc.Topic/json?poll=1&since=<since escaped>`, the topic
     /// as it is. The `ntfyBase` seam stands in for the default server only.
     fn url(&self, ctx: &Ctx, rc: &ReplyConfig, since: &str) -> Zeroizing<String> {
@@ -1356,50 +1282,6 @@ impl Poller {
         let topic = rc.topic.as_ref().map_or("", |t| t.as_str());
         let since = escape_data(since);
         Zeroizing::new(format!("{server}/{topic}/json?poll=1&since={since}"))
-    }
-
-    /// DEFERRED.md "The reply registry's reads left to PowerShell": said
-    /// once in watcher.log.
-    pub(super) fn say_ps_only(&mut self, ctx: &Ctx, e: &StateError) {
-        if !self.ps_only_said {
-            self.ps_only_said = true;
-            ctx.wlog(&format!("{e} - PowerShell steps read the phone's replies"));
-        }
-    }
-
-    /// One `reply` step over `w`, unless a failed one holds it back: the
-    /// batch is then kept, as `lastId` has not moved. Its W is taken whole,
-    /// all but `ChatqReplyPolledAt`: chatqd's, set as it polled, stays.
-    fn reply_step(
-        &mut self,
-        ctx: &Ctx,
-        w: &mut WatchState,
-        args: Value,
-        polled_at: Instant,
-        fx: &mut dyn Effects,
-    ) -> u32 {
-        if self.reply.holds(polled_at) {
-            return 0;
-        }
-        match fx.step("reply", w, args) {
-            Outcome::Ok(next, result) => {
-                *w = *next;
-                let mut c: PollCaches = w.poll_caches();
-                c.polled_at = Some(polled_at);
-                w.set_poll_caches(&c);
-                self.reply.ok();
-                let acted = result.get("acted").and_then(Value::as_i64).unwrap_or(0);
-                u32::try_from(acted).unwrap_or(0)
-            }
-            _ => {
-                if self.reply.failed(polled_at) {
-                    ctx.wlog(
-                        "phone replies wait: a reply step failed - tried again in a minute or more",
-                    );
-                }
-                0
-            }
-        }
     }
 }
 

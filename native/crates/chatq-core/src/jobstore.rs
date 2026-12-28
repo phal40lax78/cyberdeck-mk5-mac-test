@@ -867,8 +867,9 @@ pub fn remove_job(
 // chat is made here too ([crate::phonejob::plan_new_chat], which asks
 // [check_new_chat_job] first).
 //
-// The folder is any one that is there once made absolute as Windows makes it
-// (`[IO.Path]::GetFullPath`): a network or mapped drive too.
+// The folder is any one that is there once made absolute, as
+// `[IO.Path]::GetFullPath` does on Windows: a network or mapped drive too,
+// asked under [fsx::folder_there]'s limit.
 //
 // Left to the step ([NewChatErr::Step]), where Rust cannot be sure it reads
 // as PowerShell does:
@@ -998,6 +999,17 @@ fn no_such_folder(cwd: &str) -> NewChatErr {
     NewChatErr::Refused(format!("no such folder: {cwd}"))
 }
 
+/// Why a folder that was asked about takes no chat; None where it is there.
+fn folder_refused(there: fsx::Folder, cwd: &str) -> Option<NewChatErr> {
+    match there {
+        fsx::Folder::There => None,
+        fsx::Folder::Gone => Some(no_such_folder(cwd)),
+        fsx::Folder::NoAnswer => Some(NewChatErr::Refused(format!(
+            "the folder did not answer in time: {cwd}"
+        ))),
+    }
+}
+
 /// [Get-ChatqNewChatTarget](src/commands.ps1): the row and info of a new
 /// chat in `cwd`, its session id chosen now (a transcript's path is known
 /// from the start: <claude home>/projects/<slug>/<sid>.jsonl). `cwd` made
@@ -1019,11 +1031,11 @@ pub fn new_chat_target(
         return Err(no_such_folder(cwd));
     };
     // C:\ stays C:\ - as a working folder C: is wherever that drive last was
-    if dir.len() > 3 {
+    if dir.len() > 3 || !cfg!(windows) && dir.len() > 1 {
         dir = dir.trim_end_matches(['\\', '/']).to_string();
     }
-    if !Path::new(&dir).is_dir() {
-        return Err(no_such_folder(cwd));
+    if let Some(e) = folder_refused(fsx::folder_there(Path::new(&dir), fsx::FOLDER_WAIT), cwd) {
+        return Err(e);
     }
     let sid = new_guid();
     let slug = slug_in(&dir, fl);
@@ -1366,6 +1378,22 @@ mod new_chat_tests {
         // a hangul line of 61 units
         let hangul = "한".repeat(61);
         assert_eq!(title(&hangul), format!("{}...", "한".repeat(60)));
+    }
+
+    #[test]
+    fn a_folder_with_no_answer_is_not_called_gone() {
+        let said = |there| folder_refused(there, "x");
+        assert_eq!(said(fsx::Folder::There), None);
+        assert_eq!(
+            said(fsx::Folder::Gone),
+            Some(NewChatErr::Refused("no such folder: x".into()))
+        );
+        assert_eq!(
+            said(fsx::Folder::NoAnswer),
+            Some(NewChatErr::Refused(
+                "the folder did not answer in time: x".into()
+            ))
+        );
     }
 
     #[cfg(windows)]

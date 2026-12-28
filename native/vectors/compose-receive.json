@@ -1,5 +1,5 @@
 {
-  "about": "Receive-ChatqCompose and Invoke-ChatqCompose (src/phone-board.ps1) for the board's send, continue, new, status, list, open, answer, now, skip, stop, retry and allow, already opened, at 2026-10-15T12:00:00Z in Korea Standard Time: on (reply.compose), keep (the relay's), downPerDay, maxMode, newMode (new cases), the act, handle and short id the page names, nonce, tsAge (seconds since sealed, taken off the real clock), pick (the handle's record in data/replies.json; null: none), the payload's other fields, hour (compose acts already counted: [minutes ago, act, how many]), down (the day's count), seen (its nonce is in the file), jobs, chat (the transcript's lines, written as chatFile; %ROOT% is the data folder), marks (files put in data/auto first), files (others beside it), index, sessions (what runs), twin (the queued job's prompt), configDir (CLAUDE_CONFIG_DIR), lenOfChat (the pick's len is the written transcript's), report (what a status says, stubbed), listError (the list is not built; else it is a stub), exit (what Show-ChatFresh gives an open; null: it threw), ask (the request the hook holds), config, hookAlive and pending (an answer's) and handed (chatqd leaves it to the reply step). The answer: result, the pushes, the down topic's messages without ts, the toasts, the saved state, whether the board kept for a resend was dropped, replies.log without stamps, the job made and for a new chat the marks of data/held-titles.json (held). An open's opened is what Show-ChatFresh was asked for. A new chat's session id is <sid>. The seconds since sealed are #. For a continue, marks is data/auto after it: name to body, at checked as a stamp and written <at> (one the case put there and left is its text). For an answer, ans is the file left for the hook without its at (null: none), state the request's after it and askSent what is looked at later. For a job button, queue is each job file after it, wake the text of data/wake and cancel the cancel files. Rust: replystate, phonejob, chatq-send",
+  "about": "Receive-ChatqCompose and Invoke-ChatqCompose (src/phone-board.ps1) for the board's send, continue, new, status, list, open, answer, now, skip, stop, retry and allow, already opened, at 2026-10-15T12:00:00Z in Korea Standard Time: on (reply.compose), keep (the relay's), downPerDay, maxMode, newMode (new cases), the act, handle and short id the page names, nonce, tsAge (seconds since sealed, taken off the real clock), pick (the handle's record in data/replies.json; null: none), the payload's other fields, hour (compose acts already counted: [minutes ago, act, how many]), down (the day's count), seen (its nonce is in the file), jobs, chat (the transcript's lines, written as chatFile; %ROOT% is the data folder), marks (files put in data/auto first), files (others beside it), index, sessions (what runs), twin (the queued job's prompt), configDir (CLAUDE_CONFIG_DIR), lenOfChat (the pick's len is the written transcript's), report (what a status says, stubbed), listError (the list is not built; else it is a stub), exit (what Show-ChatFresh gives an open; null: it threw), ask (the request the hook holds), config, hookAlive and pending (an answer's). The answer: result, the pushes, the down topic's messages without ts, the toasts, the saved state, whether the board kept for a resend was dropped, replies.log without stamps, the job made and for a new chat the marks of data/held-titles.json (held). An open's opened is what Show-ChatFresh was asked for. A new chat's session id is <sid>. The seconds since sealed are #. For a continue, marks is data/auto after it: name to body, at checked as a stamp and written <at> (one the case put there and left is its text). For an answer, ans is the file left for the hook without its at (null: none), state the request's after it and askSent what is looked at later. For a job button, queue is each job file after it, wake the text of data/wake and cancel the cancel files. Rust: replystate, phonejob, chatq-send",
   "cases": [
     {
       "name": "send",
@@ -2991,7 +2991,6 @@
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
         ],
-        "handed": true,
         "hour": [[10, "send", 19], [20, "STOP", 1]]
       },
       "expect": {
@@ -3081,8 +3080,7 @@
         "chat": [
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"typed at the PC\"},\"uuid\":\"u-11:30\",\"timestamp\":\"2026-10-15T11:30:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}"
-        ],
-        "handed": true
+        ]
       },
       "expect": {
         "result": {"act": "send", "ok": false},
@@ -3153,8 +3151,7 @@
         "chat": [
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
-        ],
-        "handed": true
+        ]
       },
       "expect": {
         "result": {"act": "send", "ok": false},
@@ -3217,7 +3214,6 @@
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
         ],
-        "handed": true,
         "jobs": [
           {
             "id": "20261015-100004-ab12",
@@ -3306,8 +3302,7 @@
         "chat": [
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
-        ],
-        "handed": true
+        ]
       },
       "expect": {
         "result": {"act": "send", "ok": false},
@@ -3369,8 +3364,7 @@
         "chat": [
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
-        ],
-        "handed": true
+        ]
       },
       "expect": {
         "result": {"act": "send", "ok": true},
@@ -3462,7 +3456,6 @@
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
         ],
-        "handed": true,
         "seen": true
       },
       "expect": {
@@ -3511,8 +3504,7 @@
         "chat": [
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
-        ],
-        "handed": true
+        ]
       },
       "expect": {
         "result": null,
@@ -3580,8 +3572,7 @@
         "chat": [
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
-        ],
-        "handed": true
+        ]
       },
       "expect": {
         "result": null,
@@ -3649,8 +3640,7 @@
         "chat": [
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
-        ],
-        "handed": true
+        ]
       },
       "expect": {
         "result": null,
@@ -3718,8 +3708,7 @@
         "chat": [
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
-        ],
-        "handed": true
+        ]
       },
       "expect": {
         "result": null,
@@ -3787,8 +3776,7 @@
         "chat": [
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
-        ],
-        "handed": true
+        ]
       },
       "expect": {
         "result": null,
@@ -3856,8 +3844,7 @@
         "chat": [
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
-        ],
-        "handed": true
+        ]
       },
       "expect": {
         "result": null,
@@ -3919,8 +3906,7 @@
         "chat": [
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
-        ],
-        "handed": true
+        ]
       },
       "expect": {
         "result": null,
@@ -3982,8 +3968,7 @@
         "chat": [
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
-        ],
-        "handed": true
+        ]
       },
       "expect": {
         "result": null,
@@ -4045,8 +4030,7 @@
         "chat": [
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
-        ],
-        "handed": true
+        ]
       },
       "expect": {
         "result": null,
@@ -4108,8 +4092,7 @@
         "chat": [
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
-        ],
-        "handed": true
+        ]
       },
       "expect": {
         "result": null,
@@ -4171,8 +4154,7 @@
         "chat": [
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
-        ],
-        "handed": true
+        ]
       },
       "expect": {
         "result": null,
@@ -6761,7 +6743,6 @@
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"type\":\"assistant\",\"isSidechain\":false,\"uuid\":\"lim-1\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"sessionId\":\"s-1\",\"isApiErrorMessage\":true,\"error\":\"rate_limit\",\"quotaLimits\":{\"resetsAt\":1792069200},\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"You've hit your limit\"}]}}"
         ],
-        "handed": true,
         "jobs": [
           {
             "id": "20261015-100004-ab12",
@@ -6847,7 +6828,6 @@
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"type\":\"assistant\",\"isSidechain\":false,\"uuid\":\"lim-1\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"sessionId\":\"s-1\",\"isApiErrorMessage\":true,\"error\":\"rate_limit\",\"quotaLimits\":{\"resetsAt\":1792069200},\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"You've hit your limit\"}]}}"
         ],
-        "handed": true,
         "jobs": [
           {
             "id": "20261015-100004-ab12",
@@ -6936,7 +6916,6 @@
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"type\":\"assistant\",\"isSidechain\":false,\"uuid\":\"lim-1\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"sessionId\":\"s-1\",\"isApiErrorMessage\":true,\"error\":\"rate_limit\",\"quotaLimits\":{\"resetsAt\":1792069200},\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"You've hit your limit\"}]}}"
         ],
-        "handed": true,
         "jobs": [
           {
             "id": "20261015-100004-ab12",
@@ -7023,7 +7002,6 @@
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"type\":\"assistant\",\"isSidechain\":false,\"uuid\":\"lim-1\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"sessionId\":\"s-1\",\"isApiErrorMessage\":true,\"error\":\"rate_limit\",\"quotaLimits\":{\"resetsAt\":1792069200},\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"You've hit your limit\"}]}}"
         ],
-        "handed": true,
         "jobs": [
           {
             "id": "20261015-100004-ab12",
@@ -7109,8 +7087,7 @@
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"type\":\"assistant\",\"isSidechain\":false,\"uuid\":\"lim-1\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"sessionId\":\"s-1\",\"isApiErrorMessage\":true,\"error\":\"rate_limit\",\"quotaLimits\":{\"resetsAt\":1792069200},\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"You've hit your limit\"}]}}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"typed at the PC\"},\"uuid\":\"u-11:30\",\"timestamp\":\"2026-10-15T11:30:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}"
-        ],
-        "handed": true
+        ]
       },
       "expect": {
         "result": {"act": "continue", "ok": false},
@@ -7182,8 +7159,7 @@
         "chat": [
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"type\":\"assistant\",\"isSidechain\":false,\"uuid\":\"lim-1\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"sessionId\":\"s-1\",\"isApiErrorMessage\":true,\"error\":\"rate_limit\",\"quotaLimits\":{\"resetsAt\":1792069200},\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"You've hit your limit\"}]}}"
-        ],
-        "handed": true
+        ]
       },
       "expect": {
         "result": {"act": "continue", "ok": false},
@@ -7247,7 +7223,6 @@
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"type\":\"assistant\",\"isSidechain\":false,\"uuid\":\"lim-1\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"sessionId\":\"s-1\",\"isApiErrorMessage\":true,\"error\":\"rate_limit\",\"quotaLimits\":{\"resetsAt\":1792069200},\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"You've hit your limit\"}]}}"
         ],
-        "handed": true,
         "hour": [[10, "continue", 19], [20, "send", 1]]
       },
       "expect": {
@@ -7338,8 +7313,7 @@
         "chat": [
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"type\":\"assistant\",\"isSidechain\":false,\"uuid\":\"lim-1\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"sessionId\":\"s-1\",\"isApiErrorMessage\":true,\"error\":\"rate_limit\",\"quotaLimits\":{\"resetsAt\":1792069200},\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"You've hit your limit\"}]}}"
-        ],
-        "handed": true
+        ]
       },
       "expect": {
         "result": null,
@@ -7408,8 +7382,7 @@
         "chat": [
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"type\":\"assistant\",\"isSidechain\":false,\"uuid\":\"lim-1\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"sessionId\":\"s-1\",\"isApiErrorMessage\":true,\"error\":\"rate_limit\",\"quotaLimits\":{\"resetsAt\":1792069200},\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"You've hit your limit\"}]}}"
-        ],
-        "handed": true
+        ]
       },
       "expect": {
         "result": null,
@@ -7478,8 +7451,7 @@
         "chat": [
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"type\":\"assistant\",\"isSidechain\":false,\"uuid\":\"lim-1\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"sessionId\":\"s-1\",\"isApiErrorMessage\":true,\"error\":\"rate_limit\",\"quotaLimits\":{\"resetsAt\":1792069200},\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"You've hit your limit\"}]}}"
-        ],
-        "handed": true
+        ]
       },
       "expect": {
         "result": null,
@@ -7548,8 +7520,7 @@
         "chat": [
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"type\":\"assistant\",\"isSidechain\":false,\"uuid\":\"lim-1\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"sessionId\":\"s-1\",\"isApiErrorMessage\":true,\"error\":\"rate_limit\",\"quotaLimits\":{\"resetsAt\":1792069200},\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"You've hit your limit\"}]}}"
-        ],
-        "handed": true
+        ]
       },
       "expect": {
         "result": null,
@@ -7619,7 +7590,6 @@
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"type\":\"assistant\",\"isSidechain\":false,\"uuid\":\"lim-1\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"sessionId\":\"s-1\",\"isApiErrorMessage\":true,\"error\":\"rate_limit\",\"quotaLimits\":{\"resetsAt\":1792069200},\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"You've hit your limit\"}]}}"
         ],
-        "handed": true,
         "seen": true
       },
       "expect": {
@@ -7669,8 +7639,7 @@
         "chat": [
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"type\":\"assistant\",\"isSidechain\":false,\"uuid\":\"lim-1\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"sessionId\":\"s-1\",\"isApiErrorMessage\":true,\"error\":\"rate_limit\",\"quotaLimits\":{\"resetsAt\":1792069200},\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"You've hit your limit\"}]}}"
-        ],
-        "handed": true
+        ]
       },
       "expect": {
         "result": null,
@@ -7733,8 +7702,7 @@
         "chat": [
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"type\":\"assistant\",\"isSidechain\":false,\"uuid\":\"lim-1\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"sessionId\":\"s-1\",\"isApiErrorMessage\":true,\"error\":\"rate_limit\",\"quotaLimits\":{\"resetsAt\":1792069200},\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"You've hit your limit\"}]}}"
-        ],
-        "handed": true
+        ]
       },
       "expect": {
         "result": null,
@@ -7797,8 +7765,7 @@
         "chat": [
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"type\":\"assistant\",\"isSidechain\":false,\"uuid\":\"lim-1\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"sessionId\":\"s-1\",\"isApiErrorMessage\":true,\"error\":\"rate_limit\",\"quotaLimits\":{\"resetsAt\":1792069200},\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"You've hit your limit\"}]}}"
-        ],
-        "handed": true
+        ]
       },
       "expect": {
         "result": null,
@@ -7861,8 +7828,7 @@
         "chat": [
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"type\":\"assistant\",\"isSidechain\":false,\"uuid\":\"lim-1\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"sessionId\":\"s-1\",\"isApiErrorMessage\":true,\"error\":\"rate_limit\",\"quotaLimits\":{\"resetsAt\":1792069200},\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"You've hit your limit\"}]}}"
-        ],
-        "handed": true
+        ]
       },
       "expect": {
         "result": null,
@@ -7921,8 +7887,7 @@
         "chat": [
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"type\":\"assistant\",\"isSidechain\":false,\"uuid\":\"lim-1\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"sessionId\":\"s-1\",\"isApiErrorMessage\":true,\"error\":\"rate_limit\",\"quotaLimits\":{\"resetsAt\":1792069200},\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"You've hit your limit\"}]}}"
-        ],
-        "handed": true
+        ]
       },
       "expect": {
         "result": null,
@@ -9920,7 +9885,6 @@
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
         ],
         "newMode": null,
-        "handed": true,
         "hour": [[10, "new", 5]]
       },
       "expect": {
@@ -9988,7 +9952,6 @@
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
         ],
         "newMode": null,
-        "handed": true,
         "hour": [[10, "NEW", 5]]
       },
       "expect": {
@@ -10056,7 +10019,6 @@
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
         ],
         "newMode": null,
-        "handed": true,
         "hour": [[10, "send", 20]]
       },
       "expect": {
@@ -10144,8 +10106,7 @@
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
         ],
-        "newMode": null,
-        "handed": true
+        "newMode": null
       },
       "expect": {
         "result": {"act": "new", "ok": false},
@@ -10205,8 +10166,7 @@
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
         ],
-        "newMode": null,
-        "handed": true
+        "newMode": null
       },
       "expect": {
         "result": {"act": "new", "ok": false},
@@ -10266,8 +10226,7 @@
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
         ],
-        "newMode": null,
-        "handed": true
+        "newMode": null
       },
       "expect": {
         "result": null,
@@ -10331,8 +10290,7 @@
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
         ],
-        "newMode": null,
-        "handed": true
+        "newMode": null
       },
       "expect": {
         "result": null,
@@ -10392,8 +10350,7 @@
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
         ],
-        "newMode": null,
-        "handed": true
+        "newMode": null
       },
       "expect": {
         "result": null,
@@ -10453,8 +10410,7 @@
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
         ],
-        "newMode": null,
-        "handed": true
+        "newMode": null
       },
       "expect": {
         "result": {"act": "new", "ok": false},
@@ -10514,8 +10470,7 @@
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
         ],
-        "newMode": null,
-        "handed": true
+        "newMode": null
       },
       "expect": {
         "result": {"act": "new", "ok": true},
@@ -10608,8 +10563,7 @@
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
         ],
-        "newMode": null,
-        "handed": true
+        "newMode": null
       },
       "expect": {
         "result": {"act": "new", "ok": true},
@@ -10699,8 +10653,7 @@
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
         ],
-        "newMode": null,
-        "handed": true
+        "newMode": null
       },
       "expect": {
         "result": null,
@@ -10766,8 +10719,7 @@
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
         ],
-        "newMode": null,
-        "handed": true
+        "newMode": null
       },
       "expect": {
         "result": null,
@@ -12499,7 +12451,6 @@
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
         ],
         "exit": 0,
-        "handed": true,
         "hour": [[5, "open", 30]]
       },
       "expect": {
@@ -12595,8 +12546,7 @@
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
         ],
-        "exit": 0,
-        "handed": true
+        "exit": 0
       },
       "expect": {
         "result": null,
@@ -12660,8 +12610,7 @@
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
         ],
-        "exit": 0,
-        "handed": true
+        "exit": 0
       },
       "expect": {
         "result": null,
@@ -12725,8 +12674,7 @@
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
         ],
-        "exit": 0,
-        "handed": true
+        "exit": 0
       },
       "expect": {
         "result": null,
@@ -12969,7 +12917,6 @@
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
         ],
-        "handed": true,
         "hour": [[5, "list", 30]]
       },
       "expect": {
@@ -13053,8 +13000,7 @@
         "chat": [
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
-        ],
-        "handed": true
+        ]
       },
       "expect": {
         "result": null,
@@ -13563,8 +13509,7 @@
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
         ],
-        "report": "chatq 1 queued\n#4 Fix the build",
-        "handed": true
+        "report": "chatq 1 queued\n#4 Fix the build"
       },
       "expect": {
         "result": null,
@@ -13618,7 +13563,6 @@
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
         ],
         "report": "chatq 1 queued\n#4 Fix the build",
-        "handed": true,
         "hour": [[10, "status", 20], [10, "LIST", 10]]
       },
       "expect": {
@@ -13704,7 +13648,6 @@
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
         ],
         "report": "chatq 1 queued\n#4 Fix the build",
-        "handed": true,
         "seen": true
       },
       "expect": {
@@ -13744,8 +13687,7 @@
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
         ],
-        "report": "chatq 1 queued\n#4 Fix the build",
-        "handed": true
+        "report": "chatq 1 queued\n#4 Fix the build"
       },
       "expect": {
         "result": null,
@@ -14659,8 +14601,7 @@
         "pending": {
           "raw": "[{\"question\":\"Which colour?\",\"header\":\"Colour\",\"multiSelect\":false,\"options\":[{\"label\":\"Red\",\"description\":\"warm\"},{\"label\":\"Blue\",\"description\":\"cool\"}]}]",
           "toolUseId": "tu-1"
-        },
-        "handed": true
+        }
       },
       "expect": {
         "result": null,
@@ -14746,7 +14687,6 @@
           "raw": "[{\"question\":\"Which colour?\",\"header\":\"Colour\",\"multiSelect\":false,\"options\":[{\"label\":\"Red\",\"description\":\"warm\"},{\"label\":\"Blue\",\"description\":\"cool\"}]}]",
           "toolUseId": "tu-1"
         },
-        "handed": true,
         "hour": [[10, "send", 20]]
       },
       "expect": {
@@ -14853,8 +14793,7 @@
         "pending": {
           "raw": "[{\"question\":\"Which colour?\",\"header\":\"Colour\",\"multiSelect\":false,\"options\":[{\"label\":\"Red\",\"description\":\"warm\"},{\"label\":\"Blue\",\"description\":\"cool\"}]}]",
           "toolUseId": "tu-1"
-        },
-        "handed": true
+        }
       },
       "expect": {
         "result": null,
@@ -14933,8 +14872,7 @@
         "pending": {
           "raw": "[{\"question\":\"Which colour?\",\"header\":\"Colour\",\"multiSelect\":false,\"options\":[{\"label\":\"Red\",\"description\":\"warm\"},{\"label\":\"Blue\",\"description\":\"cool\"}]}]",
           "toolUseId": "tu-1"
-        },
-        "handed": true
+        }
       },
       "expect": {
         "result": null,
@@ -15013,8 +14951,7 @@
         "pending": {
           "raw": "[{\"question\":\"Which colour?\",\"header\":\"Colour\",\"multiSelect\":false,\"options\":[{\"label\":\"Red\",\"description\":\"warm\"},{\"label\":\"Blue\",\"description\":\"cool\"}]}]",
           "toolUseId": "tu-1"
-        },
-        "handed": true
+        }
       },
       "expect": {
         "result": null,
@@ -15093,8 +15030,7 @@
         "pending": {
           "raw": "[{\"question\":\"Which colour?\",\"header\":\"Colour\",\"multiSelect\":false,\"options\":[{\"label\":\"Red\",\"description\":\"warm\"},{\"label\":\"Blue\",\"description\":\"cool\"}]}]",
           "toolUseId": "tu-1"
-        },
-        "handed": true
+        }
       },
       "expect": {
         "result": null,
@@ -19598,8 +19534,7 @@
             "history": [],
             "path": "%ROOT%/s-1.jsonl"
           }
-        ],
-        "handed": true
+        ]
       },
       "expect": {
         "result": null,
@@ -19688,8 +19623,7 @@
             "history": [],
             "path": "%ROOT%/s-1.jsonl"
           }
-        ],
-        "handed": true
+        ]
       },
       "expect": {
         "result": {"act": "skip", "ok": true},
@@ -19792,8 +19726,7 @@
             "history": [],
             "path": "%ROOT%/s-1.jsonl"
           }
-        ],
-        "handed": true
+        ]
       },
       "expect": {
         "result": {"act": "skip", "ok": true},
@@ -19896,8 +19829,7 @@
             "history": [],
             "path": "%ROOT%/s-1.jsonl"
           }
-        ],
-        "handed": true
+        ]
       },
       "expect": {
         "result": null,
@@ -19989,8 +19921,7 @@
             "history": [],
             "path": "%ROOT%/s-1.jsonl"
           }
-        ],
-        "handed": true
+        ]
       },
       "expect": {
         "result": null,
@@ -20079,8 +20010,7 @@
             "history": [],
             "path": "%ROOT%/s-1.jsonl"
           }
-        ],
-        "handed": true
+        ]
       },
       "expect": {
         "result": null,
@@ -20178,7 +20108,6 @@
             "promptFile": "twin.md"
           }
         ],
-        "handed": true,
         "twin": "fix it",
         "hour": [[10, "skip", 20]]
       },

@@ -151,6 +151,22 @@ pub fn open_compose(message: &str, master: Option<&[u8]>, fl: Flavour) -> Option
     ok.then_some((id, o))
 }
 
+/// Why [open_compose] did not open a message whose MAC is ours: the id it was
+/// sealed under and `stage: error`, as
+/// [Receive-ChatqCompose](src/phone-board.ps1) words its refusal. None where
+/// the MAC is not. It holds no key and no plaintext.
+pub fn compose_failure(
+    message: &str,
+    master: Option<&[u8]>,
+    fl: Flavour,
+) -> Option<(String, String)> {
+    let id = open_sealed(message, master, Sealed::Compose, fl).ok()?;
+    let (stage, error) = unprotect(message, master, Sealed::Compose, fl)
+        .err()
+        .unwrap_or(("decrypt", "not a version 3 payload".into()));
+    Some((id, format!("{stage}: {error}")))
+}
+
 /// `[string]$x` of the field, as the answer file holds it.
 fn field(v: &Value, name: &str) -> String {
     to_ps_string(get(Some(v), name))

@@ -43,9 +43,8 @@ const MARKET: &str = "chatq-local";
 const ID: &str = "chatq-ask@chatq-local";
 
 /// The gate in front of the checkpoint launcher, bash; `@D@` the data folder,
-/// `@NATIVE@` chatqd's try before it (or nothing), `@HOOK@` the PowerShell
-/// line.
-const CHECKPOINT: &str = r##"g='@D@/checkpoint'; [ -f "$g/gate" ] || exit 0; IFS= read -r -N 4096 h; [[ $h =~ [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12} ]] || exit 0; s=$BASH_REMATCH; a=0; case $h in *'"agent_id":"'*) a=1;; esac; { read -r t k < "$g/gate"; } 2>/dev/null || exit 0; printf -v n '%(%s)T' -1; d=1; if [ "$n" -lt "$t" ] 2>/dev/null; then d=0; [ "$k" = - ] && exit 0; [ $a = 1 ] && exit 0; [ -e "$g/told/$k/$s" ] && exit 0; fi; if [ $a = 0 ]; then r=$(cat); case $r in *'"agent_id":"'*) a=1;; esac; [ $a = 1 ] && [ $d = 0 ] && exit 0; fi; @NATIVE@exec @HOOK@ -Checkpoint -Session $s -Sub $a"##;
+/// `@NATIVE@` chatqd's try.
+const CHECKPOINT: &str = r##"g='@D@/checkpoint'; [ -f "$g/gate" ] || exit 0; IFS= read -r -N 4096 h; [[ $h =~ [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12} ]] || exit 0; s=$BASH_REMATCH; a=0; case $h in *'"agent_id":"'*) a=1;; esac; { read -r t k < "$g/gate"; } 2>/dev/null || exit 0; printf -v n '%(%s)T' -1; d=1; if [ "$n" -lt "$t" ] 2>/dev/null; then d=0; [ "$k" = - ] && exit 0; [ $a = 1 ] && exit 0; [ -e "$g/told/$k/$s" ] && exit 0; fi; if [ $a = 0 ]; then r=$(cat); case $r in *'"agent_id":"'*) a=1;; esac; [ $a = 1 ] && [ $d = 0 ] && exit 0; fi; @NATIVE@exit 0"##;
 
 /// A path as the hook commands carry it: forward slashes, the `'` written as
 /// `'\''`, no quotes around it.
@@ -64,9 +63,6 @@ pub struct Site<'a> {
     pub root: &'a str,
     /// `$script:ChatqData`
     pub data: &'a str,
-    /// The PowerShell the hooks run: [windows_ps], or off Windows the pwsh
-    /// chatqd was started with.
-    pub ps: &'a str,
     /// The native exe of the hooks' decision ([crate::launch::hooks_exe]), if
     /// any.
     pub exe: Option<&'a str>,
@@ -87,30 +83,15 @@ pub fn windows_ps(system_root: &str) -> String {
     )
 }
 
-/// `Get-ChatqAskHookPsLine`: the PowerShell and the launcher, absolute,
-/// forward slashes, double quotes.
-pub fn ps_line(s: &Site) -> String {
-    let launcher = join_path(&join_path(s.root, "src", '\\'), "ask-hook.ps1", '\\');
+/// `Get-ChatqAskHookCommand`'s wrapper with no PowerShell behind it: it
+/// runs chatqd when that is there, and does nothing when it is not, so the
+/// PC's own dialog is all there is.
+pub fn ask_command(exe: &str, root: &str) -> String {
     format!(
-        "\"{}\" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{}\"",
-        s.ps.replace('\\', "/"),
-        launcher.replace('\\', "/")
+        "[ -x {x} ] && exec {x} ask-hook --root {r}; exit 0",
+        x = sq(exe),
+        r = sq(root)
     )
-}
-
-/// `Get-ChatqAskHookCommand`: with `exe` (the hooks' decision is native) the
-/// wrapper that runs chatqd when it is there and the PowerShell line when it
-/// is not, else the PowerShell line.
-pub fn ask_command(s: &Site) -> String {
-    let ps = ps_line(s);
-    match s.exe {
-        Some(e) => format!(
-            "[ -x {x} ] && exec {x} ask-hook --root {r}; exec {ps}",
-            x = sq(e),
-            r = sq(s.root)
-        ),
-        None => ps,
-    }
 }
 
 /// The command of the live chats' approval hook (native/SPEC.md 5.5.9):
@@ -124,23 +105,19 @@ fn permit_command(exe: &str, root: &str) -> String {
     )
 }
 
-/// `Get-ChatqCheckpointHookCommand`: the gate and the PowerShell launcher;
-/// with `exe` (the hooks' decision is native) `chatqd checkpoint-hook` first,
-/// which reads no stdin: no `exec`, so the launcher still runs in the same
-/// call when it is missing, blocked, exits non-zero or is ended by `timeout`.
-/// The full path, since Windows has a `timeout.exe` of its own.
-pub fn checkpoint_command(s: &Site) -> String {
-    let native = s.exe.map_or_else(String::new, |e| {
-        format!(
-            "[ -x {x} ] && /usr/bin/timeout 5 {x} checkpoint-hook --root {r} --session $s --sub $a 2>/dev/null && exit 0; ",
-            x = sq(e),
-            r = sq(s.root)
-        )
-    });
+/// `Get-ChatqCheckpointHookCommand`'s gate, then `chatqd checkpoint-hook`,
+/// which reads no stdin. A chatqd that is missing, blocked, exits non-zero or
+/// is ended by `timeout` leaves the hook saying nothing. The full path, since
+/// Windows has a `timeout.exe` of its own.
+pub fn checkpoint_command(exe: &str, s: &Site) -> String {
+    let native = format!(
+        "[ -x {x} ] && /usr/bin/timeout 5 {x} checkpoint-hook --root {r} --session $s --sub $a 2>/dev/null && exit 0; ",
+        x = sq(exe),
+        r = sq(s.root)
+    );
     CHECKPOINT
         .replace("@D@", &inner(s.data))
         .replace("@NATIVE@", &native)
-        .replace("@HOOK@", &ps_line(s))
 }
 
 /// `Get-ChatqSaverHookCommand`: this root's stable copy of
@@ -179,10 +156,13 @@ impl Want {
         self.ask || self.checkpoint || self.saver || self.permits
     }
 
-    /// What of this `s` can hold: the approval hook has no PowerShell to fall
-    /// back to.
+    /// What of this `s` can hold: every hook but the token saver's is
+    /// chatqd's, with nothing to fall back to.
     pub fn at(mut self, s: &Site) -> Want {
-        self.permits &= s.exe.is_some();
+        let exe = s.exe.is_some();
+        self.ask &= exe;
+        self.checkpoint &= exe;
+        self.permits &= exe;
         self
     }
 
@@ -252,11 +232,13 @@ struct Hook {
 
 fn hooks(want: Want, s: &Site) -> Vec<Hook> {
     let mut v = Vec::new();
-    if want.ask {
+    if want.ask
+        && let Some(exe) = s.exe
+    {
         v.push(Hook {
             event: "PermissionRequest",
             matcher: "AskUserQuestion",
-            command: ask_command(s),
+            command: ask_command(exe, s.root),
             timeout: ASK_TIMEOUT,
             status: Some("chatq: your phone can answer this too"),
         });
@@ -273,11 +255,13 @@ fn hooks(want: Want, s: &Site) -> Vec<Hook> {
             status: None,
         });
     }
-    if want.checkpoint {
+    if want.checkpoint
+        && let Some(exe) = s.exe
+    {
         v.push(Hook {
             event: "PostToolUse",
             matcher: "*",
-            command: checkpoint_command(s),
+            command: checkpoint_command(exe, s),
             timeout: CHECKPOINT_TIMEOUT,
             status: None,
         });
@@ -406,6 +390,18 @@ fn place(s: &Setup, cli: Cli) -> std::io::Result<Option<String>> {
     if ieq(&to_ps_string(get(have.as_ref(), "version")), &ver) {
         return Ok(None);
     }
+    let why = match on_disk(s) {
+        OnDisk::Unparsed => Some("its hooks.json does not read as JSON - mend it"),
+        OnDisk::Edited { ps: true } => {
+            Some("its hooks.json still runs PowerShell and holds edits of your own")
+        }
+        _ => None,
+    };
+    if let Some(why) = why {
+        return Ok(Some(format!(
+            "left as it is: {why}, or delete data/claude-plugin and restart the watcher"
+        )));
+    }
     let st = state(s, &ver, cli);
     if st.blocked {
         let why = "not installed: the Claude Code policy allows managed hooks only";
@@ -422,6 +418,105 @@ fn place(s: &Setup, cli: Cli) -> std::io::Result<Option<String>> {
     let done = json!({"version": ver, "at": stamp_utc(s.now)});
     save_text(&mark, &json_text(&done, s.fl))?;
     Ok(Some(say))
+}
+
+/// The plugin's hooks.json as it stands.
+enum OnDisk {
+    /// none, or no plugin.json to hold it against
+    Absent,
+    /// there, and not JSON: somebody's hand, for every write here is whole
+    Unparsed,
+    /// what was written
+    Written,
+    /// it does not give the hash its plugin.json's version ends in; `ps`
+    /// where one of its lines runs a PowerShell script
+    Edited { ps: bool },
+}
+
+fn hooks_file(s: &Setup) -> PathBuf {
+    let root = PathBuf::from(paths::join(&s.paths.data, "claude-plugin")).join(PLUGIN);
+    root.join("hooks").join("hooks.json")
+}
+
+fn on_disk(s: &Setup) -> OnDisk {
+    let root = PathBuf::from(paths::join(&s.paths.data, "claude-plugin")).join(PLUGIN);
+    let file = hooks_file(s);
+    let plugin = root.join(".claude-plugin").join("plugin.json");
+    if !file.is_file() {
+        return OnDisk::Absent;
+    }
+    let Some(hooks) = read_json(&file, s.fl) else {
+        return OnDisk::Unparsed;
+    };
+    let Some(plugin) = read_json(&plugin, s.fl) else {
+        return OnDisk::Absent;
+    };
+    let Some(events) = hooks["hooks"].as_object() else {
+        return OnDisk::Edited { ps: false };
+    };
+    let mut lines = Vec::new();
+    let mut ps = false;
+    for (event, list) in events {
+        for entry in list.as_array().into_iter().flatten() {
+            for h in entry["hooks"].as_array().into_iter().flatten() {
+                let command = to_ps_string(get(Some(h), "command"));
+                ps |= command.to_ascii_lowercase().contains(".ps1");
+                lines.push(format!(
+                    "{event}|{}|{}|{command}",
+                    to_ps_string(get(Some(entry), "matcher")),
+                    to_ps_string(get(Some(h), "timeout")),
+                ));
+            }
+        }
+    }
+    let written = hex4(&Sha256::digest(lines.join("\n").as_bytes()));
+    if to_ps_string(get(Some(&plugin), "version")).ends_with(&format!("-{written}")) {
+        OnDisk::Written
+    } else {
+        OnDisk::Edited { ps }
+    }
+}
+
+/// Is hooks.json one chatq itself writes, whatever is ticked: a write cut
+/// short leaves it under the last plugin.json's hash, and it is no edit.
+fn ours(s: &Setup) -> bool {
+    let Some(have) = read_json(&hooks_file(s), s.fl) else {
+        return false;
+    };
+    (0..16u8).any(|n| {
+        let want = Want {
+            ask: n & 1 != 0,
+            checkpoint: n & 2 != 0,
+            saver: n & 4 != 0,
+            permits: n & 8 != 0,
+        };
+        let [_, _, (_, hooks)] = plugin_files("", want.at(&s.site), &s.site);
+        have == hooks
+    })
+}
+
+/// `hooks.json.bak`, or the first of `.bak.2`, `.bak.3`, ... that is free: a
+/// backup is never written over.
+fn free_backup(file: &Path) -> PathBuf {
+    let first = file.with_extension("json.bak");
+    let mut path = first.clone();
+    let mut n = 1;
+    while path.symlink_metadata().is_ok() {
+        n += 1;
+        let mut name = first.clone().into_os_string();
+        name.push(format!(".{n}"));
+        path = name.into();
+    }
+    path
+}
+
+/// [plugin_files] in the order they are written: plugin.json, with the hooks'
+/// hash, last. A write cut short then leaves hooks.json new under the old
+/// hash, which is repaired at the next start, never old hooks under the new
+/// hash, which would read as the user's edit.
+fn in_write_order(ver: &str, want: Want, s: &Site) -> [(&'static str, Value); 3] {
+    let [market, plugin, hooks] = plugin_files(ver, want, s);
+    [market, hooks, plugin]
 }
 
 /// What a `claude ... --json` printed, as a list: its one value is a list of
@@ -475,7 +570,12 @@ pub fn install(s: &Setup, cli: Cli) -> std::io::Result<Result<(), String>> {
     };
     let ver = &version(s.version, s.want, &s.site);
     let root = paths::join(&s.paths.data, "claude-plugin");
-    for (name, v) in plugin_files(ver, s.want, &s.site) {
+    // asked for by hand, the plugin is written over an edit: kept beside it
+    if matches!(on_disk(s), OnDisk::Unparsed | OnDisk::Edited { .. }) && !ours(s) {
+        let file = hooks_file(s);
+        std::fs::copy(&file, free_backup(&file))?;
+    }
+    for (name, v) in in_write_order(ver, s.want, &s.site) {
         let path = name
             .split('/')
             .fold(PathBuf::from(&root), |d, part| d.join(part));
@@ -596,55 +696,55 @@ mod tests {
     use chrono::Utc;
     use std::fs;
 
-    const PS: &str = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
-
     fn site<'a>(root: &'a str, exe: Option<&'a str>) -> Site<'a> {
         Site {
             root,
             data: "C:\\r\\data",
-            ps: PS,
             exe,
         }
     }
 
     #[test]
-    fn the_wrapper_falls_back_to_the_powershell_line() {
-        let c = ask_command(&site("C:\\a b\\Chat", Some("C:\\x'y\\chatqd.exe")));
-        assert!(c.starts_with("[ -x 'C:/x'\\''y/chatqd.exe' ] && exec 'C:/x'\\''y/chatqd.exe' ask-hook --root 'C:/a b/Chat'; exec \"C:/Windows/System32/"));
-        assert!(c.ends_with("-File \"C:/a b/Chat/src/ask-hook.ps1\""));
-        let s = site("C:\\r", None);
-        assert_eq!(ask_command(&s), ps_line(&s));
-        assert_eq!(windows_ps(""), PS);
-        // off Windows the PowerShell is chatqd's own
-        let mac = Site {
-            ps: "/usr/local/bin/pwsh",
-            ..site("/Users/me/Chat", None)
+    fn the_wrapper_runs_chatqd_or_nothing() {
+        let c = ask_command("C:\\x'y\\chatqd.exe", "C:\\a b\\Chat");
+        assert_eq!(
+            c,
+            "[ -x 'C:/x'\\''y/chatqd.exe' ] && exec 'C:/x'\\''y/chatqd.exe' ask-hook --root 'C:/a b/Chat'; exit 0"
+        );
+        let s = site("C:\\r", Some("C:\\r\\chatqd.exe"));
+        assert!(checkpoint_command("C:\\r\\chatqd.exe", &s).ends_with(" && exit 0; exit 0"));
+        // with no chatqd there is no hook of its own
+        let all = Want {
+            ask: true,
+            checkpoint: true,
+            saver: false,
+            permits: true,
         };
-        assert!(ps_line(&mac).starts_with("\"/usr/local/bin/pwsh\" "));
-        assert!(ps_line(&mac).ends_with("\"/Users/me/Chat/src/ask-hook.ps1\""));
+        assert!(!all.at(&site("C:\\r", None)).any());
     }
 
     #[test]
-    fn the_version_names_the_engine_and_the_wants() {
+    fn the_version_names_the_exe_and_the_wants() {
         let fl = Flavour::Desktop;
+        const EXE: Option<&str> = Some("C:\\r\\bin\\chatqd.exe");
         let v = |cfg: Value, saver: bool, exe: Option<&str>| {
             version("1.5.0", wanted(&cfg, saver, fl), &site("C:\\r", exe))
         };
-        let ps = v(json!({}), false, None);
-        assert!(ps.starts_with("1.5.0-"));
-        assert_ne!(ps, v(json!({}), false, Some("C:\\r\\bin\\chatqd.exe")));
+        let on = v(json!({}), false, EXE);
+        assert!(on.starts_with("1.5.0-"));
+        assert_ne!(on, v(json!({}), false, Some("C:\\x")));
         // the manual setting and an off one want no question hook: the same
         // empty hash, a checkpoint and a saver apart
         let off = json!({"ask": {"on": false}});
         assert_eq!(
-            v(off.clone(), false, None),
-            v(json!({"ask": {"manual": true}}), false, Some("C:\\x")),
+            v(off.clone(), false, EXE),
+            v(json!({"ask": {"manual": true}}), false, EXE),
         );
         if cfg!(windows) {
             let cp = json!({"ask": {"on": false}, "usage": {"checkpoint": 90}});
-            assert_ne!(v(off.clone(), false, None), v(cp, false, None));
-            assert_ne!(v(off, false, None), v(json!({}), true, None));
-            assert_ne!(ps, v(json!({}), true, None));
+            assert_ne!(v(off.clone(), false, EXE), v(cp, false, EXE));
+            assert_ne!(v(off, false, EXE), v(json!({}), true, EXE));
+            assert_ne!(on, v(json!({}), true, EXE));
         }
     }
 
@@ -698,7 +798,6 @@ mod tests {
         let site = |exe| Site {
             root: "C:\\chatq",
             data: &p.data,
-            ps: PS,
             exe,
         };
         let s = site(Some("C:\\chatq\\bin\\chatqd.exe"));
@@ -743,8 +842,7 @@ mod tests {
             site: Site {
                 root: &p.root,
                 data: &p.data,
-                ps: PS,
-                exe: None,
+                exe: Some("C:\\r\\bin\\chatqd.exe"),
             },
             claude_home: Path::new(&p.root),
             now: Utc::now(),
@@ -819,8 +917,7 @@ mod tests {
         let s = Site {
             root: &p.root,
             data: &p.data,
-            ps: PS,
-            exe: None,
+            exe: Some("C:\\r\\bin\\chatqd.exe"),
         };
         let ver = version("1.5.0", ASK, &s);
         let mut f = Fake {
@@ -885,5 +982,126 @@ mod tests {
         let gate = Path::new(&p.data).join("checkpoint").join("gate");
         assert_eq!(fs::read_to_string(gate).unwrap(), "0 -\n");
         assert_eq!(f.ran, ["plugin list --json"]);
+    }
+
+    #[test]
+    fn an_old_powershell_plugin_is_rewritten_and_an_edited_one_is_left() {
+        let old = "\"C:/ps.exe\" -File \"C:/r/src/ask-hook.ps1\"";
+        let lines = format!("PermissionRequest|AskUserQuestion|43260|{old}");
+        let hash = hex4(&Sha256::digest(lines.as_bytes()));
+        for (name, command, left) in [
+            ("old-ours", old.to_string(), false),
+            ("old-edited", format!("{old} -Mine"), true),
+        ] {
+            let p = root(name);
+            let dir = Path::new(&p.data).join("claude-plugin").join(PLUGIN);
+            let hooks = json!({"hooks": {"PermissionRequest": [{"matcher": "AskUserQuestion",
+                "hooks": [{"type": "command", "command": command, "timeout": 43260}]}]}});
+            let plugin = json!({"name": PLUGIN, "version": format!("1.4.0-{hash}")});
+            for (at, v) in [
+                ("hooks/hooks.json", &hooks),
+                (".claude-plugin/plugin.json", &plugin),
+            ] {
+                save_text(&dir.join(at), &v.to_string()).unwrap();
+            }
+            let mut f = Fake {
+                plugins: "[]".into(),
+                markets: "[]".into(),
+                ..Fake::default()
+            };
+            let said = go(&p, ASK, &mut f).unwrap();
+            let after = fs::read_to_string(dir.join("hooks/hooks.json")).unwrap();
+            assert_eq!(said.contains("left as it is"), left, "{name} {said}");
+            assert_eq!(after.contains(".ps1"), left, "{name} {after}");
+            assert_eq!(f.ran.is_empty(), left, "{name} {:?}", f.ran);
+        }
+    }
+
+    #[test]
+    fn a_write_cut_short_is_repaired_and_a_broken_hand_edit_is_left() {
+        let old = "\"C:/ps.exe\" -File \"C:/r/src/ask-hook.ps1\"";
+        let lines = format!("PermissionRequest|AskUserQuestion|43260|{old}");
+        let hash = hex4(&Sha256::digest(lines.as_bytes()));
+        let hooks = json!({"hooks": {"PermissionRequest": [{"matcher": "AskUserQuestion",
+            "hooks": [{"type": "command", "command": old, "timeout": 43260}]}]}});
+        let plugin = json!({"name": PLUGIN, "version": format!("1.4.0-{hash}")});
+        let fake = || Fake {
+            plugins: "[]".into(),
+            markets: "[]".into(),
+            ..Fake::default()
+        };
+        // stopped after each number of writes
+        for cut in 0..=3 {
+            let p = root(&format!("cut-{cut}"));
+            let market = Path::new(&p.data).join("claude-plugin");
+            let dir = market.join(PLUGIN);
+            save_text(&dir.join("hooks/hooks.json"), &hooks.to_string()).unwrap();
+            save_text(&dir.join(".claude-plugin/plugin.json"), &plugin.to_string()).unwrap();
+            let mut f = fake();
+            // what a whole run writes here, then only the first `cut` of it
+            let site = Site {
+                root: &p.root,
+                data: &p.data,
+                exe: Some("C:\\r\\bin\\chatqd.exe"),
+            };
+            let ver = version("1.5.0", ASK, &site);
+            let order = in_write_order(&ver, ASK, &site);
+            assert_eq!(
+                order.each_ref().map(|f| f.0),
+                [
+                    ".claude-plugin/marketplace.json",
+                    "chatq-ask/hooks/hooks.json",
+                    "chatq-ask/.claude-plugin/plugin.json",
+                ]
+            );
+            for (name, v) in &order[..cut] {
+                save_text(&market.join(name), &json_text(v, Flavour::Desktop)).unwrap();
+            }
+            let said = go(&p, ASK, &mut f).unwrap();
+            let after = fs::read_to_string(dir.join("hooks/hooks.json")).unwrap();
+            assert!(!said.contains("left as it is"), "{cut} {said}");
+            assert!(!after.contains(".ps1"), "{cut} {after}");
+            // what chatq wrote itself is no edit to keep
+            let bak = dir.join("hooks/hooks.json.bak");
+            assert!(!bak.exists(), "{cut}");
+        }
+        let p = root("broken");
+        let dir = Path::new(&p.data).join("claude-plugin").join(PLUGIN);
+        save_text(&dir.join("hooks/hooks.json"), "{ mine").unwrap();
+        save_text(&dir.join(".claude-plugin/plugin.json"), &plugin.to_string()).unwrap();
+        let mut f = fake();
+        let said = go(&p, ASK, &mut f).unwrap();
+        assert!(said.contains("does not read as JSON"), "{said}");
+        assert!(f.ran.is_empty(), "{:?}", f.ran);
+        let file = dir.join("hooks/hooks.json");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "{ mine");
+        // asked for by hand, it is written over and the edit kept beside it
+        let site = Site {
+            root: &p.root,
+            data: &p.data,
+            exe: Some("C:/r/chatqd.exe"),
+        };
+        let setup = Setup {
+            paths: &p,
+            version: "1.5.0",
+            want: ASK,
+            site,
+            claude_home: Path::new(&p.root),
+            now: Utc::now(),
+            fl: Flavour::Desktop,
+        };
+        install(&setup, &mut |a: &[&str]| f.cli(a))
+            .unwrap()
+            .unwrap();
+        let kept = file.with_extension("json.bak");
+        assert_eq!(fs::read_to_string(&kept).unwrap(), "{ mine");
+        // a second edit is kept beside the first, not over it
+        save_text(&file, "{ mine too").unwrap();
+        install(&setup, &mut |a: &[&str]| f.cli(a))
+            .unwrap()
+            .unwrap();
+        assert_eq!(fs::read_to_string(&kept).unwrap(), "{ mine");
+        let second = dir.join("hooks/hooks.json.bak.2");
+        assert_eq!(fs::read_to_string(second).unwrap(), "{ mine too");
     }
 }

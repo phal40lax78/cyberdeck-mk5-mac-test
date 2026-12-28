@@ -36,6 +36,7 @@ use crate::time::{Flavour, Instant, Made, Zone, date_of_in, json_date, stamp_utc
 use crate::title::format_title;
 use chrono::Duration;
 use serde_json::{Map, Value, json};
+use std::borrow::Cow;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -233,30 +234,42 @@ fn bare_drive(c: &str) -> bool {
     c.len() == 2 && c.as_bytes()[1] == b':'
 }
 
+/// A folder cut of its trailing separators, as it is asked about and acted on:
+/// a bare drive gets its root's back, for `C:` as a path is whatever folder a
+/// process is in on that drive.
+pub(crate) fn as_folder(dir: &str) -> Cow<'_, str> {
+    if bare_drive(dir) {
+        format!("{dir}\\").into()
+    } else {
+        dir.into()
+    }
+}
+
 /// `Split-Path -Leaf` and `-Parent` of a folder with no trailing separator;
-/// the parent is None where PowerShell gives none. Err for a bare drive,
-/// whose leaf is the process's own folder on it.
-pub(crate) fn split_path(c: &str, fl: Flavour) -> Result<(String, Option<String>), String> {
+/// the parent is None where PowerShell gives none. A bare drive, a drive's
+/// root less its separator, is its own name (PowerShell names whatever folder
+/// its process is in on that drive).
+pub(crate) fn split_path(c: &str, fl: Flavour) -> (String, Option<String>) {
     if bare_drive(c) {
-        return Err("a chat's folder is a bare drive".into());
+        return (c.to_string(), Some(String::new()));
     }
     let sep = std::path::MAIN_SEPARATOR_STR;
     let p = c.replace(['\\', '/'], sep);
     let Some(i) = p.rfind(sep) else {
-        return Ok((p, Some(String::new())));
+        return (p, Some(String::new()));
     };
     let (head, leaf) = (&p[..i], &p[i + 1..]);
     // a UNC share's root: Windows PowerShell gives neither part, pwsh both
     let unc_root = head.len() > 2 && head.starts_with("\\\\") && !head[2..].contains('\\');
     if unc_root && fl == Flavour::Desktop {
-        return Ok((String::new(), Some(String::new())));
+        return (String::new(), Some(String::new()));
     }
     let parent = if head.len() == 2 && head.ends_with(':') {
         format!("{head}{sep}")
     } else {
         head.to_string()
     };
-    Ok((leaf.to_string(), Some(parent)))
+    (leaf.to_string(), Some(parent))
 }
 
 /// [Test-ChatOverlayFolder](src/overlay-data.ps1): a folder on another
@@ -308,8 +321,7 @@ impl Source<'_> {
         }
     }
 
-    /// A scan's chat in a bare drive: left out of the folders and windows,
-    /// where an overlay's is a decline ([split_path]).
+    /// A scan's chat in a bare drive: left out of the folders and windows.
     fn skips_folder(self, dir: &str) -> bool {
         matches!(self, Source::Scan { .. }) && bare_drive(dir)
     }
@@ -673,7 +685,7 @@ pub fn convert(c: &Convert) -> Result<Board, String> {
         let folder = if cwd.is_empty() {
             String::new()
         } else {
-            split_path(cwd.trim_end_matches(['\\', '/']), fl)?.0
+            split_path(cwd.trim_end_matches(['\\', '/']), fl).0
         };
         let id = field(j, "id", fl)?;
         let mut row = json!({"h": b.job_key(j)?, "n": seq(j)?,
@@ -739,13 +751,13 @@ pub fn convert(c: &Convert) -> Result<Board, String> {
             continue;
         }
         seen.push(k.clone());
-        let (mut leaf, parent) = split_path(dir, fl)?;
+        let (mut leaf, parent) = split_path(dir, fl);
         if leaf.is_empty() {
             leaf = dir.to_string();
         }
         let pick = Pick {
             kind: "folder".into(),
-            cwd: Some(dir.into()),
+            cwd: Some(as_folder(dir).into_owned()),
             title: Some(leaf.clone()),
             ..Pick::default()
         };
@@ -801,7 +813,7 @@ pub fn convert(c: &Convert) -> Result<Board, String> {
             continue;
         }
         row_g.push(g.clone());
-        let name = split_path(wc, fl)?.0;
+        let name = split_path(wc, fl).0;
         let name = if name.is_empty() { wc } else { &name };
         windows.push(json!({"n": name, "g": g}));
         b.dir(&g, wc);

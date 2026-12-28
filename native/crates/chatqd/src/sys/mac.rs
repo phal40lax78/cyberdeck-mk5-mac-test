@@ -3,8 +3,8 @@
 //! Windows can lint it (`cargo clippy --target aarch64-apple-darwin`, with
 //! that target added); only the native-macos CI leg builds and runs it.
 
+use super::Piped;
 use super::proxy::{self, Entry, Picked, ProxyKind};
-use super::{Kind, Piped};
 use crate::http::{loopback, url_host};
 use chatq_core::time::Flavour;
 use core_foundation::array::{CFArray, CFArrayRef};
@@ -23,9 +23,6 @@ use std::ptr;
 use std::sync::Once;
 use std::thread;
 use std::time::{Duration, Instant};
-
-/// .NET ticks at 1970-01-01.
-const UNIX_TICKS: i64 = 621_355_968_000_000_000;
 
 /// No message queue on Unix.
 pub fn peek_message() {}
@@ -79,7 +76,6 @@ pub fn is_chatqd(pid: u32) -> bool {
 /// terminal that started it does not reach it.
 // Deferred: DEFERRED.md "The Mac's process groups, never run in a terminal"
 pub fn launch(
-    _kind: Kind,
     exe: &str,
     args: &[String],
     cwd: &str,
@@ -301,28 +297,6 @@ fn children(pid: libc::pid_t) -> Vec<libc::pid_t> {
         )
     };
     buf.into_iter().take_while(|&p| p > 0).collect()
-}
-
-/// chatqd's own start time as .NET UTC ticks: `proc_pidinfo`'s start, the
-/// source of .NET's `Process.StartTime` (SPEC 3.6).
-pub fn own_start_ticks() -> io::Result<i64> {
-    // SAFETY: proc_bsdinfo is plain integers and bytes, so all-zero is valid.
-    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-    let size = size_of::<libc::proc_bsdinfo>() as libc::c_int;
-    // SAFETY: info is a writable buffer of exactly size bytes.
-    let n = unsafe {
-        libc::proc_pidinfo(
-            std::process::id() as libc::c_int,
-            libc::PROC_PIDTBSDINFO,
-            0,
-            (&raw mut info).cast(),
-            size,
-        )
-    };
-    if n != size {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(UNIX_TICKS + info.pbi_start_tvsec as i64 * 10_000_000 + info.pbi_start_tvusec as i64 * 10)
 }
 
 #[link(name = "CFNetwork", kind = "framework")]

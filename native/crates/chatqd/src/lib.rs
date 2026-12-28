@@ -46,7 +46,7 @@ mod sys;
 mod vector;
 mod watch;
 
-use chatq_core::launch::{TARGET, read_loader_version};
+use chatq_core::launch::{TARGET, clear_fuse, read_loader_version};
 use chatq_core::paths::Paths;
 use std::process::ExitCode;
 
@@ -67,6 +67,7 @@ pub fn wants(exe: &std::path::Path, first: Option<&str>) -> bool {
             Some(
                 "version"
                     | "watch"
+                    | "unfuse"
                     | "vector"
                     | "run"
                     | "push"
@@ -97,6 +98,7 @@ pub fn main() -> ExitCode {
             }
             None => ExitCode::from(USAGE),
         },
+        Some("unfuse") => unfuse(&args[1..]),
         Some("vector") => vector::run(&args[1..]),
         Some("push") => pushcli::run(&args[1..]),
         Some("job") => jobcli::run(&args[1..]),
@@ -130,6 +132,18 @@ pub fn main() -> ExitCode {
     }
 }
 
+/// `unfuse --root R`: the strike fuse cleared, for the callers who ask for a
+/// watcher by hand. 1 where fuse.json cannot be removed.
+fn unfuse(args: &[String]) -> ExitCode {
+    match args {
+        [flag, root] if flag == "--root" => match clear_fuse(&Paths::new(root)) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        },
+        _ => ExitCode::from(USAGE),
+    }
+}
+
 /// SPEC 4.2 preflight: the compiled version, never the one read, so the
 /// launcher's comparison catches a mismatch; 2 when the scripts under
 /// `--root` say otherwise, 3 when they cannot be read.
@@ -159,7 +173,26 @@ fn version(args: &[String]) -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::wants;
+    use super::{unfuse, wants};
+    use chatq_core::launch::{fuse_blown, record_strike};
+    use chatq_core::paths::Paths;
+
+    /// The word the callers of a watcher asked for by hand run.
+    #[test]
+    fn unfuse_clears_a_blown_fuse() {
+        let r = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-data/chatqd-unfuse");
+        let _ = std::fs::remove_dir_all(&r);
+        let root = r.to_string_lossy().into_owned();
+        let p = Paths::new(&root);
+        std::fs::create_dir_all(p.native_dir()).unwrap();
+        let now = chrono::Utc::now();
+        for _ in 0..3 {
+            record_strike(&p, "9.9.9", "start failed", None, now).unwrap();
+        }
+        assert!(fuse_blown(&p, "9.9.9", now));
+        let _ = unfuse(&["--root".to_string(), root]);
+        assert!(!fuse_blown(&p, "9.9.9", now));
+    }
     use std::path::Path;
 
     #[test]
@@ -173,6 +206,7 @@ mod tests {
         for word in [
             "version",
             "watch",
+            "unfuse",
             "vector",
             "run",
             "push",

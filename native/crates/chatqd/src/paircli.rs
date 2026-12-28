@@ -10,7 +10,7 @@
 //! written here and nothing answered.
 
 use crate::USAGE;
-use crate::outboxcli::{config_theirs, replies_theirs};
+use crate::outboxcli::{config_theirs, hours_theirs};
 use crate::seams::Seams;
 use crate::send::{ChatqdEnv, ChatqdTransport};
 use crate::sys;
@@ -238,7 +238,7 @@ fn answer(args: &[String], stdin: &mut dyn Read, seams: &Seams) -> (u8, Option<S
     // decided before the first write
     if !cfg!(windows)
         || config_theirs(&paths, req.fl)
-        || replies_theirs(&paths, req.fl, &read_config(&paths.config(), req.fl))
+        || hours_theirs(&read_config(&paths.config(), req.fl))
     {
         return (STEP, None);
     }

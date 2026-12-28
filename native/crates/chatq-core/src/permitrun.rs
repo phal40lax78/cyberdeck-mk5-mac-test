@@ -10,7 +10,7 @@
 //! not a file of its folder through [PermitIo], named for the function it
 //! stands for, so the vector's call to `New-ChatqPermitRun` and this one
 //! see the same effects in the same order. Windows only, as chatqd is: the
-//! bridge's launch is `Get-ChatqPermitLaunch`'s Windows branch.
+//! bridge's launch is `chatqd permit`.
 //! Vector: native/vectors/permit-run.json.
 
 use crate::clifind::{cmp_version, parse_version};
@@ -18,8 +18,7 @@ use crate::fsx::list_dir;
 use crate::fsx::read_json;
 use crate::jobs::ps_int;
 use crate::json::{eq_true, get, ieq, to_ps_string, truthy};
-use crate::launch::{encode_command, join_path, ps_quote};
-use crate::paths::{NEWLINE, Paths, SEP};
+use crate::paths::{NEWLINE, Paths};
 use crate::replyconfig;
 use crate::replystate::{self, PermitClosed, PermitMoved};
 use crate::runlaunch::{ExeFound, PERMIT_TOOL};
@@ -208,8 +207,8 @@ pub fn data_rule(path: &str) -> String {
     format!("{p}/**")
 }
 
-/// What [Get-ChatqPermitLaunch](src/permit.ps1) reads of the process: the
-/// environment variables it names, and the Documents folder.
+/// What [Get-ChatqPermitLaunch](src/permit.ps1) reads of the process for
+/// `chatqd permit`: the environment variables it names.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BridgeEnv {
     /// `$env:SystemRoot`; None or empty is `C:\Windows`
@@ -217,90 +216,39 @@ pub struct BridgeEnv {
     pub user_profile: Option<String>,
     pub app_data: Option<String>,
     pub local_app_data: Option<String>,
-    /// `$env:ProgramFiles`; None or empty is `C:\Program Files`
-    pub program_files: Option<String>,
-    /// `[Environment]::GetFolderPath('MyDocuments')`
-    pub documents: String,
-    /// Off Windows, the PowerShell the bridge starts: this process's own, as
-    /// `(Get-Process -Id $PID).Path` names it there. None is the Windows
-    /// shape, which the vectors ask for on any system.
-    pub host: Option<String>,
 }
 
 impl BridgeEnv {
-    /// This process's, as chatqd runs in the user's session. `_ps` is the
-    /// PowerShell the watcher was started with.
-    #[cfg(windows)]
-    pub fn process(_ps: &str) -> BridgeEnv {
-        let var = |n: &str| std::env::var(n).ok();
+    /// This process's, as chatqd runs in the user's session. None of these
+    /// folders is a Mac's, so there the bridge gets `SystemRoot` alone.
+    pub fn process() -> BridgeEnv {
+        let var = |n: &str| cfg!(windows).then(|| std::env::var(n).ok()).flatten();
         BridgeEnv {
             system_root: var("SystemRoot"),
             user_profile: var("USERPROFILE"),
             app_data: var("APPDATA"),
             local_app_data: var("LOCALAPPDATA"),
-            program_files: var("ProgramFiles"),
-            documents: documents_folder().unwrap_or_default(),
-            host: None,
-        }
-    }
-
-    /// None of these folders is a Mac's, so the bridge gets none, and runs
-    /// under `ps`.
-    #[cfg(not(windows))]
-    pub fn process(ps: &str) -> BridgeEnv {
-        BridgeEnv {
-            host: Some(ps.to_string()),
-            ..BridgeEnv::default()
         }
     }
 }
 
-/// The known folder `FOLDERID_Documents`, as `GetFolderPath('MyDocuments')`
-/// reads it: a redirected or OneDrive Documents folder is where it says,
-/// never `%USERPROFILE%\Documents`.
-#[cfg(windows)]
-#[allow(unsafe_code)]
-pub fn documents_folder() -> Option<String> {
-    use windows::Win32::System::Com::CoTaskMemFree;
-    use windows::Win32::UI::Shell::{FOLDERID_Documents, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
-    // SAFETY: the folder id is a valid static, the token is null (the
-    // current user); a success hands back a CoTaskMem string, read once
-    // and freed once.
-    unsafe {
-        let p = SHGetKnownFolderPath(&FOLDERID_Documents, KF_FLAG_DEFAULT, None).ok()?;
-        let s = p.to_string().ok();
-        CoTaskMemFree(Some(p.as_ptr().cast()));
-        s.filter(|s| !s.is_empty())
-    }
-}
-
-/// [Get-ChatqPermitLaunch](src/permit.ps1)'s answer: how `claude` starts
-/// the bridge.
+/// How `claude` starts the bridge.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bridge {
     pub exe: String,
     pub args: Vec<String>,
     /// mcp.json's `env`, in its order
     pub env: Vec<(String, String)>,
-    /// The command `-EncodedCommand` carries (`Command`)
-    pub command: String,
 }
 
-/// [Get-ChatqPermitLaunch](src/permit.ps1): Windows PowerShell, no profile,
-/// `-ExecutionPolicy Bypass` for that process alone, dot-sourcing `script`
-/// (`$script:ChatqScriptPath`) with `CHATQ_OVERLAY` and `CHATQ_ROLE=permit`
-/// set and calling `Start-ChatqPermitBridge`. `wait_seconds` above 0 is the
-/// bridge's deadline in place of `permit.waitMinutes` (a test seam);
-/// `exe_seam` names the exe in place of Windows PowerShell
-/// (`$script:ChatqPermitExeSeam`). `native` is the exe the hooks' decision
-/// picked (native/SPEC.md 5.5.4), and with no seam makes the launch
-/// `chatqd permit` (native/SPEC.md 5.5.3). With `env.host`, the launch off
-/// Windows: that PowerShell, and no variables. `Err` is a throw: no Documents
-/// folder.
-#[allow(clippy::too_many_arguments)]
+/// [Get-ChatqPermitLaunch](src/permit.ps1)'s native launch (native/SPEC.md
+/// 5.5.3): `chatqd permit`. `native` is the exe the hooks' decision picked
+/// (native/SPEC.md 5.5.4); `exe_seam` names the exe in its place
+/// (`$script:ChatqPermitExeSeam`); `wait_seconds` above 0 is the bridge's
+/// deadline in place of `permit.waitMinutes` (a test seam). `Err` with
+/// neither exe: there is no PowerShell bridge to start instead.
 pub fn bridge(
     paths: &Paths,
-    script: &str,
     job_id: &str,
     run_id: &str,
     wait_seconds: u32,
@@ -309,96 +257,27 @@ pub fn bridge(
     env: &BridgeEnv,
 ) -> Result<Bridge, String> {
     let pick = |v: &Option<String>| v.clone().filter(|v| !v.is_empty());
-    let root = pick(&env.system_root).unwrap_or_else(|| r"C:\Windows".into());
-    if let (None, Some(exe)) = (exe_seam.filter(|s| !s.is_empty()), native) {
-        // `permit --root R --job J --run N [--wait S]`, and the env names
-        // the PowerShell launch has but PSModulePath: the profile variables
-        // serve DPAPI, and only PSModulePath served PowerShell's module load
-        let mut args: Vec<String> = [
-            "permit",
-            "--root",
-            &paths.root,
-            "--job",
-            job_id,
-            "--run",
-            run_id,
-        ]
-        .map(String::from)
-        .into();
-        if wait_seconds > 0 {
-            args.extend(["--wait".to_string(), wait_seconds.to_string()]);
-        }
-        let mut vars = vec![("SystemRoot".to_string(), root)];
-        for (n, v) in [
-            ("USERPROFILE", &env.user_profile),
-            ("APPDATA", &env.app_data),
-            ("LOCALAPPDATA", &env.local_app_data),
-        ] {
-            if let Some(v) = pick(v) {
-                vars.push((n.to_string(), v));
-            }
-        }
-        return Ok(Bridge {
-            exe: exe.to_string(),
-            args,
-            env: vars,
-            command: String::new(),
-        });
-    }
-    let host = pick(&env.host);
-    let exe = match exe_seam.filter(|s| !s.is_empty()) {
-        Some(s) => s.to_string(),
-        None => host.clone().unwrap_or_else(|| {
-            join_path(
-                &root,
-                r"System32\WindowsPowerShell\v1.0\powershell.exe",
-                SEP,
-            )
-        }),
+    let Some(exe) = exe_seam.filter(|s| !s.is_empty()).or(native) else {
+        return Err("chatq-cli is missing or Windows blocked it - no permission bridge".into());
     };
-    let log = join_path(&paths.logs, "permit.log", SEP);
-    let wait = if wait_seconds > 0 {
-        format!(" -WaitSeconds {wait_seconds}")
-    } else {
-        String::new()
-    };
-    let command = format!(
-        "$ProgressPreference = 'SilentlyContinue'; $env:CHATQ_OVERLAY = '1'; $env:CHATQ_ROLE = 'permit'; \
-         try {{ . {} *> $null }} catch {{ try {{ [void][IO.Directory]::CreateDirectory({}); \
-         [IO.File]::AppendAllText({}, (Get-Date).ToString('o') + '  bridge: the script did not load: ' + $_.Exception.Message + [char]10) }} catch {{}}; exit 1 }}; \
-         Remove-Item -LiteralPath 'env:PSExecutionPolicyPreference', 'env:CHATQ_OVERLAY' -EA SilentlyContinue; \
-         exit (Start-ChatqPermitBridge -JobId {} -RunId {}{wait})",
-        ps_quote(script),
-        ps_quote(&paths.logs),
-        ps_quote(&log),
-        ps_quote(job_id),
-        ps_quote(run_id),
-    );
-    let args = [
-        "-NoLogo",
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-OutputFormat",
-        "Text",
-        "-EncodedCommand",
+    // `permit --root R --job J --run N [--wait S]`, and the env names the
+    // profile variables, which serve DPAPI
+    let mut args: Vec<String> = [
+        "permit",
+        "--root",
+        &paths.root,
+        "--job",
+        job_id,
+        "--run",
+        run_id,
     ]
     .map(String::from)
-    .into_iter()
-    .chain([encode_command(&command)])
-    .collect();
-    // the variables below are Windows'; a Mac has no Documents folder to
-    // refuse the launch over
-    if host.is_some() {
-        return Ok(Bridge {
-            exe,
-            args,
-            env: Vec::new(),
-            command,
-        });
+    .into();
+    if wait_seconds > 0 {
+        args.extend(["--wait".to_string(), wait_seconds.to_string()]);
     }
-    let mut vars = vec![("SystemRoot".to_string(), root.clone())];
+    let root = pick(&env.system_root).unwrap_or_else(|| r"C:\Windows".into());
+    let mut vars = vec![("SystemRoot".to_string(), root)];
     for (n, v) in [
         ("USERPROFILE", &env.user_profile),
         ("APPDATA", &env.app_data),
@@ -408,24 +287,10 @@ pub fn bridge(
             vars.push((n.to_string(), v));
         }
     }
-    // `Join-Path ''` throws, as a Documents folder this account lacks does
-    if env.documents.is_empty() {
-        return Err(
-            "Cannot bind argument to parameter 'Path' because it is an empty string.".into(),
-        );
-    }
-    let pf = pick(&env.program_files).unwrap_or_else(|| r"C:\Program Files".into());
-    let mods = [
-        join_path(&env.documents, r"WindowsPowerShell\Modules", SEP),
-        join_path(&pf, r"WindowsPowerShell\Modules", SEP),
-        join_path(&root, r"System32\WindowsPowerShell\v1.0\Modules", SEP),
-    ];
-    vars.push(("PSModulePath".to_string(), mods.join(";")));
     Ok(Bridge {
-        exe,
+        exe: exe.to_string(),
         args,
         env: vars,
-        command,
     })
 }
 
@@ -605,8 +470,7 @@ pub trait PermitIo {
 /// `data/permit/<jobId>/` made afresh with `mcp.json` (the bridge) and
 /// `settings.json` (the run's own rules over the user's: `AskUserQuestion`
 /// denied, no edit of chatq's data folder without a prompt). `job` gives
-/// `id` and `seq`; `script`, `wait_seconds`, `exe_seam` and `native` are
-/// [bridge]'s. `Err` is a throw: the caller logs it as PowerShell's `try`
+/// `id` and `seq`; `wait_seconds`, `exe_seam` and `native` are [bridge]'s. `Err` is a throw: the caller logs it as PowerShell's `try`
 /// does and the run goes without a permit.
 #[allow(clippy::too_many_arguments)]
 pub fn new_run<I: PermitIo>(
@@ -615,7 +479,6 @@ pub fn new_run<I: PermitIo>(
     fl: Flavour,
     cfg: &Value,
     job: &Value,
-    script: &str,
     wait_seconds: u32,
     exe_seam: Option<&str>,
     native: Option<&str>,
@@ -628,16 +491,7 @@ pub fn new_run<I: PermitIo>(
     let dir = paths.permit_dir().join(&job_id);
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let b = bridge(
-        paths,
-        script,
-        &job_id,
-        &run_id,
-        wait_seconds,
-        exe_seam,
-        native,
-        env,
-    )?;
+    let b = bridge(paths, &job_id, &run_id, wait_seconds, exe_seam, native, env)?;
     let env_map: Map<String, Value> = b.env.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
     let mcp = json!({"mcpServers": {"chatqpermit": {
         "type": "stdio", "command": b.exe, "args": b.args, "env": env_map,
@@ -772,20 +626,15 @@ mod tests {
     }
 
     #[test]
-    fn off_windows_the_bridge_is_the_watchers_powershell_with_no_variables() {
+    fn with_no_exe_there_is_no_bridge() {
         let p = Paths::new("root");
-        let env = BridgeEnv {
-            host: Some("/usr/local/bin/pwsh".into()),
-            ..BridgeEnv::default()
-        };
-        let make = |seam, env: &BridgeEnv| bridge(&p, "s.ps1", "j", "r", 0, seam, None, env);
-        let b = make(None, &env).unwrap();
-        assert_eq!(b.exe, "/usr/local/bin/pwsh");
-        assert_eq!(b.env, Vec::new());
-        assert_eq!(b.args.last(), Some(&encode_command(&b.command)));
-        assert_eq!(make(Some("seam"), &env).unwrap().exe, "seam");
-        // without a host it is Windows', which needs its Documents folder
-        assert!(make(None, &BridgeEnv::default()).is_err());
+        let env = BridgeEnv::default();
+        let make = |seam, native| bridge(&p, "j", "r", 0, seam, native, &env);
+        assert!(make(None, None).is_err());
+        assert!(make(Some(""), None).is_err());
+        assert_eq!(make(Some("seam"), Some("x")).unwrap().exe, "seam");
+        let b = make(None, Some("x")).unwrap();
+        assert_eq!((b.exe.as_str(), b.args[0].as_str()), ("x", "permit"));
     }
 
     #[test]

@@ -452,7 +452,7 @@ impl Tick {
         };
         let codex = cli_home("CODEX_HOME", ".codex");
         let copilot = cli_home("COPILOT_HOME", ".copilot");
-        let exe = hooks_exe(paths, VERSION, Utc::now(), &cfg);
+        let exe = hooks_exe(paths, VERSION, Utc::now());
         let found = permitclifile::plan(
             &permitclifile::Ctx {
                 codex_home: &codex,
@@ -502,7 +502,7 @@ impl Tick {
         if !permitclifile::chats_on(&cfg) {
             return Ok(said);
         }
-        claude(paths, fl).with_setup(paths, Utc::now(), &cfg, Want::default(), "", |s, c| {
+        claude(paths, fl).with_setup(paths, Utc::now(), Want::default(), |s, c| {
             askchange::set_permit_chats(s, c, false)
         })?;
         askchange::put_back_permit_chats(paths, fl, was)?;
@@ -564,10 +564,9 @@ fn ask(req: &Request, paths: &Paths) -> Result<Answer, Theirs> {
     if !askchange::block_fits(&cfg, "ask") {
         return Err(Theirs);
     }
-    let said =
-        claude(paths, fl).with_setup(paths, Utc::now(), &cfg, Want::default(), "", |s, c| {
-            askchange::set_ask(s, c, on)
-        });
+    let said = claude(paths, fl).with_setup(paths, Utc::now(), Want::default(), |s, c| {
+        askchange::set_ask(s, c, on)
+    });
     match said {
         Ok(lines) => {
             let messages: Vec<Value> = lines
@@ -607,15 +606,10 @@ fn after(
         if let Some(tick) = tick {
             let mut said = Vec::new();
             if let Some(on) = due.permit_chats {
-                let cfg = read_config(&paths.config(), fl);
-                said = claude(paths, fl).with_setup(
-                    paths,
-                    Utc::now(),
-                    &cfg,
-                    Want::default(),
-                    "",
-                    |s, c| askchange::set_permit_chats(s, c, on),
-                )?;
+                said =
+                    claude(paths, fl).with_setup(paths, Utc::now(), Want::default(), |s, c| {
+                        askchange::set_permit_chats(s, c, on)
+                    })?;
             }
             let said = tick.sync(paths, said)?;
             if let Some(l) = said.into_iter().rfind(|l| l.tone == "warn") {

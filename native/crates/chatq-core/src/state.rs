@@ -662,14 +662,6 @@ impl WatchState {
         })
     }
 
-    /// D/native/handoff.json (SPEC 4.4): `w` with `handoff` true, for the PS
-    /// watcher that carries on from chatqd `pid`.
-    pub fn to_handoff(&self, pid: u32) -> Value {
-        let mut w = self.to_w();
-        w["handoff"] = true.into();
-        json!({"v": 1, "watcherPid": pid, "w": w})
-    }
-
     /// A map cache, empty when none was sent.
     fn cache(&self, name: &str) -> Pairs {
         Pairs::from_w(self.caches.get(name), ENTRY_CACHES.contains(&name)).unwrap_or_default()
@@ -1062,14 +1054,6 @@ mod tests {
         scalar["caches"]["ChatqAskSent"][0]["v"]["Answers"] = json!("not a map");
         let back = WatchState::from_w(&scalar).expect("a scalar Answers decodes");
         same(&back.to_w(), &scalar);
-        // and the handoff file
-        let h = s.to_handoff(42);
-        assert_eq!(h["v"], 1);
-        assert_eq!(h["watcherPid"], 42);
-        assert_eq!(h["w"]["handoff"], true);
-        let mut back = WatchState::from_w(&h["w"]).expect("decodes");
-        back.handoff = false;
-        same(&back.to_w(), &w);
     }
 
     #[test]

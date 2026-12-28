@@ -158,9 +158,12 @@ version = "1.6.48"
 dependencies = [
  "base64 0.22.1",
  "chrono",
+ "core-foundation",
  "hmac",
  "libc",
  "regex",
+ "security-framework",
+ "security-framework-sys",
  "serde",
  "serde_json",
  "sha2",

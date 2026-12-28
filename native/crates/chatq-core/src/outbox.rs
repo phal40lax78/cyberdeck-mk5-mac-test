@@ -69,8 +69,6 @@ pub enum Read {
     /// an alert: an object with an event
     Alert(Value),
     NotAnAlert,
-    /// it reads only repaired or lossy: what it says is PowerShell's to tell
-    PsOnly,
 }
 
 /// [Send-ChatqOutboxFile](src/phone.ps1)'s read of one file.
@@ -78,9 +76,6 @@ pub fn read(path: &Path, fl: Flavour) -> Read {
     let Some((_, t)) = fsx::read_json_raw(path, fl) else {
         return Read::NotAnAlert;
     };
-    if t.repaired || t.lossy {
-        return Read::PsOnly;
-    }
     match ps_return(t.value, fl) {
         Some(v) if truthy(get(Some(&v), "event")) => Read::Alert(v),
         _ => Read::NotAnAlert,

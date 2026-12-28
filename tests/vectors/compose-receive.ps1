@@ -44,8 +44,7 @@ function New-NvComposeCase([string]$Name, $More) {
     # input: act, the handle and the short id the page names, nonce, tsAge
     # (seconds since the phone sealed it), pick (null: no such handle), fields
     # (the payload's others), hour ([minutes ago, act, how many]), and what
-    # else the case reads. handed: chatqd leaves it to the reply step, so only
-    # PowerShell answers it
+    # else the case reads
     $in = [ordered]@{ id = 'MsG1'; cid = 'klmnopqrst'; hours = 12; on = $true; keep = $null; downPerDay = 150; maxMode = $null; act = 'send'; tsAge = 30; nonce = 'n-1'
         handle = 'abcdef'; shortId = 's-1'; pick = (Get-NvComposePick); fields = [ordered]@{ text = 'now run the tests' }
         chatFile = 's-1.jsonl'; chat = (Get-NvComposeChat) }
@@ -417,7 +416,7 @@ Register-NvVector -Name 'compose-receive' -About ('Receive-ChatqCompose and Invo
     '[minutes ago, act, how many]), down (the day''s count), seen (its nonce is in the file), jobs, chat (the transcript''s ' +
     'lines, written as chatFile; %ROOT% is the data folder), marks (files put in data/auto first), files (others beside it), index, sessions (what runs), twin (the queued job''s prompt), configDir (CLAUDE_CONFIG_DIR), ' +
     'lenOfChat (the pick''s len is the written transcript''s), report (what a status says, stubbed), listError (the list is not built; else it is a stub), exit (what Show-ChatFresh gives an open; null: it threw), ask (the request ' +
-    'the hook holds), config, hookAlive and pending (an answer''s) and handed (chatqd leaves it to the reply step). The answer: ' +
+    'the hook holds), config, hookAlive and pending (an answer''s). The answer: ' +
     'result, the pushes, the down topic''s messages without ts, the toasts, the saved state, whether the board kept for a resend ' +
     'was dropped, replies.log without stamps, the job made and for a new chat the marks of data/held-titles.json (held). An open''s opened is what Show-ChatFresh was asked for. A new chat''s ' +
     'session id is <sid>. The seconds since sealed are #. For a continue, marks is data/auto after it: name to body, at checked ' +
@@ -499,27 +498,27 @@ Register-NvVector -Name 'compose-receive' -About ('Receive-ChatqCompose and Invo
     # --- the hour's count, by class --------------------------------------------
     New-NvComposeCase 'send, 19 changes this hour beside push acts' ([ordered]@{ hour = @(@(10, 'send', 10), @(10, 'Continue', 9), @(5, 'push', 25)) })
     New-NvComposeCase 'send, 20 changes over an hour ago' ([ordered]@{ hour = @(, @(61, 'send', 20)) })
-    # --- handed to the reply step, which refuses in its own words --------------
-    New-NvComposeCase 'send, 20 changes this hour' ([ordered]@{ handed = $true; hour = @(@(10, 'send', 19), @(20, 'STOP', 1)) })
-    New-NvComposeCase 'send, the chat moved on' ([ordered]@{ handed = $true; chat = @((Get-NvComposeLine '10:00' 'user' 'start the build' 'default'), (Get-NvComposeLine '11:30' 'user' 'typed at the PC' 'default')) })
-    New-NvComposeCase 'send, the chat gone' ([ordered]@{ handed = $true; pick = (Get-NvComposePick ([ordered]@{ sessionId = 's-9'; path = '%ROOT%/s-9.jsonl' })); shortId = 's-9' })
+    # --- refused, in words of its own --------------
+    New-NvComposeCase 'send, 20 changes this hour' ([ordered]@{ hour = @(@(10, 'send', 19), @(20, 'STOP', 1)) })
+    New-NvComposeCase 'send, the chat moved on' ([ordered]@{ chat = @((Get-NvComposeLine '10:00' 'user' 'start the build' 'default'), (Get-NvComposeLine '11:30' 'user' 'typed at the PC' 'default')) })
+    New-NvComposeCase 'send, the chat gone' ([ordered]@{ pick = (Get-NvComposePick ([ordered]@{ sessionId = 's-9'; path = '%ROOT%/s-9.jsonl' })); shortId = 's-9' })
     $twin = Get-NvComposeJob 4 'queued'
     $twin['promptFile'] = 'twin.md'
-    New-NvComposeCase 'send of words queued already' ([ordered]@{ handed = $true; jobs = @(, $twin); twin = 'now run the tests' })
-    New-NvComposeCase 'send of no words' ([ordered]@{ handed = $true; fields = [ordered]@{ text = '  ' } })
-    New-NvComposeCase 'send of a number' ([ordered]@{ handed = $true; fields = [ordered]@{ text = 5 } })
-    New-NvComposeCase 'send seen before' ([ordered]@{ handed = $true; seen = $true })
-    New-NvComposeCase 'send with no nonce' ([ordered]@{ handed = $true; nonce = '' })
-    New-NvComposeCase 'send with compose off' ([ordered]@{ handed = $true; on = $false })
-    New-NvComposeCase 'send sealed over an hour ago' ([ordered]@{ handed = $true; tsAge = 3700 })
-    New-NvComposeCase 'send sealed too far ahead' ([ordered]@{ handed = $true; tsAge = -3700 })
-    New-NvComposeCase 'send with no time in it' ([ordered]@{ handed = $true; tsAge = $null })
-    New-NvComposeCase 'send by a handle unknown' ([ordered]@{ handed = $true; handle = 'zzzzzz' })
-    New-NvComposeCase 'send by a handle in capitals' ([ordered]@{ handed = $true; handle = 'ABCDEF' })
-    New-NvComposeCase 'send by an expired handle' ([ordered]@{ handed = $true; pick = (Get-NvComposePick ([ordered]@{ expires = (Get-NvComposeStamp -1) })) })
-    New-NvComposeCase 'send by a job''s handle' ([ordered]@{ handed = $true; pick = (Get-NvComposePick ([ordered]@{ kind = 'job' })) })
-    New-NvComposeCase 'send naming another chat' ([ordered]@{ handed = $true; shortId = 's-2' })
-    New-NvComposeCase 'send naming the chat in another case' ([ordered]@{ handed = $true; shortId = 'S-1' })
+    New-NvComposeCase 'send of words queued already' ([ordered]@{ jobs = @(, $twin); twin = 'now run the tests' })
+    New-NvComposeCase 'send of no words' ([ordered]@{ fields = [ordered]@{ text = '  ' } })
+    New-NvComposeCase 'send of a number' ([ordered]@{ fields = [ordered]@{ text = 5 } })
+    New-NvComposeCase 'send seen before' ([ordered]@{ seen = $true })
+    New-NvComposeCase 'send with no nonce' ([ordered]@{ nonce = '' })
+    New-NvComposeCase 'send with compose off' ([ordered]@{ on = $false })
+    New-NvComposeCase 'send sealed over an hour ago' ([ordered]@{ tsAge = 3700 })
+    New-NvComposeCase 'send sealed too far ahead' ([ordered]@{ tsAge = -3700 })
+    New-NvComposeCase 'send with no time in it' ([ordered]@{ tsAge = $null })
+    New-NvComposeCase 'send by a handle unknown' ([ordered]@{ handle = 'zzzzzz' })
+    New-NvComposeCase 'send by a handle in capitals' ([ordered]@{ handle = 'ABCDEF' })
+    New-NvComposeCase 'send by an expired handle' ([ordered]@{ pick = (Get-NvComposePick ([ordered]@{ expires = (Get-NvComposeStamp -1) })) })
+    New-NvComposeCase 'send by a job''s handle' ([ordered]@{ pick = (Get-NvComposePick ([ordered]@{ kind = 'job' })) })
+    New-NvComposeCase 'send naming another chat' ([ordered]@{ shortId = 's-2' })
+    New-NvComposeCase 'send naming the chat in another case' ([ordered]@{ shortId = 'S-1' })
     New-NvComposeCase 'send beside 5 new chats this hour' ([ordered]@{ hour = @(, @(10, 'new', 5)) })
     # --- continue at the reset -------------------------------------------------
     New-NvComposeContinueCase 'continue, cut off by the limit'
@@ -553,29 +552,29 @@ Register-NvVector -Name 'compose-receive' -About ('Receive-ChatqCompose and Invo
         if ($r.files) { $more['files'] = $r.files }
         New-NvComposeContinueCase "continue to a $($r.p) chat, capped" $more
     }
-    # --- a continue handed to the reply step -----------------------------------
-    New-NvComposeContinueCase 'continue, a job of the chat queued' ([ordered]@{ handed = $true; jobs = @(, (Get-NvComposeJob 4 'queued')) })
-    New-NvComposeContinueCase 'continue, a job of the chat running' ([ordered]@{ handed = $true; jobs = @(, (Get-NvComposeJob 4 'running')) })
+    # --- a continue refused ----------------------------------------------------
+    New-NvComposeContinueCase 'continue, a job of the chat queued' ([ordered]@{ jobs = @(, (Get-NvComposeJob 4 'queued')) })
+    New-NvComposeContinueCase 'continue, a job of the chat running' ([ordered]@{ jobs = @(, (Get-NvComposeJob 4 'running')) })
     $auto = Get-NvComposeJob 4 'queued'
     $auto['rule'] = 'auto'
     $auto['kind'] = 'continue'
-    New-NvComposeContinueCase 'continue, an automatic one queued' ([ordered]@{ handed = $true; jobs = @(, $auto) })
+    New-NvComposeContinueCase 'continue, an automatic one queued' ([ordered]@{ jobs = @(, $auto) })
     $theirs = Get-NvComposeJob 4 'queued'
     $theirs['provider'] = 'codex'
-    New-NvComposeContinueCase 'continue, the id queued under another provider' ([ordered]@{ handed = $true; jobs = @(, $theirs) })
-    New-NvComposeContinueCase 'continue, the chat moved on' ([ordered]@{ handed = $true; chat = @((Get-NvComposeCut) + (Get-NvComposeLine '11:30' 'user' 'typed at the PC' 'default')) })
-    New-NvComposeContinueCase 'continue, the chat gone' ([ordered]@{ handed = $true; pick = (Get-NvComposePick ([ordered]@{ sessionId = 's-9'; path = '%ROOT%/s-9.jsonl' })) })
-    New-NvComposeContinueCase 'continue, 20 changes this hour' ([ordered]@{ handed = $true; hour = @(@(10, 'continue', 19), @(20, 'send', 1)) })
-    New-NvComposeContinueCase 'continue sealed over an hour ago' ([ordered]@{ handed = $true; tsAge = 3700 })
-    New-NvComposeContinueCase 'continue with no time in it' ([ordered]@{ handed = $true; tsAge = $null })
-    New-NvComposeContinueCase 'continue with compose off' ([ordered]@{ handed = $true; on = $false })
-    New-NvComposeContinueCase 'continue with no nonce' ([ordered]@{ handed = $true; nonce = '' })
-    New-NvComposeContinueCase 'continue seen before' ([ordered]@{ handed = $true; seen = $true })
-    New-NvComposeContinueCase 'continue by a handle unknown' ([ordered]@{ handed = $true; handle = 'zzzzzz' })
-    New-NvComposeContinueCase 'continue by a handle in capitals' ([ordered]@{ handed = $true; handle = 'ABCDEF' })
-    New-NvComposeContinueCase 'continue by an expired handle' ([ordered]@{ handed = $true; pick = (Get-NvComposePick ([ordered]@{ expires = (Get-NvComposeStamp -1) })) })
-    New-NvComposeContinueCase 'continue by a job''s handle' ([ordered]@{ handed = $true; pick = (Get-NvComposePick ([ordered]@{ kind = 'job' })) })
-    New-NvComposeContinueCase 'continue by a folder''s handle' ([ordered]@{ handed = $true; pick = (Get-NvComposeFolder) })
+    New-NvComposeContinueCase 'continue, the id queued under another provider' ([ordered]@{ jobs = @(, $theirs) })
+    New-NvComposeContinueCase 'continue, the chat moved on' ([ordered]@{ chat = @((Get-NvComposeCut) + (Get-NvComposeLine '11:30' 'user' 'typed at the PC' 'default')) })
+    New-NvComposeContinueCase 'continue, the chat gone' ([ordered]@{ pick = (Get-NvComposePick ([ordered]@{ sessionId = 's-9'; path = '%ROOT%/s-9.jsonl' })) })
+    New-NvComposeContinueCase 'continue, 20 changes this hour' ([ordered]@{ hour = @(@(10, 'continue', 19), @(20, 'send', 1)) })
+    New-NvComposeContinueCase 'continue sealed over an hour ago' ([ordered]@{ tsAge = 3700 })
+    New-NvComposeContinueCase 'continue with no time in it' ([ordered]@{ tsAge = $null })
+    New-NvComposeContinueCase 'continue with compose off' ([ordered]@{ on = $false })
+    New-NvComposeContinueCase 'continue with no nonce' ([ordered]@{ nonce = '' })
+    New-NvComposeContinueCase 'continue seen before' ([ordered]@{ seen = $true })
+    New-NvComposeContinueCase 'continue by a handle unknown' ([ordered]@{ handle = 'zzzzzz' })
+    New-NvComposeContinueCase 'continue by a handle in capitals' ([ordered]@{ handle = 'ABCDEF' })
+    New-NvComposeContinueCase 'continue by an expired handle' ([ordered]@{ pick = (Get-NvComposePick ([ordered]@{ expires = (Get-NvComposeStamp -1) })) })
+    New-NvComposeContinueCase 'continue by a job''s handle' ([ordered]@{ pick = (Get-NvComposePick ([ordered]@{ kind = 'job' })) })
+    New-NvComposeContinueCase 'continue by a folder''s handle' ([ordered]@{ pick = (Get-NvComposeFolder) })
     # --- a new chat ------------------------------------------------------------
     $words = 'start the next one'
     New-NvComposeNewCase 'new'
@@ -601,19 +600,19 @@ Register-NvVector -Name 'compose-receive' -About ('Receive-ChatqCompose and Invo
     New-NvComposeNewCase 'new reporting rl 3' -Fields ([ordered]@{ text = $words; name = 'Night run'; rl = 3 })
     New-NvComposeNewCase 'new, the 5th this hour' ([ordered]@{ hour = @(, @(10, 'new', 4)) })
     New-NvComposeNewCase 'new, 5 new chats over an hour ago' ([ordered]@{ hour = @(, @(61, 'new', 5)) })
-    New-NvComposeNewCase 'new, the 6th this hour' ([ordered]@{ handed = $true; hour = @(, @(10, 'new', 5)) })
-    New-NvComposeNewCase 'new, the 6th this hour, counted in any case' ([ordered]@{ handed = $true; hour = @(, @(10, 'NEW', 5)) })
-    New-NvComposeNewCase 'new, 20 changes this hour' ([ordered]@{ handed = $true; hour = @(, @(10, 'send', 20)) })
-    New-NvComposeNewCase 'new in a folder gone' ([ordered]@{ handed = $true; pick = (Get-NvComposeFolder ([ordered]@{ cwd = '%ROOT%/nope' })) })
-    New-NvComposeNewCase 'new in what is a file' ([ordered]@{ handed = $true; pick = (Get-NvComposeFolder ([ordered]@{ cwd = '%ROOT%/s-1.jsonl' })) })
-    New-NvComposeNewCase 'new by an expired handle' ([ordered]@{ handed = $true; pick = (Get-NvComposeFolder ([ordered]@{ expires = (Get-NvComposeStamp -1) })) })
-    New-NvComposeNewCase 'new by a chat''s handle' ([ordered]@{ handed = $true; pick = (Get-NvComposePick) })
-    New-NvComposeNewCase 'new by a handle unknown' ([ordered]@{ handed = $true; handle = 'zzzzzz' })
-    New-NvComposeNewCase 'new of no words' ([ordered]@{ handed = $true }) -Fields ([ordered]@{ text = '  '; name = 'Night run' })
-    New-NvComposeNewCase 'new of a number' ([ordered]@{ handed = $true }) -Fields ([ordered]@{ text = 5 })
-    New-NvComposeNewCase 'new named by a number' ([ordered]@{ handed = $true }) -Fields ([ordered]@{ text = $words; name = 7 })
-    New-NvComposeNewCase 'new sealed over an hour ago' ([ordered]@{ handed = $true; tsAge = 3700 })
-    New-NvComposeNewCase 'new with compose off' ([ordered]@{ handed = $true; on = $false })
+    New-NvComposeNewCase 'new, the 6th this hour' ([ordered]@{ hour = @(, @(10, 'new', 5)) })
+    New-NvComposeNewCase 'new, the 6th this hour, counted in any case' ([ordered]@{ hour = @(, @(10, 'NEW', 5)) })
+    New-NvComposeNewCase 'new, 20 changes this hour' ([ordered]@{ hour = @(, @(10, 'send', 20)) })
+    New-NvComposeNewCase 'new in a folder gone' ([ordered]@{ pick = (Get-NvComposeFolder ([ordered]@{ cwd = '%ROOT%/nope' })) })
+    New-NvComposeNewCase 'new in what is a file' ([ordered]@{ pick = (Get-NvComposeFolder ([ordered]@{ cwd = '%ROOT%/s-1.jsonl' })) })
+    New-NvComposeNewCase 'new by an expired handle' ([ordered]@{ pick = (Get-NvComposeFolder ([ordered]@{ expires = (Get-NvComposeStamp -1) })) })
+    New-NvComposeNewCase 'new by a chat''s handle' ([ordered]@{ pick = (Get-NvComposePick) })
+    New-NvComposeNewCase 'new by a handle unknown' ([ordered]@{ handle = 'zzzzzz' })
+    New-NvComposeNewCase 'new of no words' ([ordered]@{}) -Fields ([ordered]@{ text = '  '; name = 'Night run' })
+    New-NvComposeNewCase 'new of a number' ([ordered]@{}) -Fields ([ordered]@{ text = 5 })
+    New-NvComposeNewCase 'new named by a number' ([ordered]@{}) -Fields ([ordered]@{ text = $words; name = 7 })
+    New-NvComposeNewCase 'new sealed over an hour ago' ([ordered]@{ tsAge = 3700 })
+    New-NvComposeNewCase 'new with compose off' ([ordered]@{ on = $false })
     # --- open ------------------------------------------------------------------
     New-NvComposeOpenCase 'open'
     New-NvComposeOpenCase 'open in another case' ([ordered]@{ act = 'Open' })
@@ -629,17 +628,17 @@ Register-NvVector -Name 'compose-receive' -About ('Receive-ChatqCompose and Invo
     New-NvComposeOpenCase 'open of a codex chat, in another case' ([ordered]@{ act = 'OPEN'; pick = (Get-NvComposePick ([ordered]@{ provider = 'codex' })) })
     New-NvComposeOpenCase 'open of a chat that is gone' ([ordered]@{ pick = (Get-NvComposePick ([ordered]@{ path = '%ROOT%/gone.jsonl' })) })
     New-NvComposeOpenCase 'open, the day''s down messages used' ([ordered]@{ down = [ordered]@{ day = '2026-10-15'; full = 150; other = 50 } })
-    New-NvComposeOpenCase 'open, the 31st mark this hour' ([ordered]@{ handed = $true; hour = @(, @(5, 'open', 30)) })
-    New-NvComposeOpenCase 'open by an expired handle' ([ordered]@{ handed = $true; pick = (Get-NvComposePick ([ordered]@{ expires = (Get-NvComposeStamp -1) })) })
-    New-NvComposeOpenCase 'open by a handle unknown' ([ordered]@{ handed = $true; handle = 'zzzzzz' })
-    New-NvComposeOpenCase 'open naming another chat' ([ordered]@{ handed = $true; shortId = 's-2' })
+    New-NvComposeOpenCase 'open, the 31st mark this hour' ([ordered]@{ hour = @(, @(5, 'open', 30)) })
+    New-NvComposeOpenCase 'open by an expired handle' ([ordered]@{ pick = (Get-NvComposePick ([ordered]@{ expires = (Get-NvComposeStamp -1) })) })
+    New-NvComposeOpenCase 'open by a handle unknown' ([ordered]@{ handle = 'zzzzzz' })
+    New-NvComposeOpenCase 'open naming another chat' ([ordered]@{ shortId = 's-2' })
     # --- list ------------------------------------------------------------------
     New-NvComposeListCase 'list'
     New-NvComposeListCase 'list in another case' ([ordered]@{ act = 'List' })
     New-NvComposeListCase 'list that cannot be built' ([ordered]@{ listError = 'the index would not read' })
     New-NvComposeListCase 'list, the day''s down messages used' ([ordered]@{ down = [ordered]@{ day = '2026-10-15'; full = 150; other = 50 } })
-    New-NvComposeListCase 'list, the 31st this ten minutes' ([ordered]@{ handed = $true; hour = @(, @(5, 'list', 30)) })
-    New-NvComposeListCase 'list with compose off' ([ordered]@{ handed = $true; on = $false })
+    New-NvComposeListCase 'list, the 31st this ten minutes' ([ordered]@{ hour = @(, @(5, 'list', 30)) })
+    New-NvComposeListCase 'list with compose off' ([ordered]@{ on = $false })
     # --- status ----------------------------------------------------------------
     $used = [ordered]@{ day = '2026-10-15'; full = 150; other = 50 }
     New-NvComposeStatusCase 'status'
@@ -650,10 +649,10 @@ Register-NvVector -Name 'compose-receive' -About ('Receive-ChatqCompose and Invo
     New-NvComposeStatusCase 'status by a relay, the day used' ([ordered]@{ keep = 'https://relay.example'; down = $used })
     New-NvComposeStatusCase 'status sealed just under 10 minutes ago' ([ordered]@{ tsAge = 590 })
     New-NvComposeStatusCase 'status, the 30th look this hour' ([ordered]@{ hour = @(@(10, 'status', 20), @(10, 'list', 9)) })
-    New-NvComposeStatusCase 'status sealed over 10 minutes ago' ([ordered]@{ handed = $true; tsAge = 610 })
-    New-NvComposeStatusCase 'status, 30 looks this hour' ([ordered]@{ handed = $true; hour = @(@(10, 'status', 20), @(10, 'LIST', 10)) })
-    New-NvComposeStatusCase 'status seen before' ([ordered]@{ handed = $true; seen = $true })
-    New-NvComposeStatusCase 'status with no nonce' ([ordered]@{ handed = $true; nonce = '' })
+    New-NvComposeStatusCase 'status sealed over 10 minutes ago' ([ordered]@{ tsAge = 610 })
+    New-NvComposeStatusCase 'status, 30 looks this hour' ([ordered]@{ hour = @(@(10, 'status', 20), @(10, 'LIST', 10)) })
+    New-NvComposeStatusCase 'status seen before' ([ordered]@{ seen = $true })
+    New-NvComposeStatusCase 'status with no nonce' ([ordered]@{ nonce = '' })
     # --- answer ----------------------------------------------------------------
     New-NvComposeAnswerCase 'answer'
     New-NvComposeAnswerCase 'answer in another case' $null $null ([ordered]@{ act = 'Answer' })
@@ -665,12 +664,12 @@ Register-NvVector -Name 'compose-receive' -About ('Receive-ChatqCompose and Invo
     New-NvComposeAnswerCase 'answer to a changed question' $null ([ordered]@{ qh = 'nope' })
     New-NvComposeAnswerCase 'answer with the hook dead' $null $null ([ordered]@{ hookAlive = $false })
     New-NvComposeAnswerCase 'answer sealed just under an hour ago' $null $null ([ordered]@{ tsAge = 3590 })
-    New-NvComposeAnswerCase 'answer sealed over an hour ago' $null $null ([ordered]@{ handed = $true; tsAge = 3610 })
-    New-NvComposeAnswerCase 'answer, 20 changes this hour' $null $null ([ordered]@{ handed = $true; hour = @(, @(10, 'send', 20)) })
-    New-NvComposeAnswerCase 'answer naming another chat' $null $null ([ordered]@{ handed = $true; shortId = 's-2' })
-    New-NvComposeAnswerCase 'answer by an expired handle' $null $null ([ordered]@{ handed = $true; pick = (Get-NvComposePick ([ordered]@{ expires = (Get-NvComposeStamp -1) })) })
-    New-NvComposeAnswerCase 'answer by a job''s handle' $null $null ([ordered]@{ handed = $true; pick = (Get-NvComposePick ([ordered]@{ kind = 'job' })) })
-    New-NvComposeAnswerCase 'answer with compose off' $null $null ([ordered]@{ handed = $true; on = $false })
+    New-NvComposeAnswerCase 'answer sealed over an hour ago' $null $null ([ordered]@{ tsAge = 3610 })
+    New-NvComposeAnswerCase 'answer, 20 changes this hour' $null $null ([ordered]@{ hour = @(, @(10, 'send', 20)) })
+    New-NvComposeAnswerCase 'answer naming another chat' $null $null ([ordered]@{ shortId = 's-2' })
+    New-NvComposeAnswerCase 'answer by an expired handle' $null $null ([ordered]@{ pick = (Get-NvComposePick ([ordered]@{ expires = (Get-NvComposeStamp -1) })) })
+    New-NvComposeAnswerCase 'answer by a job''s handle' $null $null ([ordered]@{ pick = (Get-NvComposePick ([ordered]@{ kind = 'job' })) })
+    New-NvComposeAnswerCase 'answer with compose off' $null $null ([ordered]@{ on = $false })
     # --- the job buttons -------------------------------------------------------
     $queued = Get-NvComposeActJob 'queued'
     $running = Get-NvComposeActJob 'running'
@@ -724,13 +723,13 @@ Register-NvVector -Name 'compose-receive' -About ('Receive-ChatqCompose and Invo
     New-NvComposeJobCase 'allow of a job that failed' 'allow' $failed $words
     New-NvComposeJobCase 'allow of a codex job' 'allow' $wide
     # the handle's #n and the page's n, as the reply step casts them
-    New-NvComposeJobCase 'skip naming another n' 'skip' $queued ([ordered]@{ handed = $true; fields = [ordered]@{ n = 5 } })
-    New-NvComposeJobCase 'skip naming a fraction' 'skip' $queued ([ordered]@{ handed = $true; fields = [ordered]@{ n = 4.4 } })
-    New-NvComposeJobCase 'skip naming its n as text' 'skip' $queued ([ordered]@{ handed = $true; fields = [ordered]@{ n = '4' } })
-    New-NvComposeJobCase 'skip naming no n' 'skip' $queued ([ordered]@{ handed = $true; fields = [ordered]@{} })
-    New-NvComposeJobCase 'stop by a chat''s handle' 'stop' $running ([ordered]@{ handed = $true; pick = (Get-NvComposePick) })
-    New-NvComposeJobCase 'now with compose off' 'now' $queued ([ordered]@{ handed = $true; on = $false })
-    New-NvComposeJobCase 'retry, 20 changes this hour' 'retry' $failed ([ordered]@{ handed = $true; twin = 'fix it'; hour = @(, @(10, 'skip', 20)) })
+    New-NvComposeJobCase 'skip naming another n' 'skip' $queued ([ordered]@{ fields = [ordered]@{ n = 5 } })
+    New-NvComposeJobCase 'skip naming a fraction' 'skip' $queued ([ordered]@{ fields = [ordered]@{ n = 4.4 } })
+    New-NvComposeJobCase 'skip naming its n as text' 'skip' $queued ([ordered]@{ fields = [ordered]@{ n = '4' } })
+    New-NvComposeJobCase 'skip naming no n' 'skip' $queued ([ordered]@{ fields = [ordered]@{} })
+    New-NvComposeJobCase 'stop by a chat''s handle' 'stop' $running ([ordered]@{ pick = (Get-NvComposePick) })
+    New-NvComposeJobCase 'now with compose off' 'now' $queued ([ordered]@{ on = $false })
+    New-NvComposeJobCase 'retry, 20 changes this hour' 'retry' $failed ([ordered]@{ twin = 'fix it'; hour = @(, @(10, 'skip', 20)) })
 
     New-NvComposeMarkCase 'seen' 'seen' ([ordered]@{ unread = $true })
     New-NvComposeMarkCase 'seen of a chat with no dot' 'seen'

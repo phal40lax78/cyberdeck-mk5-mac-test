@@ -240,6 +240,17 @@ impl Paths {
     pub fn step_out(&self, n: u32) -> PathBuf {
         self.native_file(&format!("step-{n}.out.json"))
     }
+    /// D/native/down.json: why no watcher could be started, until one holds
+    /// the lock again
+    pub fn down(&self) -> PathBuf {
+        self.native_file("down.json")
+    }
+
+    /// D/native/blocked.json: the system refuses chatqd its connect, so
+    /// phone replies are not read; gone at the next poll that gets through
+    pub fn blocked(&self) -> PathBuf {
+        self.native_file("blocked.json")
+    }
     /// D/native/handoff.json: W and its caches for the PS watcher (SPEC 4.4)
     pub fn handoff(&self) -> PathBuf {
         self.native_file("handoff.json")

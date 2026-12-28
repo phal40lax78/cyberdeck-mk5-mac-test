@@ -8043,8 +8043,7 @@
         "chat": [
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"typed at the PC\"},\"uuid\":\"u-11:30\",\"timestamp\":\"2026-10-15T11:30:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}"
-        ],
-        "handed": true
+        ]
       },
       "expect": {
         "result": "acted",
@@ -8827,8 +8826,7 @@
         "chat": [
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"typed at the PC\"},\"uuid\":\"u-10:50\",\"timestamp\":\"2026-10-15T10:50:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}"
-        ],
-        "handed": true
+        ]
       },
       "expect": {
         "result": "acted",
@@ -9007,7 +9005,6 @@
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"start the build\"},\"uuid\":\"u-10:00\",\"timestamp\":\"2026-10-15T10:00:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}",
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"typed at the PC\"},\"uuid\":\"u-11:30\",\"timestamp\":\"2026-10-15T11:30:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\",\"permissionMode\":\"default\"}"
         ],
-        "handed": true,
         "index": [
           "\"Provider\",\"Path\",\"Size\",\"Mtime\",\"Id\",\"Title\",\"Titled\",\"Group\",\"Hidden\",\"When\",\"First\",\"Last\",\"Cwd\",\"NoCwd\"",
           "\"claude\",\"%ROOT%/s-1.jsonl\",\"1\",\"1\",\"s-1\",\"start the build\",\"first message\",\"work\",\"False\",\"2026-10-15T10:00:00.0000000+00:00\",\"\",\"\",\"%ROOT%/work\",\"False\""
@@ -18614,7 +18611,6 @@
           "{\"parentUuid\":null,\"isSidechain\":false,\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"built\"}]},\"uuid\":\"u-10:29\",\"timestamp\":\"2026-10-15T10:29:00.000Z\",\"cwd\":\"%ROOT%/work\",\"sessionId\":\"s-1\"}"
         ],
         "prompts": {"p.md": "start the build"},
-        "handed": true,
         "maxMode": "plan"
       },
       "expect": {

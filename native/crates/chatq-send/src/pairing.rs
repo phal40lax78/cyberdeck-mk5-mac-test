@@ -136,7 +136,8 @@ pub fn start(s: &Sender, carry: &mut Carry, qr: bool, quick: bool) -> Result<Don
         let path = s.paths.replies();
         let mut moved = false;
         // a file there that cannot be read would wedge replies for good
-        if matches!(e, StateError::Unreadable(_)) && path.exists() {
+        // PsOnly here is a list: the caller has looked at reply.hours
+        if matches!(e, StateError::Unreadable(_) | StateError::PsOnly(_)) && path.exists() {
             match fs::rename(&path, path.with_file_name("replies.json.bad")) {
                 Ok(()) => moved = true,
                 Err(e) => why = e.to_string(),

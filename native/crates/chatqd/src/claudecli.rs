@@ -13,7 +13,6 @@ use chatq_core::launch::hooks_exe;
 use chatq_core::paths::Paths;
 use chatq_core::runenv::{System, block, child_env};
 use chatq_core::time::{Flavour, Instant};
-use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -101,27 +100,19 @@ impl Claude {
         }
     }
 
-    /// `f` with a [Setup] of the plugin `want`ed on this PC. `cfg` says which
-    /// engine the hooks' decision is, and asking may write its preflight
-    /// record, so a caller declines before this. Off Windows the hooks run
-    /// `pwsh`.
+    /// `f` with a [Setup] of the plugin `want`ed on this PC. The hooks'
+    /// decision may write its preflight record, so a caller declines before
+    /// this.
     pub fn with_setup<R>(
         &self,
         p: &Paths,
         now: Instant,
-        cfg: &Value,
         want: askplugin::Want,
-        pwsh: &str,
         f: impl FnOnce(&Setup, askplugin::Cli) -> R,
     ) -> R {
-        // the question's, the approval's and the checkpoint's commands all
-        // try the binary first
-        let exe = hooks_exe(p, VERSION, now, cfg);
-        let ps = if cfg!(windows) {
-            askplugin::windows_ps(&std::env::var("SystemRoot").unwrap_or_default())
-        } else {
-            pwsh.to_string()
-        };
+        // the question's, the approval's and the checkpoint's hooks are all
+        // the binary's
+        let exe = hooks_exe(p, VERSION, now);
         let setup = Setup {
             paths: p,
             version: VERSION,
@@ -129,7 +120,6 @@ impl Claude {
             site: Site {
                 root: &p.root,
                 data: &p.data,
-                ps: &ps,
                 exe: exe.as_deref(),
             },
             claude_home: &self.claude_home,

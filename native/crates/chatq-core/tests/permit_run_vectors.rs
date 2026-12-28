@@ -2,12 +2,11 @@
 //! Get-ChatqPermitConfig, Test-ChatqPermitReady, Get-ChatqPermitDataRule,
 //! Get-ChatqPermitLaunch, New-ChatqPermitRun (its folder, mcp.json and
 //! settings.json byte for byte) and Close-ChatqPermitRun (its answer,
-//! replies.json and replies.log), under both PowerShells.
+//! replies.json and replies.log), under both PowerShells. The launches of
+//! Windows PowerShell are skipped: chatqd makes `chatqd permit` alone.
 //!
-//! Three places are the machine's and are masked out of both sides: the
-//! case's data folder (`%D%`), the Documents folder the bridge's module path
-//! is built from (`%DOCS%`: read here by the known-folder call, there by
-//! .NET's) and the encoded command (`%ENC%`, checked by decoding it).
+//! One place is the machine's and is masked out of both sides: the case's
+//! data folder (`%D%`).
 //!
 //! The PowerShell paths are Windows ones, so this runs only there.
 
@@ -15,14 +14,12 @@
 
 mod common;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
 use chatq_core::config::read_config;
 use chatq_core::json::truthy;
 use chatq_core::paths::Paths;
 use chatq_core::permitrun::{
-    Bridge, BridgeEnv, PermitIo, bridge, close_read, close_write, config, data_rule,
-    documents_folder, json_text, line, new_run, ready,
+    Bridge, BridgeEnv, PermitIo, bridge, close_read, close_write, config, data_rule, json_text,
+    line, new_run, ready,
 };
 use chatq_core::runlaunch::ExeFound;
 use chatq_core::time::{Flavour, Instant, Zone};
@@ -58,13 +55,10 @@ fn fresh(dir: &Path) -> Paths {
     p
 }
 
-/// What the generator's `Hide-NvPermit` does: the data folder, then the
-/// Documents folder as .NET gives it and as the JSON in a file holds it.
+/// What the generator's `Hide-NvPermit` does: the data folder.
 struct Mask {
     data: String,
     data_json: String,
-    docs: String,
-    docs_json: String,
     rule: String,
     /// the folder above the data folder, as a native launch names it
     root: String,
@@ -73,7 +67,6 @@ struct Mask {
 
 impl Mask {
     fn new(p: &Paths, fl: Flavour) -> Mask {
-        let docs = documents_folder().expect("a Documents folder");
         let esc = |s: &str| {
             let j = json_text(&json!(s), fl);
             j[1..j.len() - 1].to_string()
@@ -81,8 +74,6 @@ impl Mask {
         Mask {
             data: p.data.clone(),
             data_json: esc(&p.data),
-            docs_json: esc(&docs),
-            docs,
             rule: data_rule(&p.data),
             root: p.root.clone(),
             root_json: esc(&p.root),
@@ -90,10 +81,7 @@ impl Mask {
     }
 
     fn hide(&self, s: &str) -> String {
-        s.replace(&self.data_json, "%D%")
-            .replace(&self.data, "%D%")
-            .replace(&self.docs_json, "%DOCS%")
-            .replace(&self.docs, "%DOCS%")
+        s.replace(&self.data_json, "%D%").replace(&self.data, "%D%")
     }
 
     /// `hide`, and the root as `Hide-NvPermit` hides it for a native launch.
@@ -115,54 +103,29 @@ impl Mask {
     }
 }
 
-/// The bridge as the answer holds it: the encoded command checked and left
-/// out, every path of the machine masked. A native launch has no encoded
-/// command: every argument shows, the root as `%R%`.
+/// The bridge as the answer holds it: every path of the machine masked, the
+/// root as `%R%`. There is no encoded command.
 fn launch_view(b: &Bridge, m: &Mask) -> Value {
     let env: serde_json::Map<String, Value> = b
         .env
         .iter()
         .map(|(k, v)| (k.clone(), json!(m.hide(v))))
         .collect();
-    if b.command.is_empty() {
-        return json!({
-            "exe": m.hide_root(&b.exe),
-            "args": b.args.iter().map(|a| m.hide_root(a)).collect::<Vec<_>>(),
-            "encodedOk": true,
-            "env": env,
-            "command": "",
-        });
-    }
-    let enc = b.args.last().expect("an encoded command");
-    let bytes = STANDARD.decode(enc).expect("base64");
-    let units: Vec<u16> = bytes
-        .chunks(2)
-        .map(|c| u16::from_le_bytes([c[0], c[1]]))
-        .collect();
-    let decoded = String::from_utf16(&units).expect("UTF-16");
-    let mut args: Vec<String> = b.args[..b.args.len() - 1]
-        .iter()
-        .map(|a| m.hide(a))
-        .collect();
-    args.push("%ENC%".into());
     json!({
-        "exe": m.hide(&b.exe),
-        "args": args,
-        "encodedOk": decoded == b.command,
+        "exe": m.hide_root(&b.exe),
+        "args": b.args.iter().map(|a| m.hide_root(a)).collect::<Vec<_>>(),
+        "encodedOk": true,
         "env": env,
-        "command": m.hide(&b.command),
+        "command": "",
     })
 }
 
-fn env_of(v: &Value, documents: String) -> BridgeEnv {
+fn env_of(v: &Value) -> BridgeEnv {
     BridgeEnv {
         system_root: opt_str(&v["SystemRoot"]),
         user_profile: opt_str(&v["USERPROFILE"]),
         app_data: opt_str(&v["APPDATA"]),
         local_app_data: opt_str(&v["LOCALAPPDATA"]),
-        program_files: opt_str(&v["ProgramFiles"]),
-        documents,
-        host: None,
     }
 }
 
@@ -214,10 +177,9 @@ fn native_of(p: &Paths, input: &Value) -> Option<String> {
 
 fn run_launch(p: &Paths, fl: Flavour, input: &Value) -> Value {
     let m = Mask::new(p, fl);
-    let env = env_of(&input["env"], m.docs.clone());
+    let env = env_of(&input["env"]);
     let b = bridge(
         p,
-        input["script"].as_str().unwrap(),
         input["jobId"].as_str().unwrap(),
         input["runId"].as_str().unwrap(),
         wait_of(&input["waitSeconds"]),
@@ -266,23 +228,20 @@ fn run_new_run(p: &Paths, fl: Flavour, input: &Value) -> Value {
         saved: Vec::new(),
         log: Vec::new(),
     };
-    let env = env_of(&input["env"], m.docs.clone());
+    let env = env_of(&input["env"]);
     let run = new_run(
         &mut io,
         p,
         fl,
         &cfg,
         job,
-        input["script"].as_str().unwrap(),
         wait_of(&input["waitSeconds"]),
         None,
         native_of(p, input).as_deref(),
         &env,
     )
     .expect("a permit run");
-    let native = input["native"] == true;
-    // a native launch has no encoded command, and no argument of it is one
-    let enc = (!run.bridge.command.is_empty()).then(|| run.bridge.args.last().unwrap().clone());
+    let native = true;
     let mcp_bytes = fs::read(&run.mcp_path).unwrap();
     let mcp = String::from_utf8(mcp_bytes.clone()).unwrap();
     let set = fs::read_to_string(&run.settings_path).unwrap();
@@ -298,10 +257,6 @@ fn run_new_run(p: &Paths, fl: Flavour, input: &Value) -> Value {
         .map(|d| m.all(d.as_str().unwrap(), native))
         .collect();
     let path = |p: &Path| m.all(&p.to_string_lossy(), native);
-    let mcp = match &enc {
-        Some(e) => mcp.replace(e, "%ENC%"),
-        None => mcp,
-    };
     json!({
         "run": {
             "jobId": run.job_id, "runId": run.run_id, "dir": path(&run.dir),
@@ -375,6 +330,13 @@ fn run_close(p: &Paths, fl: Flavour, input: &Value) -> Value {
 
 fn run(report: &mut Report, case: &Case, fl: Flavour, dir: &Path) {
     let input = &case.input;
+    let kind = input["kind"].as_str().unwrap();
+    // a launch of Windows PowerShell, by the seam or with no chatqd: no more
+    if matches!(kind, "launch" | "new-run")
+        && (input["native"] != true || seam(&input["exeSeam"]).is_some())
+    {
+        return;
+    }
     let p = fresh(dir);
     let got = match input["kind"].as_str().unwrap() {
         "config" => run_config(&p, fl, input),

@@ -15,13 +15,12 @@ use super::replyact::Phone;
 use super::resume::resume_disk;
 use super::run::{self, Pick, RunLook, RunSeams, Shared, Started, ask_landed};
 use super::runio::RunWorld;
-use super::spawn::home;
+use super::spawn::{self, home};
 use super::wait::{mtime, wait_until};
 use super::{Ctx, KeepAwake, reply, save_state};
 use crate::VERSION;
 use crate::cli::run::{CHECK, Ev, Events, Line, RunKey};
 use crate::cli::version::Versions;
-use crate::http::Fail;
 use crate::send::{ChatqdEnv, ChatqdTransport};
 use crate::settled::Tell;
 use chatq_core::asklanded;
@@ -42,6 +41,7 @@ use chatq_core::paths::Paths;
 use chatq_core::permittick::{self, Held, TickEnv};
 use chatq_core::repeat;
 use chatq_core::reping;
+use chatq_core::replyconfig;
 use chatq_core::replystate;
 use chatq_core::reserve::{self, Hold};
 use chatq_core::runlaunch::ExeFound;
@@ -70,9 +70,6 @@ pub enum Exit {
     Stopped,
     Empty,
     Restart,
-    /// a panic, or the system refusing chatqd a poll's connect: the PS
-    /// watcher takes over
-    Handoff(String),
 }
 
 /// A `-Now` is a request of the moment: older than this it is ignored.
@@ -172,10 +169,6 @@ pub trait Host {
     /// ([reply::Poller::peek])? Asked between polls while they are hot; the
     /// next poll then runs at once.
     fn peek(&mut self) -> bool {
-        false
-    }
-    /// the system refused a poll its connect ([reply::Poller::forbidden])
-    fn poll_forbidden(&mut self) -> bool {
         false
     }
     /// [Get-ChatqReplyListenText](src/phone-down.ps1)
@@ -341,6 +334,7 @@ pub struct Live<'a> {
     down_error_at: Option<Instant>,
     /// `parallel` in config.json was not a whole number, and chatqd.log said so
     parallel_said: bool,
+    handover: spawn::Handover,
     /// `$W.CutCache`: what the auto scan has read of each transcript, kept
     /// for chatqd's life (docs/m7-spec.md 5.4; a handoff starts the PS
     /// watcher's empty). Not in W, which no step carries it in any more.
@@ -354,9 +348,6 @@ pub struct Live<'a> {
     pub(super) permits_pushed: HashSet<String>,
     /// `$script:ChatqWakeAsked`: the last wake the phone asked for
     pub(super) wake_asked: Option<Instant>,
-    /// chatqd queued something from the phone since the last `reply` step:
-    /// the board that step kept for a resend is out of date
-    pub(super) board_stale: bool,
     /// the `board` answer last sent and when it was built, sent again within
     /// 10 s ([super::boardlist])
     pub(super) board_cache: Option<(Instant, Value)>,
@@ -369,7 +360,7 @@ pub struct Live<'a> {
     /// poller's too
     pub(super) panel: Rc<panelexe::Panel>,
     /// `$script:ChatqPhoneLimitedAt`: the last toast of the phone's rate
-    /// limit report, chatqd's or a `reply` step's
+    /// limit report
     pub(super) limited_toasted: Option<Instant>,
 }
 
@@ -418,12 +409,12 @@ impl<'a> Live<'a> {
             cells: Vec::new(),
             down_error_at: None,
             parallel_said: false,
+            handover: Default::default(),
             cut_cache: CiMap::new(),
             auto_said: Said::default(),
             permits_asked: Vec::new(),
             permits_pushed: HashSet::new(),
             wake_asked: None,
-            board_stale: false,
             board_cache: None,
             board_scan: None,
             ask_tidied_at: None,
@@ -745,7 +736,14 @@ impl Host for Live<'_> {
         self.ctx.p.stop().exists()
     }
     fn take_restart(&mut self) -> bool {
-        take(self.ctx.p.restart())
+        let ctx = self.ctx;
+        let asked = take(ctx.p.restart());
+        self.handover.due(
+            asked,
+            std::time::Instant::now(),
+            || spawn::ready(ctx),
+            |t| ctx.wlog(t),
+        )
     }
     fn restart_waiting(&mut self) -> bool {
         self.ctx.p.restart().exists()
@@ -810,8 +808,13 @@ impl Host for Live<'_> {
         spare::holds(&self.ctx.p, queued, now, self.ctx.fl)
     }
     fn reply_open(&mut self) -> bool {
-        let p = &self.ctx.p;
-        gates::reply_open(&self.cfg_now(), &p.replies(), Utc::now(), self.ctx.fl)
+        let (cfg, fl, now) = (self.cfg_now(), self.ctx.fl, Utc::now());
+        let replies = self.ctx.p.replies();
+        // a state that does not read is polled too, so that it is said
+        gates::reply_open(&cfg, &replies, now, fl)
+            || (replies.exists()
+                && read_json(&replies, fl).is_none()
+                && replyconfig::read(&cfg, now, fl).on)
     }
     fn poll_seconds(&mut self) -> u32 {
         let st = self.replies_now();
@@ -822,12 +825,11 @@ impl Host for Live<'_> {
         gates::reply_poll_seconds(st.as_ref(), true, Utc::now(), self.ctx.fl, Zone::Local)
     }
     fn poll(&mut self, w: &mut WatchState, min_seconds: u32, args: &reply::PollArgs) -> u32 {
-        let (ctx, pass) = (self.ctx, self.pass);
+        let ctx = self.ctx;
         // the poller is out while it runs, so that its acts have the host
         let mut poller = std::mem::take(&mut self.poller);
         let mut phone = Phone {
             live: self,
-            pass,
             quick: args.quick,
             job: args.alert_job.clone(),
         };
@@ -839,9 +841,6 @@ impl Host for Live<'_> {
         self.poll_seconds() == gates::POLL_HOT_SECONDS
             && self.reply_open()
             && self.poller.peek(self.ctx, Utc::now())
-    }
-    fn poll_forbidden(&mut self) -> bool {
-        self.poller.forbidden()
     }
     fn listen_text(&mut self) -> String {
         let st = self.replies_now();
@@ -1400,13 +1399,6 @@ pub fn run(h: &mut dyn Host, w: &mut WatchState) -> Exit {
         } else {
             0
         };
-        // the system lets PowerShell out but not chatqd (a firewall): the
-        // PS watcher listens, W and the caches with it, as up to 0.10.20;
-        // the next chatqd to start tries again
-        if h.poll_forbidden() {
-            w.handoff = true;
-            return Exit::Handoff(Fail::Forbidden.text());
-        }
         let at = h.now();
         ask_landed(h, w, at, false, None);
         d.auto_stray(h, now);

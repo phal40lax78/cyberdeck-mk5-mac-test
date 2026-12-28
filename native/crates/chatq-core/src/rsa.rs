@@ -1,11 +1,12 @@
-//! The pairing's RSA-2048 key on Windows CNG, the system crypto
-//! [New-ChatqRsa](src/phone.ps1) uses there: a new pair ([generate]), and the
-//! phone's answer opened by RSA-OAEP with SHA-256 for the hash and for MGF1
-//! and an empty label ([open]), as WebCrypto's `RSA-OAEP-256` seals it. The
-//! private half is kept as [Start-ChatqReplyPairing](src/phone.ps1) writes it
-//! and [ConvertTo-ChatqRsaParameters](src/phone.ps1) reads it, so a pairing
-//! one engine began the other can finish. Off Windows both functions fail:
-//! the Mac's pairing stays PowerShell's.
+//! The pairing's RSA-2048 key on the system's own crypto, as
+//! [New-ChatqRsa](src/phone.ps1) uses it: the phone's answer opened by
+//! RSA-OAEP with SHA-256 for the hash and for MGF1 and an empty label
+//! ([open]), as WebCrypto's `RSA-OAEP-256` seals it, by CNG on Windows and by
+//! Security.framework on a Mac. A new pair ([generate]) is made on Windows
+//! only: elsewhere PowerShell makes it. The private half is kept as
+//! [Start-ChatqReplyPairing](src/phone.ps1) writes it and
+//! [ConvertTo-ChatqRsaParameters](src/phone.ps1) reads it, so a pairing one
+//! engine began the other can finish.
 //!
 //! Nothing here logs, and no error says anything of a key.
 //! Vector: native/vectors/pair-crypto.json.
@@ -30,11 +31,11 @@ impl fmt::Debug for PairKey {
 
 /// What [open] says of every failure, so a log tells nothing of where one
 /// was.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 const NOT_OPENED: &str = "could not be read: it does not open with this pairing's key";
 
 /// The eight fields of a stored key, in the order they are written.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos", test))]
 const FIELDS: [&str; 8] = ["Modulus", "Exponent", "D", "P", "Q", "DP", "DQ", "InverseQ"];
 
 #[cfg(not(windows))]
@@ -42,9 +43,196 @@ pub fn generate() -> Result<PairKey, String> {
     Err("Unsupported".into())
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn open(_json: &str, _sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
     Err("Unsupported".into())
+}
+
+#[cfg(target_os = "macos")]
+pub use mac::open;
+
+/// The stored key as a PKCS#1 `RSAPrivateKey` in DER, which
+/// Security.framework imports, and the modulus's length. It only lays the
+/// eight numbers out; .NET's `ExportRSAPrivateKey` writes the same bytes.
+#[cfg(any(target_os = "macos", test))]
+mod der {
+    use super::FIELDS;
+    use crate::json;
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD;
+    use serde_json::Value;
+    use zeroize::Zeroizing;
+
+    /// A tag, the length and the content.
+    fn put(out: &mut Vec<u8>, tag: u8, content: &[u8]) {
+        out.push(tag);
+        let n = content.len();
+        if n < 128 {
+            out.push(n as u8);
+        } else {
+            let be = n.to_be_bytes();
+            let skip = be.iter().take_while(|b| **b == 0).count();
+            out.push(0x80 | (be.len() - skip) as u8);
+            out.extend_from_slice(&be[skip..]);
+        }
+        out.extend_from_slice(content);
+    }
+
+    /// An unsigned number as an INTEGER: no leading zeros, but one where the
+    /// top bit would read as a sign.
+    fn integer(out: &mut Vec<u8>, number: &[u8]) {
+        let skip = number.iter().take_while(|b| **b == 0).count();
+        let number = &number[skip..];
+        let mut content = Zeroizing::new(Vec::with_capacity(number.len() + 1));
+        if number.first().is_none_or(|b| *b >= 0x80) {
+            content.push(0);
+        }
+        content.extend_from_slice(number);
+        put(out, 0x02, &content);
+    }
+
+    pub(super) fn pkcs1(text: &str) -> Option<(Zeroizing<Vec<u8>>, usize)> {
+        let o: Value = serde_json::from_str(text).ok()?;
+        let field = |name: &str| -> Option<Zeroizing<Vec<u8>>> {
+            let s = json::get(Some(&o), name)?.as_str()?;
+            STANDARD.decode(s).ok().map(Zeroizing::new)
+        };
+        let mut numbers = Vec::with_capacity(FIELDS.len());
+        for value in FIELDS.map(field) {
+            numbers.push(value?);
+        }
+        let n = numbers[0].iter().skip_while(|b| **b == 0).count();
+        // reserved whole first, so no reallocation leaves a copy behind
+        let room = text.len() + 64;
+        let mut body = Zeroizing::new(Vec::with_capacity(room));
+        integer(&mut body, &[]); // the version: two primes
+        for number in &numbers {
+            integer(&mut body, number);
+        }
+        let mut out = Zeroizing::new(Vec::with_capacity(room));
+        put(&mut out, 0x30, &body);
+        Some((out, n))
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+mod mac {
+    use super::{NOT_OPENED, der};
+    use core_foundation::base::TCFType;
+    use core_foundation::data::CFData;
+    use core_foundation::dictionary::CFDictionary;
+    use core_foundation::error::CFError;
+    use core_foundation::string::CFString;
+    use security_framework::key::{Algorithm, SecKey};
+    use security_framework_sys::item::{
+        kSecAttrKeyClass, kSecAttrKeyClassPrivate, kSecAttrKeyType, kSecAttrKeyTypeRSA,
+    };
+    use security_framework_sys::key::SecKeyCreateWithData;
+    use zeroize::Zeroizing;
+
+    /// The stored key imported, into no keychain, and the modulus's length.
+    fn import(text: &str) -> Option<(SecKey, usize)> {
+        let (der, n) = der::pkcs1(text)?;
+        let data = CFData::from_buffer(&der);
+        // SAFETY: the four are Security.framework's own constant strings,
+        // which live as long as the process; the get rule retains them.
+        let attributes = unsafe {
+            CFDictionary::from_CFType_pairs(&[
+                (
+                    CFString::wrap_under_get_rule(kSecAttrKeyType),
+                    CFString::wrap_under_get_rule(kSecAttrKeyTypeRSA),
+                ),
+                (
+                    CFString::wrap_under_get_rule(kSecAttrKeyClass),
+                    CFString::wrap_under_get_rule(kSecAttrKeyClassPrivate),
+                ),
+            ])
+        };
+        let mut error = std::ptr::null_mut();
+        // SAFETY: data and attributes are live across the call, and error is
+        // a place for the error it may make.
+        let key = unsafe {
+            SecKeyCreateWithData(
+                data.as_concrete_TypeRef(),
+                attributes.as_concrete_TypeRef(),
+                &mut error,
+            )
+        };
+        if key.is_null() {
+            if !error.is_null() {
+                // SAFETY: an error handed out by a Create call is ours to
+                // release.
+                drop(unsafe { CFError::wrap_under_create_rule(error) });
+            }
+            return None;
+        }
+        // SAFETY: a non-null key from a Create call, released by the wrapper.
+        Some((unsafe { SecKey::wrap_under_create_rule(key) }, n))
+    }
+
+    /// `sealed` opened with the stored key `text`: the plain bytes. It must
+    /// be exactly as long as the modulus. Every failure is one text.
+    pub fn open(text: &str, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
+        let decrypt = || {
+            let (key, n) = import(text)?;
+            if sealed.len() != n {
+                return None;
+            }
+            key.decrypt_data(Algorithm::RSAEncryptionOAEPSHA256, sealed)
+                .ok()
+                .map(Zeroizing::new)
+        };
+        decrypt().ok_or_else(|| NOT_OPENED.to_string())
+    }
+}
+
+/// tests/fixtures/pair-pwsh.json: a key, its DER and a message, all made by
+/// pwsh's .NET RSA (tests/fixtures/make-pair-pwsh.ps1). Test key only.
+#[cfg(test)]
+mod pwsh_tests {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD;
+    use serde_json::Value;
+
+    fn fixture() -> Value {
+        serde_json::from_str(include_str!("../../../../tests/fixtures/pair-pwsh.json"))
+            .expect("the fixture")
+    }
+
+    fn bytes(v: &Value) -> Vec<u8> {
+        STANDARD
+            .decode(v.as_str().expect("a text"))
+            .expect("base64")
+    }
+
+    #[test]
+    fn the_der_of_a_stored_key_is_dotnets() {
+        let f = fixture();
+        let (der, n) = super::der::pkcs1(&f["key"].to_string()).expect("laid out");
+        assert_eq!(n, 256);
+        assert_eq!(der.as_slice(), bytes(&f["pkcs1"]));
+        assert!(super::der::pkcs1("{}").is_none());
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn what_pwsh_sealed_opens_with_the_key_it_stored() {
+        let f = fixture();
+        let key = f["key"].to_string();
+        let sealed = bytes(&f["sealed"]);
+        let plain = super::open(&key, &sealed).expect("opens");
+        assert_eq!(plain.as_slice(), f["plain"].as_str().unwrap().as_bytes());
+        let mut flipped = sealed.clone();
+        flipped[100] ^= 1;
+        for bad in [&flipped[..], &sealed[1..]] {
+            assert_eq!(super::open(&key, bad).unwrap_err(), super::NOT_OPENED);
+        }
+        assert_eq!(
+            super::open(&key, &bytes(&f["sealedSha1"])).unwrap_err(),
+            super::NOT_OPENED
+        );
+    }
 }
 
 #[cfg(windows)]

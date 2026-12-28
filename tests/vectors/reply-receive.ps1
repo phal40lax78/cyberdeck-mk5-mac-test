@@ -449,7 +449,7 @@ Register-NvVector -Name 'reply-receive' -About ('Receive-ChatqReply and Invoke-C
     $asksMark = "1|needs-input|$([DateTimeOffset]::Parse('2026-10-15T10:30:00Z', [System.Globalization.CultureInfo]::InvariantCulture).ToUnixTimeMilliseconds())"
     New-NvReceivePromptCase 'prompt after a done job'
     New-NvReceivePromptCase 'prompt closes a job waiting on input' ([ordered]@{ entry = (Get-NvReceiveEntry ([ordered]@{ event = 'needs-input'; mark = $asksMark; path = $path; cwd = '%ROOT%/work' })); jobs = @(, $asks) })
-    New-NvReceivePromptCase 'prompt to a chat that moved on' ([ordered]@{ handed = $true; chat = @((Get-NvReceiveLine '10:00' 'user' 'start the build' 'default'), (Get-NvReceiveLine '11:30' 'user' 'typed at the PC' 'default')) })
+    New-NvReceivePromptCase 'prompt to a chat that moved on' ([ordered]@{ chat = @((Get-NvReceiveLine '10:00' 'user' 'start the build' 'default'), (Get-NvReceiveLine '11:30' 'user' 'typed at the PC' 'default')) })
     $own = Get-NvReceiveEntry ([ordered]@{ event = 'permit'; live = $true; jobId = $null; seq = $null; mark = $null; path = $path; cwd = '%ROOT%/work' })
     New-NvReceivePromptCase 'prompt to a chat you run yourself' ([ordered]@{ entry = $own; jobs = @(); sessions = @(, [ordered]@{ sessionId = 's-1'; status = 'idle' }) })
     New-NvReceivePromptCase 'prompt to a chat on a permission prompt' ([ordered]@{ entry = $own; jobs = @(); sessions = @(, [ordered]@{ sessionId = 's-1'; status = 'waiting' }) })
@@ -467,13 +467,13 @@ Register-NvVector -Name 'reply-receive' -About ('Receive-ChatqReply and Invoke-C
     New-NvReceivePromptCase 'prompt to a job answered in the chat' ([ordered]@{ entry = (Get-NvReceiveEntry ([ordered]@{ mark = "1|skipped|$closed"; path = $path; cwd = '%ROOT%/work' })); jobs = @(, $answered) })
     $doneMark = "1|done|$([DateTimeOffset]::Parse('2026-10-15T10:30:00Z', [System.Globalization.CultureInfo]::InvariantCulture).ToUnixTimeMilliseconds())"
     # what the phone was shown: seen over at, len, and a transcript found again
-    New-NvReceivePromptCase 'prompt to a chat typed into after it was seen' ([ordered]@{ handed = $true
+    New-NvReceivePromptCase 'prompt to a chat typed into after it was seen' ([ordered]@{
             entry = (Get-NvReceiveEntry ([ordered]@{ mark = $doneMark; path = $path; cwd = '%ROOT%/work'; seen = (Get-NvReceiveStamp -80) }))
             chat = @((Get-NvReceiveLine '10:00' 'user' 'start the build' 'default'), (Get-NvReceiveLine '10:50' 'user' 'typed at the PC' 'default'))
         })
     New-NvReceivePromptCase 'prompt where the line was there when the phone was shown it' ([ordered]@{ lenOfChat = $true; chat = @((Get-NvReceiveLine '10:00' 'user' 'start the build' 'default'), (Get-NvReceiveLine '11:30' 'user' 'typed at the PC' 'default')) })
     $old = '%ROOT%/old/s-1.jsonl'
-    New-NvReceivePromptCase 'prompt to a chat that moved on, its transcript moved' ([ordered]@{ handed = $true
+    New-NvReceivePromptCase 'prompt to a chat that moved on, its transcript moved' ([ordered]@{
             entry = (Get-NvReceiveEntry ([ordered]@{ mark = $doneMark; path = $old; cwd = '%ROOT%/work' }))
             jobs = @(, (Get-NvReceivePromptJob ([ordered]@{ path = $old })))
             chat = @((Get-NvReceiveLine '10:00' 'user' 'start the build' 'default'), (Get-NvReceiveLine '11:30' 'user' 'typed at the PC' 'default'))
@@ -581,7 +581,7 @@ Register-NvVector -Name 'reply-receive' -About ('Receive-ChatqReply and Invoke-C
     }
     # PowerShell's alone: chatqd hands these over unsaved
     New-NvReceiveRequeueCase 'retry over a transcript record that is a list' 'retry' $null ([ordered]@{ handed = $true; chat = @(, "[$(Get-NvReceiveLine '10:00' 'user' 'start the build' 'default'),$(Get-NvReceiveLine '10:01' 'user' 'more' 'default')]") })
-    New-NvReceiveRequeueCase 'retry a Codex job whose sandbox word is not ASCII' 'retry' ([ordered]@{ provider = 'codex'; sandbox = "managed$([char]0x00E9)" }) ([ordered]@{ handed = $true; maxMode = 'plan' })
+    New-NvReceiveRequeueCase 'retry a Codex job whose sandbox word is not ASCII' 'retry' ([ordered]@{ provider = 'codex'; sandbox = "managed$([char]0x00E9)" }) ([ordered]@{ maxMode = 'plan' })
 } -Expect {
     param($In, $Name)
     $r = $null

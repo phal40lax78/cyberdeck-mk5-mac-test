@@ -38,14 +38,10 @@ pub const ACT_FORMAT: &str = "1";
 /// both read:
 /// [Live](super::looping::Live) and its poller hold the one.
 pub struct Panel {
-    /// the index sync of a `list` hung, did not start or ended as it would
-    /// again: a `list` that needs one is the step's. PowerShell keeps this
-    /// for one process, here it is the watcher's life
-    pub index_refused: Cell<bool>,
-    /// the board's scan hung, did not start or ended as it would again (101
-    /// is an exe from before the verb): a `board` with no overlay is the
-    /// step's, for the watcher's life
-    pub scan_refused: Cell<bool>,
+    /// the index sync of a `list` hung: no `list` tries one before this, so
+    /// that a hang does not hold each request. Any other failure is tried
+    /// again at the next one
+    pub index_hung_until: Cell<Option<Instant>>,
     /// the longest the scan, the sync and an open may take, a test's shorter
     pub scan_wait: Cell<Duration>,
     pub sync_wait: Cell<Duration>,
@@ -62,8 +58,7 @@ impl Default for Panel {
     /// chatqd's own environment.
     fn default() -> Panel {
         Panel {
-            index_refused: Cell::new(false),
-            scan_refused: Cell::new(false),
+            index_hung_until: Cell::new(None),
             scan_wait: Cell::new(SCAN_WAIT),
             sync_wait: Cell::new(SYNC_WAIT),
             open_wait: Cell::new(OPEN_WAIT),
@@ -77,12 +72,6 @@ impl Panel {
     /// The environment's `name`; an empty one is none.
     pub fn var(&self, name: &str) -> Option<String> {
         (self.env.borrow())(name).filter(|v| !v.is_empty())
-    }
-
-    /// `([string]$env:<name>).Trim() -eq 'ps'`
-    pub fn says_ps(&self, name: &str) -> bool {
-        self.var(name)
-            .is_some_and(|v| v.trim().eq_ignore_ascii_case("ps"))
     }
 
     /// The test's environment, in place of the process's.
