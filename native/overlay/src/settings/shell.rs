@@ -1226,7 +1226,7 @@ pub fn run(env: Env, root_by: &str, exe: PathBuf, args: Args) -> i32 {
                 writer: Box::new(SystemWriter),
                 elevator: Box::new(SystemElevator),
                 exe: run_exe,
-                plugin: Box::new(crate::maint::hook::saver::PowerShell),
+                plugin: Box::new(crate::maint::hook::saver::Claude),
             },
         )
     });
@@ -1962,6 +1962,10 @@ mod tests {
     /// Space presses nothing. A pack that comes from elsewhere has the faces
     /// made again.
     #[test]
+    #[cfg_attr(
+        feature = "panel-only",
+        ignore = "the views' own: a panel-only build has no skins"
+    )]
     fn a_pack_removed_leaves_the_keys_with_the_window() {
         use slint::platform::{Key, WindowEvent};
         let (ui, win) = crate::scene::golden::component(|| SettingsWindow::new().unwrap());

@@ -492,11 +492,15 @@ pub fn answered(env: &ActEnv, ids: &[String], out: &mut Out) -> Result<Acted, St
 
 // -------------------------------------------------- the reset ask, startup
 
-/// Whether any job in the store is `queued` (Get-ChatqJobs, state).
-fn queued_now(env: &ActEnv) -> bool {
-    get_jobs(&env.paths.queue_dir(), env.fl, env.zone)
+/// Whether any job in the store is `queued` (Get-ChatqJobs, state). Err
+/// where the folder cannot be listed, which reads as no jobs.
+fn queued_now(env: &ActEnv) -> Result<bool, ()> {
+    if crate::host::act::queue_unlistable(env) {
+        return Err(());
+    }
+    Ok(get_jobs(&env.paths.queue_dir(), env.fl, env.zone)
         .iter()
-        .any(|j| ieq(&to_ps_string(get(Some(j), "state")), "queued"))
+        .any(|j| ieq(&to_ps_string(get(Some(j), "state")), "queued")))
 }
 
 /// `ask-watch`: [Wait-ChatOverlayAskWatcher](src/overlay-host.ps1) over a
@@ -505,7 +509,8 @@ fn queued_now(env: &ActEnv) -> bool {
 /// 10 s after the request - said in a balloon - or 12 s are over, `waiting`.
 /// A watcher that was up (`alive`) and is gone with a job queued is started
 /// again, once ([crate::respawn::start_process]), and its 10 s begin there.
-/// Done: always. request {watcher}.
+/// Done: always. request {watcher}. A jobs folder that cannot be listed
+/// says so and is `failed`: whether a job waits is not guessed.
 pub fn ask_watch(env: &ActEnv, alive: bool) -> Result<Acted, String> {
     let began = (env.now)();
     let mut at = began;
@@ -513,7 +518,21 @@ pub fn ask_watch(env: &ActEnv, alive: bool) -> Result<Acted, String> {
     let mut say = Vec::new();
     loop {
         let now = (env.now)();
-        let w = if crate::watch::alive(&env.paths.lock()) || !queued_now(env) {
+        let queued = if crate::watch::alive(&env.paths.lock()) {
+            Ok(false)
+        } else {
+            queued_now(env)
+        };
+        let Ok(queued) = queued else {
+            let t = "the queue folder cannot be listed - the watcher was not checked.";
+            say.push(balloon(t, Balloon::new(t).ms));
+            return Ok(Acted {
+                done: true,
+                say,
+                request: json!({ "watcher": "failed" }),
+            });
+        };
+        let w = if !queued {
             "up"
         } else if alive && !respawned {
             respawned = true;
@@ -526,7 +545,7 @@ pub fn ask_watch(env: &ActEnv, alive: bool) -> Result<Acted, String> {
             "failed"
         };
         if w == "failed" {
-            let t = "the watcher did not start - chatqrun -Foreground shows why";
+            let t = "the watcher did not start - data/logs/chatqd.log may say why";
             say.push(balloon(t, Balloon::new(t).ms));
         }
         if w != "waiting" || (env.now)() >= began + chrono::Duration::seconds(12) {
@@ -578,29 +597,31 @@ fn reply_standing(env: &ActEnv, cfg: &Map<String, Value>) -> bool {
     .is_ok()
 }
 
-/// The start is the step's only where PowerShell alone reads what it rests
-/// on: a config that will not read, and, where a standing is wanted, a
-/// replies.json or a reply.hours it reads its own way.
-pub fn startup_needs_step(env: &ActEnv) -> bool {
+/// Why the start does nothing: a config that will not read, or, where a
+/// standing is wanted, a replies.json or a reply.hours that will not. The
+/// host runs on with its defaults and writes neither.
+pub fn startup_unreadable(env: &ActEnv) -> Option<&'static str> {
     let Ok(cfg) = read_cfg(env) else {
-        return true;
+        return Some("config.json cannot be read - the overlay runs on its defaults.");
     };
     if !standing_wanted(&cfg) {
-        return false;
+        return None;
     }
     let file = replystate::read(&env.paths.replies(), env.fl, env.zone);
-    matches!(file, Err(replystate::Error::PsOnly(_)))
+    (matches!(file, Err(replystate::Error::PsOnly(_)))
         || matches!(
             replystate::reply_hours(&Value::Object(cfg)),
             Err(replystate::Error::PsOnly(_))
-        )
+        ))
+    .then_some("replies.json or reply.hours cannot be read - phone replies are not started.")
 }
 
 /// `startup`: the reply standing, the watcher asked for when it stands (its
-/// failure let go), and the switch's notice. Err where it is the step's.
+/// failure let go), and the switch's notice. Err where it cannot
+/// ([startup_unreadable]).
 pub fn startup(env: &ActEnv, out: &mut Out) -> Result<Acted, String> {
-    if startup_needs_step(env) {
-        return Err("the start is the step's".into());
+    if let Some(why) = startup_unreadable(env) {
+        return Err(why.into());
     }
     let standing = reply_standing(env, &read_cfg(env)?);
     if standing {

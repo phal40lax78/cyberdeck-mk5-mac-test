@@ -182,6 +182,15 @@ fn one_volume(from: &Path, to: &Path) -> bool {
     matches!((fs::metadata(from), fs::metadata(to)), (Ok(a), Ok(b)) if a.dev() == b.dev())
 }
 
+/// Whether `file` is on another volume than the archive, so that its
+/// original would go to the bin.
+pub(super) fn crosses(cx: &Cx, file: &Path) -> bool {
+    let root = cx.env.archive_dir.join("claude");
+    // the archive's folder may not be made yet: the nearest one there is
+    let at = root.ancestors().find(|p| p.exists());
+    cx.seams.across || !file.parent().zip(at).is_some_and(|(d, a)| one_volume(d, a))
+}
+
 /// One thing on its way into the archive.
 struct Source {
     from: PathBuf,

@@ -727,6 +727,10 @@ fn a_new_chat_and_one_archived_from_the_device_are_told_once() {
 }
 
 #[test]
+#[cfg_attr(
+    feature = "panel-only",
+    ignore = "the views' own: a panel-only build has no skins"
+)]
 fn a_skin_is_chosen_from_the_cfgs_list_and_the_usage_asked_for() {
     let fake = Fake::start(FakeOpts::new(KEY));
     let (data, paths) = folder("choose");
@@ -953,6 +957,10 @@ fn ready_cache(data: &std::path::Path, paths: &OverlayPaths) {
 }
 
 #[test]
+#[cfg_attr(
+    feature = "panel-only",
+    ignore = "the views' own: a panel-only build has no skins"
+)]
 fn a_pack_is_offered_waits_for_file_go_and_arrives_whole() {
     let fake = Fake::start(FakeOpts {
         hold: true,
@@ -999,6 +1007,10 @@ fn a_pack_is_offered_waits_for_file_go_and_arrives_whole() {
 }
 
 #[test]
+#[cfg_attr(
+    feature = "panel-only",
+    ignore = "the views' own: a panel-only build has no skins"
+)]
 fn a_snap_goes_while_a_pack_does() {
     let fake = Fake::start(FakeOpts {
         slow: Duration::from_millis(15),
@@ -1039,6 +1051,10 @@ fn a_snap_goes_while_a_pack_does() {
 /// A device that reads nothing for 8 s, over the 5 s a write once had, and
 /// goes on: a Mac's loopback did so to a slow fake, a slow Wi-Fi may.
 #[test]
+#[cfg_attr(
+    feature = "panel-only",
+    ignore = "the views' own: a panel-only build has no skins"
+)]
 fn a_device_that_stops_reading_for_a_while_keeps_its_session() {
     let fake = Fake::start(FakeOpts {
         nap: Some((20, s(8))),
@@ -1059,6 +1075,10 @@ fn a_device_that_stops_reading_for_a_while_keeps_its_session() {
 
 /// A device that stops reading for good is let go of, and dialled again.
 #[test]
+#[cfg_attr(
+    feature = "panel-only",
+    ignore = "the views' own: a panel-only build has no skins"
+)]
 fn a_device_that_stops_reading_is_dropped() {
     let fake = Fake::start(FakeOpts {
         nap: Some((20, s(120))),
@@ -1076,6 +1096,10 @@ fn a_device_that_stops_reading_is_dropped() {
 }
 
 #[test]
+#[cfg_attr(
+    feature = "panel-only",
+    ignore = "the views' own: a panel-only build has no skins"
+)]
 fn a_sync_request_is_taken_shown_in_device_json_and_removed() {
     let fake = Fake::start(FakeOpts::new(KEY));
     let (data, paths) = skinned("m3-sync");
@@ -1102,6 +1126,10 @@ fn a_sync_request_is_taken_shown_in_device_json_and_removed() {
 }
 
 #[test]
+#[cfg_attr(
+    feature = "panel-only",
+    ignore = "the views' own: a panel-only build has no skins"
+)]
 fn a_pack_goes_by_itself_once_an_hour_and_sync_forces_it() {
     let fake = Fake::start(FakeOpts {
         spoil: true,
@@ -1134,6 +1162,10 @@ fn a_pack_goes_by_itself_once_an_hour_and_sync_forces_it() {
 }
 
 #[test]
+#[cfg_attr(
+    feature = "panel-only",
+    ignore = "the views' own: a panel-only build has no skins"
+)]
 fn a_session_cut_in_a_transfer_sends_the_pack_again_in_the_next() {
     let fake = Fake::start(FakeOpts {
         slow: Duration::from_millis(5),
@@ -1155,6 +1187,10 @@ fn a_session_cut_in_a_transfer_sends_the_pack_again_in_the_next() {
 }
 
 #[test]
+#[cfg_attr(
+    feature = "panel-only",
+    ignore = "the views' own: a panel-only build has no skins"
+)]
 fn room_is_made_oldest_first_and_never_of_the_pack_on_show() {
     let (data, paths) = folder("m3-room");
     small_skin(&data, "old");
@@ -1201,6 +1237,10 @@ fn room_is_made_oldest_first_and_never_of_the_pack_on_show() {
 }
 
 #[test]
+#[cfg_attr(
+    feature = "panel-only",
+    ignore = "the views' own: a panel-only build has no skins"
+)]
 fn a_pack_with_no_room_left_for_it_is_not_sent() {
     let fake = Fake::start(FakeOpts {
         free: 30_000,
@@ -1468,6 +1508,10 @@ fn a_crash_report_is_answered() {
 }
 
 #[test]
+#[cfg_attr(
+    feature = "panel-only",
+    ignore = "the views' own: a panel-only build has no skins"
+)]
 fn a_skin_that_follows_notices_the_overlays_change() {
     let fake = Fake::start(FakeOpts::new(KEY));
     let (data, paths) = folder("m3-follow");
@@ -1853,6 +1897,10 @@ fn a_card_whose_hook_is_dead_is_not_sent() {
 }
 
 #[test]
+#[cfg_attr(
+    feature = "panel-only",
+    ignore = "the views' own: a panel-only build has no skins"
+)]
 fn cards_go_while_a_pack_does() {
     let fake = Fake::start(FakeOpts {
         slow: Duration::from_millis(15),

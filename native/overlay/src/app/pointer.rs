@@ -3387,7 +3387,6 @@ impl App {
 
     /// Character view has no tooltips: the game's HUD shows none.
     pub(super) fn want_tip(&mut self, text: String) {
-        let text = model::tip_said(text, cfg!(target_os = "macos"));
         if self.hud_shown {
             self.hide_tip();
         } else if self.tip_want.as_ref().is_none_or(|(t, _)| *t != text) {
@@ -5767,10 +5766,11 @@ mod tests {
         }
         let mut a = menu_app("rowmenu-open-pick", ROWS[0], true);
         a.drive_line("menu open s:1");
+        a.native_poll();
         assert_eq!(
             sent(&a),
             ["opened s:1 nostart"],
-            "no script: its child never starts"
+            "a test's open falls back at once"
         );
         assert!(a.popup.is_none() && a.swipe_open.is_none());
         assert!(has_row(&a, ROWS[0]));

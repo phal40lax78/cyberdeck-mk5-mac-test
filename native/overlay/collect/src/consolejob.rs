@@ -24,7 +24,7 @@ use crate::watch;
 use crate::words::text;
 use chatq_core::codexinfo;
 use chatq_core::jobedit::{self, Chip, Place, Placed, Prompted, RanAs, Stopped};
-use chatq_core::jobs::{self, ps_int};
+use chatq_core::jobs::{self, ps_int, state_in};
 use chatq_core::json::{get, ieq};
 use chatq_core::log::add_log_line;
 use serde_json::{Value, json};
@@ -87,6 +87,33 @@ fn arm(act: &str) -> Option<Arm> {
         "save" => save,
         _ => return None,
     })
+}
+
+/// `j` with an empty `history` written to it, where it has none and the act
+/// records its change there (cancel of a running job, requeue of a finished
+/// one): Set-ChatqJobState throws for such a job, and it could be neither
+/// cancelled nor queued again. None where nothing was to be written.
+fn with_history(act: &ActEnv, j: &Value, args: &Value) -> Option<Value> {
+    if get(Some(j), "history").is_some() {
+        return None;
+    }
+    let states: &[&str] = match args.get("act").and_then(Value::as_str)? {
+        "cancel" => &["running"],
+        "requeue" => &["failed", "needs-input", "done", "skipped"],
+        _ => return None,
+    };
+    if !state_in(j, states) {
+        return None;
+    }
+    let id = text(get(Some(j), "id"));
+    let written = jobs::update_job(&act.paths, &id, act.fl, |job| {
+        jobs::set_prop(job, "history", json!([]));
+        true
+    });
+    match wrote(act, j, "history", written)? {
+        jobs::Updated::Saved(job) => Some(job),
+        _ => None,
+    }
 }
 
 /// A store write's answer. One that failed is None, so the step answers in
@@ -315,6 +342,8 @@ pub fn answer(act: &ActEnv, args: &Value) -> Option<Answer> {
     };
     // `[int]$j.seq` throws for a seq that is no number: the step says so
     let seq = ps_int(get(Some(j), "seq"), act.fl)?;
+    let filled = with_history(act, j, args);
+    let j = filled.as_ref().unwrap_or(j);
     let say = arm(act, j, args)?;
     Some(Answer {
         text: say.text,

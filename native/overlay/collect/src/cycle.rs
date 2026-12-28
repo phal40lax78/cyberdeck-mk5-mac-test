@@ -685,6 +685,20 @@ fn native_ask(
     (json, Some(a))
 }
 
+/// data/native/down.json's `why`, chatqd's line for a watcher that could not
+/// be started (chatqd removes the file once one holds), as one line of plain
+/// text. None for a file that is not there, or is odd or unreadable.
+fn watcher_down(path: &std::path::Path, fl: chatq_core::time::Flavour) -> Option<String> {
+    let v = chatq_core::fsx::read_json(path, fl);
+    let why = get(v.as_ref(), "why")?.as_str()?;
+    let line: String = why
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(200)
+        .collect();
+    Some(line.trim().to_string()).filter(|l| !l.is_empty())
+}
+
 /// One pass at `pass`'s time, on the config [ConfigWatch] keeps in `ctx`
 /// (null where there is none, which `[int]` reads as 0).
 pub fn pass(
@@ -1191,6 +1205,10 @@ pub fn pass(
         q.next.clone().map_or(Value::Null, Value::from),
     );
     header.insert("watcher".into(), watch.into());
+    // no watcher, and chatqd wrote why none could be started
+    if !watcher && let Some(why) = watcher_down(&paths.core.native_file("down.json"), env.fl) {
+        header.insert("watcherDown".into(), why.into());
+    }
     header.insert("error".into(), err.clone().map_or(Value::Null, Value::from));
     header.insert("notes".into(), json!([]));
     header.insert("memory".into(), memory.map_or(Value::Null, |m| m.to_json()));

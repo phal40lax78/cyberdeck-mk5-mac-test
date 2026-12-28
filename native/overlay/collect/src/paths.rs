@@ -133,15 +133,6 @@ impl OverlayPaths {
     pub fn shadow_log(&self) -> PathBuf {
         PathBuf::from(join(&self.core.logs, "overlay-shadow.log"))
     }
-    /// D/native/overlay-ps-check.json: the snapshot of the PowerShell
-    /// checker on a check day ([Start-ChatOverlayCheckHost](src/overlay-host.ps1))
-    pub fn check_json(&self) -> PathBuf {
-        self.core.native_file("overlay-ps-check.json")
-    }
-    /// D/logs/overlay-check.log: the Rust host's lines on a check day
-    pub fn check_log(&self) -> PathBuf {
-        PathBuf::from(join(&self.core.logs, "overlay-check.log"))
-    }
     /// `$script:ChatHostWorkDir`: each extension host's note of its chats
     /// at work ([crate::hostwork]), which the Rust host writes
     pub fn host_work(&self) -> PathBuf {

@@ -14,9 +14,9 @@
 //!   (tests/vectors/overlay-live-alert.ps1); runner: tests/live_alert.rs.
 //!
 //! What differs from the step, on purpose:
-//! - a config.json that will not read, a task's file that read only repaired
-//!   or lossy, or a jobs folder that cannot be listed (a queued count, a held
-//!   title), is left to the step ([crate::host::act::needs_step]);
+//! - a config.json that will not read, or a jobs folder that cannot be listed
+//!   (a queued count, a held title), has the job refused
+//!   ([crate::host::act::refusal]);
 //! - the text of a failure is close, not .NET's own.
 
 use crate::actions::{ActEnv, Out, read_cfg};

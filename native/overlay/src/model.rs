@@ -270,16 +270,6 @@ pub const TERMINAL_OPEN_TIP: &str = "Bring the terminal this chat runs in to the
 /// The delete chip's words.
 pub const DELETE_TIP: &str = "Delete this chat, as chatrm does - click once more to be sure.";
 
-/// A tooltip's words as they are shown. A Mac has no Recycle Bin for a
-/// chat, so there the delete chip says it is for good.
-pub fn tip_said(text: String, mac: bool) -> String {
-    if mac && text == DELETE_TIP {
-        format!("{text} On a Mac it cannot be undone.")
-    } else {
-        text
-    }
-}
-
 /// Where a Copilot CLI chat is deleted: chatq deletes and archives none.
 pub const COPILOT_DELETE_TIP: &str = "Delete it in Copilot CLI with /session delete.";
 /// The same for one VS Code runs itself, which has no such command.
@@ -2660,14 +2650,6 @@ mod tests {
                 assert_eq!(chip_actions(&row)[0].label, "watch", "{provider} {place}");
             }
         }
-    }
-
-    #[test]
-    fn a_macs_delete_tip_says_it_cannot_be_undone() {
-        let said = tip_said(DELETE_TIP.into(), true);
-        assert!(said.starts_with(DELETE_TIP) && said.ends_with("it cannot be undone."));
-        assert_eq!(tip_said(DELETE_TIP.into(), false), DELETE_TIP);
-        assert_eq!(tip_said(IN_VSCODE_TIP.into(), true), IN_VSCODE_TIP);
     }
 
     /// The CLI's `/session delete` is not named for a chat VS Code runs.

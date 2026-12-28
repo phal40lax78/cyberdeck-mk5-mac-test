@@ -354,7 +354,6 @@ struct Host {
     /// the queue's column's window while it shows, 0 for none
     console_win: isize,
     closing: bool,
-    script: String,
     claude_home: String,
     /// VS Code's tabs: (session id, window name) - an open by name's
     tabs: Vec<(String, String)>,
@@ -1745,7 +1744,6 @@ impl App {
             spin: model::t(&u, "spin"),
             console_win: n(&u, "consoleWin") as isize,
             closing: model::t(&u, "closing"),
-            script: s(&u, "script"),
             claude_home: s(&u, "claudeHome"),
             tabs: model::list(&u, "tabs")
                 .iter()
@@ -5372,6 +5370,10 @@ mod tests {
     /// with the panel's keys, the host's own kept, read back the same; no
     /// skin key, or an empty one, is the default.
     #[test]
+    #[cfg_attr(
+        feature = "panel-only",
+        ignore = "the views' own: a panel-only build has no skins"
+    )]
     fn the_skin_round_trips_through_the_state() {
         let st = Place {
             x: Some(10),
@@ -5438,6 +5440,10 @@ mod tests {
     /// written back, `disguise` true and no `disguiseAt`. `disguise` false
     /// is off, the pick worn.
     #[test]
+    #[cfg_attr(
+        feature = "panel-only",
+        ignore = "the views' own: a panel-only build has no skins"
+    )]
     fn a_fresh_state_starts_disguised() {
         for v in [json!({}), Value::Null, json!({"skin": "mini"})] {
             let st = read_place(&v);
@@ -5461,6 +5467,10 @@ mod tests {
     /// old keys go. An `unmask` naming the default, or none, is no pack;
     /// beside a `disguise` key it is passed over.
     #[test]
+    #[cfg_attr(
+        feature = "panel-only",
+        ignore = "the views' own: a panel-only build has no skins"
+    )]
     fn the_old_unmask_keys_migrate_to_the_pick_disguised() {
         let t = 1_800_000_000_000;
         let old = json!({"skin": "default", "unmask": "mini", "unmaskAt": t, "recentCount": 3});

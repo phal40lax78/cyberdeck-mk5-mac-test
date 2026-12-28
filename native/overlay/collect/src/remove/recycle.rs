@@ -1,46 +1,48 @@
-//! A chat's files into Windows' Recycle Bin, from where Explorer puts them
-//! back: for the overlay's delete ([super]) and, through
-//! `chatq-overlay --recycle`, the shell's
+//! A chat's files into the Recycle Bin or the Mac's Trash, from where the
+//! file manager puts them back: for the overlay's and the phone's delete
+//! ([super]) and, through `chatq-overlay --recycle`, the shell's
 //! [Remove-ChatSession](src/chatrm.ps1).
 //!
-//! What cannot go there is removed as before, by [guard::remove]: every file
-//! off Windows (FUTURE_WORK.md "A chat deleted on a Mac does not go to the
-//! Trash"), a link, and a path too long for the shell's file operation. Where
-//! the user turned the bin off for the drive, or the drive has none, Windows
-//! itself deletes for good, as Explorer does.
+//! What cannot go there stays: a link, a path too long for the shell, a
+//! drive with no bin or with the bin off, a volume with no Trash. Off
+//! Windows and macOS there is no bin here yet (DEFERRED.md), and [remove]
+//! takes the file for good, by [guard::remove].
 
 use super::guard;
-#[cfg(windows)]
-use crate::sys::trash::{recycle_item, trash};
+#[cfg(any(windows, target_os = "macos"))]
+use crate::sys::trash::recycle_item;
 use std::io;
 use std::path::Path;
 
-/// The longest path `SHFileOperationW` takes, in UTF-16 units, its end
-/// included (MAX_PATH).
+/// The longest path the shell takes, in UTF-16 units, its end included
+/// (MAX_PATH).
 #[cfg(windows)]
 const MAX: usize = 260;
 
-/// [guard::remove], but into the Recycle Bin where it can. An error where
-/// the path is still there.
+/// The panel's and the console's delete: [remove_kept] where there is a bin.
+#[cfg(any(windows, target_os = "macos"))]
+pub fn remove(path: &Path, roots: &[&Path]) -> io::Result<()> {
+    remove_kept(path, roots)
+}
+
+/// Where there is no bin yet: [guard::remove].
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn remove(path: &Path, roots: &[&Path]) -> io::Result<()> {
     guard::confine("recycle", path, roots);
     guard::refuse_linked(path, roots)?;
-    if !takes(path) {
-        return guard::remove(path, roots);
-    }
-    trash(path)
+    guard::remove(path, roots)
 }
 
-/// [remove] with no way round the bin, for the phone's delete: Windows is
-/// asked to recycle and nothing else ([recycle_item]), and what it will not
-/// keep stays, said as `Unsupported`.
+/// Into the bin and nowhere else ([recycle_item]); what it will not keep
+/// stays, said as `Unsupported`. An error where the path is still there.
 pub fn remove_kept(path: &Path, roots: &[&Path]) -> io::Result<()> {
     guard::confine("recycle", path, roots);
     guard::refuse_linked(path, roots)?;
-    if !takes(path) {
-        return Err(io::ErrorKind::Unsupported.into());
+    #[cfg(any(windows, target_os = "macos"))]
+    if takes(path) {
+        return recycle_item(path);
     }
-    recycle_item(path)
+    Err(io::ErrorKind::Unsupported.into())
 }
 
 /// Whether the bin is asked for `path`: an absolute one, no link, not too
@@ -53,18 +55,8 @@ fn takes(path: &Path) -> bool {
         && std::fs::symlink_metadata(path).is_ok_and(|m| !m.file_type().is_symlink())
 }
 
-#[cfg(not(windows))]
-fn takes(_: &Path) -> bool {
-    false
-}
-
-#[cfg(not(windows))]
-fn trash(path: &Path) -> io::Result<()> {
-    unreachable!("{} is not for the bin", path.display())
-}
-
-#[cfg(not(windows))]
-use self::trash as recycle_item;
+#[cfg(target_os = "macos")]
+use super::binok::takes;
 
 #[cfg(test)]
 mod tests {
@@ -84,7 +76,7 @@ mod tests {
         assert!(!takes(Path::new(&format!(r"C:\{}", "x".repeat(MAX)))));
     }
 
-    /// A share has no Recycle Bin: the strict delete leaves the file, and so
+    /// A share has no Recycle Bin: the delete leaves the file, and so
     /// does the shell call under it. Nothing reaches the bin.
     #[cfg(windows)]
     #[test]
@@ -100,6 +92,8 @@ mod tests {
             return;
         };
         let dir = share.parent().unwrap();
+        assert!(remove(&share, &[dir]).is_err(), "{}", share.display());
+        assert!(file.exists(), "the panel's delete is no other way");
         assert!(remove_kept(&share, &[dir]).is_err(), "{}", share.display());
         assert!(file.exists(), "not deleted for good");
         assert!(crate::sys::trash::recycle_item(&share).is_err());
@@ -116,8 +110,9 @@ mod tests {
         out.exists().then_some(out)
     }
 
-    /// The strict delete into the real bin, so by hand only (`real_recycle
-    /// --ignored`): one small file and one folder of the test's own.
+    /// The delete into the real bin, so by hand only: `cargo test -p
+    /// chatq-overlay-collect --lib real_recycle -- --ignored`. It leaves one
+    /// small file and one small folder there, named chatq-recycle-test.
     #[cfg(windows)]
     #[test]
     #[ignore = "puts a file and a folder in this user's Recycle Bin"]
@@ -201,34 +196,5 @@ mod tests {
         }
         let through = std::path::absolute(link.join("mine.jsonl")).unwrap();
         assert!(!crate::remove::binok::takes(&through));
-    }
-
-    /// The real bin, so by hand only: `cargo test -p chatq-overlay-collect
-    /// --lib real_recycle -- --ignored`. It leaves one small file and one
-    /// small folder there, named chatq-recycle-test.
-    #[cfg(windows)]
-    #[test]
-    #[ignore = "puts a file and a folder in this user's Recycle Bin"]
-    fn real_recycle_takes_a_file_and_a_folder_and_leaves_a_held_one() {
-        use std::os::windows::fs::OpenOptionsExt;
-        let root = std::env::temp_dir().join(format!("chatq-recycle-{}", std::process::id()));
-        let dir = root.join("chatq-recycle-test");
-        std::fs::create_dir_all(dir.join("sub")).unwrap();
-        std::fs::write(dir.join("sub").join("a.txt"), "a").unwrap();
-        let file = root.join("chatq-recycle-test \u{d55c}\u{ae00}.jsonl");
-        std::fs::write(&file, "{}\n").unwrap();
-        // held as another process holds it: no sharing of the delete
-        let held = std::fs::OpenOptions::new()
-            .read(true)
-            .share_mode(1)
-            .open(&file)
-            .unwrap();
-        assert!(remove(&file, &[&root]).is_err());
-        assert!(file.exists(), "a held file stays");
-        drop(held);
-        remove(&file, &[&root]).unwrap();
-        remove(&dir, &[&root]).unwrap();
-        assert!(!file.exists() && !dir.exists());
-        std::fs::remove_dir(&root).unwrap();
     }
 }

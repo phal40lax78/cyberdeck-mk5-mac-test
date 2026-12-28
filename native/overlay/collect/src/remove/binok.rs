@@ -1,11 +1,10 @@
-//! Whether the Recycle Bin would take a file or a folder and keep it. Asked
-//! by the phone's delete ([super::chatact]) before anything is written:
-//! [super::recycle::remove] removes for good what the shell cannot take, and
-//! a delete tapped on a phone is one to be taken back at the PC.
+//! Whether the Recycle Bin or the Mac's Trash would take a file or a folder
+//! and keep it. Asked by the phone's delete ([super::chatact]) before
+//! anything is written.
 
 use std::path::Path;
 
-/// The longest path `SHFileOperationW` takes, its end included.
+/// The longest path the shell takes, its end included.
 #[cfg(windows)]
 const MAX: usize = 260;
 
@@ -16,8 +15,15 @@ pub fn takes(path: &Path) -> bool {
     path.is_absolute() && size(path).is_some_and(|n| crate::sys::bin::keeps(path, n))
 }
 
-/// Off Windows there is no bin here.
-#[cfg(not(windows))]
+/// An absolute path that is there and is no link. Whether the volume has a
+/// Trash only the move itself says, and it keeps the file where not.
+#[cfg(target_os = "macos")]
+pub fn takes(path: &Path) -> bool {
+    path.is_absolute() && std::fs::symlink_metadata(path).is_ok_and(|m| !m.file_type().is_symlink())
+}
+
+/// There is no bin here yet (DEFERRED.md).
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn takes(_: &Path) -> bool {
     false
 }

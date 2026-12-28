@@ -1,8 +1,7 @@
 //! The phone extras in the Rust host (SPEC 3.10 "The phone"): the usage
 //! heads-ups, the tasks' alerts and the held summary's kick
 //! ([Update-ChatqPhoneExtras](src/phone-extras.ps1)), done on the act lane
-//! ([super::act::extras_job], [crate::phonesteps::extras]; the
-//! `phone-extras` step only where [super::act::needs_step] says).
+//! ([super::act::extras_job], [crate::phonesteps::extras]).
 //! The PowerShell host runs them each pass, in its own process; here they are
 //! looked at once a minute ([EVERY]), as the held kick is, and a job starts only
 //! when one of them has something to do ([Extras::due]), on config.json

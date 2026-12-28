@@ -359,6 +359,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        feature = "panel-only",
+        ignore = "the views' own: a panel-only build has no skins"
+    )]
     fn the_skin_to_wear_is_the_setting_or_the_overlays_own() {
         let data = testkit::data_dir("config-worn");
         let paths = OverlayPaths::from_data(&data.to_string_lossy());
@@ -422,6 +426,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        feature = "panel-only",
+        ignore = "the views' own: a panel-only build has no skins"
+    )]
     fn the_skins_to_choose_from_are_the_overlays_eight_at_most() {
         let data = testkit::data_dir("config-choices");
         let paths = OverlayPaths::from_data(&data.to_string_lossy());

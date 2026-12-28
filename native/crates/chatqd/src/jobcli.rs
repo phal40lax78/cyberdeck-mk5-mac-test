@@ -816,8 +816,8 @@ mod tests {
         gone["newChat"]["cwd"] = json!(r.join("gone").to_str().unwrap());
         assert_eq!(call(&args(&r), &bytes(&gone)).0, SAID);
         let mut share = v;
-        share["newChat"]["cwd"] = json!("\\\\host\\share");
-        assert_eq!(call(&args(&r), &bytes(&share)).0, STEP);
+        share["newChat"]["cwd"] = json!("\\\\no-such-host.invalid\\x");
+        assert_eq!(call(&args(&r), &bytes(&share)).0, SAID);
         assert_eq!(jobs(&r), 1);
     }
 }

@@ -25,7 +25,7 @@
 //! panel says it is done or 5 minutes pass; `hotkey` handed on with the
 //! next pass at once; `opened`, an open's end, said back ([says]); the row
 //! menu's `read`, `unread`, `snooze` and `unsnooze`, each carried out at once
-//! ([crate::snooze]; `archive` runs as a step, below). The
+//! ([crate::snooze]; `archive` runs as a job, below). The
 //! host's news goes to the panel as the snapshot's `events` ([events]):
 //! those balloons and said markers, and the pass's memory and leak news.
 //!
@@ -36,14 +36,13 @@
 //! host's own comes. A stop, or that close, is kept in overlay-state.json
 //! against this sign-in once the panel has gone; every start lifts it.
 //!
-//! The verbs it acts on itself, each run as an overlay step ([act]):
+//! The verbs it acts on itself, each run as a job of its own ([act]):
 //! `delete`, `archive`, `reload-answer`, `config`, `crash-on|off`, the switch
-//! (`auto-*`) and `auto-chip` one at a time in the act lane (the chip is the
-//! host's own code, the step only where the jobs folder will not list,
-//! [crate::autochip]); what a step
-//! said said again as the host's events, what it did
-//! followed up in the pass's state, a step that fails or hangs logged and
-//! never waited on. The panel's `card` is no step: the host answers it
+//! (`auto-*`) and `auto-chip` one at a time in the act lane; a job whose
+//! inputs will not read is not run, and overlay.log and the panel say why.
+//! What a job said is said again as the host's events, what it did
+//! followed up in the pass's state, a job that fails or hangs logged and
+//! never waited on. The panel's `card` is no job of that lane: the host answers it
 //! itself on a thread of its own ([crate::card::worker]), the last asked
 //! for winning, so a card never waits behind an act.
 //!
@@ -61,14 +60,14 @@
 //! `phone` starts the phone setup dialog ([console::phone]).
 //!
 //! Usage's asks ([usage]): Claude's endpoint, codex app-server and gh asked
-//! when due, fetched in Rust on a thread of its own ([crate::usage_fetch]:
-//! no step), with their backoffs and holds, `refresh` and its note, `ui.spin`, and the last
+//! when due, fetched in Rust on a thread of its own ([crate::usage_fetch]),
+//! with their backoffs and holds, `refresh` and its note, `ui.spin`, and the last
 //! snapshot's figures and named wait taken back at the start. A Mac's host
 //! asks too; its Claude login may come from the Keychain
 //! ([crate::usage_fetch::claude]).
 //!
 //! The pass's own acts (H4): the jobs found answered in the chat closed
-//! by an `answered-jobs` step; the host-work notes written to data/host-work
+//! by an `answered-jobs` job; the host-work notes written to data/host-work
 //! ([crate::hostwork]); the live alerts each sent by a `live-alert` job of its own,
 //! (H5, [act::alert_job]), their memory kept through a panicked pass; the
 //! usage heads-ups, tasks' alerts and held kick looked at once a minute
@@ -82,22 +81,14 @@
 //! and its announce are the pass's own. The two places the look writes the
 //! job store, the crash continue and auto-continue's scan, go to a
 //! `look-queue` job, only where the pass finds candidates
-//! ([crate::lookqueue]); the host's own code does it ([crate::lookstep]),
-//! the step only where its inputs will not read. The ask's answers,
+//! ([crate::lookqueue], [crate::lookstep]). The ask's answers,
 //! `ask-go`/`ask-leave` and its timer's, are the host's own too (the ask in
 //! `args.ask`; [crate::actions::ask_leave], [crate::lookstep::ask_go], which
-//! watches the watcher it asked for), a continue an `ask-answer` step only
-//! where the jobs folder will not list, and the watcher the console's answer
+//! watches the watcher it asked for), and the watcher the console's answer
 //! asked for is followed by `ask-watch`, also the host's; its phone alert the
 //! host's own too, once you are away, a minute apart
-//! ([crate::phonesteps::ask_phone]), an `ask-phone` step only where
-//! config.json will not read; the start's reply
-//! standing and watcher by a `startup` job, the host's own, a step only where
-//! config.json, replies.json or reply.hours reads in PowerShell alone.
-//!
-//! A check day (H7, [check]): with `overlay.hostCheck` true the PowerShell
-//! host's collector runs beside this one as a checker, its snapshot compared
-//! with each of this host's and the differences logged to overlay-check.log.
+//! ([crate::phonesteps::ask_phone]); the start's reply standing and watcher
+//! by a `startup` job.
 //!
 //! The desk device's link ([device], docs/desk-device-spec.md 5.1): this exe
 //! as `--device <data>`, started while config.json's `device` block says on
@@ -112,7 +103,6 @@
 //! panicking, a panel that will not stay up.
 
 pub mod act;
-pub mod check;
 pub mod close;
 pub mod console;
 pub mod daily;
@@ -138,6 +128,7 @@ use crate::cycle::{PsInputs, pass};
 use crate::paths::OverlayPaths;
 use crate::types::{Ctx, Env, Pass, Seams};
 use chatq_core::fsx;
+use chatq_core::json::{get, truthy};
 use life::{Commands, LOCK_GAP, LOCK_TRIES, Starts};
 use panel::{Look, Panel, PanelSpawn};
 use std::collections::HashMap;
@@ -241,9 +232,6 @@ pub struct Rig<S: PanelSpawn> {
     pub private_mb: fn() -> Option<f64>,
     /// this sign-in's start, epoch ms ([crate::sys::procs::sign_in_at])
     pub sign_in: fn() -> Option<i64>,
-    /// the acting verbs' steps ([act]); None runs none, each verb's
-    /// failure logged
-    pub steps: Option<act::Kit>,
     /// what starts the console and lets it come forward ([console])
     pub console: Box<dyn console::ConsoleSpawn>,
     /// what starts the phone setup dialog ([console::phone])
@@ -263,11 +251,8 @@ pub struct Rig<S: PanelSpawn> {
     pub tokens: bool,
     /// the host's own acts in the act lane ([look]): the start's step, the
     /// cut-off look, the ask's timer and phone alert. Off in the tests that
-    /// are not about them, whose steps they would add to
+    /// are not about them, whose jobs they would add to
     pub own: bool,
-    /// what starts the PowerShell checker of a check day ([check]); None
-    /// for none
-    pub check: Option<check::Spawn>,
     /// what starts the daily history pass ([daily]); None for none, as off
     /// Windows, where the exe has no maintenance verbs
     pub daily: Option<daily::Spawn>,
@@ -280,6 +265,9 @@ pub struct Rig<S: PanelSpawn> {
     /// [lookscan::Scanner::settle]), so a rig's counted passes do not race
     /// those threads
     pub settle: bool,
+    /// tests: what runs the act lane's jobs in the host's own code's place
+    #[cfg(test)]
+    pub stand_in: Option<std::sync::Arc<act::NativeFn>>,
     /// the dying pages ([crate::pager]): the phone told the host or the disk
     /// is going, with no file written and no PowerShell started
     pub pager: crate::pager::Pager,
@@ -313,11 +301,6 @@ pub fn run(data: &str, version: &str, open: bool) -> i32 {
     let device = plat
         .windows
         .then(|| device::os_spawn(exe.clone(), data.into()));
-    let kit = act::Kit {
-        spawn: act::AnySpawn::os(),
-        ps: act::step_ps(&OverlayPaths::from_data(data).core.config(), fl),
-        limit: crate::ostep::STEP_MAX,
-    };
     let rig = Rig {
         seams,
         env: Env::real(fl),
@@ -338,7 +321,6 @@ pub fn run(data: &str, version: &str, open: bool) -> i32 {
         mem: None,
         private_mb: due::private_mb,
         sign_in: crate::sys::procs::sign_in_at,
-        steps: Some(kit.clone()),
         console: Box::new(console::Exe::new(&OverlayPaths::from_data(data))),
         phone: Box::new(console::os_phone),
         open,
@@ -356,12 +338,11 @@ pub fn run(data: &str, version: &str, open: bool) -> i32 {
         service: plat.windows.then(|| crate::service::Kit::real(version)),
         tokens: !plat.mac,
         own: true,
-        // read once, at the start: a change needs a restart
-        check: (plat.windows && check::wanted(&OverlayPaths::from_data(data).core.config(), fl))
-            .then(|| check::os_spawn(&OverlayPaths::from_data(data))),
         daily,
         device,
         settle: false,
+        #[cfg(test)]
+        stand_in: None,
         pager: {
             let log = OverlayPaths::from_data(data).overlay_log();
             crate::pager::Pager::real(std::sync::Arc::new(move |l| {
@@ -427,6 +408,10 @@ pub fn host<S: PanelSpawn>(data: &str, version: &str, rig: Rig<S>) -> Why {
     let _ = fsx::write_ascii_line(&paths.pid(), &me.to_string());
     let _ = std::fs::remove_file(paths.cmd());
     log.line(&format!("overlay {me} started ({version}, rust)"));
+    let config = fsx::read_json(&paths.core.config(), rig.env.fl);
+    if let Some(l) = ignored_words(&|n| std::env::var(n).ok(), config.as_ref()) {
+        log.line(&l);
+    }
     // a start lifts a close by hand, as the PowerShell host's does
     let _ = close::clear(&paths.state(), rig.env.fl);
     // and shows the panel, as the panel reads `hidden` as it starts - unless
@@ -441,24 +426,19 @@ pub fn host<S: PanelSpawn>(data: &str, version: &str, rig: Rig<S>) -> Why {
     // `$H.Open`: the console asked for, until the first pass after the
     // start asks the panel for it - else handed on to the next host
     let mut open = rig.open;
-    let mut chk = rig.check.as_ref().map(|s| check::Check::new(s, &paths));
     // the desk device's link, wanted or not as config.json says now
     let mut dev = rig
         .device
         .as_ref()
         .map(|s| device::Link::new(s, device::read_want(&paths.core.config(), rig.env.fl)));
     let why = live(
-        &paths, version, &rig, &mut panel, &mut con, &mut chk, &mut dev, &mut open, &mut log, at,
-        &mut sign,
+        &paths, version, &rig, &mut panel, &mut con, &mut dev, &mut open, &mut log, at, &mut sign,
     );
     // a host that ends badly tells the phone first, before the stops below
     // (the panel's alone may take 5 s)
     let _ = page_ended(&rig, &why);
-    // the checker first, then the console's process told to go, its draft
-    // kept as its window goes, as the PowerShell host's finally
-    if let Some(c) = chk.as_mut() {
-        c.stop();
-    }
+    // the console's process told to go, its draft kept as its window goes,
+    // as the PowerShell host's finally
     // the link closes its session with a `bye` (about a second) and exits
     if let Some(d) = dev.as_mut() {
         d.stop();
@@ -519,7 +499,6 @@ fn live<S: PanelSpawn>(
     rig: &Rig<S>,
     panel: &mut Panel<&S>,
     con: &mut console::Console,
-    chk: &mut Option<check::Check>,
     dev: &mut Option<device::Link>,
     open: &mut bool,
     log: &mut HostLog,
@@ -527,12 +506,9 @@ fn live<S: PanelSpawn>(
     sign: &mut close::SignIn,
 ) -> Why {
     let fl = rig.env.fl;
-    if chk.is_some() {
-        log.line("check: on - the PowerShell checker beside this host");
-    }
     // the daily history pass, looked at once an hour (Q10)
     let mut daily = rig.daily.as_ref().map(|s| daily::Daily::new(s, paths));
-    // the hourly sample's turn, and its figures from the steps ended
+    // the hourly sample's turn
     let mut hourly = Instant::now();
     let beat = watchdog::Beat::new();
     // the watchdog's word to usage's asks, as nothing is dropped where it
@@ -595,13 +571,11 @@ fn live<S: PanelSpawn>(
     let mut mem_held = due::MemHold::default();
     // the panel's close by hand, while on its way ([close])
     let mut shut = close::Close::default();
-    // the acting verbs' steps, after a gone host's step files are swept
-    let me = std::process::id();
-    // the edition the steps run as, which what the host does in a step's
-    // place answers as
-    let step_fl = crate::shadow::step_flavour(&act::step_ps(&paths.core.config(), fl));
-    // a delete or an archive is the host's own, with no step to start
-    // ([crate::remove]); the Always lines of its log are the host's
+    // the PowerShell a watcher's helpers run in, and whose edition what the
+    // host does answers as
+    let ps = crate::respawn::installed_ps();
+    let step_fl = crate::shadow::step_flavour(&ps);
+    // a delete or an archive ([crate::remove]); the Always lines of its log are the host's
     let removing = crate::remove::RemoveEnv {
         queue_dir: paths.core.queue_dir(),
         ..crate::remove::RemoveEnv::new(
@@ -615,9 +589,8 @@ fn live<S: PanelSpawn>(
     // ([crate::actions]); the log is shared, so its quiet lines keep their
     // once in [QUIET]
     let mut acting = crate::actions::ActEnv::new(paths.core.clone(), step_fl, rig.env.zone);
-    // a watcher gone with a job queued is started again by the host: in the
-    // PowerShell its steps run in
-    acting.respawn = crate::respawn::Respawn::real(act::step_ps(&paths.core.config(), fl));
+    // a watcher gone with a job queued is started again by the host
+    acting.respawn = crate::respawn::Respawn::real(ps);
     acting.outbox.spawn = rig.seams.sender.clone();
     // the `not queued` lines the look's pre-check and the step say once
     // between them ([crate::lookqueue::Said])
@@ -625,75 +598,74 @@ fn live<S: PanelSpawn>(
     let checking = acting.clone();
     let looking = rig.env.clone();
     let native_log = std::sync::Mutex::new(HostLog::new(paths.overlay_log()));
-    let lanes = act::Lanes::new(rig.steps.as_ref(), version, me);
-    let lanes = if rig.settle {
-        lanes.settling(Duration::from_secs(10))
-    } else {
-        lanes
+    let mut lanes = act::Lanes::new();
+    if rig.settle {
+        lanes = lanes.settling(Duration::from_secs(10));
+    }
+    let runner = act::NativeRunner::new(move |op, job| {
+        let hl = || native_log.lock().unwrap_or_else(|e| e.into_inner());
+        match op {
+            act::NativeOp::Remove => act::remove_native(
+                job,
+                &removing,
+                &crate::remove::RemoveSeams::real(),
+                &mut |l| hl().line(&l),
+            ),
+            act::NativeOp::LookQueue => act::look_queue_native(
+                job,
+                &acting,
+                &looking,
+                &mut crate::actions::Out {
+                    always: &mut |l| hl().line(&l),
+                    quiet: &mut |l| hl().quiet(&l),
+                },
+            ),
+            act::NativeOp::Chip => act::chip_native(
+                job,
+                &acting,
+                &looking,
+                &mut crate::actions::Out {
+                    always: &mut |l| hl().line(&l),
+                    quiet: &mut |l| hl().quiet(&l),
+                },
+            ),
+            act::NativeOp::Continue => act::continue_native(
+                job,
+                &acting,
+                &looking,
+                &mut crate::actions::Out {
+                    always: &mut |l| hl().line(&l),
+                    quiet: &mut |l| hl().quiet(&l),
+                },
+            ),
+            act::NativeOp::AskGo => act::ask_go_native(
+                job,
+                &acting,
+                &looking,
+                &mut crate::actions::Out {
+                    always: &mut |l| hl().line(&l),
+                    quiet: &mut |l| hl().quiet(&l),
+                },
+            ),
+            op => act::act_native(
+                op,
+                job,
+                &acting,
+                &mut crate::actions::Out {
+                    always: &mut |l| hl().line(&l),
+                    quiet: &mut |l| hl().quiet(&l),
+                },
+            ),
+        }
+    })
+    .with_refusal(move |op, _| act::refusal(op, &checking));
+    #[cfg(test)]
+    let runner = match &rig.stand_in {
+        Some(f) => runner.instead(f.clone()),
+        None => runner,
     };
-    let mut lanes = Some(
-        lanes.with_native(
-            act::NativeRunner::new(move |op, job| {
-                let hl = || native_log.lock().unwrap_or_else(|e| e.into_inner());
-                match op {
-                    act::NativeOp::Remove => act::remove_native(
-                        job,
-                        &removing,
-                        &crate::remove::RemoveSeams::real(),
-                        &mut |l| hl().line(&l),
-                    ),
-                    act::NativeOp::LookQueue => act::look_queue_native(
-                        job,
-                        &acting,
-                        &looking,
-                        &mut crate::actions::Out {
-                            always: &mut |l| hl().line(&l),
-                            quiet: &mut |l| hl().quiet(&l),
-                        },
-                    ),
-                    act::NativeOp::Chip => act::chip_native(
-                        job,
-                        &acting,
-                        &looking,
-                        &mut crate::actions::Out {
-                            always: &mut |l| hl().line(&l),
-                            quiet: &mut |l| hl().quiet(&l),
-                        },
-                    ),
-                    act::NativeOp::Continue => act::continue_native(
-                        job,
-                        &acting,
-                        &looking,
-                        &mut crate::actions::Out {
-                            always: &mut |l| hl().line(&l),
-                            quiet: &mut |l| hl().quiet(&l),
-                        },
-                    ),
-                    act::NativeOp::AskGo => act::ask_go_native(
-                        job,
-                        &acting,
-                        &looking,
-                        &mut crate::actions::Out {
-                            always: &mut |l| hl().line(&l),
-                            quiet: &mut |l| hl().quiet(&l),
-                        },
-                    ),
-                    op => act::act_native(
-                        op,
-                        job,
-                        &acting,
-                        &mut crate::actions::Out {
-                            always: &mut |l| hl().line(&l),
-                            quiet: &mut |l| hl().quiet(&l),
-                        },
-                    ),
-                }
-            })
-            .with_needs_step(move |op, job| act::needs_step(op, job, &checking)),
-        ),
-    );
-    // the card read in the host, whether or not there are steps: the
-    // edition it answers as is the one the step it replaced ran on
+    let mut lanes = lanes.with_native(runner);
+    // the card read in the host, on a thread of its own
     let cards = card::Worker::start(
         paths.card(),
         card::CardEnv {
@@ -727,10 +699,11 @@ fn live<S: PanelSpawn>(
             s.restore(last.as_ref(), now_ms);
         }
     }
-    if has_steps(&lanes)
-        && let Some(table) = (rig.seams.procs)()
-    {
-        let gone = crate::ostep::sweep(paths, me, |pid| table.iter().any(|p| p.pid == pid));
+    // the files of an older version's steps: nothing else takes them away,
+    // and a console-send's may hold its prompt
+    if let Some(table) = (rig.seams.procs)() {
+        let alive = |pid| table.iter().any(|p| p.pid == pid);
+        let gone = crate::ostep::sweep(paths, std::process::id(), alive);
         if !gone.is_empty() {
             log.line(&format!("swept {} step files a gone host left", gone.len()));
         }
@@ -747,7 +720,7 @@ fn live<S: PanelSpawn>(
     let mut look = look::Look::default();
     look.scanner.settle = rig.settle.then_some(Duration::from_secs(10));
     if rig.own {
-        queue(&mut lanes, act::startup_job(&rig.env), paths, log);
+        queue(&mut lanes, act::startup_job(&rig.env), log);
     }
     loop {
         // the pager's channel follows config.json (read again only as its
@@ -768,7 +741,7 @@ fn live<S: PanelSpawn>(
         // the switch, as Invoke-ChatOverlayCycle sets it at every pass, the
         // first too, and while a close by hand is on its way
         if let Some(a) = &b.auto {
-            queue(&mut lanes, act::auto_job(a, shut.on()), paths, log);
+            queue(&mut lanes, act::auto_job(a, shut.on()), log);
         }
         // a config.json that throws as Get-ChatOverlayConfig reads it is
         // the PowerShell pass's error: the config kept, the rest of the pass
@@ -839,10 +812,7 @@ fn live<S: PanelSpawn>(
             let keys = a.keys.clone().unwrap_or_else(|| look.saved_keys.clone());
             let ask = look.answer_out();
             let job = act::ask_job(a.go, &keys, "mac", &ask, &rig.env);
-            if !queue(&mut lanes, job, paths, log) {
-                let at = (rig.seams.clock)();
-                look.answer_back(true, false, &mut ctx.ask.timer, at);
-            }
+            queue(&mut lanes, job, log);
         }
         let mut snap = None;
         if runs {
@@ -875,37 +845,30 @@ fn live<S: PanelSpawn>(
             for b in std::mem::take(&mut look.balloons) {
                 events.balloon(&b, now_ms, &mut |l| log.line(&l));
             }
-            // a check day: the checker's file compared with this snapshot
-            if let (Some(c), Some(s)) = (chk.as_mut(), &snap) {
-                let p = Pass::start((rig.seams.clock)(), rig.env.zone);
-                c.step(s, &ctx, &p, fl, Instant::now());
-            }
             if rig.own
-                && let (Some(s), Some(l)) = (&snap, lanes.as_mut())
+                && let Some(s) = &snap
             {
-                own_acts(&mut look, s, &mut ctx, l, paths, rig, log);
+                own_acts(&mut look, s, &mut ctx, &mut lanes, paths, rig, log);
             }
-            // the watcher the console's answer asked for, followed by a step
+            // the watcher the console's answer asked for, followed
             if rig.own
-                && has_steps(&lanes)
                 && let Some(rq) = con.request.take()
             {
-                queue(&mut lanes, act::watch_job(rq.alive, rq.spawned), paths, log);
+                queue(&mut lanes, act::watch_job(rq.alive, rq.spawned), log);
             }
             // the phone extras, Windows only as the live alerts are, on
             // config.json whole as they read it
             let usage = snap.as_ref().and_then(|s| s.get("header")?.get("usage"));
-            // with no steps, only after a pass that gave its snapshot: a pass
-            // that keeps failing must not have its clock read out here too
-            let may = has_steps(&lanes) || snap.is_some();
-            if may && ctx.alerts.want && rig.seams.is_windows {
+            // only after a pass that gave its snapshot: one that keeps failing
+            // must not have its clock read out here too
+            if snap.is_some() && ctx.alerts.want && rig.seams.is_windows {
                 let mono = Instant::now();
                 let cfg = ctx.alerts.config(&paths.core.config(), mono, fl);
                 let wall = (rig.seams.clock)();
                 let zone = rig.env.zone;
                 if let Some(keys) = extras.due(mono, usage, cfg, paths, now_ms, wall, zone) {
                     let u = usage.cloned().unwrap_or(serde_json::Value::Null);
-                    queue(&mut lanes, act::extras_job(u, keys, &rig.env), paths, log);
+                    queue(&mut lanes, act::extras_job(u, keys, &rig.env), log);
                 }
             }
         }
@@ -924,15 +887,13 @@ fn live<S: PanelSpawn>(
             // tries a failed page again by itself
             |p| rig.pager.page(p, crate::pager::NO_WAIT),
         );
-        // once an hour, check day or not: what Day B of H7 measures
+        // once an hour: what Day B of H7 measures
         if hourly.elapsed() >= rig.sample_every {
             hourly = Instant::now();
-            let figures = lanes.as_mut().map(|l| l.take_figures()).unwrap_or_default();
             log.line(&format!(
-                "sample private={} threads={} {}",
+                "sample private={} threads={}",
                 crate::sys::own_private_bytes().unwrap_or(0),
                 crate::sys::own_threads().unwrap_or(0),
-                crate::shadow::step_times(&figures)
             ));
         }
         // The first pass, as PowerShell's host runs it before its loop: the
@@ -1129,15 +1090,12 @@ fn live<S: PanelSpawn>(
                     (pick.restart, pick.missing),
                     &rig.env,
                 );
-                if !queue(&mut lanes, job, paths, log) {
-                    let at = (rig.seams.clock)();
-                    look.answer_back(true, false, &mut ctx.ask.timer, at);
-                }
+                queue(&mut lanes, job, log);
                 continue;
             }
             // a verb the host acts on, run as a step, said when it ends
             if let Some(j) = act::job(v, snap.as_ref(), &ctx, &rig.env) {
-                queue(&mut lanes, j, paths, log);
+                queue(&mut lanes, j, log);
                 continue;
             }
             let w: Vec<&str> = v.split(' ').collect();
@@ -1183,7 +1141,7 @@ fn live<S: PanelSpawn>(
         if after && read.iter().any(|v| verbs::same(v, "reload")) {
             con.send("reload");
         }
-        if steps_ended(
+        if jobs_ended(
             &mut lanes,
             &mut ctx,
             &mut events,
@@ -1197,7 +1155,6 @@ fn live<S: PanelSpawn>(
             &mut look,
             shut.on(),
             &mut between.commands,
-            &mut code,
         ) | asks.ended(&ctx, rig, log)
         {
             between.pass_now = true;
@@ -1221,7 +1178,7 @@ fn live<S: PanelSpawn>(
         };
         if notice_later && !shut.on() {
             notice_later = false;
-            queue(&mut lanes, act::notice_job(), paths, log);
+            queue(&mut lanes, act::notice_job(), log);
         }
         if after && snap.is_some() {
             before = snap;
@@ -1262,9 +1219,6 @@ fn live<S: PanelSpawn>(
         if passes == 0 {
             if let Err(why) = panel.start(Instant::now()) {
                 return Why::Panel(why);
-            }
-            if let Some(c) = chk.as_mut() {
-                c.start(Instant::now());
             }
         } else {
             match panel.look(Instant::now()) {
@@ -1368,7 +1322,7 @@ fn live<S: PanelSpawn>(
                 break;
             }
             std::thread::sleep(left.min(rig.wake));
-            if steps_ended(
+            if jobs_ended(
                 &mut lanes,
                 &mut ctx,
                 &mut events,
@@ -1382,7 +1336,6 @@ fn live<S: PanelSpawn>(
                 &mut look,
                 shut.on(),
                 &mut between.commands,
-                &mut code,
             ) | asks.ended(&ctx, rig, log)
             {
                 break;
@@ -1434,7 +1387,7 @@ fn one_pass<S: PanelSpawn>(
     column: console::Seen,
     usage: usage::Shown,
     busy: &mut (bool, bool),
-    lanes: &mut Option<act::Lanes>,
+    lanes: &mut act::Lanes,
     look: &mut look::Look,
     saves: &mut dying::SaveWatch,
     log: &mut HostLog,
@@ -1513,11 +1466,7 @@ fn one_pass<S: PanelSpawn>(
     if !out.answered.is_empty() {
         let ids = std::mem::take(&mut out.answered);
         act::answered_sent(ctx, &ids);
-        // the close is native: only with no lanes at all is it not run
-        if lanes.is_none() {
-            act::answered_back(ctx, &ids, false, chrono::Local::now().naive_local());
-        }
-        queue(lanes, act::answered_job(ids), paths, log);
+        queue(lanes, act::answered_job(ids), log);
     }
     // each due alert to its job, which sends it
     for c in &out.alerts {
@@ -1527,27 +1476,20 @@ fn one_pass<S: PanelSpawn>(
             .get(&c.sid)
             .map(|s| serde_json::json!({ "state": s.state, "at": s.at, "tag": s.tag }));
         let job = act::alert_job(c, ctx, auto.as_ref(), &rig.env);
-        let follow = job.follow.clone();
-        // refused here, it never reaches the lanes' lost jobs below, and the
-        // pass has settled its chat already: offered again as they are
-        if !queue(lanes, job, paths, log) {
-            act::not_answered(ctx, &follow);
-        }
+        queue(lanes, job, log);
     }
     // the answered jobs and live alerts dropped or never started, this
     // pass's or earlier
-    if let Some(l) = lanes.as_mut() {
-        for f in l.lost() {
-            act::not_answered(ctx, &f);
-            // a look-queue step never run: its set may be sent again
-            if f == act::Follow::LookQueue {
-                ctx.lookq.forget();
-            }
-            // an answer never sent leaves the ask as it was
-            if f == act::Follow::AskAnswer {
-                let at = (rig.seams.clock)();
-                look.answer_back(true, false, &mut ctx.ask.timer, at);
-            }
+    for f in lanes.lost() {
+        act::not_answered(ctx, &f);
+        // a look-queue never run: its set may be sent again
+        if f == act::Follow::LookQueue {
+            ctx.lookq.forget();
+        }
+        // an answer never sent leaves the ask as it was
+        if f == act::Follow::AskAnswer {
+            let at = (rig.seams.clock)();
+            look.answer_back(true, false, &mut ctx.ask.timer, at);
         }
     }
     // in their places in the snapshot, which render leaves empty: the
@@ -1635,7 +1577,7 @@ fn after_look<S: PanelSpawn>(
     look: &mut look::Look,
     paths: &OverlayPaths,
     rig: &Rig<S>,
-    lanes: &mut Option<act::Lanes>,
+    lanes: &mut act::Lanes,
     log: &mut HostLog,
 ) {
     look.cut = out.cutoff.clone();
@@ -1663,33 +1605,22 @@ fn after_look<S: PanelSpawn>(
         for l in &c.logs {
             log.quiet(l);
         }
-        // the host's own code needs no steps; a job that needs one anyway
-        // ([act::needs_step]) where there is none is not queued, quietly: the
-        // lane would drop it, log it and free the guard, each look again
-        let free = lanes
-            .as_ref()
-            .is_some_and(|l| !l.has(|f| *f == act::Follow::LookQueue));
+        let free = !lanes.has(|f| *f == act::Follow::LookQueue);
+        let mut refused = false;
         if c.any() && free {
             let mut args = c.args();
             args["procs"] =
                 serde_json::json!((rig.seams.procs)().map(|t| crate::ostep::procs_arg(&t)));
             args["claudeHome"] = rig.env.claude_home.to_string_lossy().into_owned().into();
             let job = act::look_queue_job(args);
-            if lanes
-                .as_ref()
-                .is_some_and(|l| l.has_steps() || !l.native_needs_step(&job))
-            {
-                queue(lanes, job, paths, log);
-            }
+            // one that will be refused still goes to the lane, which says why
+            refused = lanes.refuses(&job);
+            queue(lanes, job, log);
         }
         // the 5-minute guard and the crash rows taken out are settled only
-        // by a job that is queued: one dropped, for a lane busy or stalled
-        // or no steps, loses no continue
-        if c.any()
-            && lanes
-                .as_ref()
-                .is_some_and(|l| l.has(|f| *f == act::Follow::LookQueue))
-        {
+        // by a job that will run: one refused or dropped, for a lane busy,
+        // loses no continue
+        if c.any() && !refused && lanes.has(|f| *f == act::Follow::LookQueue) {
             c.queued(ctx);
         } else {
             c.restore(ctx);
@@ -1802,16 +1733,10 @@ fn own_acts<S: PanelSpawn>(
     let header = snap.get("header");
     let phone = ctx.alerts.want && rig.seams.is_windows;
     let deadline = header.and_then(|h| h.get("ask")?.get("deadline")?.as_i64());
-    // the continue starts a watcher and PowerShell's answer to it, so with no
-    // PowerShell it is left to the panel
-    if l.has_steps() && deadline.is_some_and(|d| now_ms >= d) && look::ask_any(&ctx.config.mine) {
+    if deadline.is_some_and(|d| now_ms >= d) && look::ask_any(&ctx.config.mine) {
         let keys = look.saved_keys.clone();
         let ask = look.answer_out();
-        l.add(
-            act::ask_job(true, &keys, "timer", &ask, &rig.env),
-            paths,
-            &mut |s| log.line(&s),
-        );
+        queue(l, act::ask_job(true, &keys, "timer", &ask, &rig.env), log);
     }
     // the ask on the phone, once you are away; its other gates, Send-
     // ChatqResetAskAlert's 'off', here, so none of it starts a step
@@ -1829,44 +1754,16 @@ fn own_acts<S: PanelSpawn>(
         if let Some(keys) = look.phone.due(&asked, mono, away) {
             let mut j = act::phone_job(keys, &look.ask_step, &rig.env);
             j.args["idleSeconds"] = crate::sys::idle_seconds().into();
-            // with no steps, only what the host does itself: a config only
-            // PowerShell reads leaves the keys for a later host
-            if l.has_steps() || !l.native_needs_step(&j) {
-                l.add(j, paths, &mut |s| log.line(&s));
-            }
+            queue(l, j, log);
         }
     }
 }
 
-/// A verb's job to its lane ([act::Lanes::add]); with no steps to run it,
-/// its failure logged. The lanes' own lines are logged every time, never
-/// quieted: each is one job's or one stall turn's, and two drops of the
-/// same verb read alike. Whether it was given to a lane.
-fn queue(
-    lanes: &mut Option<act::Lanes>,
-    j: act::Job,
-    paths: &OverlayPaths,
-    log: &mut HostLog,
-) -> bool {
-    match lanes {
-        // a native job needs no steps, but where it is the step's after all
-        // ([act::needs_step]), as a chip's is for a jobs folder that will
-        // not list
-        Some(l) if l.has_steps() || (j.run != act::Run::Step && !l.native_needs_step(&j)) => {
-            l.add(j, paths, &mut |s| log.line(&s));
-            true
-        }
-        _ => {
-            log.quiet(&format!("{}: helper step off - no steps here", j.prefix()));
-            false
-        }
-    }
-}
-
-/// There are steps to run: the lanes were given a PowerShell. What
-/// `lanes.is_some()` meant while only steps ran in them.
-fn has_steps(lanes: &Option<act::Lanes>) -> bool {
-    lanes.as_ref().is_some_and(|l| l.has_steps())
+/// A job to the act lane ([act::Lanes::add]). The lane's own lines are
+/// logged every time, never quieted: each is one job's, and two drops of the
+/// same verb read alike.
+fn queue(lanes: &mut act::Lanes, j: act::Job, log: &mut HostLog) {
+    lanes.add(j, &mut |s| log.line(&s));
 }
 
 // Deferred: DEFERRED.md "The unread dot lives in the overlay's memory"
@@ -1956,16 +1853,16 @@ fn row_menu_verb(
     true
 }
 
-/// The steps that ended carried into the host ([act::apply]): whether one
+/// The jobs that ended carried into the host ([act::apply]): whether one
 /// wants the next pass at once. A switch set is left in `switched`, and
-/// what becomes of its notice in `notice_later`; a setting's step's end
+/// what becomes of its notice in `notice_later`; a setting's end
 /// tells the console `reload`, as the PowerShell host tells it after a
 /// pass's `config`. The look's and the ask's ([own_ended]): their news
 /// held while `closing`, a close by hand on its way; a stale answer
 /// shows the panel opened out.
 #[allow(clippy::too_many_arguments)]
-fn steps_ended<S: PanelSpawn>(
-    lanes: &mut Option<act::Lanes>,
+fn jobs_ended<S: PanelSpawn>(
+    lanes: &mut act::Lanes,
     ctx: &mut Ctx,
     events: &mut events::Events,
     con: &mut console::Console,
@@ -1978,24 +1875,17 @@ fn steps_ended<S: PanelSpawn>(
     look: &mut look::Look,
     closing: bool,
     commands: &mut verbs::CommandList,
-    code: &mut life::VersionLook,
 ) -> bool {
-    let Some(l) = lanes.as_mut() else {
-        return false;
-    };
     let mut now = false;
     // every time, as in [queue]
-    for mut e in l.poll(paths, &mut |s| log.line(&s)) {
+    for mut e in lanes.poll(&mut |s| log.line(&s)) {
         let at = chrono::Utc::now().timestamp_millis();
-        if e.done.answer.reason().is_some_and(|r| life::refused(&r)) {
-            code.soon();
-        }
         if closing
             && matches!(
                 e.job.follow,
                 act::Follow::LookQueue | act::Follow::AskAnswer
             )
-            && let chatq_core::step::Answer::Ok(a) = &mut e.done.answer
+            && let chatq_core::step::Answer::Ok(a) = &mut e.answer
         {
             look.held_say.append(&mut a.say);
         }
@@ -2011,7 +1901,7 @@ fn steps_ended<S: PanelSpawn>(
             con.send("reload");
         }
         if let (act::Follow::Extras(keys), chatq_core::step::Answer::Ok(_)) =
-            (&e.job.follow, &e.done.answer)
+            (&e.job.follow, &e.answer)
         {
             extras.weighed(keys);
         }
@@ -2045,7 +1935,7 @@ fn steps_ended<S: PanelSpawn>(
     now
 }
 
-/// A step's end followed up for the look ([look]): the look again at once
+/// A job's end followed up for the look ([look]): the look again at once
 /// after a `look-queue` step that queued, an answer, a setting, a chip or a
 /// crash verb carried out; the queue read again after the ones that change
 /// it; an answer's end given to the ask ([look::Look::answer_back]); the
@@ -2059,7 +1949,7 @@ fn own_ended(
     slots: u32,
 ) {
     use chatq_core::step::Answer;
-    let done = matches!(&e.done.answer, Answer::Ok(a) if a.done);
+    let done = matches!(&e.answer, Answer::Ok(a) if a.done);
     match &e.job.follow {
         act::Follow::LookQueue if done => {
             ctx.queue.sig = None;
@@ -2068,10 +1958,10 @@ fn own_ended(
         // a step that failed or gave no answer did nothing with its set: the
         // next landed scan may send it again. One that answered and queued
         // nothing keeps the guard: PowerShell disagreeing with Rust is no loop
-        act::Follow::LookQueue if !matches!(&e.done.answer, Answer::Ok(_)) => ctx.lookq.forget(),
+        act::Follow::LookQueue if !matches!(&e.answer, Answer::Ok(_)) => ctx.lookq.forget(),
         act::Follow::AskAnswer => {
             let mut stale = false;
-            if let Answer::Ok(a) = &e.done.answer {
+            if let Answer::Ok(a) = &e.answer {
                 stale = chatq_core::json::truthy(a.request.get("stale"));
                 look.answered = Some(stale);
             }
@@ -2082,7 +1972,7 @@ fn own_ended(
             // of `Invoke-ChatConsoleContinue` does; a stale
             // answer is the console's own words
             if source == Some("console") && !stale {
-                look.said = Some(match &e.done.answer {
+                look.said = Some(match &e.answer {
                     Answer::Ok(a) => continue_said(&a.request, &e.job.args, slots),
                     other => (
                         true,
@@ -2097,7 +1987,7 @@ fn own_ended(
             ctx.queue.sig = None;
         }
         act::Follow::AskPhone(keys) => {
-            if let Answer::Ok(a) = &e.done.answer {
+            if let Answer::Ok(a) = &e.answer {
                 look.phone
                     .said(keys, &crate::words::text(a.request.get("said")));
             }
@@ -2297,6 +2187,46 @@ fn say(lines: crate::service::Lines, log: &mut HostLog) {
     }
 }
 
+/// The words that once had PowerShell do a thing, still set in the
+/// environment or config.json: one line naming them, read as absent. None
+/// where none is set.
+fn ignored_words(
+    env: &dyn Fn(&str) -> Option<String>,
+    config: Option<&serde_json::Value>,
+) -> Option<String> {
+    let ps = |w: &str| w.trim().eq_ignore_ascii_case("ps");
+    let mut found: Vec<String> = [
+        "CHATQ_ENGINE",
+        "CHATQ_ENGINE_LAUNCH",
+        "CHATQ_ENGINE_PAIR",
+        "CHATQ_OPEN",
+        "CHATQ_SHOWIT",
+    ]
+    .into_iter()
+    .filter(|n| env(n).is_some_and(|w| ps(&w)))
+    .map(|n| format!("{n}=ps"))
+    .collect();
+    let overlay = get(config, "overlay");
+    if get(config, "watcher")
+        .and_then(|v| v.as_str())
+        .is_some_and(ps)
+    {
+        found.push("watcher: ps".into());
+    }
+    if truthy(get(overlay, "stepPowerShell")) {
+        found.push("overlay.stepPowerShell".into());
+    }
+    if truthy(get(overlay, "hostCheck")) {
+        found.push("overlay.hostCheck".into());
+    }
+    (!found.is_empty()).then(|| {
+        format!(
+            "read as absent, the overlay starts no PowerShell: {}",
+            found.join(", ")
+        )
+    })
+}
+
 fn relaunch<S: PanelSpawn>(rig: &Rig<S>, paths: &OverlayPaths, open: bool, log: &HostLog) {
     // the panel has gone, so no write of its own meets this one. The real
     // clock, not the rig's seam: the next host's start reads the same
@@ -2407,25 +2337,17 @@ mod tests {
     fn look_queue_ended(answer: chatq_core::step::Answer<act::Acted>) -> act::Ended {
         act::Ended {
             job: act::look_queue_job(serde_json::json!({})),
-            done: crate::ostep::Done {
-                n: 1,
-                op: "look-queue".into(),
-                code: 0,
-                ms: 1,
-                peak: None,
-                cpu: None,
-                answer,
-                killed: None,
-            },
-            stall: false,
+            answer,
+            killed: None,
+            refused: None,
         }
     }
 
-    /// A look-queue step that failed or gave no answer did nothing with its
+    /// A look-queue that failed or gave no answer did nothing with its
     /// set, so it may be sent again at the next landed scan; one that
     /// answered and queued nothing keeps the 5-minute guard.
     #[test]
-    fn a_look_queue_step_that_failed_frees_its_set_and_one_that_queued_nothing_does_not() {
+    fn a_look_queue_job_that_failed_frees_its_set_and_one_that_queued_nothing_does_not() {
         use chatq_core::step::Answer;
         let look = &mut look::Look::default();
         let clock = chrono::Utc::now();
@@ -2620,7 +2542,7 @@ mod tests {
             mem: None,
             private_mb: || None,
             sign_in: || None,
-            steps: None,
+            stand_in: None,
             console: Box::new(s.console.clone()),
             phone: Box::new(|_, _| Ok(())),
             open: false,
@@ -2628,7 +2550,6 @@ mod tests {
             service: None,
             tokens: false,
             own: false,
-            check: None,
             daily: None,
             device: None,
             settle: true,
@@ -2697,85 +2618,104 @@ mod tests {
         );
     }
 
-    /// A rig whose check day is on, its checker the console tests' stand-in.
-    fn check_rig(s: &Setup, max: u32) -> Rig<Scripted> {
-        use console::ConsoleSpawn;
-        let mut r = rig(s, None, false, max);
-        let sp = s.console.clone();
-        r.check = Some(Box::new(move || sp.spawn("check")));
-        r
-    }
-
-    fn check_log(s: &Setup) -> String {
-        std::fs::read_to_string(s.paths.check_log()).unwrap_or_default()
+    /// An older version's step files, which may hold a prompt, go as the
+    /// host starts; a live process's stay.
+    #[test]
+    fn the_start_sweeps_a_gone_hosts_step_files() {
+        let s = setup("collect-host-step-sweep");
+        std::fs::create_dir_all(s.paths.core.native_dir()).unwrap();
+        let gone = s.paths.core.native_file("ostep-4000000-1.in.json");
+        let other = s.paths.core.native_file("step-1.in.json");
+        for p in [&gone, &other] {
+            std::fs::write(p, "{}").unwrap();
+        }
+        let r = rig(&s, None, false, 2);
+        assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
+        assert!(!gone.exists(), "swept");
+        assert!(other.exists(), "not a step of the overlay's");
+        let l = log(&s);
+        assert!(l.contains("  swept 1 step files a gone host left\n"), "{l}");
     }
 
     #[test]
-    fn a_check_day_starts_the_checker_after_the_panel_and_stops_it_with_the_host() {
-        let s = setup("collect-host-check-day");
-        let r = check_rig(&s, 3);
-        let starts = r.panel.starts.clone();
-        // the checker's file a gone one left is not compared
-        std::fs::create_dir_all(s.paths.check_json().parent().unwrap()).unwrap();
-        std::fs::write(s.paths.check_json(), "{}").unwrap();
-        assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
-        assert_eq!(*starts.borrow(), 1);
-        let rec = s.console.rec.borrow();
-        assert_eq!(rec.spawns, ["check"]);
-        // told to go with the host, its file removed
-        assert!(
-            rec.lines.contains(&"4101 closed".to_string()),
-            "{:?}",
-            rec.lines
-        );
-        assert!(!s.paths.check_json().exists());
-        assert!(log(&s).contains("  check: on - the PowerShell checker beside this host\n"));
-        assert!(
-            check_log(&s).contains("  check: started 4101\n"),
-            "{}",
-            check_log(&s)
-        );
-        // no check day: no checker
-        let s = setup("collect-host-check-off");
+    fn the_powershell_words_are_one_line_and_none_where_unset() {
+        let none = |_: &str| None;
+        assert_eq!(ignored_words(&none, None), None);
+        let other = |n: &str| (n == "CHATQ_OPEN").then(|| "native".to_string());
+        let plain = serde_json::json!({ "overlay": { "theme": "light" } });
+        assert_eq!(ignored_words(&other, Some(&plain)), None);
+        let env = |n: &str| match n {
+            "CHATQ_OPEN" => Some(" PS ".to_string()),
+            "CHATQ_ENGINE_LAUNCH" => Some("ps".to_string()),
+            _ => None,
+        };
+        let cfg = serde_json::json!({
+            "watcher": "ps",
+            "overlay": { "stepPowerShell": "pwsh", "hostCheck": true },
+        });
         assert_eq!(
+            ignored_words(&env, Some(&cfg)).as_deref(),
+            Some(
+                "read as absent, the overlay starts no PowerShell: CHATQ_ENGINE_LAUNCH=ps, \
+                 CHATQ_OPEN=ps, watcher: ps, overlay.stepPowerShell, overlay.hostCheck"
+            )
+        );
+    }
+
+    /// The panel says chatqd's line while down.json is there, and nothing of
+    /// an odd one.
+    #[test]
+    fn why_no_watcher_could_start_is_a_line_on_the_panel() {
+        for (name, file, want) in [
+            (
+                "collect-host-down",
+                r#"{"version":"1.0.0","why":"chatqd is\nblocked","at":"x"}"#,
+                Some("chatqd is blocked"),
+            ),
+            ("collect-host-down-odd", r#"{"why":7}"#, None),
+            ("collect-host-down-bad", "{ not json", None),
+        ] {
+            let s = setup(name);
+            let down = s.paths.core.native_file("down.json");
+            std::fs::create_dir_all(down.parent().unwrap()).unwrap();
+            std::fs::write(&down, file).unwrap();
             host(
                 &s.data.to_string_lossy(),
                 "0.11.22",
-                rig(&s, None, false, 3)
-            ),
-            Why::Max
-        );
-        assert!(s.console.rec.borrow().spawns.is_empty());
-        assert!(!s.paths.check_log().exists());
+                rig(&s, None, false, 3),
+            );
+            let snap: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(s.paths.overlay()).unwrap()).unwrap();
+            let notes: Vec<&str> = snap["header"]["notes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|n| n["text"].as_str())
+                .collect();
+            match want {
+                Some(w) => assert!(notes.contains(&w), "{notes:?}"),
+                None => assert!(snap["header"].get("watcherDown").is_none(), "{notes:?}"),
+            }
+        }
     }
 
     #[test]
-    fn a_sample_line_is_logged_each_period_check_day_or_not() {
-        for (name, on) in [
-            ("collect-host-sample-off", false),
-            ("collect-host-sample-on", true),
-        ] {
-            let s = setup(name);
-            let mut r = if on {
-                check_rig(&s, 4)
-            } else {
-                rig(&s, None, false, 4)
-            };
-            r.sample_every = Duration::ZERO;
-            host(&s.data.to_string_lossy(), "0.11.22", r);
-            let l = log(&s);
-            assert!(l.contains("  sample private="), "{l}");
-            assert!(l.contains(" threads="), "{l}");
-            // the default period is an hour: none in a short run
-            let s = setup(name);
-            let r = if on {
-                check_rig(&s, 3)
-            } else {
-                rig(&s, None, false, 3)
-            };
-            host(&s.data.to_string_lossy(), "0.11.22", r);
-            assert!(!log(&s).contains("  sample private="), "{}", log(&s));
-        }
+    fn a_sample_line_is_logged_each_period() {
+        let s = setup("collect-host-sample");
+        let mut r = rig(&s, None, false, 4);
+        r.sample_every = Duration::ZERO;
+        host(&s.data.to_string_lossy(), "0.11.22", r);
+        let l = log(&s);
+        assert!(l.contains("  sample private="), "{l}");
+        assert!(l.contains(" threads="), "{l}");
+        // the default period is an hour: none in a short run
+        let s = setup("collect-host-sample");
+        host(
+            &s.data.to_string_lossy(),
+            "0.11.22",
+            rig(&s, None, false, 3),
+        );
+        assert!(!log(&s).contains("  sample private="), "{}", log(&s));
     }
 
     #[test]
@@ -2823,30 +2763,6 @@ mod tests {
             Why::Max
         );
         assert!(!log(&s).contains("backup:"), "{}", log(&s));
-    }
-
-    #[test]
-    fn a_checker_snapshot_that_differs_is_logged_in_overlay_check_log() {
-        let s = setup("collect-host-check-diff");
-        let r = check_rig(&s, 7);
-        std::fs::create_dir_all(s.paths.check_json().parent().unwrap()).unwrap();
-        // the checker's word, fresh at each look the panel is given
-        for _ in 0..5 {
-            let p = s.paths.check_json();
-            r.panel.hooks.borrow_mut().push_back(Box::new(move || {
-                let at = chrono::Utc::now().timestamp_millis();
-                std::fs::write(
-                    &p,
-                    serde_json::json!({ "pid": 77, "at": at, "zzz": 1 }).to_string(),
-                )
-                .unwrap();
-            }));
-        }
-        assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
-        let l = check_log(&s);
-        assert_eq!(l.matches("  diff zzz ps=1 rust=(none)\n").count(), 1, "{l}");
-        // the host's own log stays free of it
-        assert!(!log(&s).contains("zzz"), "{}", log(&s));
     }
 
     #[test]
@@ -2934,16 +2850,8 @@ mod tests {
     fn an_ask_verb_with_the_switch_off_is_left_unsaid() {
         let s = setup("collect-host-ask-off");
         std::fs::write(s.paths.core.config(), r#"{"autoContinue":"off"}"#).unwrap();
-        let (r, ins) = step_rig(&s, "ask-go k1", 4, ostep_max(), |_| act::fake::Plan {
-            out: act::fake::answer(true, serde_json::json!([])),
-            ends: Some(Duration::ZERO),
-        });
+        let r = rig(&s, Some("ask-go k1"), false, 4);
         assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
-        assert!(
-            ins.borrow().iter().all(|i| i["op"] != "ask-answer"),
-            "{:?}",
-            ins.borrow()
-        );
         assert!(!log(&s).contains("reset ask"), "{}", log(&s));
     }
 
@@ -2973,46 +2881,27 @@ mod tests {
         (id, key)
     }
 
-    /// A rig whose own acts run, its steps answering as `plan` says, its
-    /// clock `ahead` seconds on.
+    /// A rig whose own acts run, its clock `ahead` seconds on.
     fn own_rig(
         s: &Setup,
         verb: &'static str,
         max: u32,
-        plan: impl Fn(&Value) -> act::fake::Plan + 'static,
-    ) -> (Rig<Scripted>, act::fake::Ins, Rc<std::cell::Cell<i64>>) {
-        let (mut r, ins) = step_rig(s, verb, max, ostep_max(), plan);
+    ) -> (Rig<Scripted>, Rc<std::cell::Cell<i64>>) {
+        let mut r = rig(s, Some(verb), false, max);
         r.own = true;
         let ahead = Rc::new(std::cell::Cell::new(0i64));
         let a = ahead.clone();
         r.seams.clock = Box::new(move || chrono::Utc::now() + chrono::Duration::seconds(a.get()));
-        (r, ins, ahead)
-    }
-
-    fn ops(ins: &act::fake::Ins) -> Vec<String> {
-        ins.borrow()
-            .iter()
-            .map(|i| crate::words::text(i.get("op")))
-            .collect()
-    }
-
-    /// Steps that all answer done, and nothing else.
-    fn all_done(_: &Value) -> act::fake::Plan {
-        act::fake::Plan {
-            out: act::fake::answer(true, serde_json::json!([])),
-            ends: Some(Duration::ZERO),
-        }
+        (r, ahead)
     }
 
     #[test]
     fn the_start_stands_the_reply_then_the_scan_lands_in_the_pass() {
         let s = setup("collect-host-look");
         let (id, key) = limit_chat(&s);
-        let (r, ins, _) = own_rig(&s, "hide", 10, all_done);
+        let (r, _) = own_rig(&s, "hide", 10);
         assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
         // no step at all: the look is the host's own, and so is a start with
-        // no reply standing to keep
-        assert_eq!(ops(&ins), Vec::<String>::new());
         // what the scan found in the snapshot as the cycle's: the row, the ask
         let sn = snap(&s);
         assert_eq!(sn["header"]["ask"]["keys"], serde_json::json!([key]));
@@ -3063,7 +2952,7 @@ mod tests {
     fn a_minute_on_the_scan_runs_again_and_a_bare_go_answers_the_keys_shown() {
         let s = setup("collect-host-look-go");
         let (id, key, _lock) = askable_chat(&s);
-        let (r, ins, ahead) = own_rig(&s, "hide", 12, all_done);
+        let (r, ahead) = own_rig(&s, "hide", 12);
         let a = ahead.clone();
         let hooks: Vec<Box<dyn FnOnce()>> = vec![
             Box::new(|| {}),
@@ -3076,8 +2965,6 @@ mod tests {
             .borrow_mut()
             .extend(["", "", "", "", "ask-go"]);
         assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
-        // the host's own: no step
-        assert_eq!(ops(&ins), Vec::<String>::new());
         continued_by_the_host(&s, &id, &key, "mac");
         assert!(!log(&s).contains("ask: no answer"), "{}", log(&s));
     }
@@ -3091,7 +2978,7 @@ mod tests {
         )
         .unwrap();
         let (id, key, _lock) = askable_chat(&s);
-        let (r, ins, ahead) = own_rig(&s, "hide", 12, all_done);
+        let (r, ahead) = own_rig(&s, "hide", 12);
         let a = ahead.clone();
         let hooks: Vec<Box<dyn FnOnce()>> = vec![
             Box::new(|| {}),
@@ -3101,7 +2988,6 @@ mod tests {
         ];
         r.panel.hooks.borrow_mut().extend(hooks);
         assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
-        assert_eq!(ops(&ins), Vec::<String>::new());
         continued_by_the_host(&s, &id, &key, "timer");
         let l = log(&s);
         assert_eq!(
@@ -3112,8 +2998,8 @@ mod tests {
         );
     }
 
-    /// A continue the lane cannot take - the step's, for a jobs folder that
-    /// will not list, with no steps here - leaves the ask as it was.
+    /// A continue that is refused - a jobs folder that will not list - says
+    /// why and leaves the ask as it was.
     #[test]
     fn an_ask_continue_that_cannot_be_queued_puts_the_ask_back() {
         let s = setup("collect-host-ask-go-not-queued");
@@ -3129,8 +3015,10 @@ mod tests {
         assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
         let l = log(&s);
         assert_eq!(
-            l.matches("reset ask: helper step off - no steps here")
-                .count(),
+            l.matches(
+                "  reset ask: not done - the queue folder cannot be listed - nothing was queued.\n"
+            )
+            .count(),
             1,
             "{l}"
         );
@@ -3138,50 +3026,27 @@ mod tests {
         assert!(!s.paths.auto_dir().join(format!("{key}.json")).exists());
     }
 
-    /// The phone's alert is the host's own, with a PowerShell or with none;
-    /// a config.json only PowerShell reads has the step, and with no steps
-    /// the keys wait.
+    /// The phone's alert is the host's own; over a config.json that will not
+    /// read it is not sent, and the log says so once.
     #[test]
     fn the_ask_announced_goes_to_the_phone_once_and_not_with_no_channel() {
         let ok: &[u8] = br#"{"ntfy":"topic","phoneWhilePresent":true}"#;
         let none: &[u8] = br#"{"phoneWhilePresent":true}"#;
         // a byte that is no UTF-8: it reads, only repaired
         let lossy: &[u8] = b"{\"ntfy\":\"topic\",\"phoneWhilePresent\":true,\"x\":\"\xff\"}";
-        for (name, cfg, steps, sent, stepped) in [
-            ("collect-host-ask-phone", ok, true, 1, 0),
-            ("collect-host-ask-nophone", none, true, 0, 0),
-            ("collect-host-ask-phone-none", ok, false, 1, 0),
-            ("collect-host-ask-phone-ps", lossy, true, 0, 1),
-            ("collect-host-ask-phone-ps-none", lossy, false, 0, 0),
+        for (name, cfg, sent, refused) in [
+            ("collect-host-ask-phone", ok, 1, 0),
+            ("collect-host-ask-nophone", none, 0, 0),
+            ("collect-host-ask-phone-lossy", lossy, 0, 1),
         ] {
             let s = setup(name);
             std::fs::write(s.paths.core.config(), cfg).unwrap();
-            let (_, key) = limit_chat(&s);
-            let (mut r, ins, _) = own_rig(&s, "hide", 10, |i| act::fake::Plan {
-                out: match i["op"].as_str() {
-                    Some("ask-phone") => Some(
-                        serde_json::json!({ "v": 1, "ok": true, "error": null, "w": null,
-                            "result": { "done": true, "say": [], "request": { "said": "sent" } } })
-                        .to_string(),
-                    ),
-                    _ => act::fake::answer(true, serde_json::json!([])),
-                },
-                ends: Some(Duration::ZERO),
-            });
-            if !steps {
-                r.steps = None;
-            }
+            limit_chat(&s);
+            let (mut r, _) = own_rig(&s, "hide", 10);
             // the ask's phone alert is the Windows host's alone, on any runner
             r.seams.is_windows = true;
             let _started = senders(&mut r);
             assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
-            let ins = ins.borrow();
-            let ph: Vec<&Value> = ins.iter().filter(|i| i["op"] == "ask-phone").collect();
-            assert_eq!(ph.len(), stepped, "{name}: {ins:?}");
-            if stepped == 1 {
-                assert_eq!(ph[0]["args"]["keys"], serde_json::json!([key]));
-                assert_eq!(ph[0]["args"]["ask"]["keys"], serde_json::json!([key]));
-            }
             let l = log(&s);
             assert_eq!(
                 l.matches("phone: reset alert for 1 chat handed to the outbox")
@@ -3191,7 +3056,14 @@ mod tests {
             );
             let files = std::fs::read_dir(s.paths.data().join("outbox")).map_or(0, |d| d.count());
             assert_eq!(files, sent, "{name}");
-            assert!(!l.contains("phone: helper step off"), "{name}: {l}");
+            assert_eq!(
+                l.matches(
+                    "phone: not done - config.json cannot be read - nothing was sent to the phone."
+                )
+                .count(),
+                refused,
+                "{name}: {l}"
+            );
         }
     }
 
@@ -3199,7 +3071,7 @@ mod tests {
     fn an_ask_is_announced_once_in_the_log_a_balloon_and_a_shown_mark() {
         let s = setup("collect-host-ask-announce");
         let (_, key) = limit_chat(&s);
-        let (mut r, _, _) = own_rig(&s, "hide", 10, all_done);
+        let (mut r, _) = own_rig(&s, "hide", 10);
         r.seams.is_windows = true;
         assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
         let l = log(&s);
@@ -3221,7 +3093,7 @@ mod tests {
     fn a_macs_ask_promises_no_click() {
         let s = setup("collect-host-ask-mac-words");
         limit_chat(&s);
-        let (mut r, _, _) = own_rig(&s, "hide", 10, all_done);
+        let (mut r, _) = own_rig(&s, "hide", 10);
         r.seams.is_windows = false;
         assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
         let ev = std::fs::read_to_string(s.paths.events()).unwrap();
@@ -3261,7 +3133,7 @@ mod tests {
         let work = s.data.parent().unwrap().join("work");
         std::fs::create_dir_all(&work).unwrap();
         let (id, _) = limit_chat_ago(&s, 10, 5, &work.to_string_lossy());
-        let (r, ins, ahead) = own_rig(&s, "hide", 14, all_done);
+        let (r, ahead) = own_rig(&s, "hide", 14);
         let a = ahead.clone();
         // a minute on, and two: the look comes again, within the 5 minutes
         let hooks: Vec<Box<dyn FnOnce()>> = vec![
@@ -3274,8 +3146,6 @@ mod tests {
         ];
         r.panel.hooks.borrow_mut().extend(hooks);
         assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
-        // no step at all: not the look-queue's, nor any other
-        assert_eq!(ops(&ins), Vec::<String>::new());
         // the job is written, once: the look that comes a minute on finds
         // the chat busy and a marker standing, and the same set is not sent
         // again within 5 minutes (lookqueue::Guard)
@@ -3294,58 +3164,26 @@ mod tests {
 
     /// A config the host's own look-queue will not rest a write on: its read
     /// repairs a lone surrogate, though the pass reads it well enough to find
-    /// the candidate.
+    /// the candidate. Nothing is queued, and it is said once.
     #[test]
-    fn a_look_queue_whose_config_will_not_read_is_the_step_with_the_same_args() {
-        let s = setup("collect-host-look-queue-step");
+    fn a_look_queue_whose_config_will_not_read_queues_nothing_and_says_so() {
+        let s = setup("collect-host-look-queue-refused");
         std::fs::write(
             s.paths.core.config(),
             r#"{"autoContinue":"on","stamp":"\ud83dx"}"#,
         )
         .unwrap();
-        let (id, _) = limit_chat(&s);
-        let (r, ins, _) = own_rig(&s, "hide", 10, all_done);
-        assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
-        let ins = ins.borrow();
-        let look: Vec<&Value> = ins.iter().filter(|i| i["op"] == "look-queue").collect();
-        assert_eq!(look.len(), 1, "{ins:?}");
-        let args = &look[0]["args"];
-        assert_eq!(args["auto"][0]["id"], id.as_str());
-        assert_eq!(args["crash"], serde_json::json!([]));
-        assert!(
-            args["procs"].is_array() || args["procs"].is_null(),
-            "{args}"
-        );
-        assert_eq!(
-            args["claudeHome"],
-            s.data
-                .parent()
-                .unwrap()
-                .join("claude")
-                .to_string_lossy()
-                .as_ref()
-        );
-        // the step's, so nothing written by the host
-        assert!(queued_jobs(&s).is_empty());
-    }
-
-    /// With no steps, a look-queue that is the step's after all is not
-    /// queued: not dropped by the lane, logged and sent again each look.
-    #[test]
-    fn a_look_queue_that_is_the_steps_with_no_steps_here_is_left_quietly() {
-        let s = setup("collect-host-look-queue-no-steps");
-        std::fs::write(
-            s.paths.core.config(),
-            r#"{"autoContinue":"on","stamp":"\/Date(1700000000000)\/"}"#,
-        )
-        .unwrap();
         limit_chat(&s);
-        let mut r = rig(&s, Some("hide"), false, 10);
-        r.own = true;
+        let (r, _) = own_rig(&s, "hide", 10);
         assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
-        let l = log(&s);
-        assert!(!l.contains("cut off: helper step off"), "{l}");
         assert!(queued_jobs(&s).is_empty());
+        let l = log(&s);
+        assert_eq!(
+            l.matches("  cut off: not done - config.json cannot be read - cut-off chats are not continued.\n")
+                .count(),
+            1,
+            "{l}"
+        );
     }
 
     fn snap(s: &Setup) -> Value {
@@ -3879,50 +3717,7 @@ mod tests {
     }
 
     #[test]
-    fn a_step_refusing_the_version_has_the_code_looked_at_at_once() {
-        let s = setup("collect-host-refused");
-        std::fs::write(
-            s.paths.script(),
-            "$script:ChatVersion = '0.11.23'
-",
-        )
-        .unwrap();
-        // a standing over a replies.json only PowerShell reads is the start's
-        // step
-        std::fs::write(
-            s.paths.core.config(),
-            r#"{"reply":{"on":true,"topic":"t","key":"k","listen":"always"}}"#,
-        )
-        .unwrap();
-        std::fs::write(s.paths.core.replies(), "[1]").unwrap();
-        let (mut r, _, _) = own_rig(&s, "hide", 8, |i| act::fake::Plan {
-            out: if i["op"] == "startup" {
-                Some(
-                    r#"{"v":1,"ok":false,"error":"version 0.11.23 is not 0.11.22","w":null,"result":null}"#
-                        .into(),
-                )
-            } else {
-                act::fake::answer(true, serde_json::json!([]))
-            },
-            ends: Some(Duration::ZERO),
-        });
-        // its own cadence would not look in this run
-        r.version_every = Duration::from_secs(3600);
-        r.version_hold = Duration::ZERO;
-        let why = host(&s.data.to_string_lossy(), "0.11.22", r);
-        assert_eq!(why, Why::Restart);
-        let l = log(&s);
-        assert!(
-            l.contains(
-                "  the code on disk is 0.11.23 - restarting on it
-"
-            ),
-            "{l}"
-        );
-    }
-
-    #[test]
-    fn without_a_refusal_the_code_waits_for_its_cadence() {
+    fn new_code_on_disk_waits_for_its_cadence() {
         let s = setup("collect-host-not-refused");
         std::fs::write(
             s.paths.script(),
@@ -4731,35 +4526,33 @@ mod tests {
 
     // --- the acting verbs' steps ([act]), on fake steps ----------------------
 
-    /// A rig whose panel writes `verb`, its steps the fake's `plan`.
-    fn step_rig(
-        s: &Setup,
-        verb: &'static str,
-        max: u32,
-        limit: Duration,
-        plan: impl Fn(&Value) -> act::fake::Plan + 'static,
-    ) -> (Rig<Scripted>, act::fake::Ins) {
-        let mut r = rig(s, Some(verb), false, max);
-        let (sp, ins) = act::fake::spawn(plan);
-        r.steps = Some(act::fake::kit(sp, limit));
-        (r, ins)
+    /// The jobs a stand-in ran, in order: each `{op, args}`.
+    type Ins = std::sync::Arc<std::sync::Mutex<Vec<Value>>>;
+
+    /// `r`'s jobs taken by a stand-in in the host's own code's place: each
+    /// noted, `before` run on the job's thread, and answered done.
+    fn stand_in(r: &mut Rig<Scripted>, before: impl Fn() + Send + Sync + 'static) -> Ins {
+        let ins = Ins::default();
+        let seen = ins.clone();
+        r.stand_in = Some(std::sync::Arc::new(move |_, j: &act::Job| {
+            let job = serde_json::json!({ "op": j.op, "args": j.args });
+            seen.lock().unwrap().push(job);
+            before();
+            Ok(act::Acted {
+                done: true,
+                ..act::Acted::default()
+            })
+        }));
+        ins
     }
 
     #[test]
     fn a_delete_runs_native_and_what_it_said_goes_to_the_panel() {
         let s = setup("collect-host-act-delete");
-        let (r, ins) = step_rig(&s, "delete s:abc", 6, ostep_max(), |_| act::fake::Plan {
-            out: act::fake::answer(
-                false,
-                serde_json::json!([{ "kind": "said", "about": "s:abc", "ms": 20000, "said": "delete",
-                    "text": "Nothing deleted - that chat is not on the panel any more.", "tone": "warn" }]),
-            ),
-            ends: Some(Duration::ZERO),
-        });
+        let r = rig(&s, Some("delete s:abc"), false, 6);
         assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
         // the host's own code takes it ([crate::remove]), the row gone: no
         // step is asked, and it says what the step said
-        assert!(ins.borrow().is_empty(), "{:?}", ins.borrow());
         let ev = snap(&s)["events"].clone();
         let list = ev.as_array().unwrap();
         assert_eq!(list.len(), 1, "{ev}");
@@ -4773,16 +4566,8 @@ mod tests {
     #[test]
     fn an_archive_runs_native_and_what_it_said_goes_to_the_panel() {
         let s = setup("collect-host-act-archive");
-        let (r, ins) = step_rig(&s, "archive s:abc", 6, ostep_max(), |_| act::fake::Plan {
-            out: act::fake::answer(
-                false,
-                serde_json::json!([{ "kind": "said", "about": "s:abc", "ms": 20000, "said": "archive",
-                    "text": "Nothing archived - that chat is not on the panel any more.", "tone": "warn" }]),
-            ),
-            ends: Some(Duration::ZERO),
-        });
+        let r = rig(&s, Some("archive s:abc"), false, 6);
         assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
-        assert!(ins.borrow().is_empty(), "{:?}", ins.borrow());
         let ev = snap(&s)["events"].clone();
         let list = ev.as_array().unwrap();
         assert_eq!(list.len(), 1, "{ev}");
@@ -4792,12 +4577,8 @@ mod tests {
         assert!(!log(&s).contains("not taken"), "{}", log(&s));
     }
 
-    fn ostep_max() -> Duration {
-        crate::ostep::STEP_MAX
-    }
-
     /// A file where the jobs folder is: the chip's inputs will not read, so
-    /// it is the step's after all ([act::needs_step]).
+    /// it is refused ([act::refusal]).
     fn unlistable_queue(s: &Setup) {
         let q = s.paths.core.queue_dir();
         let _ = std::fs::remove_dir_all(&q);
@@ -4810,10 +4591,8 @@ mod tests {
         let s = setup("collect-host-act-chip-native");
         let (id, _) = limit_chat(&s);
         let verb: &'static str = Box::leak(format!("auto-chip c:{id} dont").into_boxed_str());
-        let (r, ins, _) = own_rig(&s, verb, 10, all_done);
+        let (r, _) = own_rig(&s, verb, 10);
         assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
-        // no step at all: the row is on the panel, the continue it names is not
-        assert_eq!(ops(&ins), Vec::<String>::new());
         let ev = snap(&s)["events"].clone();
         assert!(
             ev.as_array()
@@ -4830,50 +4609,36 @@ mod tests {
         assert!(!l.contains("not taken"), "{l}");
     }
 
+    /// A click that is refused is answered on the panel each time; the log
+    /// has the line once, as it keeps repeats out.
     #[test]
-    fn with_no_steps_a_chip_is_still_answered_by_the_host() {
-        let s = setup("collect-host-act-chip-nosteps");
-        let (id, _) = limit_chat(&s);
-        let verb: &'static str = Box::leak(format!("auto-chip c:{id} dont").into_boxed_str());
-        let mut r = rig(&s, Some(verb), false, 10);
-        r.own = true;
-        assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
-        let l = log(&s);
-        assert!(
-            l.contains("  auto-continue: don't continue a1000000 from the chip\n"),
-            "{l}"
-        );
-        assert!(!l.contains("helper step off"), "{l}");
-    }
-
-    #[test]
-    fn a_chip_with_an_unlistable_jobs_folder_is_the_step_and_its_balloon_goes_to_the_panel() {
+    fn a_chip_with_an_unlistable_jobs_folder_is_refused_and_says_why() {
         let s = setup("collect-host-act-chip");
         unlistable_queue(&s);
-        let (r, ins) = step_rig(&s, "auto-chip s:abc dont", 6, ostep_max(), |_| {
-            act::fake::Plan {
-                out: act::fake::answer(
-                    true,
-                    serde_json::json!([{ "kind": "balloon", "text": "That continue is gone already.",
-                    "title": "", "ms": 6000, "icon": "Info", "click": "", "keys": [] }]),
-                ),
-                ends: Some(Duration::ZERO),
-            }
-        });
+        let mut r = rig(&s, Some("auto-chip s:abc dont"), false, 6);
+        r.panel.again = Some(Rc::default());
+        // each pass waits for the click before it, so none is still running
+        r.settle = true;
         assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
-        let ins = ins.borrow();
-        let chips: Vec<&Value> = ins.iter().filter(|i| i["op"] == "auto-chip").collect();
-        assert_eq!(chips.len(), 1, "{ins:?}");
-        assert_eq!(chips[0]["args"]["verb"], "auto-chip s:abc dont");
+        let why = "the queue folder cannot be listed - nothing was queued.";
+        let l = log(&s);
+        assert_eq!(
+            l.matches(&format!("  panel auto-chip: not done - {why}\n"))
+                .count(),
+            1,
+            "{l}"
+        );
         let ev = snap(&s)["events"].clone();
         assert!(
             ev.as_array()
                 .unwrap()
                 .iter()
-                .any(|e| e["text"] == "That continue is gone already."),
+                .filter(|e| e["text"] == why)
+                .count()
+                >= 2,
             "{ev}"
         );
-        assert!(!log(&s).contains("not taken"), "{}", log(&s));
+        assert!(!l.contains("not taken"), "{l}");
     }
 
     // --- the Slint console's Continue (`continue <keys>`) -------------------
@@ -4881,20 +4646,17 @@ mod tests {
     /// A limit chat in a folder that exists (the job's `cwd` must), `verb`
     /// the console's Continue on it as the 5th pass takes it, its console
     /// asked for from the start: the rig, the chat's id and the ask's key.
-    fn continue_rig(
-        s: &Setup,
-        verb: impl Fn(&str) -> String,
-    ) -> (Rig<Scripted>, act::fake::Ins, String, String) {
+    fn continue_rig(s: &Setup, verb: impl Fn(&str) -> String) -> (Rig<Scripted>, String, String) {
         let work = s.data.parent().unwrap().join("work");
         std::fs::create_dir_all(&work).unwrap();
         let (id, key) = limit_chat_ago(s, 70, 60, &work.to_string_lossy());
         let verb: &'static str = Box::leak(verb(&id).into_boxed_str());
-        let (r, ins, _) = own_rig(s, "hide", 14, all_done);
+        let (r, _) = own_rig(s, "hide", 14);
         r.panel
             .later
             .borrow_mut()
             .extend(["queue-show", "", "", "", verb]);
-        (r, ins, id, key)
+        (r, id, key)
     }
 
     const SAYS_ONE: &str =
@@ -4903,10 +4665,8 @@ mod tests {
     #[test]
     fn continue_queues_and_answers_the_ask() {
         let s = setup("collect-host-continue");
-        let (r, ins, id, key) = continue_rig(&s, |id| format!("continue c:{id}"));
+        let (r, id, key) = continue_rig(&s, |id| format!("continue c:{id}"));
         assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
-        // the host's own code: no step
-        assert_eq!(ops(&ins), Vec::<String>::new());
         let jobs = queued_jobs(&s);
         assert_eq!(jobs.len(), 1, "{jobs:?}");
         assert_eq!(jobs[0]["sessionId"], id.as_str());
@@ -4941,9 +4701,8 @@ mod tests {
     fn continue_finds_the_chat_among_the_asks_items_with_the_rows_off() {
         let s = setup("collect-host-continue-rows-off");
         std::fs::write(s.paths.core.config(), r#"{"overlay":{"cutOff":false}}"#).unwrap();
-        let (r, ins, id, key) = continue_rig(&s, |id| format!("continue c:{id}"));
+        let (r, id, key) = continue_rig(&s, |id| format!("continue c:{id}"));
         assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
-        assert_eq!(ops(&ins), Vec::<String>::new());
         let jobs = queued_jobs(&s);
         assert_eq!(jobs.len(), 1, "{jobs:?}");
         assert_eq!(jobs[0]["sessionId"], id.as_str());
@@ -4956,7 +4715,7 @@ mod tests {
     #[test]
     fn continue_names_the_asks_key_as_well() {
         let s = setup("collect-host-continue-ask-key");
-        let (r, _, id, key) = continue_rig(&s, |_| String::new());
+        let (r, id, key) = continue_rig(&s, |_| String::new());
         // the ask's own key, not the row's
         r.panel.later.borrow_mut().clear();
         let verb: &'static str = Box::leak(format!("continue {key}").into_boxed_str());
@@ -4973,9 +4732,8 @@ mod tests {
     #[test]
     fn continue_of_a_key_the_pass_does_not_have_is_answered_stale() {
         let s = setup("collect-host-continue-stale");
-        let (r, ins, _, _) = continue_rig(&s, |_| "continue c:no-such-chat".into());
+        let (r, _, _) = continue_rig(&s, |_| "continue c:no-such-chat".into());
         assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
-        assert_eq!(ops(&ins), Vec::<String>::new());
         assert!(queued_jobs(&s).is_empty());
         let c = s.console.rec.borrow().lines.clone();
         assert!(c.contains(&"4101 answer stale".to_string()), "{c:?}");
@@ -4985,68 +4743,32 @@ mod tests {
     }
 
     #[test]
-    fn a_continue_with_an_unlistable_jobs_folder_is_the_ask_answer_step() {
-        let s = setup("collect-host-continue-step");
-        let work = s.data.parent().unwrap().join("work");
-        std::fs::create_dir_all(&work).unwrap();
-        let (id, key) = limit_chat_ago(&s, 70, 60, &work.to_string_lossy());
+    fn a_continue_with_an_unlistable_jobs_folder_tells_the_console_why() {
+        let s = setup("collect-host-continue-refused");
         unlistable_queue(&s);
-        let verb: &'static str = Box::leak(format!("continue c:{id}").into_boxed_str());
-        let (r, ins, _) = own_rig(&s, "hide", 14, |i| act::fake::Plan {
-            out: match i["op"].as_str() {
-                Some("ask-answer") => Some(
-                    serde_json::json!({ "v": 1, "ok": true, "error": null, "w": null,
-                        "result": { "done": true, "say": [],
-                            "request": { "stale": false, "queued": 1, "watcher": "up" } } })
-                    .to_string(),
-                ),
-                _ => act::fake::answer(true, serde_json::json!([])),
-            },
-            ends: Some(Duration::ZERO),
-        });
-        r.panel
-            .later
-            .borrow_mut()
-            .extend(["queue-show", "", "", "", verb]);
+        let (r, _, key) = continue_rig(&s, |id| format!("continue c:{id}"));
         assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
-        let ins = ins.borrow();
-        let go: Vec<&Value> = ins.iter().filter(|i| i["op"] == "ask-answer").collect();
-        assert_eq!(go.len(), 1, "{ins:?}");
-        assert_eq!(go[0]["args"]["answer"], "continue");
-        assert_eq!(go[0]["args"]["source"], "console");
-        assert_eq!(go[0]["args"]["keys"], serde_json::json!([key]));
-        assert_eq!(go[0]["args"]["ask"]["keys"], serde_json::json!([key]));
-        // what the step queued, said as the host says its own
         let c = s.console.rec.borrow().lines.clone();
-        assert!(c.contains(&format!("4101 {SAYS_ONE}")), "{c:?}");
+        let said = "4101 say warn the continue did not run - failed: the queue folder cannot be listed - nothing was queued.";
+        assert!(c.contains(&said.to_string()), "{c:?}");
+        assert!(!s.paths.auto_dir().join(format!("{key}.json")).exists());
+        assert_ne!(snap(&s)["header"]["ask"], Value::Null);
     }
 
     /// The column hides nothing of the panel, so a stale answer shows the
     /// panel opened out with the console up too.
     #[test]
     fn a_stale_answer_shows_the_panel_with_the_console_up() {
-        let s = setup("collect-host-continue-step-stale");
-        let work = s.data.parent().unwrap().join("work");
-        std::fs::create_dir_all(&work).unwrap();
-        let (id, _) = limit_chat_ago(&s, 70, 60, &work.to_string_lossy());
-        unlistable_queue(&s);
-        let verb: &'static str = Box::leak(format!("continue c:{id}").into_boxed_str());
-        let (r, _, _) = own_rig(&s, "hide", 14, |i| act::fake::Plan {
-            out: match i["op"].as_str() {
-                Some("ask-answer") => Some(
-                    serde_json::json!({ "v": 1, "ok": true, "error": null, "w": null,
-                        "result": { "done": true, "say": [],
-                            "request": { "stale": true } } })
-                    .to_string(),
-                ),
-                _ => act::fake::answer(true, serde_json::json!([])),
-            },
-            ends: Some(Duration::ZERO),
-        });
-        r.panel
-            .later
-            .borrow_mut()
-            .extend(["queue-show", "", "", "", verb]);
+        let s = setup("collect-host-continue-stale-up");
+        let (mut r, _, _) = continue_rig(&s, |id| format!("continue c:{id}"));
+        // the answer finds the chat moved on under the look: stale
+        r.stand_in = Some(std::sync::Arc::new(|_, _: &act::Job| {
+            Ok(act::Acted {
+                done: true,
+                request: serde_json::json!({ "stale": true }),
+                ..act::Acted::default()
+            })
+        }));
         let ui = s.paths.console_ui();
         r.panel.hooks.borrow_mut().extend([
             Box::new(|| {}) as Box<dyn FnOnce()>,
@@ -5104,84 +4826,57 @@ mod tests {
         r.seams.sender = std::sync::Arc::new(move |l, _| {
             s.lock()
                 .unwrap()
-                .push(l.command.clone().unwrap_or_default());
+                .push(l.args.first().cloned().unwrap_or_default());
             Ok(())
         });
         seen
     }
 
     #[test]
-    fn alerts_held_have_the_sender_started_on_windows_with_or_without_steps() {
-        for steps in [true, false] {
-            let s = setup(if steps {
-                "collect-host-act-extras"
-            } else {
-                "collect-host-act-extras-none"
-            });
-            std::fs::write(s.paths.data().join("held.jsonl"), "{}\n").unwrap();
-            let (mut r, ins) = step_rig(&s, "hide", 4, ostep_max(), |_| act::fake::Plan {
-                out: act::fake::answer(true, serde_json::json!([])),
-                ends: Some(Duration::ZERO),
-            });
-            if !steps {
-                r.steps = None;
-            }
-            r.seams.is_windows = true;
-            let started = senders(&mut r);
-            let seen = started.clone();
-            hold_look_until(&r, move || !seen.lock().unwrap().is_empty());
-            assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
-            // once in the passes: a minute between
-            let started = started.lock().unwrap();
-            assert_eq!(started.len(), 1, "{steps}: {started:?}");
-            assert!(started[0].contains("Send-ChatqOutbox"), "{started:?}");
-            assert!(ins.borrow().is_empty(), "{:?}", ins.borrow());
-            assert!(
-                log(&s).contains("the sender started for the summary"),
-                "{}",
-                log(&s)
-            );
-        }
+    fn alerts_held_have_the_sender_started_on_windows() {
+        let s = setup("collect-host-act-extras");
+        std::fs::write(s.paths.data().join("held.jsonl"), "{}\n").unwrap();
+        crate::outbox::with_chatqd(&s.paths.core, chrono::Utc::now());
+        let mut r = rig(&s, Some("hide"), false, 4);
+        r.seams.is_windows = true;
+        let started = senders(&mut r);
+        let seen = started.clone();
+        hold_look_until(&r, move || !seen.lock().unwrap().is_empty());
+        assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
+        // once in the passes: a minute between
+        let started = started.lock().unwrap();
+        assert_eq!(started.len(), 1, "{started:?}");
+        assert_eq!(started[0], "outbox", "{started:?}");
+        assert!(
+            log(&s).contains("the sender started for the summary"),
+            "{}",
+            log(&s)
+        );
     }
 
     #[test]
-    fn a_config_only_powershell_reads_has_the_phone_extras_step_or_says_there_is_none() {
-        for steps in [true, false] {
-            let s = setup(if steps {
-                "collect-host-act-extras-ps"
-            } else {
-                "collect-host-act-extras-ps-none"
-            });
-            std::fs::write(s.paths.data().join("held.jsonl"), "{}\n").unwrap();
-            std::fs::write(s.paths.core.config(), "[1, 2]").unwrap();
-            let (mut r, ins) = step_rig(&s, "hide", 4, ostep_max(), |_| act::fake::Plan {
-                out: act::fake::answer(true, serde_json::json!([])),
-                ends: Some(Duration::ZERO),
-            });
-            if !steps {
-                r.steps = None;
-            }
-            r.seams.is_windows = true;
-            let started = senders(&mut r);
-            assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
-            assert!(started.lock().unwrap().is_empty(), "{steps}");
-            let ins = ins.borrow();
-            let x: Vec<&Value> = ins.iter().filter(|i| i["op"] == "phone-extras").collect();
-            assert_eq!(x.len(), usize::from(steps), "{ins:?}");
-            if steps {
-                assert!(x[0]["args"]["claudeHome"].is_string());
-            }
-            assert_eq!(
-                log(&s).contains("phone: helper step off - no steps here"),
-                !steps,
-                "{}",
-                log(&s)
-            );
-        }
+    fn a_config_that_will_not_read_sends_no_extras_and_says_so() {
+        let s = setup("collect-host-act-extras-refused");
+        std::fs::write(s.paths.data().join("held.jsonl"), "{}\n").unwrap();
+        std::fs::write(s.paths.core.config(), "[1, 2]").unwrap();
+        let mut r = rig(&s, Some("hide"), false, 4);
+        r.seams.is_windows = true;
+        let started = senders(&mut r);
+        assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
+        assert!(started.lock().unwrap().is_empty());
+        let l = log(&s);
+        assert_eq!(
+            l.matches(
+                "  phone: not done - config.json cannot be read - nothing was sent to the phone.\n"
+            )
+            .count(),
+            1,
+            "{l}"
+        );
     }
 
     #[test]
-    fn alerts_held_through_quiet_hours_start_no_step() {
+    fn alerts_held_through_quiet_hours_queue_no_extras() {
         // quiet hours from config.json as a whole, which the overlay's own
         // config leaves out: round the clock but a minute ahead
         let s = setup("collect-host-act-extras-quiet");
@@ -5197,42 +4892,31 @@ mod tests {
         let cfg =
             serde_json::json!({ "quietHours": { "from": at(12 * 60 + 1), "to": at(12 * 60) } });
         std::fs::write(s.paths.core.config(), cfg.to_string()).unwrap();
-        let (mut r, ins) = step_rig(&s, "hide", 4, ostep_max(), |_| act::fake::Plan {
-            out: act::fake::answer(true, serde_json::json!([])),
-            ends: Some(Duration::ZERO),
-        });
+        let mut r = rig(&s, Some("hide"), false, 4);
+        let ins = stand_in(&mut r, || {});
         r.seams.is_windows = true;
         let started = senders(&mut r);
         assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
         assert!(started.lock().unwrap().is_empty());
-        let ins = ins.borrow();
+        let ins = ins.lock().unwrap();
         assert!(!ins.iter().any(|i| i["op"] == "phone-extras"), "{ins:?}");
     }
 
     #[test]
     fn a_due_live_alert_is_the_hosts_own_and_its_memory_outlives_a_panicked_pass() {
-        // the same with a PowerShell and with none
-        for (name, steps) in [
-            ("collect-host-act-alert", true),
-            ("collect-host-act-alert-none", false),
-        ] {
-            a_due_live_alert(name, steps, false);
-        }
+        a_due_live_alert("collect-host-act-alert", false);
     }
 
-    /// The step's after all, and no PowerShell to run it: not queued, and so
-    /// offered again as a lost job is.
+    /// Not run, its inputs not reading, and so offered again as a lost job
+    /// is.
     #[test]
     fn a_live_alert_refused_as_it_is_queued_is_offered_again() {
-        a_due_live_alert("collect-host-act-alert-refused", false, true);
+        a_due_live_alert("collect-host-act-alert-refused", true);
     }
 
-    fn a_due_live_alert(name: &str, steps: bool, refused: bool) {
+    fn a_due_live_alert(name: &str, refused: bool) {
         let s = setup(name);
-        let (mut r, ins) = step_rig(&s, "hide", 1, ostep_max(), |_| act::fake::Plan {
-            out: act::fake::answer(true, serde_json::json!([])),
-            ends: Some(Duration::ZERO),
-        });
+        let mut r = rig(&s, Some("hide"), false, 1);
         r.seams.is_windows = true;
         r.seams.alive = Some(Box::new(|_| true));
         // the clock 30 s on from the start at each step of the test, and
@@ -5271,17 +4955,19 @@ mod tests {
         });
         // true once: the job's inputs do not read this pass, and do the next
         let once = std::sync::atomic::AtomicBool::new(refused);
-        let native = native
-            .with_needs_step(move |_, _| once.swap(false, std::sync::atomic::Ordering::SeqCst));
-        let kit = r.steps.as_ref().filter(|_| steps);
-        let mut lanes =
-            Some(act::Lanes::new(kit, "0.11.22", std::process::id()).with_native(native));
+        let native = native.with_refusal(move |_, _| {
+            once.swap(false, std::sync::atomic::Ordering::SeqCst)
+                .then(|| "it will not read.".to_string())
+        });
+        let mut lanes = act::Lanes::new()
+            .with_native(native)
+            .settling(Duration::from_secs(10));
         let mut log = HostLog::new(s.paths.overlay_log());
         let cmds = verbs::CommandList::default();
         let ev = events::Events::new(s.paths.events(), 1);
         let mut busy = (false, false);
         let mut look = look::Look::default();
-        let mut go = |ctx: &mut Ctx, r: &Rig<Scripted>, lanes: &mut Option<act::Lanes>| {
+        let mut go = |ctx: &mut Ctx, r: &Rig<Scripted>, lanes: &mut act::Lanes| {
             one_pass(
                 ctx,
                 &s.paths,
@@ -5314,18 +5000,21 @@ mod tests {
         assert!(ctx.snooze.chats.contains_key("a1"));
         assert!(ctx.snooze.path.is_some());
         ctx.snooze.remove("a1");
-        assert!(ins.borrow().is_empty(), "{:?}", ins.borrow());
         assert!(ran.try_recv().is_err());
         // 20 s waiting: needs input, to the host's own job
         ahead.set(60);
         assert!(go(&mut ctx, &r, &mut lanes).is_some());
         if refused {
             assert!(ran.try_recv().is_err());
-            let said = std::fs::read_to_string(s.paths.overlay_log()).unwrap_or_default();
-            assert!(
-                said.contains("phone: helper step off - no steps here"),
-                "{said}"
-            );
+            // its end carried into the host, as the loop does between passes
+            let mut said = Vec::new();
+            let mut told = events::Events::new(s.paths.events(), 2);
+            for e in lanes.poll(&mut |_| {}) {
+                act::apply(&e, &mut ctx, &mut told, 1, &mut || None, &mut |l| {
+                    said.push(l)
+                });
+            }
+            assert_eq!(said, ["phone: not done - it will not read."]);
             // past the 3 minutes between two of one event
             ahead.set(60 + 200);
             assert!(go(&mut ctx, &r, &mut lanes).is_some());
@@ -5333,7 +5022,6 @@ mod tests {
         let (op, a) = ran.recv_timeout(Duration::from_secs(10)).unwrap();
         assert_eq!(op, act::NativeOp::LiveAlert);
         assert!(ran.try_recv().is_err());
-        assert!(ins.borrow().is_empty(), "{:?}", ins.borrow());
         assert_eq!(
             (&a["sessionId"], &a["event"], &a["jobId"]),
             (
@@ -5349,10 +5037,7 @@ mod tests {
     #[test]
     fn the_switch_set_by_the_host_has_the_next_pass_read_the_config_again() {
         let s = setup("collect-host-act-auto");
-        let (r, ins) = step_rig(&s, "auto-on", 6, ostep_max(), |_| act::fake::Plan {
-            out: None,
-            ends: None,
-        });
+        let r = rig(&s, Some("auto-on"), false, 6);
         // the notice's mark is the job's last write
         let state = s.paths.core.auto_state();
         hold_look_until(&r, move || {
@@ -5360,7 +5045,6 @@ mod tests {
         });
         assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
         // the host's own code ([crate::actions]): no step is asked
-        assert!(ins.borrow().is_empty(), "{:?}", ins.borrow());
         assert_eq!(snap(&s)["config"]["autoContinue"], "on");
         let l = log(&s);
         assert!(l.contains("  auto-continue on from overlay-cmd\n"), "{l}");
@@ -5378,88 +5062,21 @@ mod tests {
     #[test]
     fn a_setting_saved_by_the_host_is_read_again() {
         let s = setup("collect-host-act-config");
-        let (r, ins) = step_rig(&s, "config maxRows 7", 5, ostep_max(), |_| {
-            act::fake::Plan {
-                out: None,
-                ends: None,
-            }
-        });
+        let r = rig(&s, Some("config maxRows 7"), false, 5);
         let config = s.paths.core.config();
         hold_look_until(&r, move || {
             json_says(&config, |v| &v["overlay"]["maxRows"], 7.into())
         });
         assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
-        assert!(ins.borrow().is_empty(), "{:?}", ins.borrow());
         assert_eq!(snap(&s)["config"]["maxRows"], 7);
-    }
-
-    #[test]
-    fn a_step_that_hangs_is_killed_logged_once_and_the_passes_go_on() {
-        let s = setup("collect-host-act-hang");
-        // a chip is the one acting verb a step still answers, where its jobs
-        // folder will not list
-        unlistable_queue(&s);
-        let (mut r, ins) = step_rig(
-            &s,
-            "auto-chip s:abc dont",
-            12,
-            Duration::from_millis(100),
-            |_| act::fake::Plan {
-                out: None,
-                ends: None,
-            },
-        );
-        r.panel.again = Some(Rc::default());
-        // 30 ms a pass at least: a fast PC takes all 12 in 40 ms, before
-        // the first step is past its 100
-        for _ in 0..12 {
-            let slow = || std::thread::sleep(Duration::from_millis(30));
-            r.panel.hooks.borrow_mut().push_back(Box::new(slow));
-        }
-        // the passes never waited on it: all 12 are taken though its steps
-        // never end. Not timed: a pass takes what the machine gives it (some
-        // 300 ms with the whole suite running), and a step that was waited
-        // on would be killed at its 100 ms all the same
-        assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
-        assert!(
-            ins.borrow().len() >= 2,
-            "a chip answer at each pass, one at a time"
-        );
-        let l = log(&s);
-        assert_eq!(
-            l.matches("  panel auto-chip: helper step ran past 100 ms\n")
-                .count(),
-            1,
-            "{l}"
-        );
-        assert!(!l.contains("not taken"), "{l}");
-        // no killed step's file left: at most the In of the last one
-        // started (act steps 1, 4, 7, ...), still running as the host ended
-        let last = 3 * ins.borrow().len() - 2;
-        let left: Vec<String> = std::fs::read_dir(s.paths.core.native_dir())
-            .map(|d| {
-                d.filter_map(|e| e.ok())
-                    .map(|e| e.file_name().to_string_lossy().into_owned())
-                    .filter(|f| f.starts_with("ostep-"))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let ok = format!("ostep-{}-{last}.in.json", std::process::id());
-        assert!(left.iter().all(|f| *f == ok), "{left:?}, not only {ok}");
     }
 
     #[test]
     fn crash_off_then_on_each_run_in_the_host_with_no_crash_switch_of_the_hosts() {
         let s = setup("collect-host-act-crash");
-        let mut r = rig(&s, None, false, 6);
+        let r = rig(&s, None, false, 6);
         r.panel.later.borrow_mut().extend(["crash-off", "crash-on"]);
-        let (sp, ins) = act::fake::spawn(|_| act::fake::Plan {
-            out: None,
-            ends: None,
-        });
-        r.steps = Some(act::fake::kit(sp, ostep_max()));
         assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
-        assert!(ins.borrow().is_empty(), "{:?}", ins.borrow());
         // nothing of this pass's config in either: each compares with
         // config.json as the one before left it, so a quick on after an off
         // is never taken for nothing to do
@@ -5475,14 +5092,8 @@ mod tests {
     #[test]
     fn the_switch_set_on_while_closing_says_its_notice_once_the_close_is_taken_back() {
         let s = setup("collect-host-act-notice");
-        let mut r = close_rig(&s, None, &["close", "auto-on", "", "show"], 12);
-        let (sp, ins) = act::fake::spawn(|_| act::fake::Plan {
-            out: None,
-            ends: None,
-        });
-        r.steps = Some(act::fake::kit(sp, ostep_max()));
+        let r = close_rig(&s, None, &["close", "auto-on", "", "show"], 12);
         assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
-        assert!(ins.borrow().is_empty(), "{:?}", ins.borrow());
         // set while closing, the notice left; said once the close was taken
         // back
         let ev = std::fs::read_to_string(s.paths.events()).unwrap();
@@ -5494,14 +5105,8 @@ mod tests {
     #[test]
     fn the_switch_set_on_while_closing_then_off_leaves_no_notice() {
         let s = setup("collect-host-act-notice-off");
-        let mut r = close_rig(&s, None, &["close", "auto-on", "auto-off", "", "show"], 12);
-        let (sp, ins) = act::fake::spawn(|_| act::fake::Plan {
-            out: None,
-            ends: None,
-        });
-        r.steps = Some(act::fake::kit(sp, ostep_max()));
+        let r = close_rig(&s, None, &["close", "auto-on", "auto-off", "", "show"], 12);
         assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
-        assert!(ins.borrow().is_empty(), "{:?}", ins.borrow());
         let ev = std::fs::read_to_string(s.paths.events()).unwrap_or_default();
         assert!(!ev.contains("chatq now continues chats"), "{ev}");
         let cfg: Value =
@@ -5896,10 +5501,7 @@ mod tests {
     #[test]
     fn a_settings_step_tells_the_console_reload_as_it_ends() {
         let s = setup("collect-host-console-config");
-        let (r, _) = step_rig(&s, "queue-show", 6, ostep_max(), |_| act::fake::Plan {
-            out: act::fake::answer(true, serde_json::json!([])),
-            ends: Some(Duration::ZERO),
-        });
+        let r = rig(&s, Some("queue-show"), false, 6);
         r.panel.later.borrow_mut().extend(["config maxRows 7"]);
         assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
         // the panel's `queue-show` as it starts; then a setting, saved by
@@ -5988,24 +5590,6 @@ mod tests {
     }
 
     #[test]
-    fn with_no_steps_an_acting_verb_is_said_off_once() {
-        let s = setup("collect-host-act-off");
-        // the chip's answer is the one acting verb still a step, where its
-        // jobs folder will not list
-        unlistable_queue(&s);
-        let mut r = rig(&s, Some("auto-chip s:abc dont"), false, 5);
-        r.panel.again = Some(Rc::default());
-        assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
-        let l = log(&s);
-        assert_eq!(
-            l.matches("panel auto-chip: helper step off - no steps here")
-                .count(),
-            1,
-            "{l}"
-        );
-    }
-
-    #[test]
     fn with_no_steps_a_setting_is_still_saved_by_the_host() {
         let s = setup("collect-host-act-config-native");
         let r = rig(&s, Some("config maxRows 5"), false, 5);
@@ -6073,25 +5657,23 @@ mod tests {
     }
 
     #[test]
-    fn a_card_is_answered_while_an_act_step_runs() {
+    fn a_card_is_answered_while_an_act_job_runs() {
         let s = setup("collect-host-card-beside-act");
-        unlistable_queue(&s);
-        let (mut r, ins) = step_rig(
-            &s,
-            "auto-chip s:abc dont",
-            6,
-            Duration::from_secs(60),
-            |_| act::fake::Plan {
-                out: act::fake::answer(false, serde_json::json!([])),
-                ends: Some(Duration::from_secs(30)),
-            },
-        );
+        let mut r = rig(&s, Some("auto-chip s:abc dont"), false, 6);
+        let (gate, hold) = std::sync::mpsc::channel::<()>();
+        let hold = std::sync::Mutex::new(hold);
+        let ins = stand_in(&mut r, move || {
+            let _ = hold.lock().unwrap().recv_timeout(Duration::from_secs(30));
+        });
+        // no wait for the job's answer: it has none until the host has ended
+        r.settle = false;
         r.panel.later.borrow_mut().push_back("card s:abc");
         r.panel.again = Some(Rc::default());
         assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
-        // the chip step is still running, and the card is there
-        assert_eq!(ins.borrow().len(), 1);
+        // the chip's job is still running, and the card is there
+        assert_eq!(ins.lock().unwrap().len(), 1);
         assert_eq!(card_json(&s)["key"], "s:abc");
+        drop(gate);
     }
 
     // --- usage's asks ([usage]), on a fake fetch -------------------------------
@@ -6180,12 +5762,6 @@ mod tests {
         let fake = Fake::default();
         let mut r = net_rig(&s, 8, &fake, roomy());
         r.panel.verb = Some("refresh");
-        // a step lane that would show any step the asks started
-        let (sp, ins) = act::fake::spawn(|_| act::fake::Plan {
-            out: None,
-            ends: Some(Duration::ZERO),
-        });
-        r.steps = Some(act::fake::kit(sp, ostep_max()));
         // the four fetches run on threads of their own: the pass after the
         // ask waits until all four have been asked
         let asked = fake.calls.clone();
@@ -6203,7 +5779,6 @@ mod tests {
                 "copilot".to_string()
             ]
         );
-        assert!(ins.borrow().is_empty(), "{:?}", ins.borrow());
         let sn = snap(&s);
         let usage = sn["header"]["usage"].as_array().unwrap().clone();
         assert_eq!(usage.len(), 1, "{usage:?}");
@@ -6280,15 +5855,8 @@ mod tests {
     #[test]
     fn with_no_net_lane_nothing_is_asked_and_a_refresh_is_taken() {
         let s = setup("collect-host-usage-none");
-        let mut r = rig(&s, Some("refresh"), false, 3);
-        let (sp, ins) = act::fake::spawn(|_| act::fake::Plan {
-            out: None,
-            ends: Some(Duration::ZERO),
-        });
-        // the act lanes run, the Mac's way: no usage step among them
-        r.steps = Some(act::fake::kit(sp, ostep_max()));
+        let r = rig(&s, Some("refresh"), false, 3);
         assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
-        assert!(ins.borrow().iter().all(|i| i["op"] != "usage"));
         let l = log(&s);
         assert!(!l.contains("refresh: not taken"), "{l}");
     }

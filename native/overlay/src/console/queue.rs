@@ -1533,7 +1533,7 @@ impl Shell {
             return self.answer("no waiting prompt to save", "warn");
         }
         match self.edit_to_save() {
-            Ok(text) => self.job_step(&id, "save", "", &text),
+            Ok(text) => self.job_write(&id, "save", "", &text),
             Err(a) => a,
         }
     }
@@ -1568,7 +1568,7 @@ impl Shell {
             // emptied: no "send now" to a continue, and nothing to say
             Answered::Quiet("the second click of a double-click on send")
         } else if waits && (self.ui.get_edit_saves() || text.trim().is_empty()) {
-            self.job_step(&id, "now", "", "")
+            self.job_write(&id, "now", "", "")
         } else if text.trim().is_empty() {
             self.answer("nothing written yet", "warn")
         } else {
@@ -1915,7 +1915,7 @@ impl Shell {
         }
         self.queue.borrow_mut().confirm = None;
         self.queue_now();
-        self.job_step(id, "cancel", "", "")
+        self.job_write(id, "cancel", "", "")
     }
 
     /// A click on a job's bin (`Invoke-ChatConsoleJobAction`

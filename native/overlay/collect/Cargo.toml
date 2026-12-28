@@ -30,6 +30,18 @@ zeroize = "1.9.1"
 # Mac's name, the free space, this process's footprint
 libc = "0.2.191"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# src/sys/trash.rs only: NSFileManager's move to the Trash. The overlay's own
+# versions
+objc2 = "0.6.5"
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSError",
+    "NSFileManager",
+    "NSString",
+    "NSURL",
+] }
+
 [target.'cfg(windows)'.dependencies]
 # src/sys only: the process table, the window in front, the drive type,
 # the machine name, the collector's own memory and Windows' (the commit

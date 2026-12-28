@@ -6,10 +6,10 @@
 //! something must outlive it, and the next version's exe may lack the verb
 //! or be blocked, which the old one can see and hand over.
 //!
-//! Nothing started yet: hand over to PowerShell, which says what is missing.
-//! Something started and died: log it here. There is no other host.
+//! Nothing to start, or something started that died: a line in overlay.log.
+//! There is no other host.
 
-use super::{HostLog, close, life};
+use super::{HostLog, close};
 use crate::paths::{OverlayPaths, user_home};
 use crate::sys::spawn;
 use crate::usage_fetch::proc::cli_version;
@@ -30,7 +30,7 @@ pub const STEP: Duration = Duration::from_millis(100);
 /// How long a restart waits for the ending host to go.
 pub const PID_WAIT: Duration = Duration::from_secs(10);
 
-/// A good start, or handed over to PowerShell.
+/// A good start.
 pub const DONE: i32 = 0;
 /// `--launch` started nothing: Start-ChatOverlayLauncher starts it the old
 /// way, which logs Windows' own words.
@@ -38,7 +38,7 @@ pub const NOT_SPAWNED: i32 = 1;
 /// The host did not start, and the line is in overlay.log. Not 1, which a
 /// killed process returns too.
 pub const NOT_STARTED: i32 = 4;
-/// The launcher failed after it had started the host: PowerShell must not
+/// The launcher failed after it had started the host: the shell must not
 /// start a second one.
 pub const BROKE: i32 = 5;
 
@@ -59,8 +59,7 @@ pub fn exe_path(p: &Paths, version: &str) -> PathBuf {
 }
 
 /// [Get-ChatOverlayPanelExe](src/overlay.ps1) for a restart: the version the
-/// loader on disk says, its exe there. None where either is not: PowerShell
-/// is handed the start, and says what is missing. On Unix it needs its exec
+/// loader on disk says, its exe there. None where either is not. On Unix it needs its exec
 /// bit too; on a Mac it must also say that version to `--version`.
 pub fn wanted(paths: &OverlayPaths) -> Option<PathBuf> {
     wanted_on(paths, cfg!(target_os = "macos"), &|exe| {
@@ -119,7 +118,7 @@ impl Started for spawn::Kept {
 }
 
 /// Whether host-starts.json has a start of `pid`. Each pid is compared as
-/// text, as PowerShell does; [life::Starts::read] would drop the whole list
+/// text, as PowerShell does; [super::life::Starts::read] would drop the whole list
 /// for one bad field.
 fn counted(starts: &Path, pid: u32) -> bool {
     let v = fsx::read_json(starts, Flavour::Desktop);
@@ -201,15 +200,10 @@ fn watch(paths: &OverlayPaths, child: &mut dyn Started) -> i32 {
     .unwrap_or(BROKE)
 }
 
-/// The restart through PowerShell, where this exe cannot do it.
-fn hand_over(paths: &OverlayPaths, open: bool) -> i32 {
-    match life::relaunch_ps(paths, open) {
-        Ok(()) => DONE,
-        Err(e) => {
-            HostLog::new(paths.overlay_log()).line(&format!("the next overlay did not start: {e}"));
-            NOT_STARTED
-        }
-    }
+/// A start this exe cannot make: a line in overlay.log, and no other host.
+fn not_started(paths: &OverlayPaths, why: &str) -> i32 {
+    HostLog::new(paths.overlay_log()).line(&format!("the next overlay did not start: {why}"));
+    NOT_STARTED
 }
 
 /// `--launch`: starts this exe as the host and watches it. The shell picked
@@ -234,12 +228,18 @@ pub fn relaunch(data: &str, pid: u32, open: bool) -> i32 {
 /// The exe of the version the loader names, started and watched.
 fn start_wanted(paths: &OverlayPaths, data: &str, open: bool) -> i32 {
     let Some(exe) = wanted(paths) else {
-        return hand_over(paths, open);
+        let why = match read_loader_version(&paths.script()) {
+            Some(v) => format!(
+                "{} is missing or cannot run",
+                exe_path(&paths.core, &v).display()
+            ),
+            None => "the version in Chat-Session-Agent-Mk5.ps1 cannot be read".into(),
+        };
+        return not_started(paths, &why);
     };
     match start(&exe, data, open) {
         Ok(mut child) => watch(paths, &mut child),
-        // PowerShell tries once more, and logs Windows' own words
-        Err(_) => hand_over(paths, open),
+        Err(e) => not_started(paths, &format!("{}: {e}", exe.display())),
     }
 }
 
@@ -398,6 +398,29 @@ mod tests {
         assert!(!env.contains("\npsmodulepath="), "{env}");
     }
 
+    #[test]
+    fn a_start_with_no_exe_of_the_loaders_version_is_a_line_and_nothing_else() {
+        let d = dir("collect-launch-no-exe");
+        let data = d.join("data").to_string_lossy().into_owned();
+        let paths = OverlayPaths::from_data(&data);
+        std::fs::create_dir_all(paths.data()).unwrap();
+        std::fs::write(paths.script(), "$script:ChatVersion = '2.0.0'\n").unwrap();
+        assert_eq!(start_wanted(&paths, &data, false), NOT_STARTED);
+        let log = std::fs::read_to_string(paths.overlay_log()).unwrap();
+        assert!(
+            log.contains("  the next overlay did not start: ")
+                && log.ends_with(" is missing or cannot run\n"),
+            "{log}"
+        );
+        std::fs::remove_file(paths.script()).unwrap();
+        assert_eq!(start_wanted(&paths, &data, false), NOT_STARTED);
+        let log = std::fs::read_to_string(paths.overlay_log()).unwrap();
+        assert!(
+            log.ends_with("the version in Chat-Session-Agent-Mk5.ps1 cannot be read\n"),
+            "{log}"
+        );
+    }
+
     #[cfg(windows)]
     #[test]
     fn a_relaunch_waits_for_the_ending_host_to_go() {
@@ -474,31 +497,21 @@ mod tests {
         format!("[ \"$1\" = --version ] && exec echo 'chatq-overlay {version}'\nexit {code}")
     }
 
-    /// A Mac root whose step PowerShell is a stand-in that writes `ps.txt`
-    /// where it is started.
+    /// A Mac root whose loader says 2.0.0.
     #[cfg(target_os = "macos")]
-    fn mac_root(name: &str) -> (PathBuf, String, OverlayPaths) {
+    fn mac_root(name: &str) -> (String, OverlayPaths) {
         let d = std::path::absolute(dir(name)).unwrap();
         let data = d.join("data").to_string_lossy().into_owned();
         let paths = OverlayPaths::from_data(&data);
         std::fs::create_dir_all(paths.data()).unwrap();
         std::fs::write(paths.script(), "$script:ChatVersion = '2.0.0'\n").unwrap();
-        let ps = d.join("pwsh-stand-in");
-        script(
-            &ps,
-            &format!("echo started > '{}'", d.join("ps.txt").display()),
-        );
-        let cfg = serde_json::json!({
-            "overlay": { "stepPowerShell": ps.to_string_lossy() }
-        });
-        std::fs::write(paths.core.config(), cfg.to_string()).unwrap();
-        (d, data, paths)
+        (data, paths)
     }
 
     #[cfg(target_os = "macos")]
     #[test]
     fn a_macs_relaunch_waits_and_a_dead_start_starts_nothing_else() {
-        let (d, data, paths) = mac_root("collect-launch-mac");
+        let (data, paths) = mac_root("collect-launch-mac");
         script(&exe_path(&paths.core, "2.0.0"), &says("2.0.0", 2));
         assert_eq!(wanted(&paths), Some(exe_path(&paths.core, "2.0.0")));
         let ending = spawn::launch_kept("/bin/sleep", &["2".into()], "/", &[]).unwrap();
@@ -507,8 +520,6 @@ mod tests {
             ending.code().is_some(),
             "the next host was started while the last still ran"
         );
-        std::thread::sleep(Duration::from_secs(1));
-        assert!(!d.join("ps.txt").exists(), "a PowerShell was started");
         let log = std::fs::read_to_string(paths.overlay_log()).unwrap();
         assert!(
             log.ends_with("(it exited (2) before it took the lock) - cyberdeck tries again\n"),
@@ -520,7 +531,7 @@ mod tests {
     #[test]
     fn a_mac_wants_no_exe_without_the_exec_bit_or_its_version() {
         use std::os::unix::fs::PermissionsExt;
-        let (_, _, paths) = mac_root("collect-launch-mac-wanted");
+        let (_, paths) = mac_root("collect-launch-mac-wanted");
         let at = exe_path(&paths.core, "2.0.0");
         script(&at, &says("1.9.9", 0));
         assert_eq!(wanted(&paths), None);

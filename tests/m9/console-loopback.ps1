@@ -853,7 +853,7 @@ exit 0
         $null = Wait-For { (Test-Path -LiteralPath $openLog) -and (Get-Verbs "opened s:$($g[2]) 0") -eq 1 } 5000
         $seam = if (Test-Path -LiteralPath $openLog) { [IO.File]::ReadAllText($openLog) } else { '' }
         Check 'open starts the child: its command line reaches the seam with the chat, its folder and the claude home, and the host is told how it ended' (
-            $seam -like "*Show-ChatFresh -Via chip -SessionId '$($g[2])' -Cwd '$Data'*" -and $seam -like "*-ConfigDir '$(Join-Path $Data 'claude')'*" -and (Get-Verbs "opened s:$($g[2]) 0") -eq 1 -and (Get-Text 'status') -eq 'now tracking ''delete me''') "seam $seam status $(Get-Text 'status') cmd $(Get-Cmd)"
+            $seam -like "*open -SessionId '$($g[2])' -Cwd '$Data'*" -and $seam -like "*-ConfigDir '$(Join-Path $Data 'claude')'*" -and (Get-Verbs "opened s:$($g[2]) 0") -eq 1 -and (Get-Text 'status') -eq 'now tracking ''delete me''') "seam $seam status $(Get-Text 'status') cmd $(Get-Cmd)"
 
         # --- K26: nothing here deletes a chat: not one open, one a queued prompt holds or one of the index
         Write-Snap
@@ -1001,10 +1001,10 @@ exit 0
         Check 'details: a running Claude job has Watch in VS Code, on, and no Open' (
             $ja.ContainsKey('Watch in VS Code') -and $ja['Watch in VS Code'][1] -eq 'jobopen:jq-run' -and $ja['Watch in VS Code'][2] -eq 'on' -and -not $ja.ContainsKey('Open in VS Code')) "acts $(Get-Text 'job-acts')"
         Send-Drive 'click jobopen:jq-run'
-        $null = Wait-For { (Test-Path -LiteralPath $qOpen) -and ([IO.File]::ReadAllText($qOpen)) -like '*Show-ChatFresh*' } 6000
+        $null = Wait-For { (Test-Path -LiteralPath $qOpen) -and ([IO.File]::ReadAllText($qOpen)) -like '*open -SessionId*' } 6000
         $seam = if (Test-Path -LiteralPath $qOpen) { [IO.File]::ReadAllText($qOpen) } else { '' }
         Check 'details: Watch in VS Code starts the open for the job''s chat, its session and folder on the seam' (
-            $seam -like "*Show-ChatFresh -Via chip -SessionId '$sq' -Cwd '$Data'*") "seam $seam status $(Get-Text 'status')"
+            $seam -like "*open -SessionId '$sq' -Cwd '$Data'*") "seam $seam status $(Get-Text 'status')"
 
         Send-Drive 'click cancel:jq-run'
         Check 'the Cancel bin asks first: sure?, and the run is left alone' (

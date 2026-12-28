@@ -104,6 +104,7 @@ impl Chat {
             asked: None,
             keep: Arc::new(guard::remove),
             across: false,
+            takes: Arc::new(|_| true),
             step: None,
             bin: {
                 let n = self.binned.clone();

@@ -635,5 +635,28 @@ done
 stop_overlay
 stop_watcher
 
+# ---- case 11: a deleted chat goes to the Trash --------------------------------------------
+# on a CI runner only: the Trash is the user's own, the one thing outside $SMOKE
+# that a case writes to
+if [ -z "${RUNNER_TEMP-}" ]; then
+    echo 'SKIP case 11: a delete into the Trash - only on a CI runner'
+else
+    sid=smoke-trash-$$
+    d=$CLAUDE_CONFIG_DIR/projects/$(printf %s "$SMOKE/proj" | sed 's/[^A-Za-z0-9]/-/g')
+    mkdir -p "$d" "$SMOKE/trash/data/queue"
+    printf '{"type":"user","sessionId":"%s","timestamp":"2026-01-01T00:00:00.000Z","message":{"role":"user","content":"throwaway"}}\n' "$sid" > "$d/$sid.jsonl"
+    "$exe" --chat-act --format 1 --act delete --data "$SMOKE/trash/data" --sid "$sid" \
+        --cwd "$SMOKE/proj" --title 'smoke trash' --home "$CLAUDE_CONFIG_DIR" \
+        --transcript "$d/$sid.jsonl" --out "$SMOKE/trash/out.json" ||
+        no "--chat-act kept it: $(cat "$SMOKE/trash/out.json" 2>/dev/null)"
+    [ ! -e "$d/$sid.jsonl" ] || no 'the transcript is still there'
+    if [ -e "$REAL_HOME/.Trash/$sid.jsonl" ]; then
+        rm -f "$REAL_HOME/.Trash/$sid.jsonl"
+    else
+        no 'no file of that name in the Trash'
+    fi
+    verdict 11 'a deleted chat goes to the Trash'
+fi
+
 echo "mac-smoke: $FAILED case(s) failed"
 [ "$FAILED" = 0 ]

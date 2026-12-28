@@ -1,4 +1,5 @@
-//! A file or a folder into the Recycle Bin, for [crate::remove::recycle].
+//! A file or a folder into the Recycle Bin or the Mac's Trash, for
+//! [crate::remove::recycle].
 
 use std::io;
 use std::path::Path;
@@ -25,6 +26,7 @@ use std::path::Path;
 /// LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF
 /// CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH
 /// THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE."
+#[cfg(windows)]
 pub fn recycle_item(path: &Path) -> io::Result<()> {
     use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
     use windows::Win32::UI::Shell::{
@@ -67,6 +69,7 @@ pub fn recycle_item(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(windows)]
 fn recycle_on(path: &Path) -> windows::core::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows::Win32::UI::Shell::{
@@ -99,39 +102,30 @@ fn recycle_on(path: &Path) -> windows::core::Result<()> {
     }
 }
 
-/// `FOF_ALLOWUNDO` is the bin; the rest is no window and no question. A file
-/// another process holds without sharing its delete stays, as it does for a
-/// plain delete.
-pub fn trash(path: &Path) -> io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows::Win32::UI::Shell::{
-        FO_DELETE, FOF_ALLOWUNDO, FOF_NO_UI, SHFILEOPSTRUCTW, SHFileOperationW,
+/// `NSFileManager trashItemAtURL`, which moves to the Trash or fails: a
+/// volume with none, or a file macOS will not move, stays, and the error is
+/// `Unsupported`. Finder's own "Put Back" may not be offered for it (a macOS
+/// limit); dragging it out of the Trash restores it.
+///
+/// The call is that of the `trash` crate 5.2.5 (src/macos/mod.rs,
+/// `delete_using_file_mgr`), MIT, Copyright (c) 2019 Artur Barnabas Kovacs
+/// (https://github.com/Byron/trash-rs), under the notice above.
+#[cfg(target_os = "macos")]
+pub fn recycle_item(path: &Path) -> io::Result<()> {
+    use objc2_foundation::{NSFileManager, NSString, NSURL};
+    // a Mac's file names are UTF-8; one that is not stays
+    let Some(name) = path.to_str() else {
+        return Err(io::ErrorKind::Unsupported.into());
     };
-    use windows::core::PCWSTR;
-    // backslashes alone, and a list of one: its own end, then the list's
-    let from: Vec<u16> = path
-        .as_os_str()
-        .encode_wide()
-        .map(|c| {
-            if c == u16::from(b'/') {
-                u16::from(b'\\')
-            } else {
-                c
-            }
-        })
-        .chain([0, 0])
-        .collect();
-    let mut op = SHFILEOPSTRUCTW {
-        wFunc: FO_DELETE,
-        pFrom: PCWSTR(from.as_ptr()),
-        fFlags: (FOF_ALLOWUNDO | FOF_NO_UI).0 as u16,
-        ..Default::default()
-    };
-    // SAFETY: `op` and `from` outlive the call, and `from` ends in two NULs
-    let code = unsafe { SHFileOperationW(&mut op) };
-    if code != 0 {
-        return Err(io::Error::other(format!("the Recycle Bin said {code}")));
-    }
+    objc2::rc::autoreleasepool(|_| {
+        let url = NSURL::fileURLWithPath(&NSString::from_str(name));
+        NSFileManager::defaultManager()
+            .trashItemAtURL_resultingItemURL_error(&url, None)
+            .map_err(|e| {
+                let said = format!("the Trash said {} {}", e.domain(), e.code());
+                io::Error::new(io::ErrorKind::Unsupported, said)
+            })
+    })?;
     if std::fs::symlink_metadata(path).is_ok() {
         return Err(io::Error::other("still on disk"));
     }

@@ -13,8 +13,8 @@
 //! request is kept and its `asked` shown with the id masked. The wait is the
 //! case's `ackWait` ms, polled every 25 ms.
 //!
-//! Cases 9 and 10 of the arm (a prompt queued for the chat) are the step's:
-//! they are checked to be sent there (`needs_step`), not run.
+//! Cases 9 and 10 of the arm (a prompt queued for the chat) pin the job
+//! holds.
 //!
 //! Off Windows the made files and the index's paths have this system's
 //! separators, and the cases with a file another process holds open are left
@@ -26,8 +26,7 @@ use chatq_core::fsx::{self, try_lock};
 use chatq_core::time::{Flavour, Instant, Zone, parse_stamp_in, stamp_in};
 use chatq_overlay_collect::remove::store::{self, Reload, csv_records};
 use chatq_overlay_collect::remove::{
-    RemoveEnv, RemoveSeams, answer, claude_tab_label, close_tabs, deletable, guard, leftovers,
-    needs_step, said,
+    RemoveEnv, RemoveSeams, answer, claude_tab_label, close_tabs, deletable, guard, leftovers, said,
 };
 use chatq_overlay_collect::types::Proc;
 use chrono::{Duration, FixedOffset, TimeZone, Utc};
@@ -37,6 +36,14 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration as Wait;
+
+/// data/logs/jobs.log as the generator reads it: without the stamps.
+fn jobs_log(dir: &Path) -> Value {
+    let t = fs::read_to_string(dir.join("logs").join("jobs.log")).unwrap_or_default();
+    t.lines()
+        .filter_map(|l| l.split_once("  ").map(|(_, said)| json!(said)))
+        .collect()
+}
 
 /// The generator's pinned clock.
 fn pinned() -> Instant {
@@ -226,6 +233,7 @@ fn seams(inp: &Value, real: bool, dir: &Path) -> (RemoveSeams, Arc<Mutex<Option<
         bin: Arc::new(guard::remove),
         keep: Arc::new(guard::remove),
         across: false,
+        takes: Arc::new(|_| true),
         step: None,
     };
     (sm, kept)
@@ -583,16 +591,6 @@ fn run(case: &Case, i: usize, fl: Flavour, rep: &mut Report) {
                 }
                 "remove" => {
                     let row = Some(&inp["row"]).filter(|r| !r.is_null());
-                    if case.name.starts_with("remove 9:") || case.name.starts_with("remove 10:") {
-                        let sidv = row.map(|r| s(&r["sessionId"]).to_string()).unwrap();
-                        assert!(
-                            needs_step(&env.queue_dir, fl, &sidv),
-                            "{}: the step's, with a prompt queued",
-                            case.name
-                        );
-                        rep.pass();
-                        return;
-                    }
                     let _hold = hold(inp, &dir);
                     let _lock = lock(inp, &dir);
                     let mut log = Vec::new();
@@ -611,8 +609,7 @@ fn run(case: &Case, i: usize, fl: Flavour, rep: &mut Report) {
                         "files": tree(&dir),
                         "tomb": tomb_of(&dir),
                         "index": index_rows(&dir),
-                        // jobs.log is the step's
-                        "jobsLog": [],
+                        "jobsLog": jobs_log(&dir),
                         "reload": reload_of(&dir),
                         "asked": asked_of(&asked, &dir),
                         "manifest": manifest_of(&dir),
@@ -661,6 +658,7 @@ fn a_process_table_that_will_not_read_refuses_the_verb() {
         bin: Arc::new(guard::remove),
         keep: Arc::new(guard::remove),
         across: false,
+        takes: Arc::new(|_| true),
         step: None,
     };
     let row = json!({ "key": "k1", "kind": "session", "sessionId": sid, "status": "idle",
@@ -700,6 +698,7 @@ fn an_antigravity_row_is_kept_and_its_store_untouched() {
         bin: Arc::new(guard::remove),
         keep: Arc::new(guard::remove),
         across: false,
+        takes: Arc::new(|_| true),
         step: None,
     };
     let row = json!({ "key": "k1", "kind": "session", "provider": "antigravity", "sessionId": sid,
@@ -778,13 +777,14 @@ fn quiet() -> RemoveSeams {
         bin: Arc::new(guard::remove),
         keep: Arc::new(guard::remove),
         across: false,
+        takes: Arc::new(|_| true),
         step: None,
     }
 }
 
-/// A delete that went through also drops the chat's parked jobs
-/// (needs-input, failed), and only those: a queued one is the step's, another
-/// chat's stays.
+/// A queued prompt keeps the chat, and the row says which. Once it is gone a
+/// delete goes through and also drops the chat's parked jobs (needs-input,
+/// failed), another chat's staying.
 #[test]
 fn a_delete_drops_the_chats_parked_jobs() {
     let fl = Flavour::Core;
@@ -795,15 +795,22 @@ fn a_delete_drops_the_chats_parked_jobs() {
     let env = env_of(&inp, &dir, fl);
     let row = json!({ "key": "k1", "kind": "session", "sessionId": sid, "status": "idle",
         "where": "panel", "cwd": "C:/p/hc", "title": "t" });
+    let q = dir.join("queue");
+    let r = answer("delete k1", Some(&row), &env, &quiet(), &mut |_| {}).expect("answered");
+    assert!(!r.done, "a queued prompt holds it");
+    assert!(json!(r.say).to_string().contains("has #3 queued for it"));
+    assert!(
+        q.join("20261208-025821-0001.json").exists(),
+        "nothing dropped"
+    );
+    fs::remove_file(q.join("20261208-025821-0003.json")).unwrap();
     let r = answer("delete k1", Some(&row), &env, &quiet(), &mut |_| {}).expect("answered");
     assert!(r.done, "deleted");
-    let q = dir.join("queue");
     assert!(
         !q.join("20261208-025821-0001.json").exists(),
         "needs-input goes"
     );
     assert!(!q.join("20261208-025821-0002.json").exists(), "failed goes");
-    assert!(q.join("20261208-025821-0003.json").exists(), "queued stays");
     assert!(
         q.join("20261208-025821-0004.json").exists(),
         "another chat's stays"
@@ -812,8 +819,8 @@ fn a_delete_drops_the_chats_parked_jobs() {
 
 /// A deleted chat's transcript and what it leaves go through the seam that is
 /// the Recycle Bin outside a test. A transcript it does not take is kept with
-/// all it has, never removed another way; a leftover it does not take is
-/// removed.
+/// all it has; a leftover it does not take stays too: nothing is removed
+/// another way.
 #[test]
 fn a_delete_goes_to_the_bin_and_a_kept_transcript_keeps_all() {
     let fl = Flavour::Core;
@@ -845,7 +852,13 @@ fn a_delete_goes_to_the_bin_and_a_kept_transcript_keeps_all() {
         let r = answer("delete k1", Some(&row), &env, &sm, &mut |_| {}).expect("answered");
         assert_eq!(r.done, takes_file);
         assert_eq!(transcript.exists(), !takes_file);
-        assert_eq!(sidecar.exists(), !takes_file);
+        assert!(sidecar.exists(), "what the bin does not take stays");
+        let said = json!(r.say).to_string();
+        assert_eq!(
+            said.contains("Some of its files stayed on disk: they are held open"),
+            takes_file,
+            "{said}"
+        );
         let asked = asked.lock().unwrap();
         assert_eq!(asked.len(), if takes_file { 2 } else { 1 }, "{asked:?}");
     }
@@ -875,6 +888,13 @@ fn a_refused_delete_and_an_archive_drop_no_job() {
     let r = answer("delete k1", Some(&row("busy")), &env, &quiet(), &mut |_| {}).expect("answered");
     assert!(!r.done, "a busy chat is kept");
     kept("a refused delete");
+    fs::remove_file(q.join("20261208-025821-0003.json")).unwrap();
+    let kept = |what: &str| {
+        for n in ["0001", "0002", "0004"] {
+            let f = q.join(format!("20261208-025821-{n}.json"));
+            assert!(f.exists(), "{what}: job {n} stays");
+        }
+    };
     let r = answer(
         "archive k1",
         Some(&row("idle")),
@@ -1386,4 +1406,116 @@ fn a_stray_dot_jsonl_takes_nothing_that_is_not_its_own() {
     for (p, t) in &files {
         assert!(holds(p, t), "{} stays", p.display());
     }
+}
+
+// --- the auto-continue of a chat that is then kept -----------------------------
+
+/// A chat with a queued auto-continue, its prompt file, under `dir`; the
+/// job's file and what it holds.
+fn auto_chat(dir: &Path) -> (PathBuf, PathBuf, String) {
+    let files = chat_files(dir);
+    let job = dir.join("queue").join("20261208-025821-0007.json");
+    let text = json!({ "id": "20261208-025821-0007", "seq": 7, "state": "queued",
+        "kind": "continue", "provider": "claude", "auto": true, "sessionId": KSID,
+        "title": "t", "promptFile": "#7 t.md",
+        "history": [{ "at": "2026-10-15T04:00:00.000Z", "state": "queued", "why": "added" }] })
+    .to_string();
+    put(&job, text.as_bytes());
+    put(&dir.join("queue").join("#7 t.md"), b"continue");
+    (files[0].0.clone(), job, text)
+}
+
+fn json_of(p: &Path) -> Value {
+    serde_json::from_str(&fs::read_to_string(p).unwrap()).unwrap()
+}
+
+/// A bin that would not take the chat is asked first: the job is not touched,
+/// no window is asked to close a tab, and nothing else is written.
+#[test]
+fn a_chat_the_bin_would_not_take_keeps_its_auto_continue_untouched() {
+    for (n, op, across, none) in [
+        (9500, "delete", false, "nothing deleted"),
+        (9501, "archive", true, "nothing archived"),
+    ] {
+        let dir = fresh(n, Flavour::Core);
+        let (transcript, job, text) = auto_chat(&dir);
+        let sm = RemoveSeams {
+            across,
+            takes: Arc::new(|_| false),
+            bin: Arc::new(|p, _| panic!("{} sent to the bin", p.display())),
+            keep: Arc::new(|p, _| panic!("{} sent to the bin", p.display())),
+            step: Some(Arc::new(|s: &str| panic!("a step was taken: {s}"))),
+            ..quiet()
+        };
+        let (done, say) = act_on(op, KSID, &dir, &sm).unwrap();
+        assert!(!done && say.contains(none), "{say}");
+        assert!(transcript.exists());
+        assert_eq!(fs::read_to_string(&job).unwrap(), text, "{op}: untouched");
+        assert!(!dir.join("logs").join("jobs.log").exists(), "{op}");
+    }
+}
+
+/// The bin that refuses at the move itself: the auto-continue, set aside so
+/// that no watcher starts it meanwhile, is queued again as it was.
+#[test]
+fn a_chat_the_move_keeps_has_its_auto_continue_back() {
+    for (n, op, across) in [(9502, "delete", false), (9503, "archive", true)] {
+        let dir = fresh(n, Flavour::Core);
+        let (transcript, job, text) = auto_chat(&dir);
+        let seen = Arc::new(Mutex::new(Value::Null));
+        let (at, meanwhile) = (seen.clone(), job.clone());
+        let refuse = move || {
+            *at.lock().unwrap() = json_of(&meanwhile);
+            Err(std::io::ErrorKind::Unsupported.into())
+        };
+        let other = refuse.clone();
+        let sm = RemoveSeams {
+            across,
+            bin: Arc::new(move |_, _| refuse()),
+            keep: Arc::new(move |_, _| other()),
+            ..quiet()
+        };
+        let (done, say) = act_on(op, KSID, &dir, &sm).unwrap();
+        assert!(!done, "{say}");
+        assert!(transcript.exists());
+        assert_eq!(seen.lock().unwrap()["state"], "failed", "{op}: set aside");
+        let was: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(json_of(&job), was, "{op}: back as it was");
+        assert!(dir.join("queue").join("#7 t.md").exists());
+    }
+}
+
+/// Open in a window whose tab cannot be told apart, the chat is not archived
+/// and its auto-continue is queued again as it was.
+#[test]
+fn a_chat_kept_for_its_tab_has_its_auto_continue_back() {
+    let dir = fresh(9505, Flavour::Core);
+    let (transcript, job, text) = auto_chat(&dir);
+    put(
+        &dir.join("home").join("sessions").join("5010.json"),
+        json!({ "pid": 5010, "sessionId": KSID, "status": "idle", "kind": "interactive",
+            "entrypoint": "claude-vscode", "cwd": "C:/p/hc" })
+        .to_string()
+        .as_bytes(),
+    );
+    let sm = RemoveSeams {
+        alive: Some(Arc::new(|_| true)),
+        ..quiet()
+    };
+    let (done, say) = act_on("archive", KSID, &dir, &sm).unwrap();
+    assert!(!done && say.contains("cannot be told apart"), "{say}");
+    assert!(transcript.exists());
+    let was: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(json_of(&job), was);
+}
+
+/// The chat gone, its auto-continue goes with it, logged as it was: queued.
+#[test]
+fn a_delete_that_goes_through_removes_the_auto_continue() {
+    let dir = fresh(9504, Flavour::Core);
+    let (transcript, job, _) = auto_chat(&dir);
+    assert!(act_on("delete", KSID, &dir, &quiet()).unwrap().0);
+    assert!(!transcript.exists() && !job.exists());
+    let log = fs::read_to_string(dir.join("logs").join("jobs.log")).unwrap();
+    assert!(log.contains("#7 removed by chatrm (was queued)"), "{log}");
 }

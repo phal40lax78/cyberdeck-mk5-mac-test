@@ -18,9 +18,6 @@
 //!   not read) is an `Err` here, which the host answers as it answers a step
 //!   that failed - the row back, the chat said to be perhaps not deleted -
 //!   where the step's own catch only logs;
-//! - a chat a queued or running prompt holds is the step's
-//!   ([needs_step]): Test-ChatJobsHold also drops an auto-continue's queued
-//!   job and writes jobs.log, which stay PowerShell's;
 //! - the tombstone is UTF-8, with a BOM when the file is new; the index's
 //!   rows are taken out of the text where they lie, not written out again;
 //!   neither's failure fails the delete ([store]);
@@ -73,7 +70,7 @@ pub struct RemoveEnv {
     pub reload_path: PathBuf,
     /// `$script:ChatSignalLockPath`
     pub signal_lock: PathBuf,
-    /// where Get-ChatqJobs looks ([needs_step])
+    /// where Get-ChatqJobs looks
     pub queue_dir: PathBuf,
     /// `$script:ChatCloseRequestPath`
     pub close_request: PathBuf,
@@ -120,6 +117,7 @@ type Now = Arc<dyn Fn() -> Instant + Send + Sync>;
 type Asked = Arc<dyn Fn(&Value) + Send + Sync>;
 type Bin = Arc<dyn Fn(&Path, &[&Path]) -> io::Result<()> + Send + Sync>;
 type Step = Arc<dyn Fn(&str) + Send + Sync>;
+type Takes = Arc<dyn Fn(&Path) -> bool + Send + Sync>;
 
 /// What a test replaces, as [Seams] does for the passes: the process table
 /// (which hosts of the open tabs run, whether Code does), whether a
@@ -140,6 +138,9 @@ pub struct RemoveSeams {
     pub keep: Bin,
     /// a test hook: take the archive to be on another volume
     pub across: bool,
+    /// whether the bin or the Trash would take a file or a folder, asked
+    /// before anything is changed
+    pub takes: Takes,
     /// a test hook: called after each step of an archive or a delete
     pub step: Option<Step>,
 }
@@ -155,6 +156,7 @@ impl RemoveSeams {
             bin: Arc::new(recycle::remove),
             keep: Arc::new(recycle::remove_kept),
             across: false,
+            takes: real_takes(),
             step: None,
         }
     }
@@ -173,25 +175,36 @@ impl RemoveSeams {
     }
 }
 
+fn real_takes() -> Takes {
+    // where there is no bin yet, [recycle::remove] takes the file for good
+    // and nothing is to be asked (DEFERRED.md)
+    if cfg!(any(windows, target_os = "macos")) {
+        Arc::new(binok::takes)
+    } else {
+        Arc::new(|_| true)
+    }
+}
+
 /// One answer's working: the seams, and the process table taken once.
 struct Cx<'a> {
     env: &'a RemoveEnv,
     seams: &'a RemoveSeams,
     procs: Option<Option<Vec<Proc>>>,
-    /// a file the bin will not take stays where it is, not removed for good:
-    /// the phone's delete ([chatact])
-    keep_unbinned: bool,
 }
 
-/// What [chatact] adds to [by_id], in the places
-/// [Remove-ChatSessionById](src/chatrm.ps1) has it: each Some is what to say
-/// while the chat is kept.
+/// What keeps a chat, inside [by_id], in the places
+/// [Remove-ChatSessionById](src/chatrm.ps1) has it ([chatact]): each Some is
+/// what to say while the chat is kept.
 trait Gate {
     /// before anything is written: the chat's transcript and id, and its
     /// quoted title
     fn refuse(&self, file: &Path, id: &str, t: &str) -> Option<String>;
     /// the last step before the first write to the chat
     fn before(&self, t: &str) -> Option<String>;
+    /// the chat stays after all: what was set aside for its going is back
+    fn release(&self);
+    /// it is over: what is still set aside goes
+    fn commit(&self);
 }
 
 impl Cx<'_> {
@@ -403,7 +416,6 @@ pub fn answer(
         env,
         seams,
         procs: None,
-        keep_unbinned: false,
     };
     if !archive
         && ieq(&text(get(row, "kind")), "job")
@@ -417,6 +429,8 @@ pub fn answer(
         }
     }
     let live = cx.live()?;
+    // a queued or running prompt keeps its chat
+    let jobs = job_paths(env).map(|paths| chatact::Jobs::new(env, seams, paths, &sid, archive));
     let (done, say, warn) = by_id(
         &mut cx,
         &sid,
@@ -424,7 +438,7 @@ pub fn answer(
         &text(get(row, "title")),
         &live,
         archive,
-        None,
+        jobs.as_ref().map(|j| j as &dyn Gate),
     )?;
     if done && !archive {
         drop_parked_jobs(&cx, &sid);
@@ -459,7 +473,7 @@ fn job_paths(env: &RemoveEnv) -> Option<chatq_core::paths::Paths> {
 
 /// A job that is parked: its prompt ended (`needs-input`, `failed`) and
 /// nothing is waiting to run it. A queued or running one holds its chat
-/// ([needs_step]).
+/// ([chatact]).
 fn parked(j: &Value) -> bool {
     chatq_core::jobs::state_in(j, &["needs-input", "failed"])
 }
@@ -506,8 +520,30 @@ fn remove_parked_job(cx: &Cx, key: &str, title: &str) -> Option<String> {
     }
 }
 
-/// [Remove-ChatSessionById](src/chatrm.ps1): done, and what to say.
+/// [Remove-ChatSessionById](src/chatrm.ps1): done, and what to say. The
+/// `gate`'s set-aside jobs are put back where it ends in an error, and go
+/// otherwise ([Gate::release], [Gate::commit]).
 fn by_id(
+    cx: &mut Cx,
+    sid: &str,
+    cwd: &str,
+    title: &str,
+    live: &[Entry],
+    archive: bool,
+    gate: Option<&dyn Gate>,
+) -> Result<(bool, String, bool), String> {
+    let done = go(cx, sid, cwd, title, live, archive, gate);
+    if let Some(g) = gate {
+        if done.is_err() {
+            g.release();
+        }
+        g.commit();
+    }
+    done
+}
+
+/// [by_id]'s work.
+fn go(
     cx: &mut Cx,
     sid: &str,
     cwd: &str,
@@ -555,15 +591,31 @@ fn by_id(
             "{t} is reached through a link out of its Claude folder - kept."
         ));
     }
+    // the bin is asked before anything is changed: no job set aside and no
+    // tab asked to close for a chat that is then kept
+    if !bin_takes(cx, &file, archive) {
+        return kept(if archive {
+            no_bin(&t).replace("nothing deleted", "nothing archived")
+        } else {
+            no_bin(&t)
+        });
+    }
+    let release = || {
+        if let Some(g) = gate {
+            g.release();
+        }
+    };
     if let Some(say) = gate.and_then(|g| g.refuse(&file, &id, &t)) {
         return kept(say);
     }
     let tabs = close_tabs(cx.env, cx.seams, &id, &rec_title)?;
     let left;
+    let mut stayed = None;
     if archive {
         // an open chat in a window that names no tab: its tab cannot be asked
         // to close, and the window would write the chat back
         if !mine.is_empty() && tabs.is_empty() {
+            release();
             return kept(format!(
                 "{t} is open in a VS Code window where its tab cannot be told apart - close it there, then archive it."
             ));
@@ -575,11 +627,13 @@ fn by_id(
         match save_archive(cx, &file, &id, &rec_title, &group, live, !tabs.is_empty()) {
             archive::Saved::Yes => {}
             archive::Saved::No => {
+                release();
                 return kept(format!(
                     "{t} could not be archived - another process holds it, or it is archived already."
                 ));
             }
             archive::Saved::NoBin => {
+                release();
                 return kept(no_bin(&t).replace("nothing deleted", "nothing archived"));
             }
         }
@@ -589,13 +643,17 @@ fn by_id(
         }
         left = ask_when_none(cx, &tabs, &id, &rec_title, false)?;
         match remove_session(cx, &file) {
-            Gone::Yes => {}
+            Gone::Yes(why) => stayed = why,
             Gone::Held => {
+                release();
                 return kept(format!(
                     "{t} is held open by another process - nothing deleted."
                 ));
             }
-            Gone::NoBin => return kept(no_bin(&t)),
+            Gone::NoBin => {
+                release();
+                return kept(no_bin(&t));
+            }
         }
     }
     let code = cx
@@ -625,17 +683,31 @@ fn by_id(
         );
     }
     let did = if archive { "Archived" } else { "Deleted" };
-    if left.is_empty() {
-        return Ok((true, format!("{did} {t}."), false));
-    }
-    let names = left.join(" and ");
-    Ok((
-        true,
+    let mut say = if left.is_empty() {
+        format!("{did} {t}.")
+    } else {
+        let names = left.join(" and ");
         format!(
             "{did} {t} - its tab in {names} may still be open (its label is shared with another chat). Close it there."
-        ),
-        true,
-    ))
+        )
+    };
+    if let Some(why) = stayed {
+        say.push_str(&format!(" Some of its files stayed on disk: {why}."));
+    }
+    Ok((true, say, !left.is_empty() || stayed.is_some()))
+}
+
+/// Whether the bin takes what the act would send there: of a delete the
+/// transcript and what it leaves, of an archive the transcript where the
+/// archive is on another volume.
+fn bin_takes(cx: &Cx, file: &Path, archive: bool) -> bool {
+    let takes = &cx.seams.takes;
+    if archive {
+        return !archive::crosses(cx, file) || takes(file);
+    }
+    let mut all = leftovers::of(file, cx.home(), cx.env.env.fl);
+    all.push(file.to_path_buf());
+    all.iter().all(|p| !there(p) || takes(p))
 }
 
 /// The ask of [by_id], only where [close_tabs] found no entry.
@@ -836,7 +908,8 @@ pub fn close_tabs(
 
 /// What [remove_session] did with the transcript.
 enum Gone {
-    Yes,
+    /// gone, and why some of what it left beside it stayed
+    Yes(Option<&'static str>),
     /// still there: another process holds it
     Held,
     /// still there: the Recycle Bin will not keep it
@@ -844,6 +917,11 @@ enum Gone {
 }
 
 fn no_bin(t: &str) -> String {
+    if cfg!(target_os = "macos") {
+        return format!(
+            "{t} cannot go to the Trash (its volume has none, or macOS would not move it there) - nothing deleted."
+        );
+    }
     format!(
         "{t} cannot go to the Recycle Bin (a network drive, the bin off, or a file too large or too deep for it) - nothing deleted."
     )
@@ -869,15 +947,28 @@ fn remove_session(cx: &mut Cx, file: &Path) -> Gone {
         };
     }
     cx.step("binned");
+    let mut stayed = None;
     for p in &extras {
-        // one the bin would not take is no reason to leave it behind
-        if there(p) && bin(p, &[&home]).is_err() && there(p) && !cx.keep_unbinned {
-            let _ = guard::remove(p, &[&home]);
+        // one the bin will not take stays: nothing is removed another way
+        if there(p) {
+            let binned = bin(p, &[&home]);
+            if there(p) {
+                stayed = Some(match binned {
+                    Err(err) if err.kind() == io::ErrorKind::Unsupported => {
+                        if cfg!(target_os = "macos") {
+                            "the Trash would not take them"
+                        } else {
+                            "the Recycle Bin would not take them"
+                        }
+                    }
+                    _ => "they are held open or could not be moved",
+                });
+            }
         }
         cx.step("removed");
     }
     store::drop_index_row(&e.index_path, file);
-    Gone::Yes
+    Gone::Yes(stayed)
 }
 
 /// [Save-ChatArchive](src/chatrm.ps1) of a Claude chat: not saved where it is
@@ -899,19 +990,4 @@ fn save_archive(
         return archive::Saved::No;
     }
     archive::save(cx, file, id, title, group)
-}
-
-/// A chat a queued or running prompt holds is kept by
-/// [Test-ChatJobsHold](src/chatrm.ps1), which first drops the auto-continue
-/// jobs queued for it and writes jobs.log: PowerShell's, so the host sends
-/// that chat's delete to the step.
-pub fn needs_step(queue_dir: &Path, fl: Flavour, sid: &str) -> bool {
-    !sid.is_empty()
-        && chatq_core::jobs::read_jobs(queue_dir, fl).iter().any(|j| {
-            ieq(&text(get(Some(j), "sessionId")), sid)
-                && matches!(
-                    text(get(Some(j), "state")).to_lowercase().as_str(),
-                    "queued" | "running"
-                )
-        })
 }

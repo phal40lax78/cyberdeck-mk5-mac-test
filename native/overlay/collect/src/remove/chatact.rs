@@ -5,15 +5,16 @@
 //! itself is the panel's [super::by_id], the chat's files into the Recycle
 //! Bin; where the bin cannot keep them the chat stays.
 
-use super::{Cx, Gate, RemoveEnv, RemoveSeams, archive, by_id, job_paths, no_bin, store::there};
+use super::{Cx, Gate, RemoveEnv, RemoveSeams, archive, by_id, job_paths, store::there};
 use crate::background::update_background;
 use crate::types::{Entry, Pass, TextEntry, TextState};
 use crate::words::text;
+use chatq_core::jobs::{Updated, set_prop, update_job};
 use chatq_core::json::{get, ieq, truthy};
 use chatq_core::movedon::{Shown, moved_on};
 use chatq_core::time::Instant;
 use serde_json::Value;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -101,13 +102,13 @@ pub fn run(
         })
     };
     let mut strict = seams.clone();
+    strict.takes = bin.clone();
     strict.bin = checked(seams.bin.clone());
     strict.keep = checked(seams.keep.clone());
     let mut cx = Cx {
         env,
         seams: &strict,
         procs: None,
-        keep_unbinned: true,
     };
     if !registry_reads(env) {
         return doubt(ask.archive, "the registry of open chats cannot be read");
@@ -122,12 +123,9 @@ pub fn run(
     }
     let gate = Holds {
         env,
-        seams: &strict,
-        paths,
-        sid: ask.sid,
+        jobs: Jobs::new(env, &strict, paths, ask.sid, ask.archive),
         archive: ask.archive,
         transcript: ask.transcript,
-        bin: bin.as_ref(),
         doubt: Cell::new(None),
     };
     let done = by_id(
@@ -206,22 +204,44 @@ fn working_in_background(cx: &Cx, ask: &Ask, live: &[Entry]) -> bool {
     out.contains_key(ask.sid)
 }
 
-/// The job holds ([Test-ChatJobsHold](src/chatrm.ps1)), the bin and the
-/// archive's place, inside [by_id].
-struct Holds<'a> {
-    env: &'a RemoveEnv,
-    seams: &'a RemoveSeams,
-    paths: chatq_core::paths::Paths,
-    sid: &'a str,
-    archive: bool,
-    transcript: &'a Path,
-    bin: &'a (dyn Fn(&Path) -> bool + Send + Sync),
-    doubt: Cell<Option<&'static str>>,
+/// The job holds ([Test-ChatJobsHold](src/chatrm.ps1)) of one chat: the
+/// phone's gate has them, and the panel's delete and archive too.
+pub(super) struct Jobs<'a> {
+    pub(super) env: &'a RemoveEnv,
+    pub(super) seams: &'a RemoveSeams,
+    pub(super) paths: chatq_core::paths::Paths,
+    pub(super) sid: &'a str,
+    pub(super) archive: bool,
+    /// the auto-continue's jobs set aside while the chat goes, by id
+    aside: RefCell<Vec<String>>,
 }
 
-impl Holds<'_> {
+/// What a job set aside says, and who set it, on the job.
+const ASIDE: &str = "its chat is being deleted or archived";
+const BY: &str = "chatrm";
+
+impl<'a> Jobs<'a> {
+    pub(super) fn new(
+        env: &'a RemoveEnv,
+        seams: &'a RemoveSeams,
+        paths: chatq_core::paths::Paths,
+        sid: &'a str,
+        archive: bool,
+    ) -> Jobs<'a> {
+        Jobs {
+            env,
+            seams,
+            paths,
+            sid,
+            archive,
+            aside: RefCell::default(),
+        }
+    }
+}
+
+impl Jobs<'_> {
     /// The chat's jobs, or None where the queue will not all read.
-    fn jobs(&self) -> Option<Vec<Value>> {
+    fn all(&self) -> Option<Vec<Value>> {
         let e = &self.env.env;
         match std::fs::read_dir(&self.env.queue_dir) {
             Ok(rd) => {
@@ -246,11 +266,6 @@ impl Holds<'_> {
         )
     }
 
-    fn unreadable(&self) -> Option<String> {
-        self.doubt.set(Some("the queue cannot be read"));
-        Some(String::new())
-    }
-
     fn held(&self, t: &str, held: &[&Value]) -> Option<String> {
         if held.is_empty() {
             return None;
@@ -269,6 +284,129 @@ impl Holds<'_> {
             nums.join(" ")
         ))
     }
+
+    /// The auto-continue's queued job set aside: `failed`, which nothing
+    /// runs, so that no watcher starts it while the chat goes, and whole, so
+    /// that a chat kept after all has it back.
+    fn set_aside(&self, job: &Value) {
+        let id = text(get(Some(job), "id"));
+        let done = update_job(&self.paths, &id, self.env.env.fl, |j| {
+            if !parked_continue(j) {
+                return false;
+            }
+            let why = get(Some(j), "why").cloned().unwrap_or(Value::Null);
+            set_prop(j, "heldWhy", why);
+            set_prop(j, "heldBy", BY.into());
+            set_prop(j, "why", ASIDE.into());
+            set_prop(j, "state", "failed".into());
+            true
+        });
+        // one not written stays queued, and keeps the chat
+        if matches!(done, Ok(Updated::Saved(_))) {
+            self.aside.borrow_mut().push(id);
+        }
+    }
+
+    /// A job set aside as it was, where nothing has changed it since.
+    fn put_back(&self, id: &str) {
+        let _ = update_job(&self.paths, id, self.env.env.fl, |j| {
+            if !(state(j, "failed") && text(get(Some(j), "heldBy")) == BY) {
+                return false;
+            }
+            let why = get(Some(j), "heldWhy").cloned().unwrap_or(Value::Null);
+            set_prop(j, "why", why);
+            set_prop(j, "state", "queued".into());
+            if let Some(m) = j.as_object_mut() {
+                m.retain(|k, v| k != "heldBy" && k != "heldWhy" && !(k == "why" && v.is_null()));
+            }
+            true
+        });
+    }
+
+    fn give_back(&self) {
+        for id in self.aside.take() {
+            self.put_back(&id);
+        }
+    }
+
+    /// The jobs set aside go for good, each as it was queued.
+    fn let_go(&self) {
+        let e = &self.env.env;
+        for id in self.aside.take() {
+            self.put_back(&id);
+            let jobs = chatq_core::jobs::read_jobs(&self.env.queue_dir, e.fl);
+            if let Some(j) = jobs.iter().find(|j| text(get(Some(j), "id")) == id) {
+                chatq_core::jobstore::remove_job(
+                    &self.paths,
+                    j,
+                    BY,
+                    e.fl,
+                    e.zone,
+                    (self.seams.now)(),
+                );
+            }
+        }
+    }
+
+    /// The auto-continue's queued jobs are set aside, then what else is
+    /// queued or running keeps the chat: what to say then, and those jobs go.
+    /// Err where the queue will not all read; nothing is left set aside.
+    fn drop_and_check(&self, t: &str) -> Result<Option<String>, ()> {
+        let jobs = self.all().ok_or(())?;
+        for j in jobs.iter().filter(|j| parked_continue(j)) {
+            self.set_aside(j);
+        }
+        let Some(jobs) = self.all() else {
+            self.give_back();
+            return Err(());
+        };
+        let held: Vec<&Value> = jobs
+            .iter()
+            .filter(|j| state(j, "running") || state(j, "queued"))
+            .collect();
+        Ok(self.held(t, &held))
+    }
+
+    fn unreadable(&self, t: &str) -> String {
+        format!("{t} is kept - the queue cannot be read.")
+    }
+}
+
+/// The panel's: [Remove-ChatSessionById](src/chatrm.ps1) asks the job holds
+/// where the gate refuses, the auto-continue's job dropped first.
+impl Gate for Jobs<'_> {
+    fn refuse(&self, _: &Path, _: &str, t: &str) -> Option<String> {
+        self.drop_and_check(t)
+            .unwrap_or_else(|()| Some(self.unreadable(t)))
+    }
+
+    fn before(&self, t: &str) -> Option<String> {
+        self.refuse(Path::new(""), "", t)
+    }
+
+    fn release(&self) {
+        self.give_back();
+    }
+
+    fn commit(&self) {
+        self.let_go();
+    }
+}
+
+/// The job holds and the archive's place, inside [by_id].
+struct Holds<'a> {
+    env: &'a RemoveEnv,
+    jobs: Jobs<'a>,
+    archive: bool,
+    transcript: &'a Path,
+    doubt: Cell<Option<&'static str>>,
+}
+
+impl Holds<'_> {
+    fn unreadable(&self) -> Option<String> {
+        self.doubt.set(Some("the queue cannot be read"));
+        Some(String::new())
+    }
 }
 
 fn state(j: &Value, s: &str) -> bool {
@@ -282,14 +420,14 @@ fn parked_continue(j: &Value) -> bool {
 
 impl Gate for Holds<'_> {
     fn refuse(&self, file: &Path, id: &str, t: &str) -> Option<String> {
-        let Some(jobs) = self.jobs() else {
+        let Some(jobs) = self.jobs.all() else {
             return self.unreadable();
         };
         let held: Vec<&Value> = jobs
             .iter()
             .filter(|j| state(j, "running") || (state(j, "queued") && !parked_continue(j)))
             .collect();
-        if let Some(say) = self.held(t, &held) {
+        if let Some(say) = self.jobs.held(t, &held) {
             return Some(say);
         }
         // the file the checks above read, and no other
@@ -309,39 +447,22 @@ impl Gate for Holds<'_> {
                     "{t} could not be archived - another process holds it, or it is archived already."
                 ));
             }
-            return None;
-        }
-        let home = &self.env.env.claude_home;
-        let mut all = super::leftovers::of(file, home, self.env.env.fl);
-        all.push(file.to_path_buf());
-        if all.iter().any(|p| there(p) && !(self.bin)(p)) {
-            return Some(no_bin(t));
         }
         None
     }
 
     fn before(&self, t: &str) -> Option<String> {
-        let e = &self.env.env;
-        let Some(jobs) = self.jobs() else {
-            return self.unreadable();
-        };
-        for j in jobs.iter().filter(|j| parked_continue(j)) {
-            chatq_core::jobstore::remove_job(
-                &self.paths,
-                j,
-                "chatrm",
-                e.fl,
-                e.zone,
-                (self.seams.now)(),
-            );
+        match self.jobs.drop_and_check(t) {
+            Ok(say) => say,
+            Err(()) => self.unreadable(),
         }
-        let Some(jobs) = self.jobs() else {
-            return self.unreadable();
-        };
-        let held: Vec<&Value> = jobs
-            .iter()
-            .filter(|j| state(j, "running") || state(j, "queued"))
-            .collect();
-        self.held(t, &held)
+    }
+
+    fn release(&self) {
+        self.jobs.give_back();
+    }
+
+    fn commit(&self) {
+        self.jobs.let_go();
     }
 }

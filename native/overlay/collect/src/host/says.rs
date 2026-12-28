@@ -81,7 +81,7 @@ pub fn open_say(title: &str, state: &str, code: i32) -> Say {
         "nostart" => {
             return warn(
                 "nostart",
-                format!("could not open {t} - its helper did not start; see data/logs/overlay.log"),
+                format!("could not open {t} - see data/logs/overlay.log"),
             );
         }
         _ => {}
@@ -200,8 +200,7 @@ pub fn opened(words: &[&str], snap: Option<&Value>, before: Option<&Value>) -> O
                 balloon: None,
                 said: Say {
                     kind: "nostart",
-                    text: "new chat - its helper did not start; see data/logs/overlay.log"
-                        .to_string(),
+                    text: "new chat - could not open it; see data/logs/overlay.log".to_string(),
                     tone: "warn",
                     keep: 20,
                 },

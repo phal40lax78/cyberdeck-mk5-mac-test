@@ -447,9 +447,7 @@ fn watched(input: &Value, paths: &Paths, fl: Flavour, n: &Names) -> (ActEnv, Spa
         env: Arc::new(move |name| config.clone().filter(|_| name == "CLAUDE_CONFIG_DIR")),
         culture: Arc::new(Culture::invariant),
         spawn: Arc::new(move |l, _before| {
-            seen.lock()
-                .unwrap()
-                .push(if l.native { "native" } else { "ps" }.to_string());
+            seen.lock().unwrap().push(l.exe.clone());
             if starts { Ok(()) } else { Err(String::new()) }
         }),
     };
@@ -604,7 +602,15 @@ fn the_row_a_job_is_made_from_reads_as_powershell_does() {
     let mut report = common::Report::new("overlay-jobrow.json");
     for (number, case) in common::load("overlay-jobrow").iter().enumerate() {
         for fl in case.flavours() {
-            report.check(case, fl, &answer(case, fl, number));
+            // Rust starts no PowerShell watcher: where the step did, nothing
+            // is started here, the loader of these cases naming no version
+            let case = case.edited(&|v| {
+                if v["watcher"]["spawns"] == json!(["ps"]) {
+                    v["watcher"]["spawns"] = json!([]);
+                    v["spawned"] = json!(false);
+                }
+            });
+            report.check(&case, fl, &answer(&case, fl, number));
         }
     }
     report.finish();

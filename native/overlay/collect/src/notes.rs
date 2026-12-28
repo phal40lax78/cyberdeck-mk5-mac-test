@@ -144,8 +144,8 @@ fn state_text(found: &[&Value]) -> String {
 }
 
 /// Get-ChatOverlayNotes over the header, in its order: memory, leaks, a
-/// status word not known, the usage note (no kind), the watcher stopped or
-/// the next prompt, the error, the reset ask, the reloads. `now` is the ask's own Get-Date.
+/// status word not known, the usage note (no kind), why no watcher could
+/// be started, the watcher stopped or the next prompt, the error, the reset ask, the reloads. `now` is the ask's own Get-Date.
 pub fn notes(header: &Row, now: Instant, env: &Env) -> Vec<Value> {
     let mut out = Vec::new();
     let mem = field(header, "memory");
@@ -174,7 +174,12 @@ pub fn notes(header: &Row, now: Instant, env: &Env) -> Vec<Value> {
         out.push(json!({ "text": format!("usage: {}", text(why)), "tone": "dim" }));
     }
     let next = field(header, "next");
-    if eq_str(field(header, "watcher"), "stopped") {
+    // chatqd's own words for a watcher it could not start stand in place of
+    // the advice to start one
+    let down = field(header, "watcherDown");
+    if truthy(down) {
+        out.push(json!({ "text": text(down), "tone": "warn" }));
+    } else if eq_str(field(header, "watcher"), "stopped") {
         out.push(json!({ "text": "prompts queued, watcher stopped - chatqrun starts it", "tone": "warn" }));
     } else if truthy(next) {
         out.push(json!({ "text": format!("next queued prompt: {}", text(next)), "tone": "dim" }));

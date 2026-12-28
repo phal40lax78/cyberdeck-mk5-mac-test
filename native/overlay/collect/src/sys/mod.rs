@@ -5,7 +5,7 @@
 //! names the window in front and lets the host's console come forward,
 //! [mem] reads Windows' memory, [spawn] starts a PowerShell step (SPEC 3.9)
 //! and waits for it, or ends it past its time, [trash] fills the Recycle
-//! Bin, [bin] reads whether the bin would keep a file; the small ones every area may need are here.
+//! Bin and the Mac's Trash, [bin] reads whether the bin would keep a file; the small ones every area may need are here.
 
 #![allow(unsafe_code)]
 
@@ -16,7 +16,7 @@ pub mod http;
 pub mod mem;
 pub mod procs;
 pub mod spawn;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub mod trash;
 
 /// `[Environment]::MachineName`: the NetBIOS name ([Test-ChatqSessionAlive](src/live-chats.ps1)'s

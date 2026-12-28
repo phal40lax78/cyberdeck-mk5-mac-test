@@ -840,11 +840,22 @@ function cyberdeck {
         # and the Rust host's count of unclean starts: asked for by name, it
         # always tries (host-starts.json)
         Clear-ChatOverlayHostFuse
+        $from = 0
+        try { $from = (New-Object System.IO.FileInfo (Join-Path $script:ChatqLogDir 'overlay.log')).Length } catch {}
         if (-not (Start-ChatOverlayProcess)) { return }
         $up = $false
-        for ($i = 0; $i -lt 40 -and -not $up; $i++) { Start-Sleep -Milliseconds 250; $up = Test-ChatOverlayAlive }
+        # a Mac's launcher watches its start for longer than 10 s and then
+        # says why it failed: waited for, and said here
+        $why = ''
+        $tries = if ($script:ChatIsMac) { [int](($script:ChatOverlayRustWatchMs + 2000) / 250) } else { 40 }
+        for ($i = 0; $i -lt $tries -and -not $up -and -not $why; $i++) {
+            Start-Sleep -Milliseconds 250
+            $up = Test-ChatOverlayAlive
+            if (-not $up -and $script:ChatIsMac) { $why = Get-ChatOverlayStartWhy $from }
+        }
         if (-not $up) {
-            Write-Host '  the overlay did not start - data/logs/overlay.log may say why' -ForegroundColor Yellow
+            $say = if ($why) { "  the overlay did not start ($why) - see data/logs/overlay.log" } else { '  the overlay did not start - data/logs/overlay.log may say why' }
+            Write-Host $say -ForegroundColor Yellow
             return
         }
         Write-Host '  overlay started - top right of the main screen' -ForegroundColor Green

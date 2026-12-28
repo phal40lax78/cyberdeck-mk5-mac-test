@@ -1865,6 +1865,24 @@ if ($script:ChatqIsWindows) {
 Check 'a Mac''s launcher is given --launch, no window style, and files of its own for its output; only 0 and 5 are a start there' (
     $script:McArgs -like '--launch "*"||overlay-launch.out|overlay-launch.err' -and ($mcCodes -join ' ') -eq '0=True 5=True 4=False 3=False' -and $mcWhy -eq 'its launcher ended with 3') "'$($script:McArgs)' $($mcCodes -join ' ') / $mcWhy"
 Check 'neither Windows nor a Mac: no exe, and nothing started' ($mcNeither -eq $false -and $mcNeitherExe -eq '') "$mcNeither '$mcNeitherExe'"
+# a Mac's exe that starts and never takes the lock: cyberdeck says the line
+# its launcher logged, not only that the overlay did not start
+$mwKeep = @{ Win = $script:ChatqIsWindows; Mac = $script:ChatIsMac; Spawn = $script:ChatOverlaySpawn; Ms = $script:ChatOverlayRustWatchMs }
+try {
+    $script:ChatqIsWindows = $false
+    $script:ChatIsMac = $true
+    $script:ChatOverlayRustWatchMs = 2000
+    $script:ChatOverlaySpawn = { Write-ChatOverlayLog 'the Rust host did not start (it took no lock in 15 s) - cyberdeck tries again' -Always; $true }
+    $mwSaid = (cyberdeck *>&1 | Out-String -Width 300).Trim()
+}
+finally {
+    $script:ChatqIsWindows = $mwKeep.Win
+    $script:ChatIsMac = $mwKeep.Mac
+    $script:ChatOverlaySpawn = $mwKeep.Spawn
+    $script:ChatOverlayRustWatchMs = $mwKeep.Ms
+}
+Check 'a Mac''s exe that starts and takes no lock: cyberdeck says the launcher''s reason' (
+    $mwSaid -like '*the overlay did not start (it took no lock in 15 s) - see data/logs/overlay.log*') $mwSaid
 # a Rust host that took the lock and then died wrote its start first: its own
 # count of unclean starts has that strike, the watch does not count it again
 $rsKeep = @{ Starts = Read-TestFile (Get-ChatqNativeFile 'host-starts.json') }

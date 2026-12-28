@@ -22,8 +22,7 @@
 # to it, the Claude home at home/. An answer names a path as <D>/x, its
 # slashes forward and the stamps it holds masked: a stamp is 'o' or the
 # clock's own, and the clock is pinned. Cases 9 and 10 of the arm (a job queued
-# for the chat) are the PowerShell fallback's: the Rust host sends those to
-# the step (remove::needs_step), and its runner does not run them.
+# for the chat) pin the job holds, which the Rust host has of its own.
 #
 # What Get-Process answers is this generator's: a window host's start (hosts)
 # and whether Code runs (code). A registry entry is alive (ChatqAliveSeam).

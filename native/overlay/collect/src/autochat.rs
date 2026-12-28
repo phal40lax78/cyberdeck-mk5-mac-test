@@ -12,11 +12,10 @@
 //! (tests/vectors/overlay-autochat.ps1); runner: tests/autochat.rs.
 //!
 //! What differs from the step, on purpose:
-//! - what the step meets and the port will not write over is the step's
-//!   ([needs_step]): a config.json or a streak that will not cast, an
-//!   auto-continue.json that read repaired or lossy (it would be written
-//!   back as PowerShell read it, SPEC 2.2), a jobs folder that will not
-//!   list;
+//! - what the port will not write over is refused ([refusal]): a config.json
+//!   or a streak that will not cast, an auto-continue.json that read repaired
+//!   or lossy (it would be written back as PowerShell read it, SPEC 2.2), a
+//!   jobs folder that will not list;
 //! - a state file that stays in use through the write's 5 tries is said in
 //!   the operating system's words, not .NET's (the vector keeps the cases
 //!   apart by what they say before the colon);
@@ -35,9 +34,9 @@ use chatq_core::time::stamp_utc;
 use serde_json::{Map, Value, json};
 
 /// [Get-ChatqAutoConfig](src/auto-continue.ps1)'s inputs read as the write
-/// needs them, and the jobs folder where `value` takes jobs away: whether
-/// the step is to do this instead.
-pub fn needs_step(act: &ActEnv, value: &str) -> bool {
+/// needs them, and the jobs folder where `value` takes jobs away: why nothing
+/// is to be set, where one of them will not read.
+pub fn refusal(act: &ActEnv, value: &str) -> Option<&'static str> {
     if read_auto(
         &act.paths.config(),
         &act.paths.auto_state(),
@@ -45,13 +44,12 @@ pub fn needs_step(act: &ActEnv, value: &str) -> bool {
         act.zone,
     )
     .is_err()
+        || read_json_raw(&act.paths.auto_state(), act.fl)
+            .is_some_and(|(_, t)| t.repaired || t.lossy)
     {
-        return true;
+        return Some("config.json or data/auto-continue.json cannot be read.");
     }
-    if read_json_raw(&act.paths.auto_state(), act.fl).is_some_and(|(_, t)| t.repaired || t.lossy) {
-        return true;
-    }
-    value == "never" && queue_unlistable(act)
+    (value == "never" && queue_unlistable(act)).then_some("the queue folder cannot be listed.")
 }
 
 /// What [Set-ChatqAutoChat](src/auto-continue.ps1) returns: `Messages`' text

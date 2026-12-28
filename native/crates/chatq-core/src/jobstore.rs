@@ -867,13 +867,11 @@ pub fn remove_job(
 // chat is made here too ([crate::phonejob::plan_new_chat], which asks
 // [check_new_chat_job] first).
 //
+// The folder is any one that is there once made absolute as Windows makes it
+// (`[IO.Path]::GetFullPath`): a network or mapped drive too.
+//
 // Left to the step ([NewChatErr::Step]), where Rust cannot be sure it reads
-// the folder as PowerShell's `[IO.Path]::GetFullPath` and `Test-Path` do:
-// - a path beginning with two separators (UNC, `\\?\`, `\\.\`), a drive-
-//   relative one (`C:dir`), any other colon, a leading white space, a last
-//   name ending in a dot or space (which Win32 and .NET Framework strip and
-//   .NET Core may not), one past 240 characters, and one that is not under
-//   a lettered drive once made absolute;
+// as PowerShell does:
 // - `titleHeld` set while data/held-titles.json is not a plain object of
 //   {title, at} marks as this code writes them (a stamp in Get-ChatqStamp's
 //   form): a file that does not read as it stands is one this crate never
@@ -986,38 +984,6 @@ pub(crate) fn blank_controls(text: &str, fl: Flavour) -> Option<String> {
     (!unsure).then(|| spaced.into_owned())
 }
 
-/// Whether `cwd` is a path this port does not read (the section's list).
-///
-/// Deferred: DEFERRED.md "What the console still leaves to steps"
-fn cwd_to_step(cwd: &str) -> Option<&'static str> {
-    let sep = |c: char| c == '\\' || c == '/';
-    let mut cs = cwd.chars();
-    if let (Some(a), Some(b)) = (cs.next(), cs.next())
-        && sep(a)
-        && sep(b)
-    {
-        return Some("a network or device path");
-    }
-    if cwd.starts_with(char::is_whitespace) {
-        return Some("a path with a leading space");
-    }
-    if cwd.encode_utf16().count() > 240 {
-        return Some("a path past 240 characters");
-    }
-    let b = cwd.as_bytes();
-    let colons = cwd.matches(':').count();
-    let plain_drive =
-        b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && sep(b[2] as char);
-    if colons > usize::from(plain_drive) {
-        return Some("a drive-relative or other path with a colon");
-    }
-    let last = cwd.trim_end_matches(sep).rsplit(sep).next().unwrap_or("");
-    if last.ends_with(' ') || (last.ends_with('.') && last != "." && last != "..") {
-        return Some("a name ending in a dot or a space");
-    }
-    None
-}
-
 /// `[IO.Path]::GetFullPath($Cwd)` against `base`: None for none given, or a
 /// path Windows will not make (a NUL).
 fn full_path(cwd: &str, base: &Path) -> Option<String> {
@@ -1049,16 +1015,9 @@ pub fn new_chat_target(
     claude_home: &str,
     fl: Flavour,
 ) -> Result<(NewRow, Info), NewChatErr> {
-    if let Some(why) = cwd_to_step(cwd) {
-        return Err(NewChatErr::Step(why));
-    }
     let Some(mut dir) = full_path(cwd, base) else {
         return Err(no_such_folder(cwd));
     };
-    let b = dir.as_bytes();
-    if !(b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\') {
-        return Err(NewChatErr::Step("a folder not under a lettered drive"));
-    }
     // C:\ stays C:\ - as a working folder C: is wherever that drive last was
     if dir.len() > 3 {
         dir = dir.trim_end_matches(['\\', '/']).to_string();
@@ -1409,43 +1368,6 @@ mod new_chat_tests {
         assert_eq!(title(&hangul), format!("{}...", "한".repeat(60)));
     }
 
-    #[test]
-    fn a_path_rust_may_not_read_as_powershell_does_is_left_to_the_step() {
-        for odd in [
-            r"\\server\share\x",
-            r"\\?\C:\x",
-            "//./pipe",
-            "C:proj",
-            "C:",
-            r"C:\a:b",
-            "proj:x",
-            " C:\\x",
-            r"C:\x ",
-            r"C:\x.",
-            r"C:\x...\",
-        ] {
-            assert!(cwd_to_step(odd).is_some(), "{odd:?}");
-        }
-        let long = format!(r"C:\{}", "a".repeat(250));
-        assert!(cwd_to_step(&long).is_some());
-        for plain in [
-            r"C:\",
-            "C:/",
-            r"C:\a b\c",
-            r"C:\a\..\b",
-            r"C:\a\.\",
-            "proj",
-            r"..\proj",
-            r".\proj",
-            r"\proj",
-            ".",
-            "",
-            "한글/x",
-        ] {
-            assert!(cwd_to_step(plain).is_none(), "{plain:?}");
-        }
-    }
-
     #[cfg(windows)]
     #[test]
     fn a_target_is_the_folder_made_absolute_with_its_trailing_separators_cut() {
@@ -1502,7 +1424,17 @@ mod new_chat_tests {
             other.unwrap_err(),
             NewChatErr::Refused("no such folder: proj".into())
         );
-        assert!(matches!(mk(r"\\srv\x", "", "x"), Err(NewChatErr::Step(_))));
+        // a network path is read like any other: there or not
+        let share = format!(r"\\localhost\{}$\{}", &r[..1], &r[3..]);
+        if Path::new(&share).is_dir() {
+            let (row, info) = mk(&format!(r"{share}\work\proj"), "", "x").unwrap();
+            assert_eq!(info.cwd, format!(r"{share}\work\proj"));
+            assert_eq!(row.group, crate::live::transcript::slug(&info.cwd));
+        }
+        assert_eq!(
+            mk(r"\\no-such-host.invalid\x", "", "x").unwrap_err(),
+            NewChatErr::Refused(r"no such folder: \\no-such-host.invalid\x".into())
+        );
     }
 
     #[cfg(windows)]
@@ -1651,11 +1583,8 @@ mod new_chat_tests {
         assert!(text(go(&good, "x", None, Some("a%b"))).starts_with("-Model 'a%b': "));
         assert!(!p.queue_dir().exists() || fs::read_dir(p.queue_dir()).unwrap().next().is_none());
         assert!(!p.log_dir().join("jobs.log").exists());
-        // an odd folder is the step's whatever the prompt
-        assert!(matches!(
-            go(r"\\srv\x", "", None, None),
-            NewChatErr::Step(_)
-        ));
+        // an odd folder is refused like one that is not there
+        assert_eq!(text(go("proj:x", "", None, None)), "no such folder: proj:x");
     }
 
     fn mark(title: &str, at: &str) -> Value {

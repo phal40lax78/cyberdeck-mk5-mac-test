@@ -14,16 +14,17 @@ pub fn say(code: &str, text: &str) -> String {
     let after = |prefix: &str| text.strip_prefix(prefix).unwrap_or(text).to_string();
     match code {
         // the codes the window makes itself (4.5)
-        "spawn" => format!("PowerShell did not start: {text}"),
+        "spawn" => format!("chatq's program did not start: {text}"),
         "load" => "chatq's scripts did not load - data/logs/phone-setup.log says why".into(),
         "ended" => "it ended without saying how it went".into(),
-        "no-script" => "the helper script src/phone-setup-ops.ps1 is not there - install or update Mk.5 again; data/logs/phone-setup.log has the path".into(),
+        // chatqd wrote and sent nothing: ops.rs says which file or why
+        "declined" => text.to_string(),
         "fault" => format!("something went wrong: {text}"),
         // `chatqd pair` or `phone` ended with no word on what it did: ops.rs words it
-        // for the op, with no switch name
+        // for the op
         "doubt" => text.to_string(),
         "read-timeout" => {
-            "the settings could not be read - PowerShell gave no answer in 30 s".into()
+            "the settings could not be read - no answer in 30 s".into()
         }
         // the change set's refusals: the texts the WPF window had
         "need-device" => "Tick at least one device.".into(),
@@ -127,7 +128,7 @@ pub const CODES: &[&str] = &[
     "spawn",
     "load",
     "ended",
-    "no-script",
+    "declined",
     "fault",
     "doubt",
     "read-timeout",
@@ -194,7 +195,7 @@ pub fn known(code: &str) -> bool {
 pub fn is_unanswered(code: &str) -> bool {
     matches!(
         code,
-        "spawn" | "load" | "ended" | "no-script" | "fault" | "read-timeout" | "doubt"
+        "spawn" | "load" | "ended" | "fault" | "read-timeout" | "doubt"
     )
 }
 
@@ -336,6 +337,7 @@ mod tests {
                 | "replaced"
                 | "config-save"
                 | "doubt"
+                | "declined"
                 | "permit-in-no-chatqd"
                 | "permit-in-kept"
                 | "permit-in-copilot"
@@ -375,14 +377,19 @@ mod tests {
 
     #[test]
     fn wording_of_the_codes_the_window_makes() {
-        assert_eq!(say("spawn", "denied"), "PowerShell did not start: denied");
+        assert_eq!(
+            say("spawn", "denied"),
+            "chatq's program did not start: denied"
+        );
         assert_eq!(say("fault", "x"), "something went wrong: x");
         assert_eq!(say("ended", ""), "it ended without saying how it went");
         assert!(is_unanswered("ended") && !is_unanswered("not-sent"));
-        // a missing helper script has its own words, and none of the path
-        let w = say("no-script", r"C:\Tools\Mk5\src\phone-setup-ops.ps1");
-        assert!(w.starts_with("the helper script src/phone-setup-ops.ps1 is not there"));
-        assert!(!w.contains("Tools") && is_unanswered("no-script"));
+        // chatqd's own refusal is said as it is, and is an answer
+        assert_eq!(
+            say("declined", "config.json cannot be read - left as it is"),
+            "config.json cannot be read - left as it is"
+        );
+        assert!(!is_unanswered("declined"));
     }
 
     #[test]

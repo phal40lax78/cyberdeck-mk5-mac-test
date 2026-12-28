@@ -1254,7 +1254,7 @@ mod tests {
             said(&got),
             [
                 "queued 1 continue ahead of the prompts waiting; Lost chat: not found",
-                "the watcher did not start - chatqrun -Foreground shows why",
+                "the watcher did not start - data/logs/chatqd.log may say why",
             ]
         );
         let seq = r.jobs()[0]["seq"].as_i64().expect("seq");

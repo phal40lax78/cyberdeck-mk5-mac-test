@@ -6,7 +6,8 @@
 //! A case's files are made under a folder of its own in CARGO_TARGET_TMPDIR;
 //! the clock is pinned and the zone UTC. The senders are recorded by the env's
 //! seam. After the vectors, what differs on purpose: a task's file that reads
-//! only repaired is the step's ([chatq_overlay_collect::host::act::needs_step]).
+//! only repaired is read repaired, and a config that will not read sends
+//! nothing ([chatq_overlay_collect::host::act::refusal]).
 
 #![cfg(windows)]
 
@@ -15,7 +16,7 @@ mod common;
 use chatq_core::paths::Paths;
 use chatq_core::time::{Flavour, Instant, Zone};
 use chatq_overlay_collect::actions::{ActEnv, Out};
-use chatq_overlay_collect::host::act::{Job, NativeOp, Run, needs_step};
+use chatq_overlay_collect::host::act::{NativeOp, refusal};
 use chatq_overlay_collect::phonesteps;
 use chrono::{FixedOffset, TimeZone, Utc};
 use common::{Case, Report, load};
@@ -60,6 +61,7 @@ fn env_of(root: &Path, fl: Flavour, starts: &Arc<Mutex<usize>>) -> ActEnv {
         Zone::Fixed(FixedOffset::east_opt(0).unwrap()),
     );
     e.now = Arc::new(pinned);
+    common::chatqd(root, pinned());
     e.respawn.env = Arc::new(|n| (n == "USERPROFILE").then(|| HOME.to_string()));
     let n = starts.clone();
     e.outbox.spawn = Arc::new(move |_, _| {
@@ -230,21 +232,15 @@ fn a_heads_up_whose_state_lock_is_held_is_not_sent() {
 }
 
 #[test]
-fn a_task_file_that_reads_only_repaired_is_the_steps() {
+fn a_repaired_task_file_is_read_and_only_a_bad_config_refuses() {
     let root = fresh("repaired");
     let starts = Arc::new(Mutex::new(0));
     let env = env_of(&root, Flavour::Desktop, &starts);
-    let job = Job {
-        op: "phone-extras".into(),
-        args: json!({}),
-        run: Run::Native(NativeOp::Extras),
-        follow: chatq_overlay_collect::host::act::Follow::Extras(Vec::new()),
-    };
-    let asks = || needs_step(NativeOp::Extras, &job, &env);
+    let asks = || refusal(NativeOp::Extras, &env).is_some();
     assert!(!asks());
     let file = root.join("data").join("task-alerts").join("a.json");
     put(&file, b"{\"kind\":\"task\",\"name\":\"a\xff\"}");
-    assert!(asks());
+    assert!(!asks());
     put(&file, b"{\"kind\":\"task\",\"name\":\"a\"}");
     assert!(!asks());
     put(&root.join("data").join("config.json"), b"[1, 2]");
