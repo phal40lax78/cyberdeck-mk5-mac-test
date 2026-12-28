@@ -7,6 +7,10 @@ mod os;
 #[path = "win.rs"]
 mod os;
 
+// a Mac's choice among CFNetwork's proxies; its tests run on every system
+#[cfg(any(target_os = "macos", test))]
+mod proxy;
+
 #[cfg(test)]
 pub use os::peak_working_set;
 pub use os::{

@@ -16,7 +16,7 @@ use crate::clifind::version_ok;
 use crate::json::{get, ieq, to_ps_string, truthy};
 use crate::paths::{NEWLINE, Paths, join};
 use crate::run::{Launch, RUN_TIMEOUT};
-use crate::runenv::{Cli, run_delta};
+use crate::runenv::{Cli, System, run_delta};
 use crate::runpre::{AgyHub, agy_store, app_data_dir};
 use crate::time::{Flavour, Instant};
 use serde_json::{Value, json};
@@ -384,7 +384,7 @@ pub fn launch<I: LaunchIo>(
             l.out = Some(failed(&String::from_utf16_lossy(&no)));
             return Ok(l);
         }
-        l.set_env = run_delta(Cli::Codex, home.as_deref(), None, cx.parent);
+        l.set_env = run_delta(Cli::Codex, home.as_deref(), None, cx.parent, System::HERE);
         // A thread the VS Code Codex sidebar has loaded takes the prompt as a
         // queued item (src/codex-appserver.ps1 "the Codex sidebar"); the
         // bridge runs the headless line above itself when the sidebar does
@@ -509,7 +509,7 @@ pub fn launch<I: LaunchIo>(
         }
         // agy reads these two as a login of its own: an API key the watcher
         // inherited must not stand in for the account the chat was made under
-        l.set_env = run_delta(Cli::Antigravity, None, None, cx.parent);
+        l.set_env = run_delta(Cli::Antigravity, None, None, cx.parent, System::HERE);
         c
     } else if ieq(&provider, "copilotcli") {
         // three words, each a flag or none; any other fails here rather than
@@ -568,7 +568,13 @@ pub fn launch<I: LaunchIo>(
             l.out = Some(failed(&String::from_utf16_lossy(&no)));
             return Ok(l);
         }
-        l.set_env = run_delta(Cli::CopilotCli, home.as_deref(), None, cx.parent);
+        l.set_env = run_delta(
+            Cli::CopilotCli,
+            home.as_deref(),
+            None,
+            cx.parent,
+            System::HERE,
+        );
         c
     } else if ieq(&provider, "claude") {
         if let Some(v) = found.version.filter(|v| !v.is_empty())
@@ -648,7 +654,13 @@ pub fn launch<I: LaunchIo>(
             c.extend(["--add-dir".to_string(), join(&cx.paths.queue, &id)]);
         }
         let bridge = permit.map(|p| p.timeout_ms);
-        l.set_env = run_delta(Cli::Claude, home.as_deref(), bridge, cx.parent);
+        l.set_env = run_delta(
+            Cli::Claude,
+            home.as_deref(),
+            bridge,
+            cx.parent,
+            System::HERE,
+        );
         // every argument through an npm claude.cmd is quoted where cmd.exe
         // would act on it; one it cannot carry fails the run with that said,
         // and nothing it wrote for the run is left behind

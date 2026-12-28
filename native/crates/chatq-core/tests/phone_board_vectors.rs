@@ -170,7 +170,12 @@ fn answer(case: &Case, fl: Flavour, dir: &Path) -> Result<Value, String> {
     }
     let text = json!({"body": body, "picks": picks}).to_string();
     let text = text.replace("\\\\", "/");
-    let text = swap(&swap(&text, &slug, "%SLUG%"), &root, "%ROOT%");
+    let mut text = swap(&swap(&text, &slug, "%SLUG%"), &root, "%ROOT%");
+    // off Windows a share is a name under this process's folder
+    if !cfg!(windows) {
+        let here = std::env::current_dir().unwrap();
+        text = swap(&text, &format!("{}/", here.display()), "");
+    }
     serde_json::from_str(&text).map_err(|e| e.to_string())
 }
 

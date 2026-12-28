@@ -5,7 +5,7 @@
 use crate::alert::Caller;
 use chatq_core::json::{get, to_ps_string, truthy};
 use chatq_core::launch::encode_command;
-use chatq_core::runenv::child_env;
+use chatq_core::runenv::{System, child_env};
 use chatq_core::time::Flavour;
 use serde_json::Value;
 use std::io::Read;
@@ -123,7 +123,7 @@ pub fn run(plan: &CommandPlan, fl: Flavour) -> Result<i32, String> {
     let mut cmd = Command::new(&plan.exe);
     cmd.args(&plan.args)
         .env_clear()
-        .envs(child_env(&parent, &plan.env, fl))
+        .envs(child_env(&parent, &plan.env, fl, System::HERE))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

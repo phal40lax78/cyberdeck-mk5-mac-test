@@ -754,6 +754,7 @@ dependencies = [
  "chatq-core",
  "chatq-send",
  "chrono",
+ "core-foundation 0.10.1",
  "embed-resource",
  "libc",
  "serde_json",

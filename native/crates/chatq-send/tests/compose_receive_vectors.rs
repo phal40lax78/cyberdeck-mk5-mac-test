@@ -775,7 +775,14 @@ fn run(report: &mut Report, case: &Case, fl: Flavour, dir: &Path) {
         got["held"] = held;
     }
     if act.eq_ignore_ascii_case("open") {
-        let shown = |s: &String| back(&Value::from(s.as_str()));
+        // what the act itself joins under the root has this system's separator,
+        // the answers Windows'
+        let shown = |s: &String| match back(&Value::from(s.as_str())) {
+            Value::String(t) if t == "%ROOT%/claude" || t == "%ROOT%/s-1.jsonl" => {
+                t.replace('/', "\\").into()
+            }
+            v => v,
+        };
         got["opened"] = opened
             .iter()
             .map(|[sid, cwd, title, home, transcript]| {

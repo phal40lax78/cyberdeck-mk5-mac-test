@@ -14,7 +14,7 @@ use super::version::Versions;
 use crate::sys::{self, Piped};
 use chatq_core::clifind::version_ok;
 use chatq_core::codexrpc::{self, Heard, INITIALIZE_ID, RATE_LIMITS_ID};
-use chatq_core::runenv::{block, child_env};
+use chatq_core::runenv::{System, block, child_env};
 use chatq_core::time::Flavour;
 use serde_json::Value;
 use std::io::{self, Write};
@@ -143,8 +143,10 @@ pub fn read(
                 Some(session.codex_home.to_string()),
             )],
             session.fl,
+            System::HERE,
         ),
         session.fl,
+        System::HERE,
     );
     let args = ["app-server".to_string()];
     let Piped {

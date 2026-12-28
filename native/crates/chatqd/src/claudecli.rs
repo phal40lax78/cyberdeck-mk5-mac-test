@@ -11,7 +11,7 @@ use chatq_core::clifind;
 use chatq_core::json;
 use chatq_core::launch::hooks_exe;
 use chatq_core::paths::Paths;
-use chatq_core::runenv::{block, child_env};
+use chatq_core::runenv::{System, block, child_env};
 use chatq_core::time::{Flavour, Instant};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -73,7 +73,8 @@ impl Claude {
         } else {
             vec![("CLAUDE_CONFIG_DIR".into(), Some(claude_home.into_owned()))]
         };
-        let env = block(&child_env(&parent_env(), &set, fl), fl);
+        let sys = System::HERE;
+        let env = block(&child_env(&parent_env(), &set, fl, sys), fl, sys);
         let args: Vec<String> = args.iter().map(ToString::to_string).collect();
         let ran = run::run(&mut Spec {
             exe: &exe,

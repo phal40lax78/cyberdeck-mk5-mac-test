@@ -13,7 +13,7 @@ use chatq_core::blockscan::home_dir;
 use chatq_core::clifind::{self, Pick};
 use chatq_core::probe::{self, Call, Probe, ProbeIo, Ran};
 use chatq_core::provider::Cli;
-use chatq_core::runenv::{block, child_env};
+use chatq_core::runenv::{System, block, child_env};
 use chatq_core::runlaunch::ExeFound;
 use chatq_core::time::{Flavour, Instant, Zone};
 use chrono::Utc;
@@ -228,8 +228,9 @@ impl ProbeIo for LiveProbe<'_> {
 
     fn run(&mut self, call: &Call) -> Result<Ran, String> {
         let env = block(
-            &child_env(&parent_env(), &call.set_env, self.ctx.fl),
+            &child_env(&parent_env(), &call.set_env, self.ctx.fl, System::HERE),
             self.ctx.fl,
+            System::HERE,
         );
         run::run(&mut Spec {
             exe: &call.exe,

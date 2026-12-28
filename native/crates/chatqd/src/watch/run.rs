@@ -33,7 +33,7 @@ use chatq_core::permitgate;
 use chatq_core::permittick::TickRun;
 use chatq_core::probe::{Proc, Stopped};
 use chatq_core::run::{Launch, Open, PermitPlan, Plan, Seen};
-use chatq_core::runenv::{Cli, block, child_env};
+use chatq_core::runenv::{Cli, System, block, child_env};
 use chatq_core::runlive;
 use chatq_core::runpost;
 use chatq_core::runpost::PostIo;
@@ -202,7 +202,8 @@ fn spawn_child(l: &Launch, env: &[String], fl: Flavour) -> io::Result<Piped> {
 /// in `launch.cwd`, with `launch.set_env` over chatqd's environment.
 pub fn spawn_live(at: &SpawnAt) -> io::Result<Box<dyn RunProc>> {
     let (l, fl) = (at.launch, at.fl);
-    let env = block(&child_env(&parent_env(), &l.set_env, fl), fl);
+    let sys = System::HERE;
+    let env = block(&child_env(&parent_env(), &l.set_env, fl, sys), fl, sys);
     let Piped {
         child,
         stdin,

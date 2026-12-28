@@ -5,9 +5,9 @@
 //!
 //! The db is SQLite in WAL mode and agy has it open, so it is never opened
 //! where it lies: it and its `-wal` are copied into a scratch folder under
-//! data/ and read there, as PowerShell does, through Windows' own
-//! `winsqlite3.dll`. The dll is loaded when it is first asked for, so an exe
-//! runs without it.
+//! data/ and read there, as PowerShell does, through the system's own SQLite:
+//! `winsqlite3.dll`, loaded when it is first asked for, so an exe runs
+//! without it, or a Mac's `libsqlite3.dylib` (PowerShell has none there).
 //!
 //! [summary] is None for any doubt (no dll, a copy that fails, another
 //! schema, an escape in a folder's address that is no UTF-8) and its caller
@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 /// The tests' db maker.
-#[cfg(all(test, windows))]
+#[cfg(all(test, any(windows, target_os = "macos")))]
 #[path = "../tests/common/agydb.rs"]
 #[allow(unsafe_code)]
 mod agydb;
@@ -221,8 +221,9 @@ fn read_all(path: &Path) -> Option<Vec<u8>> {
 
 /// [ConvertFrom-AgyFileUri](src/providers.ps1): `file:///c:/dir/my%20x/` as
 /// `c:\dir\my x`, a drive alone as `c:\`, `file://host/share` as
-/// `\\host\share`. None for escapes that are no UTF-8, which .NET leaves as
-/// they are written.
+/// `\\host\share`. Off Windows an address with no drive and no host keeps its
+/// slashes: `file:///Users/me` is `/Users/me`. None for escapes that are no
+/// UTF-8, which .NET leaves as they are written.
 pub fn from_file_uri(uri: &str) -> Option<String> {
     let rest = match uri.get(..7) {
         Some(p) if p.eq_ignore_ascii_case("file://") => &uri[7..],
@@ -238,6 +239,10 @@ pub fn from_file_uri(uri: &str) -> Option<String> {
     } else {
         format!("//{r}")
     };
+    if !cfg!(windows) && !drive && !r.starts_with("//") {
+        let cut = r.trim_end_matches('/');
+        return Some(if cut.is_empty() { "/" } else { cut }.to_string());
+    }
     let mut r = r.replace('/', "\\").trim_end_matches('\\').to_string();
     let b = r.as_bytes();
     if b.len() == 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
@@ -299,19 +304,15 @@ fn read_copy<const N: usize>(
     )
 }
 
-/// `winsqlite3.dll`, as far as one SELECT needs it.
-#[cfg(windows)]
+/// The system's own SQLite, as far as one SELECT needs it: Windows'
+/// `winsqlite3.dll`, macOS' `libsqlite3.dylib`.
+#[cfg(any(windows, target_os = "macos"))]
 #[allow(unsafe_code)]
 mod sqlite {
     use std::ffi::{CStr, CString, c_char, c_int, c_void};
-    use std::mem::transmute;
     use std::path::Path;
     use std::ptr::{null, null_mut};
     use std::sync::LazyLock;
-    use windows::Win32::System::LibraryLoader::{
-        GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
-    };
-    use windows::core::{PCSTR, w};
 
     type Handle = *mut c_void;
 
@@ -327,8 +328,6 @@ mod sqlite {
     type BytesFn = unsafe extern "C" fn(Handle, c_int) -> c_int;
     /// step, finalize and close
     type OneFn = unsafe extern "C" fn(Handle) -> c_int;
-    /// What GetProcAddress gives for any name.
-    type AnyFn = unsafe extern "system" fn() -> isize;
 
     struct Api {
         open: OpenFn,
@@ -340,10 +339,19 @@ mod sqlite {
         close: OneFn,
     }
 
-    /// Loaded once, from System32 alone, and never unloaded.
+    /// Loaded once, from the system alone, and never unloaded.
     static API: LazyLock<Option<Api>> = LazyLock::new(load);
 
+    #[cfg(windows)]
     fn load() -> Option<Api> {
+        use std::mem::transmute;
+        use windows::Win32::System::LibraryLoader::{
+            GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+        };
+        use windows::core::{PCSTR, w};
+        /// What GetProcAddress gives for any name.
+        type AnyFn = unsafe extern "system" fn() -> isize;
+
         // SAFETY: each name is an exported function of winsqlite3.dll, whose
         // C signature is the field's; the dll stays loaded.
         unsafe {
@@ -360,6 +368,41 @@ mod sqlite {
                 close: transmute::<AnyFn, OneFn>(find(c"sqlite3_close")?),
             })
         }
+    }
+
+    /// Linked, not looked up: every macOS has it.
+    #[cfg(target_os = "macos")]
+    fn load() -> Option<Api> {
+        #[link(name = "sqlite3")]
+        unsafe extern "C" {
+            fn sqlite3_open_v2(
+                file: *const c_char,
+                db: *mut Handle,
+                flags: c_int,
+                vfs: *const c_char,
+            ) -> c_int;
+            fn sqlite3_prepare_v2(
+                db: Handle,
+                sql: *const c_char,
+                n: c_int,
+                stmt: *mut Handle,
+                tail: *mut *const c_char,
+            ) -> c_int;
+            fn sqlite3_step(stmt: Handle) -> c_int;
+            fn sqlite3_column_text(stmt: Handle, col: c_int) -> *const u8;
+            fn sqlite3_column_bytes(stmt: Handle, col: c_int) -> c_int;
+            fn sqlite3_finalize(stmt: Handle) -> c_int;
+            fn sqlite3_close(db: Handle) -> c_int;
+        }
+        Some(Api {
+            open: sqlite3_open_v2,
+            prepare: sqlite3_prepare_v2,
+            step: sqlite3_step,
+            text: sqlite3_column_text,
+            bytes: sqlite3_column_bytes,
+            finalize: sqlite3_finalize,
+            close: sqlite3_close,
+        })
     }
 
     /// The open db and its statement, closed whatever happens.
@@ -420,7 +463,7 @@ mod sqlite {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 mod sqlite {
     pub fn query<const N: usize>(
         _: &std::path::Path,
@@ -447,14 +490,25 @@ mod tests {
         );
     }
 
+    #[cfg(not(windows))]
+    #[test]
+    fn a_folder_with_no_drive_keeps_its_slashes_off_windows() {
+        for (uri, want) in [
+            ("file:///Users/me/my%20x/", "/Users/me/my x"),
+            ("file:///", "/"),
+        ] {
+            assert_eq!(from_file_uri(uri).as_deref(), Some(want), "{uri}");
+        }
+    }
+
     /// A db of `sql` in `home`, made and closed.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     fn make_db(home: &Path, sql: &[&str]) {
         let input = serde_json::json!({ "db": sql, "wal": [] });
         super::agydb::make_db(home, home, &input);
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn a_stores_summaries_from_one_copy() {
         const TABLE: &str = "CREATE TABLE conversation_summaries (conversation_id text, title text, last_modified_time text, workspace_uris text, killed numeric);";
@@ -508,7 +562,7 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn a_db_that_is_no_db_is_none_and_leaves_no_scratch_folder() {
         let root = std::env::temp_dir().join(format!("agysums-{}", guid()));

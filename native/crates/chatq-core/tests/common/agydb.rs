@@ -1,5 +1,5 @@
 //! agy's `conversation_summaries.db` as a test makes it, through the same
-//! `winsqlite3.dll` the reader loads. A test binary takes it by
+//! SQLite the reader loads, the system's own. A test binary takes it by
 //! `#[path = "common/agydb.rs"]`.
 
 use serde_json::Value;
@@ -8,7 +8,8 @@ use std::fs;
 use std::path::Path;
 use std::ptr::{null, null_mut};
 
-#[link(name = "winsqlite3", kind = "raw-dylib")]
+#[cfg_attr(windows, link(name = "winsqlite3", kind = "raw-dylib"))]
+#[cfg_attr(not(windows), link(name = "sqlite3"))]
 unsafe extern "C" {
     fn sqlite3_open_v2(
         file: *const c_char,
