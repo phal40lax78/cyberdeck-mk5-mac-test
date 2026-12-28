@@ -1,6 +1,7 @@
 //! The compose acts that are about the board's own lists: `board`,
 //! [Get-ChatqPhoneBoardAnswer](src/phone-board.ps1) out of the running
-//! overlay's snapshot ([phoneboard::build]); and `list`,
+//! overlay's snapshot, or with none out of the scan the overlay's exe makes
+//! ([phoneboard::build]); and `list`,
 //! [Get-ChatqPhoneListAnswer](src/phone-board.ps1) out of the chat index
 //! ([chatq_core::phonelist]), which the overlay's exe syncs first
 //! ([super::panelexe]). The plan and the run of each are here, the
@@ -23,7 +24,7 @@ use chatq_core::json::{get, to_ps_string};
 use chatq_core::live::procs;
 use chatq_core::live::registry::{RegistryCache, live_sessions, read_registry, registry_dir};
 use chatq_core::live::types::{Entry, Proc};
-use chatq_core::phoneboard::{self, Board, Build, Header, Mark};
+use chatq_core::phoneboard::{self, Board, Build, Header, Mark, Source};
 use chatq_core::phonelist::{ListIn, Metas, build_list};
 use chatq_core::random::random_name;
 use chatq_core::replyconfig::{self, ReplyConfig};
@@ -32,19 +33,27 @@ use chatq_core::state::WatchState;
 use chatq_core::time::{Instant, Zone};
 use chatq_send::SystemEnv;
 use chrono::{TimeDelta, Utc};
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-/// A board built and not yet sent, with what of the reply config its answer
+/// A board judged and not yet sent, with what of the reply config its answer
 /// takes.
 pub struct Listing {
-    board: Board,
+    from: From,
     new_mode: String,
     compose: bool,
     down_per_day: i32,
     hours: Option<f64>,
+}
+
+/// What the board of a [Listing] is made of.
+enum From {
+    /// the running overlay's snapshot, built already
+    Overlay(Box<Board>),
+    /// no overlay is running: the exe's scan, made after the save
+    Scan { exe: PathBuf, homes: Homes },
 }
 
 /// A `list` judged, its sync and its build not yet done, with what of the
@@ -68,7 +77,6 @@ impl Poller {
     /// (`CHATQ_ENGINE_INDEX=ps`, no exe, a sync refused before), where the
     /// list as the index stands now is in doubt, and off Windows. It starts
     /// no program.
-    // Deferred: DEFERRED.md "The board's acts left to PowerShell"
     pub(super) fn plan_list(&mut self, ctx: &Ctx, rc: &ReplyConfig, quick: bool) -> Option<Plan> {
         self.planning(ctx)?;
         let decline = |why: &str| {
@@ -147,62 +155,115 @@ fn list_of(ctx: &Ctx, homes: &Homes, metas: &mut Metas, strict: bool) -> Result<
 }
 
 impl Poller {
-    /// `board`, built before the save. None with no fresh snapshot (the scan
-    /// is the step's), a failed lane scan, or something in the files only
-    /// PowerShell reads as it does.
+    /// `board`, judged before the save: built out of a fresh snapshot, or
+    /// with none left to the exe's scan. None, which hands it over, on a
+    /// failed lane scan or something in the files only PowerShell reads as it
+    /// does, and with no snapshot off Windows, with no exe or with a scan
+    /// refused before. It starts no program.
     pub(super) fn plan_board(&mut self, ctx: &Ctx, now: Instant) -> Option<Plan> {
         let (_, _, env) = self.planning(ctx)?;
-        let (fl, zone) = (ctx.fl, Zone::Local);
-        let decline = |why: String| ctx.dlog(&format!("board: not built here: {why}"));
-        let snap = phoneboard::fresh_overlay(&ctx.p, now, fl)
-            .map_err(decline)
-            .ok()??;
-        let jobs = get_jobs(&ctx.p.queue_dir(), fl, zone);
-        let blocks = lanes_of(ctx, &jobs, now)?;
-        let (reserve, spare) = holds_of(&ctx.p, &jobs, now, fl);
-        let rc: ReplyConfig =
-            replyconfig::read_in(&read_config(&ctx.p.config(), fl), now, fl, zone);
-        let ask_dir = ctx.p.ask_dir();
-        let table = OnceCell::new();
-        let alive = |r: &Value| {
-            gates::alive_by_lock(r, &ask_dir).unwrap_or_else(|| {
-                let table = table.get_or_init(|| {
-                    let all = procs::table().unwrap_or_default();
-                    all.into_iter()
-                        .map(|p| (p.pid, p))
-                        .collect::<HashMap<u32, Proc>>()
-                });
-                alive_by_process(r, table, fl, zone)
-            })
+        let decline = |why: &str| {
+            ctx.dlog(&format!("board: not built here: {why}"));
+            None::<Plan>
         };
-        let user_home = home(ctx);
-        let board = phoneboard::build(Build {
-            paths: &ctx.p,
-            snap,
-            jobs: &jobs,
-            blocks: &blocks,
-            reserve: &reserve,
-            spare: &spare,
-            slots: parallel_in_force(ctx).0,
-            claude_home: &env.claude_home,
-            user_home: Path::new(&user_home),
-            links: rc.links,
-            alive: &alive,
+        let snap = match phoneboard::fresh_overlay(&ctx.p, now, ctx.fl) {
+            Ok(snap) => snap,
+            Err(why) => return decline(&why),
+        };
+        let rc: ReplyConfig = replyconfig::read_in(
+            &read_config(&ctx.p.config(), ctx.fl),
             now,
-            fl,
-            zone,
-            culture: &ctx.culture,
-        })
-        .map_err(decline)
-        .ok()?;
+            ctx.fl,
+            Zone::Local,
+        );
+        let from = match snap {
+            Some(snap) => {
+                match board_of(ctx, snap, Source::Overlay, &env.claude_home, rc.links, now) {
+                    Ok(board) => From::Overlay(Box::new(board)),
+                    Err(why) => return decline(&why),
+                }
+            }
+            None => {
+                if !cfg!(windows) {
+                    return decline("no fresh overlay, and not Windows");
+                }
+                let Some(exe) = panelexe::exe(&ctx.p) else {
+                    return decline("no fresh overlay, and its exe is not there");
+                };
+                if self.panel.scan_refused.get() {
+                    return decline("its board scan failed before");
+                }
+                // built of no rows: every doubt of the queue, the lanes, the
+                // settings and the tombstones is raised now, before the save
+                let empty = json!({"rows": [], "recent": [], "header": {"usage": []},
+                    "ui": {"windows": []}});
+                let none = Map::new();
+                let source = Source::Scan { cut_info: &none };
+                if let Err(why) = board_of(ctx, empty, source, &env.claude_home, rc.links, now) {
+                    return decline(&why);
+                }
+                let homes = Homes::read(&self.panel, &ctx.p.root);
+                From::Scan { exe, homes }
+            }
+        };
         Some(Plan::Board(Box::new(Listing {
-            board,
+            from,
             new_mode: rc.new_mode,
             compose: rc.compose,
             down_per_day: rc.down_per_day,
             hours: rc.hours,
         })))
     }
+}
+
+/// [phoneboard::build] over `snap`, with the queue and the lanes as they are
+/// now. Nothing is written.
+fn board_of(
+    ctx: &Ctx,
+    snap: Value,
+    source: Source,
+    claude_home: &Path,
+    links: bool,
+    now: Instant,
+) -> Result<Board, String> {
+    let (fl, zone) = (ctx.fl, Zone::Local);
+    let jobs = get_jobs(&ctx.p.queue_dir(), fl, zone);
+    let Some(blocks) = lanes_of(ctx, &jobs, now) else {
+        return Err("the lanes cannot be read here".into());
+    };
+    let (reserve, spare) = holds_of(&ctx.p, &jobs, now, fl);
+    let ask_dir = ctx.p.ask_dir();
+    let table = OnceCell::new();
+    let alive = |r: &Value| {
+        gates::alive_by_lock(r, &ask_dir).unwrap_or_else(|| {
+            let table = table.get_or_init(|| {
+                let all = procs::table().unwrap_or_default();
+                all.into_iter()
+                    .map(|p| (p.pid, p))
+                    .collect::<HashMap<u32, Proc>>()
+            });
+            alive_by_process(r, table, fl, zone)
+        })
+    };
+    let user_home = home(ctx);
+    phoneboard::build(Build {
+        paths: &ctx.p,
+        snap,
+        source,
+        jobs: &jobs,
+        blocks: &blocks,
+        reserve: &reserve,
+        spare: &spare,
+        slots: parallel_in_force(ctx).0,
+        claude_home,
+        user_home: Path::new(&user_home),
+        links,
+        alive: &alive,
+        now,
+        fl,
+        zone,
+        culture: &ctx.culture,
+    })
 }
 
 impl Poller {
@@ -238,8 +299,9 @@ impl Phone<'_, '_> {
     }
 
     /// The board down under the request's cid: one kept under 10 s ago again,
-    /// with no new handles, else the one just built, its handles saved first.
-    /// No "-> " line and no ack: the board is the answer.
+    /// with no new handles, else one built - out of the snapshot the plan
+    /// built from, or of a scan - its handles saved first. No "-> " line and
+    /// no ack: the board is the answer.
     pub(super) fn board_list(
         &mut self,
         w: &mut WatchState,
@@ -254,7 +316,7 @@ impl Phone<'_, '_> {
             .filter(|(at, _)| now - *at < TimeDelta::seconds(10));
         let (at, mut body) = match kept {
             Some((at, body)) => (*at, body.clone()),
-            None => match self.board_handles(l, now) {
+            None => match self.board_built(l, now) {
                 Ok(body) => (now, body),
                 Err(e) => {
                     self.log(&format!("board not built: {e}"));
@@ -364,9 +426,74 @@ impl Phone<'_, '_> {
         Ok(())
     }
 
+    /// The board of `l` with its handles. A scan's is kept beside it, and one
+    /// of the overlay's drops the scan kept.
+    fn board_built(&mut self, l: &Listing, now: Instant) -> Result<Value, String> {
+        match &l.from {
+            From::Overlay(board) => {
+                self.live.board_scan = None;
+                self.board_handles(board, l.hours, now)
+                    .map_err(|e| e.to_string())
+            }
+            From::Scan { exe, homes } => {
+                let kept = self
+                    .live
+                    .board_scan
+                    .take()
+                    .filter(|(at, _)| now - *at < TimeDelta::seconds(40));
+                let (at, snap) = match kept {
+                    Some(kept) => kept,
+                    None => (now, self.board_scan_run(exe, homes)?),
+                };
+                self.live.board_scan = Some((at, snap.clone()));
+                let ctx = self.live.ctx;
+                let cfg = read_config(&ctx.p.config(), ctx.fl);
+                let links = replyconfig::read_in(&cfg, now, ctx.fl, Zone::Local).links;
+                let cut_info = snap["cutInfo"].as_object().cloned().unwrap_or_default();
+                let source = Source::Scan {
+                    cut_info: &cut_info,
+                };
+                let claude_home = probe::claude_home(ctx);
+                let board = board_of(ctx, snap, source, &claude_home, links, now)?;
+                self.board_handles(&board, l.hours, now)
+                    .map_err(|e| e.to_string())
+            }
+        }
+    }
+
+    /// The exe's `--board-scan`, its file read and removed. Any end but done
+    /// and "not written" would come again, and a hang would hold the next one
+    /// as long: the next board with no overlay is the step's.
+    fn board_scan_run(&mut self, exe: &Path, homes: &Homes) -> Result<Value, String> {
+        let ctx = self.live.ctx;
+        let data = std::path::absolute(&ctx.p.data).unwrap_or_else(|_| ctx.p.data.clone().into());
+        let out = data.join("native").join("board-scan.json");
+        // one a watcher killed mid-read left is not this ask's
+        let _ = std::fs::remove_file(&out);
+        let wait = self.live.panel.scan_wait.get();
+        let end = panelexe::run(exe, &panelexe::scan_args(&ctx.p.data, homes, &out), wait);
+        if !matches!(end, End::Exit(0 | 1)) {
+            self.live.panel.scan_refused.set(true);
+        }
+        let text = std::fs::read_to_string(&out);
+        let _ = std::fs::remove_file(&out);
+        if end != End::Exit(0) {
+            return Err(format!("the board scan: {}", end.words(wait)));
+        }
+        text.ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .filter(|s| s["rows"].is_array())
+            .ok_or_else(|| "the board scan wrote nothing readable".into())
+    }
+
     /// The tidy of `data/ask/` once a minute, the handles registered
     /// ([Register-ChatqPicks](src/phone-board.ps1)) and put into the body.
-    fn board_handles(&mut self, l: &Listing, now: Instant) -> Result<Value, StateError> {
+    fn board_handles(
+        &mut self,
+        board: &Board,
+        hours: Option<f64>,
+        now: Instant,
+    ) -> Result<Value, StateError> {
         let ctx = self.live.ctx;
         let (fl, zone) = (ctx.fl, Zone::Local);
         let tidy = self
@@ -377,7 +504,7 @@ impl Phone<'_, '_> {
             self.live.ask_tidied_at = Some(now);
             leftovers::sweep(&ctx.p.ask_dir(), now, fl, zone);
         }
-        self.register_handles(&l.board, l.hours, &probe::claude_home(ctx), now)
+        self.register_handles(board, hours, &probe::claude_home(ctx), now)
     }
 
     /// The handles of `board` registered

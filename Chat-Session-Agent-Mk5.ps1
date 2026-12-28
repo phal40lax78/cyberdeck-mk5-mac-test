@@ -39,7 +39,7 @@ if (-not $PSScriptRoot) {
     Write-Host '  be loaded from its file:  . "C:\path\to\Chat-Session-Agent-Mk5.ps1"' -ForegroundColor DarkGray
     return
 }
-$chatParts = 'core', 'shell', 'providers', 'agyhub', 'chatrm', 'discoverability', 'queue', 'codex-appserver', 'live-chats', 'alerts', 'phone', 'phone-extras', 'permit', 'ask', 'phone-down', 'phone-board', 'watcher', 'commands', 'phone-setup', 'overlay-data', 'overlay-mac', 'overlay', 'overlay-host', 'auto-continue', 'host-work'
+$chatParts = 'core', 'shell', 'providers', 'agyhub', 'chatrm', 'discoverability', 'queue', 'codex-appserver', 'live-chats', 'alerts', 'phone', 'phone-extras', 'permit', 'ask', 'phone-down', 'phone-board', 'watcher', 'commands', 'phone-setup', 'overlay-data', 'overlay', 'overlay-host', 'auto-continue', 'host-work'
 # .NET's own file test, not Test-Path: the cmdlet loads a module of its
 # own, a few MB a profile's load (below) would not otherwise spend
 $chatMissing = @($chatParts | Where-Object { -not [System.IO.File]::Exists([System.IO.Path]::Combine($PSScriptRoot, 'src', "$_.ps1")) })
@@ -80,16 +80,7 @@ if ($MyInvocation.InvocationName -eq '.' -and -not $env:CHATQ_WATCHER -and -not 
     }
     Remove-Variable chatLazy -EA SilentlyContinue
 }
-# A shell never draws the Mac's panel, and nothing it runs calls into its
-# part: it loads only where CHATQ_ALLPARTS is set - the Mac host's launch sets
-# it and drops it once loaded, and the tests set it for the whole run. Not
-# where CHATQ_OVERLAY is: that says only no key bindings and no watches, for the
-# processes the overlay starts, the question hook, the permission bridge,
-# the phone's sender and the extension's runs, none of which draws either.
-# Each is lighter for it, a shell and the watcher too (measured when the
-# panel's and the console's parts were there as well: 8 MB less .NET heap,
-# 10 to 44 MB less memory by how much the PC has free, and 0.1 to 0.2 s less
-# to load). All 24 are looked for above, so a broken copy still shows.
+# All 24 are looked for above, so a broken copy still shows.
 # The Rust host's start (Watch-ChatOverlayRustStart) runs without
 # CHATQ_ALLPARTS: it draws nothing of its own. Its console is the exe's own
 # --console mode, not a PowerShell process, since the WPF console went (C5,
@@ -105,7 +96,7 @@ if ($MyInvocation.InvocationName -eq '.' -and -not $env:CHATQ_WATCHER -and -not 
 # (tests/sections/find-delete.ps1). A fresh load, after a full collection,
 # median of 5, when the roles were made (its edition and date not kept):
 # 88 MB private for the bridge's 10 parts (12 now) and 94 for the hook's 16
-# (18 now), against 104 for all 23 (25 now); 317 and 387 ms to load against
+# (18 now), against 104 for all 23 (24 now); 317 and 387 ms to load against
 # 518. Those are not to be set beside the figures below, taken on another day.
 # The overlay's peek step (src/overlay-step.ps1, SPEC 3.9) is a third, its 9
 # parts measured the same way on 2026-10-28, with the bridge and all 23
@@ -118,7 +109,7 @@ if ($MyInvocation.InvocationName -eq '.' -and -not $env:CHATQ_WATCHER -and -not 
 # The Rust host's acting steps (ostep-act, SPEC 3.10) reach the headless
 # host's panel verbs (Invoke-ChatOverlayPanelVerb), whose auto-chip alone
 # brings in most of the rest: all but the phone's setup, the
-# overlay's launch and the Mac's part.
+# overlay's launch.
 $chatRoles = @{
     permit      = 'core', 'shell', 'providers', 'agyhub', 'queue', 'live-chats', 'alerts', 'phone', 'phone-extras', 'permit', 'phone-down', 'overlay-data'
     ask         = 'core', 'shell', 'providers', 'agyhub', 'chatrm', 'discoverability', 'queue', 'live-chats', 'alerts', 'phone', 'phone-extras', 'permit', 'ask', 'phone-down', 'phone-board', 'watcher', 'commands', 'overlay-data'
@@ -129,16 +120,16 @@ $chatRole = [string]$env:CHATQ_ROLE
 Remove-Item -LiteralPath 'env:CHATQ_ROLE' -EA SilentlyContinue
 if (-not $chatRoles.ContainsKey($chatRole)) { $chatRole = '' }
 if ($chatRole) { $chatParts = @($chatParts | Where-Object { $_ -in $chatRoles[$chatRole] }) }
-elseif (-not $env:CHATQ_ALLPARTS) { $chatParts = @($chatParts | Where-Object { $_ -ne 'overlay-mac' }) }
 foreach ($chatPart in $chatParts) { . (Join-Path (Join-Path $PSScriptRoot 'src') "$chatPart.ps1") }
 Remove-Variable chatParts, chatMissing, chatPart, chatRoles -EA SilentlyContinue
-# A copy from before that - an overlay restarting itself onto this one, a
-# terminal opened before it - starts the overlay with CHATQ_OVERLAY alone
-# and calls its host by name: Start-ChatOverlayHost (src/overlay.ps1) starts
-# the Rust host, and the Mac's name, which this load leaves out, is it too.
-# A second load in that terminal's 10 s wait, which on a PC short of memory
-# may say the overlay did not start just before it does.
-if ($env:CHATQ_OVERLAY -and -not $env:CHATQ_ALLPARTS) {
+# A copy from before - an overlay restarting itself onto this one, a terminal
+# opened before it - starts the overlay with CHATQ_OVERLAY and calls its host
+# by name: Start-ChatOverlayHost (src/overlay.ps1) starts the Rust host, and
+# the name of the Mac's JXA host, which is gone, is it too. CHATQ_ALLPARTS is
+# not asked: that overlay's launch text sets both. A second load in that
+# terminal's 10 s wait, which on a PC short of memory may say the overlay did
+# not start just before it does.
+if ($env:CHATQ_OVERLAY) {
     function Start-ChatOverlayMacHost { Start-ChatOverlayHost }
 }
 

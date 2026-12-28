@@ -44,6 +44,21 @@ pub fn initialize(version: &str) -> String {
         "params": { "clientInfo": { "name": "chatq", "version": version } } }))
 }
 
+/// The id of the one request a session sends after `initialize`.
+pub const REQUEST_ID: &str = RATE_LIMITS_ID;
+
+/// [initialize] asking for the experimental methods too (`thread/queue/*`).
+pub fn initialize_experimental(version: &str) -> String {
+    line(&json!({ "id": 0, "method": "initialize",
+        "params": { "clientInfo": { "name": "chatq", "version": version },
+            "capabilities": { "experimentalApi": true } } }))
+}
+
+/// Any one request with its params, under [REQUEST_ID].
+pub fn request(method: &str, params: &Value) -> String {
+    line(&json!({ "id": 1, "method": method, "params": params }))
+}
+
 /// The line after the `initialize` reply: `initialized`, a notification.
 pub fn initialized() -> String {
     line(&json!({ "method": "initialized" }))
@@ -259,6 +274,12 @@ mod tests {
             "{\"id\":0,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"chatq\",\"version\":\"1.3.25\"}}}\n"
         );
         assert_eq!(initialized(), "{\"method\":\"initialized\"}\n");
+        assert!(initialize_experimental("1").contains("\"experimentalApi\":true"));
+        let q = request("thread/queue/list", &json!({ "threadId": "t" }));
+        let v: Value = serde_json::from_str(&q).unwrap();
+        assert_eq!(v["id"].to_string(), REQUEST_ID);
+        assert_eq!(v["method"], "thread/queue/list");
+        assert_eq!(v["params"]["threadId"], "t");
         assert_eq!(
             rate_limits_read(),
             "{\"id\":1,\"method\":\"account/rateLimits/read\"}\n"

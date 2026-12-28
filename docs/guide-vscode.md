@@ -327,8 +327,8 @@ notice still waiting in VS Code. VS Code cannot take a
 notice down, so one answered from the overlay stays up; its button still
 does what it says. Answered in VS Code, the
 line goes at the next look. Folded in Panel view, it counts it (`1 reload
-asked`), and so does the tray's tooltip; `cyberdeck -Print` and the
-macOS panel show it as a line, with no chip. The window lists its
+asked`), and so does the tray's tooltip; `cyberdeck -Print` shows it
+as a line, with no chip. The window lists its
 questions in `data/reload-pending/<its extension host's pid>.json` and
 reads the answer from `data/reload-answer/`; a file a crashed window
 left is dropped some 10 s after its process goes.

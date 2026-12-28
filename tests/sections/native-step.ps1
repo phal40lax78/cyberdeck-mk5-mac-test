@@ -263,7 +263,7 @@ $nsAuP = [System.Management.Automation.Language.Parser]
 $nsAuRoot = $nsAuP::ParseFile((Join-Path $root 'Chat-Session-Agent-Mk5.ps1'), [ref]$null, [ref]$null)
 $nsAuFn = @{}
 foreach ($p in @($nsAuRoot.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$chatParts' }, $true).Right.FindAll(
-            { param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Value } | Where-Object { $_ -ne 'overlay-mac' })) {
+            { param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Value })) {
     foreach ($f in $nsAuP::ParseFile((Join-Path $root "src\$p.ps1"), [ref]$null, [ref]$null).FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) {
         if (-not $nsAuFn.ContainsKey($f.Name)) { $nsAuFn[$f.Name] = $f }
     }
@@ -375,8 +375,7 @@ $nsPnWant = [ordered]@{
     'live-chats.ps1: Get-ChatRunningCodeExes Get-Process -Name', 'live-chats.ps1: Test-ChatWindowTitleOn a process name', 'overlay-data.ps1: Invoke-ChatOverlayCycle Get-Process -Name'
     # the watcher's or the overlay's own image, from the pid in its pid file: never an ancestor,
     # so a chatqd above a CLI changes nothing for them
-    watcher = 'watcher.ps1: Test-ChatqNativeAlive .ProcessName', 'discoverability.ps1: Get-ChatDoctorChecks .ProcessName',
-    'overlay.ps1: Test-ChatOverlayRustPanel .ProcessName'
+    watcher = 'watcher.ps1: Test-ChatqNativeAlive .ProcessName', 'discoverability.ps1: Get-ChatDoctorChecks .ProcessName'
     # no test at all: a sum by name, the sign-in's start
     other   = 'overlay-data.ps1: Get-ChatMemorySums .ProcessName', 'shell.ps1: Get-ChatShellSignInAt a process name'
 }

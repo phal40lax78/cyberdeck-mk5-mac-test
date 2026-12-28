@@ -19,7 +19,7 @@ use std::io;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-/// [Lock-ChatOverlay](src/overlay-host.ps1)'s tries and the gap between:
+/// The lock's tries and the gap between:
 /// an overlay handing over lets go of the lock only as it exits.
 pub const LOCK_TRIES: u32 = 5;
 pub const LOCK_GAP: Duration = Duration::from_millis(200);
@@ -30,8 +30,9 @@ pub const FUSE_WINDOW_MS: i64 = 10 * 60 * 1000;
 /// host-starts.json keeps this many.
 const STARTS_KEPT: usize = 10;
 
-/// The overlay's lock, as [Lock-ChatOverlay](src/overlay-host.ps1) takes it
-/// (FileShare None): `tries` tries `gap` apart. Held while the file lives.
+/// The overlay's lock, opened with FileShare None, as
+/// [Test-ChatOverlayAlive](src/overlay.ps1) looks for it: `tries` tries `gap`
+/// apart. Held while the file lives.
 pub fn lock(path: &Path, tries: u32, gap: Duration) -> Option<File> {
     for t in 1..=tries {
         if let Ok(f) = fsx::try_lock(path) {
@@ -198,7 +199,7 @@ impl Commands {
     }
 
     /// A verb in overlay-cmd for the next look, as the waits between passes
-    /// look for one ([Test-ChatOverlayCmdWaiting](src/overlay-data.ps1)).
+    /// look for one.
     pub fn waiting(&self, paths: &OverlayPaths) -> bool {
         !self.stuck && paths.cmd().is_file()
     }
@@ -211,8 +212,7 @@ pub fn new_version(paths: &OverlayPaths, mine: &str) -> Option<String> {
     read_loader_version(&paths.script()).filter(|v| v != mine)
 }
 
-/// [Test-ChatOverlayCodeChanged](src/overlay-data.ps1)'s timing, on the
-/// loader's version in place of its code stamp: a look once in `every`,
+/// When a new version restarts the host: a look once in `every`,
 /// every call once a new version is seen, and due only once that version
 /// has held `hold`, as an update part way through copying would restart
 /// it on half of each.
@@ -439,20 +439,6 @@ pub fn relaunch(paths: &OverlayPaths, open: bool) -> io::Result<()> {
 /// home, and leaves it: it outlives this process.
 pub fn relaunch_ps(paths: &OverlayPaths, open: bool) -> io::Result<()> {
     ps_command(paths, open).spawn().map(drop)
-}
-
-/// [relaunch_ps] under CHATQ_ENGINE_LAUNCH=ps, so that it cannot choose this
-/// exe again: a Mac's way out of a Rust host that did not start. The host it
-/// starts inherits it, and so restarts as PowerShell's until a shell starts
-/// an overlay afresh.
-pub fn relaunch_ps_forced(paths: &OverlayPaths, open: bool) -> io::Result<()> {
-    forced_command(paths, open).spawn().map(drop)
-}
-
-fn forced_command(paths: &OverlayPaths, open: bool) -> std::process::Command {
-    let mut c = ps_command(paths, open);
-    c.env("CHATQ_ENGINE_LAUNCH", "ps");
-    c
 }
 
 /// Windows PowerShell on Windows; elsewhere the steps' own
@@ -741,21 +727,6 @@ mod tests {
     }
 
     #[test]
-    fn the_forced_relaunch_alone_cannot_choose_this_exe() {
-        let paths = OverlayPaths::from_data(r"C:\t\data");
-        let engine = |c: &std::process::Command| {
-            c.get_envs()
-                .find(|(k, _)| *k == "CHATQ_ENGINE_LAUNCH")
-                .and_then(|(_, v)| v.map(|v| v.to_os_string()))
-        };
-        assert_eq!(engine(&ps_command(&paths, false)), None);
-        let c = forced_command(&paths, false);
-        assert_eq!(engine(&c), Some("ps".into()));
-        assert!(!launch_native(Some("ps")));
-        assert_eq!(c.get_args().count(), 4);
-    }
-
-    #[test]
     fn a_held_lock_is_not_taken() {
         let d = dir("collect-host-lock");
         let p = d.join("overlay.lock");
@@ -768,7 +739,7 @@ mod tests {
     }
 
     /// The lock against PowerShell's own: a Windows PowerShell that holds it
-    /// as Lock-ChatOverlay does keeps the host out, and the host's keeps
+    /// as [Test-ChatOverlayAlive](src/overlay.ps1) looks keeps the host out, and the host's keeps
     /// that PowerShell's open from taking it.
     #[cfg(windows)]
     #[test]

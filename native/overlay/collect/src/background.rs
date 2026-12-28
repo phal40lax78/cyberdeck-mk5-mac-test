@@ -444,7 +444,9 @@ pub fn update_background(
 
 /// [update_background], and by sid what each chat has out one by one, a chat
 /// in its turn too ([crate::daemons]), which PowerShell does not look at. Its
-/// foreground agents are among them.
+/// foreground agents are among them. `whole` as [update_background]'s: the
+/// board's one-pass scan ([crate::boardscan]), which has no next pass to
+/// read the rest in.
 #[allow(clippy::too_many_arguments)]
 pub fn update_work(
     cache: &mut BackgroundCache,
@@ -453,11 +455,12 @@ pub fn update_work(
     alive: &[Entry],
     texts: &TextState,
     pass: &Pass,
+    whole: bool,
     seams: &Seams,
     env: &Env,
 ) -> (CiMap<BgInfo>, CiMap<Vec<Daemon>>) {
     let fg = Some(foreground);
-    look(cache, fg, live, alive, texts, pass, false, seams, env)
+    look(cache, fg, live, alive, texts, pass, whole, seams, env)
 }
 
 /// Both: with no `foreground` a chat in its turn is passed over.

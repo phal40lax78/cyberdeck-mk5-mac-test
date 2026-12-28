@@ -7182,7 +7182,7 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
         bj._svgImages('![a](x/demo.svg) ![b](y.png) [c](z.svg) <img alt="w" src="w.SVG">').join() === 'x/demo.svg,w.SVG');
     const realLoader = fs.readFileSync(path.join(__dirname, '..', su.LOADER), 'latin1');
     const realParts = bj._partsOf(realLoader);
-    check('build: the real loader lists 25 parts, each one in src/', realParts.length === 25 &&
+    check('build: the real loader lists 24 parts, each one in src/', realParts.length === 24 &&
         realParts.every(p => fs.existsSync(path.join(__dirname, '..', 'src', p + '.ps1'))), realParts.join());
     // the VSIX once left out src/phone-setup-ops.ps1, which the native phone
     // window starts by path (the loader does not load it): a script in src/

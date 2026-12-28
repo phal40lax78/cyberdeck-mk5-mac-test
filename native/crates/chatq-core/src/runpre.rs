@@ -436,6 +436,15 @@ fn int_field(v: &Value) -> Option<i32> {
 /// it). `start_of` is [crate::live::procs::start_of]: a process's start as a
 /// FILETIME, None for one that does not run.
 pub fn agy_hub(home: &str, start_of: &dyn Fn(u32) -> Option<u64>) -> Option<AgyHub> {
+    agy_hub_file(home, start_of).map(|(h, _)| h)
+}
+
+/// [agy_hub] with the file it was read from, which holds the hub's token:
+/// for the call that sends it.
+pub fn agy_hub_file(
+    home: &str,
+    start_of: &dyn Fn(u32) -> Option<u64>,
+) -> Option<(AgyHub, std::path::PathBuf)> {
     const EPOCH: u64 = 11_644_473_600;
     let mut files: Vec<(u64, std::path::PathBuf)> = list_dir(Path::new(&join(home, "daemon")))
         .ok()?
@@ -472,10 +481,11 @@ pub fn agy_hub(home: &str, start_of: &dyn Fn(u32) -> Option<u64>) -> Option<AgyH
         }
         match start_of(pid as u32) {
             Some(start) if start <= written => {
-                return Some(AgyHub {
+                let hub = AgyHub {
                     port: port as u32,
                     pid: pid as u32,
-                });
+                };
+                return Some((hub, path));
             }
             _ => {}
         }

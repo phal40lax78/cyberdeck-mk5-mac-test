@@ -15,8 +15,9 @@ sandbox behind. -Chatqd stages that chatqd.exe in the sandbox's bin/, as an
 install has it, so every section runs with the native engine there to pick;
 without it the sandbox has none and every section is the PowerShell
 engine's (docs/m7-spec.md 10.5). -Overlay names a chatq-overlay.exe for
-index-sync-exe alone, which copies it to a folder of its own; without it
-that section says it skipped the real exe. The sandbox and the checks are in
+index-sync-exe, which copies it to a folder of its own, and board-scan-exe,
+which runs it over one of its own; without it each says it skipped the real
+exe. The sandbox and the checks are in
 tests/sections/, listed below.
 
 This file is ASCII: Hangul is written as \uXXXX and decoded by U, because
@@ -140,7 +141,7 @@ Set-StrictMode -Off
 # The sandbox, then every section, from tests/sections/ in this order: one
 # scope, as the one file had, so a later section uses what an earlier one
 # built - the sandbox's chats, the script it loaded, helpers and seams.
-$testSections = 'sandbox', 'bigrams', 'resolver', 'metadata', 'limits', 'classifier', 'overload', 'review-regressions', 'process-runner', 'codex-appserver', 'watcher', 'native', 'native-serial', 'native-step', 'overlay-step', 'overlay-act', 'job-core', 'new-chats', 'find-delete', 'id-pick', 'no-ask', 'index-lock', 'index-sync-exe', 'job-exe', 'agy-hub', 'codex-sidebar', 'lazy-shell', 'retries', 'model-order', 'attachments', 'handoff', 'alert-channels', 'usage', 'archive', 'reload-safety', 'background', 'status-alerts', 'overlay', 'overlay-host', 'reset-ask', 'show-fresh', 'hover-card', 'phone', 'phone-extras', 'permit', 'phone-board', 'ask', 'phone-setup-ops', 'pair-exe', 'auto-continue', 'host-work', 'reload-ask', 'handover', 'ultracode', 'public-split', 'runs', 'copilot-cli', 'deploy', 'versions'
+$testSections = 'sandbox', 'bigrams', 'resolver', 'metadata', 'limits', 'classifier', 'overload', 'review-regressions', 'process-runner', 'codex-appserver', 'watcher', 'native', 'native-serial', 'native-step', 'overlay-step', 'overlay-act', 'job-core', 'new-chats', 'find-delete', 'id-pick', 'no-ask', 'index-lock', 'index-sync-exe', 'board-scan-exe', 'job-exe', 'agy-hub', 'codex-sidebar', 'lazy-shell', 'retries', 'model-order', 'attachments', 'handoff', 'alert-channels', 'usage', 'archive', 'reload-safety', 'background', 'status-alerts', 'overlay', 'overlay-host', 'reset-ask', 'show-fresh', 'hover-card', 'phone', 'phone-extras', 'permit', 'phone-board', 'ask', 'phone-setup-ops', 'pair-exe', 'auto-continue', 'host-work', 'reload-ask', 'handover', 'ultracode', 'public-split', 'runs', 'copilot-cli', 'deploy', 'versions'
 # Each one's time goes out after it, so a slow or hung section shows by name.
 $suiteClock = [Diagnostics.Stopwatch]::StartNew()
 # Pairing by chatqd sends from the exe, past the seams the sections catch

@@ -526,8 +526,8 @@ and one prompt offers all of them:
   **Continue all**;
 - **the phone**, when you are away: one `limited` alert, answered at the
   PC ([Alerts](guide-alerts.md#alerts));
-- **macOS**: a notification, and the two items at the top of the `CQ`
-  menu.
+- **macOS** (untested by hand): a notification in place of the toast,
+  which takes no click.
 
 **Continue** queues *"Continue from where you left off."* for each chat,
 the job `chatq <title> -Continue` makes, and starts the watcher, which
@@ -704,7 +704,7 @@ chatq 12 -AutoContinue never                 # the chat of job 12
 ```
 
 The same switch is in the native panel's Settings window (**General > Cut-off
-chats**: Continue, Ask or Leave), the Mac menu's item and **Chat Manager:
+chats**: Continue, Ask or Leave) and **Chat Manager:
 Auto-continue cut-off chats...** in VS Code: all of them set `autoContinue`
 in `data/config.json`. A chat's own setting is in `data/auto-continue.json`,
 which **Auto-continue** behind the **+** on [the chat's

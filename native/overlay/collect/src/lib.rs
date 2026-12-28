@@ -27,6 +27,7 @@ pub mod text;
 
 pub mod background;
 pub mod bgstore;
+pub mod boardscan;
 
 pub mod card;
 

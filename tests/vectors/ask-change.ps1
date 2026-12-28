@@ -3,8 +3,7 @@
 # Invoke-ChatqPhoneSetupOp ask (src/phone-setup.ps1) over Set-ChatqAskChanges,
 # and Set-ChatqPermitChats (src/ask.ps1), with a scripted `claude` that notes
 # each command and what config.json said at that moment - the order of CLI
-# calls and writes is the contract. And what Sync-ChatqPermitCliHooks does
-# with Codex's and Copilot CLI's hook files. chatq_core::askchange is the
+# calls and writes is the contract. chatq_core::askchange is the
 # native side, run by native/crates/chatq-core/tests/ask_change_vectors.rs.
 #
 # input.fail names the command that fails (a prefix of its arguments), its
@@ -24,11 +23,6 @@ function New-NvAkChCase {
     return [ordered]@{ name = $Name; input = $in }
 }
 
-function New-NvAkChClear {
-    param([string]$Name, $Config, $Codex = $null, $Copilot = $null)
-    return [ordered]@{ name = $Name; input = [ordered]@{ op = 'clear'; config = $Config; codex = $Codex; copilot = $Copilot } }
-}
-
 function Get-NvAkChState {
     # ask.on, ask.manual and permit.chats as config.json has them
     $c = $null
@@ -41,7 +35,7 @@ function Get-NvAkChState {
     return "on=$(& $say 'ask' 'on') manual=$(& $say 'ask' 'manual') chats=$(& $say 'permit' 'chats')"
 }
 
-Register-NvVector -Name 'ask-change' -About 'The setup window''s ask op and its permit chats tick (src/phone-setup.ps1, src/ask.ps1): the lines said, every claude command with what config.json said as it ran, config.json''s ask and permit blocks afterwards, and the plugin''s hooks as written; and whether Sync-ChatqPermitCliHooks would leave Codex''s and Copilot CLI''s hook files alone and say nothing.' -Cases {
+Register-NvVector -Name 'ask-change' -About 'The setup window''s ask op and its permit chats tick (src/phone-setup.ps1, src/ask.ps1): the lines said, every claude command with what config.json said as it ran, config.json''s ask and permit blocks afterwards, and the plugin''s hooks as written.' -Cases {
     $plain = [ordered]@{}
     $askOff = [ordered]@{ ask = [ordered]@{ on = $false } }
     $paired = [ordered]@{ reply = (New-NvAkChPair); ask = [ordered]@{ on = $false } }
@@ -90,18 +84,6 @@ Register-NvVector -Name 'ask-change' -About 'The setup window''s ask op and its 
     New-NvAkChCase 'permit off, something left and install fails' 'permit' $false ([ordered]@{ permit = [ordered]@{ chats = $true } }) -Fail 'plugin install'
     New-NvAkChCase 'permit off, uninstall fails' 'permit' $false $askOff -Fail 'plugin uninstall'
     New-NvAkChCase 'permit off with a phone paired and chats never set' 'permit' $false $p
-
-    $none = [ordered]@{ permit = [ordered]@{ chats = $true } }
-    New-NvAkChClear 'clear: no files' $none
-    New-NvAkChClear 'clear: files with other hooks' $none -Codex '{"hooks":{"PreToolUse":[]}}' -Copilot '{"version":1}'
-    New-NvAkChClear 'clear: chatsIn not a list' ([ordered]@{ permit = [ordered]@{ chats = $true; chatsIn = 'codex' } })
-    New-NvAkChClear 'clear: chatsIn empty' ([ordered]@{ permit = [ordered]@{ chatsIn = @() } })
-    New-NvAkChClear 'clear: chatsIn another name' ([ordered]@{ permit = [ordered]@{ chatsIn = @('gemini') } })
-    New-NvAkChClear 'clear: chatsIn names codex' ([ordered]@{ permit = [ordered]@{ chatsIn = @('codex') } })
-    New-NvAkChClear 'clear: chatsIn names Copilot CLI, chats off' ([ordered]@{ permit = [ordered]@{ chats = $false; chatsIn = @('CopilotCLI') } })
-    New-NvAkChClear 'clear: codex holds the entry' $none -Codex '{"hooks":{"PermissionRequest":[{"hooks":[{"type":"command","command":"cmd.exe /d /c call \"C:\\x\\chatqd.exe\" permit-hook --provider codex","timeout":1}]}]}}'
-    New-NvAkChClear 'clear: copilot file broken and naming the hook' $none -Copilot '{ permit-hook'
-    New-NvAkChClear 'clear: codex file not UTF-8' $none -Codex @(123, 255, 125)
 } -Expect {
     param($In, $Name)
     $dir = Enter-NvData $Name
@@ -113,28 +95,9 @@ Register-NvVector -Name 'ask-change' -About 'The setup window''s ask op and its 
         foreach ($d in $script:ChatClaudeHome, $script:ChatCodexHome, (Join-Path $script:ChatCopilotCliHome 'hooks'), (Split-Path -Parent $script:ChatqConfigPath), $script:ChatqAskDir) { $null = New-Item -ItemType Directory -Path $d -Force }
         [System.IO.File]::WriteAllText($script:ChatqConfigPath, (ConvertTo-NvJson $In.config), (New-Object System.Text.UTF8Encoding $false))
         $env:CHATQ_ENGINE_HOOKS = 'native'
-        if ($In.op -eq 'clear' -or $In.native) { $env:CHATQ_CHATQD = 'C:\Users\me\Chat\bin\chatqd.exe' }
+        if ($In.native) { $env:CHATQ_CHATQD = 'C:\Users\me\Chat\bin\chatqd.exe' }
         else { $env:CHATQ_ENGINE_HOOKS = 'ps'; Remove-Item env:CHATQ_CHATQD -EA SilentlyContinue }
         function Select-ChatqNativeBinary { param([string]$Ver, [switch]$NoStrike) @{ Exe = $env:CHATQ_CHATQD; Why = ''; Struck = $false } }
-
-        if ($In.op -eq 'clear') {
-            $files = @{ (Join-Path $script:ChatCodexHome 'hooks.json') = $In.codex; (Join-Path (Join-Path $script:ChatCopilotCliHome 'hooks') 'chatq-permit.json') = $In.copilot }
-            $before = @{}
-            foreach ($f in @($files.Keys)) {
-                $v = $files[$f]
-                if ($null -eq $v) { continue }
-                $bytes = if ($v -is [string]) { [System.Text.Encoding]::UTF8.GetBytes($v) } else { [byte[]]@($v) }
-                [System.IO.File]::WriteAllBytes($f, $bytes)
-                $before[$f] = [Convert]::ToBase64String($bytes)
-            }
-            $said = @(Sync-ChatqPermitCliHooks)
-            $same = $true
-            foreach ($f in @($files.Keys)) {
-                $now = if (Test-Path -LiteralPath $f) { [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($f)) } else { $null }
-                if ($now -cne $before[$f]) { $same = $false }
-            }
-            return [ordered]@{ clear = [bool](-not $said.Count -and $same) }
-        }
 
         if ($In.saver) {
             $null = New-Item -ItemType Directory -Path (Join-Path $script:ChatqData 'setup') -Force

@@ -22,8 +22,7 @@ pub struct Look {
 
 // The floors the dark colours were picked to (WCAG contrast on the window and
 // panel grounds): dim 6.5:1 or more, faint and recent 3.5:1, the cut-off red
-// 5.6:1 (5:1 in the light look). Copies to change with it: CO.colors in
-// src/overlay-mac.ps1 (held by tests/overlay-mac-check.js), the setup
+// 5.6:1 (5:1 in the light look). Copies to change with it: the setup
 // window's dark palette, the state colours in tray.rs and gate.rs, and the
 // default skin's `colours` (skins/default/skin.json).
 pub(crate) static DARK: Look = Look {

@@ -5,7 +5,8 @@
 //! phone's browser an alert PowerShell made; `chatqd job` writes a job for
 //! the shell's chatq; `chatqd outbox` sends the alerts in data/outbox;
 //! `chatqd pair` takes a step of pairing a phone; `chatqd phone` reads and
-//! saves the phone setup window's settings.
+//! saves the phone setup window's settings; `chatqd hub-run` and `chatqd
+//! sidebar-run` are a run's own process where an IDE holds the chat (Windows).
 //!
 //! A library, for two programs: chatqd itself (main.rs), which a Mac runs and
 //! the tests here start, and the one Windows exe (native/overlay), which is
@@ -13,6 +14,9 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+// a run through the Antigravity hub or the Codex sidebar, a process each
+#[cfg(windows)]
+mod bridge;
 // the probe's CLIs; watch/lane.rs uses them
 #[allow(dead_code)]
 mod claudecli;
@@ -74,6 +78,8 @@ pub fn wants(exe: &std::path::Path, first: Option<&str>) -> bool {
                     | "permit"
                     | "permit-hook"
                     | "checkpoint-hook"
+                    | "hub-run"
+                    | "sidebar-run"
             )
         )
 }
@@ -112,6 +118,12 @@ pub fn main() -> ExitCode {
         // off Windows it is an unknown word: 64, and no command names it there
         #[cfg(windows)]
         Some("checkpoint-hook") => hooks::checkpoint_hook(&args[1..]),
+        // the run's own exit code, codex's where it ran headless: past what
+        // ExitCode holds
+        #[cfg(windows)]
+        Some("hub-run") => std::process::exit(bridge::hub_run(&args[1..])),
+        #[cfg(windows)]
+        Some("sidebar-run") => std::process::exit(bridge::sidebar_run(&args[1..])),
         #[cfg(not(windows))]
         Some("ask-hook" | "permit-hook") => ExitCode::SUCCESS,
         _ => ExitCode::from(USAGE),
@@ -172,6 +184,8 @@ mod tests {
             "permit",
             "permit-hook",
             "checkpoint-hook",
+            "hub-run",
+            "sidebar-run",
         ] {
             assert!(wants(panel, Some(word)), "{word}");
         }

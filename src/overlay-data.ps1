@@ -6,8 +6,8 @@
 # every open Claude chat - project, title, newest prompt, and whether it is
 # working, waiting on you or idle - the queue under them, and the newest
 # chats not open under those. A collector with
-# no UI builds a snapshot, and a renderer draws it: WPF on Windows, a JXA
-# panel on macOS. Looking changes nothing - no chat, job or config; the
+# no UI builds a snapshot, and a renderer draws it: the Rust overlay, which
+# ports the collector, and -Print. Looking changes nothing - no chat, job or config; the
 # files a pass writes are its own, below. What you answer does: the reset
 # ask (Complete-ChatqResetAsk) queues continues and writes its markers in
 # data/auto, and the settings box writes the config.
@@ -19,7 +19,6 @@ $script:ChatOverlayPidPath = Join-Path $script:ChatqData 'overlay.pid'
 $script:ChatOverlayCmdPath = Join-Path $script:ChatqData 'overlay-cmd'
 # overlay-cmd there and the last pass could not take it (Receive-ChatOverlayCommands)
 $script:ChatOverlayCmdStuck = $false
-$script:ChatOverlayMacJsPath = Join-Path $script:ChatqData 'overlay-mac.js'
 # VS Code windows' Claude tabs with no process, one file a window
 # (Read-ChatOpenTabs)
 $script:ChatOverlayOpenTabsDir = Join-Path $script:ChatqData 'open-tabs'
@@ -110,7 +109,7 @@ function Get-ChatOverlayConfig {
     $view = ([string](& $get 'usageView' 'lines')).ToLowerInvariant()
     $panel = ([string](& $get 'panel' '')).ToLowerInvariant()
     # not $host: that is PowerShell's own
-    $hostDef = if ($script:ChatqIsWindows) { 'rust' } else { 'ps' }
+    $hostDef = if ($script:ChatqIsWindows -or $script:ChatIsMac) { 'rust' } else { 'ps' }
     $hostWord = ([string](& $get 'host' $hostDef)).ToLowerInvariant()
     [pscustomobject]@{
         width        = [int](& $clamp ([int](& $get 'width' 380)) 260 800)
@@ -126,7 +125,7 @@ function Get-ChatOverlayConfig {
         # the native panel's foot: on writes the skin's line out, folded or in Panel view
         panelLines   = $(if ($lines -in 'on', 'off') { $lines } else { 'off' })
         # dark, light, system - Windows' own app mode, or macOS's - or vscode,
-        # VS Code's colour theme (the Mac panel draws that one dark). vscode
+        # VS Code's colour theme. vscode
         # where none is set, dark for a word not known
         theme        = $(if ($theme -in 'dark', 'light', 'system', 'vscode') { $theme } else { 'dark' })
         # false: compact rows, one line a chat with no prompt under it
@@ -191,11 +190,11 @@ function Get-ChatOverlayConfig {
         panel        = $(if ($panel -in 'ps', 'native') { $panel } else { 'native' })
         # whether config.json names the panel itself
         panelChosen  = [bool]($panel -in 'ps', 'native')
-        # rust (the default on Windows): chatq-overlay.exe the host, on a Mac
-        # only where asked for (Test-ChatOverlayMacRust); ps: the default and
-        # fallback there - Windows ignores it since 0.12.0
+        # rust (the default on Windows and a Mac): chatq-overlay the host; ps:
+        # the default on Linux, which starts no overlay - Windows and a Mac
+        # ignore it (Write-ChatOverlayPsHostNote)
         # (Write-ChatOverlayPsHostNote); shadow: the Rust collector run beside
-        # PowerShell's, ignored there too. Anything else reads as the
+        # PowerShell's, ignored on Windows too. Anything else reads as the
         # default.
         host         = $(if ($hostWord -in 'ps', 'shadow', 'rust') { $hostWord } else { $hostDef })
         # config usage.at, as the usage heads-ups read it (Get-ChatqUsageAlertConfig:
@@ -300,49 +299,6 @@ function Clear-ChatOverlayClosed {
     Save-ChatOverlayState $State
 }
 
-function Set-ChatOverlayHandoff {
-    <#
-    A host about to restart: the epoch ms as 'handoff' in overlay-state.json,
-    every other key kept, so the next host keeps a hide
-    (Show-ChatOverlayAtStart) - the macOS host's twin of the Rust host's
-    close::hand_off. A file that is missing or no object is left.
-    #>
-    param([int64]$At = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())
-    $s = Read-ChatqJson $script:ChatOverlayStatePath
-    if ($s -isnot [System.Management.Automation.PSCustomObject]) { return }
-    $was = @($s.PSObject.Properties | Where-Object { $_.Name -ceq 'handoff' })[0]
-    if ($was) { $was.Value = $At } else { $s | Add-Member -NotePropertyName 'handoff' -NotePropertyValue $At }
-    Save-ChatOverlayState $s
-}
-
-function Show-ChatOverlayAtStart {
-    <#
-    A host starting at -Now (epoch ms): 'hidden' set to false unless a
-    'handoff' within 2 minutes (10 s ahead allowed) says this is a restart's,
-    the stamp dropped either way, every other key kept - close::start_shown's
-    twin. The panel reads 'hidden' as it starts, so a hide would outlive
-    every start and show nothing; an update's restart is no start of the
-    user's and must not pop the panel up. $true where the file was written.
-    #>
-    param([int64]$Now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())
-    $s = Read-ChatqJson $script:ChatOverlayStatePath
-    if ($s -isnot [System.Management.Automation.PSCustomObject]) { return $false }
-    # the names as the panel writes them, in this case only, as the Rust host
-    # reads them; any 'hidden' but null and false is a hide
-    $stamp = @($s.PSObject.Properties | Where-Object { $_.Name -ceq 'handoff' })[0]
-    $fresh = $false
-    if ($stamp) {
-        try { $d = $Now - [int64]$stamp.Value; $fresh = $d -ge -10000 -and $d -le 120000 } catch {}
-        $s.PSObject.Properties.Remove($stamp.Name)
-    }
-    $h = @($s.PSObject.Properties | Where-Object { $_.Name -ceq 'hidden' })[0]
-    $hide = -not $fresh -and $h -and $null -ne $h.Value -and -not ($h.Value -is [bool] -and -not $h.Value)
-    if ($hide) { $h.Value = $false }
-    if (-not $stamp -and -not $hide) { return $false }
-    Save-ChatOverlayState $s
-    return $true
-}
-
 # Deferred: DEFERRED.md "A close on macOS does not hold"
 function Test-ChatOverlayClosedByHand {
     # closed by hand during this sign-in: one from a sign-in before, or where
@@ -352,46 +308,6 @@ function Test-ChatOverlayClosedByHand {
     $now = Get-ChatqSignInAt
     if (-not $now) { return $false }
     try { return ([Math]::Abs([int64]$now - [int64]$was) -lt 2000) } catch { return $false }
-}
-
-function Get-ChatOverlayCodeStamp {
-    <#
-    The code the overlay runs, as it is on disk: the script and every part
-    in src/, each by its name, write time and length, as one string. The
-    overlay notes it as it starts and looks again once a minute
-    (Test-ChatOverlayCodeChanged). Any change counts, not only a newer time:
-    a copy made by hand keeps the times of the files it was copied from.
-    $null when the script cannot be read.
-    #>
-    param([string]$Script = $script:ChatqScriptPath, [string]$Src = $(if ($script:ChatRoot) { Join-Path $script:ChatRoot 'src' } else { '' }))
-    try {
-        if (-not $Script) { return $null }
-        $me = [System.IO.FileInfo]::new($Script)
-        if (-not $me.Exists) { return $null }
-        $all = @($me)
-        if ($Src -and [System.IO.Directory]::Exists($Src)) { $all += @([System.IO.DirectoryInfo]::new($Src).GetFiles('*.ps1') | Sort-Object Name) }
-        return (@($all | ForEach-Object { "$($_.Name):$($_.LastWriteTimeUtc.Ticks):$($_.Length)" }) -join '|')
-    }
-    catch { return $null }
-}
-
-function Test-ChatOverlayCodeChanged {
-    <#
-    Whether the code on disk is no longer what this overlay loaded
-    ($Ctx.CodeStamp, noted as it started): a git pull, or a copy made by
-    hand, where no chatinstall or extension update came to restart it. Looked
-    at once a minute - every call once a change is seen - and $true only
-    once the change has held still 5 s: an update part way through copying
-    would restart it on half of each. No stamp noted, never.
-    #>
-    param($Ctx, [datetime]$Now = (Get-Date))
-    if (-not $Ctx.CodeStamp) { return $false }
-    if (-not $Ctx.CodeSeen -and $Ctx.CodeLookAt -and ($Now - $Ctx.CodeLookAt).TotalSeconds -lt 60) { return $false }
-    $Ctx.CodeLookAt = $Now
-    $sig = Get-ChatOverlayCodeStamp
-    if (-not $sig -or $sig -eq $Ctx.CodeStamp) { $Ctx.CodeSeen = $null; return $false }
-    if ($sig -ne $Ctx.CodeSeen) { $Ctx.CodeSeen = $sig; $Ctx.CodeSeenAt = $Now; return $false }
-    return (($Now - $Ctx.CodeSeenAt).TotalSeconds -ge 5)
 }
 
 function Write-ChatOverlayLog {
@@ -2179,8 +2095,8 @@ function Update-ChatOverlayUnread {
     row is. Held in memory alone: an overlay restart forgets it - which chats
     were read is no file's business, and one marked wrongly after a restart
     would say something it cannot know. Windows only (Invoke-ChatOverlayCycle
-    skips it elsewhere): the macOS panel has no chip to clear a dot, and no
-    window in front to spare a chat one.
+    skips it elsewhere): no other system's window in front is read, to spare
+    a chat its dot.
     A chat with a VS Code tab in -Tabs (Read-ChatOpenTabs) is judged by that
     tab, not its program - but by its program where the tab is Shared, which
     is never known to be in front: another tab of the same VS Code in front leaves
@@ -3102,7 +3018,7 @@ function Get-ChatOverlayNotes {
     elseif ($Header.next) { $out.Add([pscustomobject]@{ text = "next queued prompt: $($Header.next)"; tone = 'dim' }) }
     if ($Header.error) { $out.Add([pscustomobject]@{ text = "$($Header.error) - data/logs/overlay.log"; tone = 'error' }) }
     # The reset ask, last. kind 'ask': the Windows panel draws its own banner
-    # for it and skips this; -Print and the macOS panel show it as it is.
+    # for it and skips this; -Print shows it as it is.
     $ask = Get-ChatField $Header 'ask'
     if ($ask) {
         $out.Add([pscustomobject]@{ text = "$(Format-ChatqAskHead $ask) - $(Format-ChatqAskCount $ask) can continue"; tone = 'warn'; kind = 'ask' })
@@ -3163,11 +3079,11 @@ function New-ChatOverlayContext {
         # magenta rows) is a part of; Ask what Get-ChatqResetAsk found this
         # pass; AskState the answered cut-offs and AskShown the announced
         # ones, each read when first needed. WantAsk: this host announces
-        # and acts on it (Windows, macOS) - never cyberdeck -Print. AskNews
+        # and acts on it - never cyberdeck -Print. AskNews
         # and AskSaid wait for the host to show them, AskAnswer - an answer's
         # outcome a pass carried out - for it to follow; AskPhone holds keys
         # whose phone alert waits for you to be away; AskSavedKeys are those
-        # in the snapshot last saved, which the macOS menu showed. AskDue:
+        # in the snapshot last saved. AskDue:
         # the ask's timed answer (Update-ChatOverlayAskTimer).
         CutScan = @(); Ask = $null; AskState = $null; AskShown = $null; WantAsk = $false; AskDue = $null
         # the chats a VS Code window's restart cut off (Get-ChatRestartCutOffs),
@@ -3209,7 +3125,7 @@ function New-ChatOverlayContext {
         LastStatus = @{}; Unread = @{}; Chains = @{}; WantUnread = [bool]$script:ChatqIsWindows
         ViewSig = $null; SavedSig = $null; SavedAt = $never
         # auto-continue's automatic mode (src/auto-continue.ps1): WantAuto,
-        # set by the Windows and macOS hosts, lets a pass queue; the states
+        # set by a host, lets a pass queue; the states
         # for the rows, the markers and the ended jobs they name, the switch,
         # and what the last pass queued for the host to say
         WantAuto = $false; AutoStates = @{}; AutoMarkers = $null; AutoEnded = @(); AutoOn = $false
@@ -3219,10 +3135,6 @@ function New-ChatOverlayContext {
         # out until the window has taken the answer; ReloadSeen: "<pid>:<id>"
         # and when a pass first had it, left out 30 s on
         Reloads = @(); ReloadsAt = $never; ReloadAnswered = @{}; ReloadSeen = @{}
-        # the code on disk as the host started (Get-ChatOverlayCodeStamp) -
-        # noted by the Windows and macOS hosts alone - when it was last looked
-        # at, and a change seen, not yet held still (Test-ChatOverlayCodeChanged)
-        CodeStamp = $null; CodeLookAt = $null; CodeSeen = $null; CodeSeenAt = $null
     }
 }
 
@@ -3253,10 +3165,9 @@ function Invoke-ChatOverlayCycle {
     if ($Ctx.Verbs -contains 'reload') { $Ctx.Config = Get-ChatOverlayConfig }
     if ($Ctx.Verbs -contains 'refresh') { Request-ChatOverlayUsageRefresh $Ctx }
     # The reset ask is acted on only by a host that shows it, and never in
-    # a -Peek pass. The macOS menu's answers come in as verbs naming the
-    # cut-offs its items showed ("ask-go k1,k2"): its title is set by a
-    # timer that does not fire while the menu is open, so the snapshot saved
-    # since can name one more, which it never showed. A bare verb, from a
+    # a -Peek pass. A menu's answers may come in as verbs naming the
+    # cut-offs its items showed ("ask-go k1,k2"): the snapshot saved since
+    # can name one more, which it never showed. A bare verb, from a
     # shell, is about the chats the saved snapshot named.
     # With the switch on, the limit's cut-offs are queued by themselves, but
     # the chats a window's restart cut off are asked about where
@@ -3280,7 +3191,7 @@ function Invoke-ChatOverlayCycle {
         if ($null -ne $Ctx.Events -and $v -in 'close', 'phone', 'crash-on', 'crash-off', 'console', 'console-key', 'console-back', 'console-ui', 'hotkey') { continue }
         # its panel's clicks (Invoke-ChatOverlayPanelVerb): no other host's
         if ([string]$v -match '^(opened|delete|card|reload-answer|auto-chip|config) ') { continue }
-        # for a renderer in another process (macOS), by id and time
+        # for a renderer in another process, by id and time
         $Ctx.CommandId++
         $Ctx.Commands.Add([pscustomobject]@{ id = $Ctx.CommandId; verb = $v; at = (ConvertTo-ChatOverlayMs $now) })
     }
@@ -3586,8 +3497,7 @@ function Invoke-ChatOverlayCycle {
     $rows = @(Get-ChatOverlayRows -Sessions $live -Texts $Ctx.Text -Jobs $Ctx.Jobs -Eta $eta -Now $now -CutOff $Ctx.CutOff -Unread $Ctx.Unread `
             -Auto $Ctx.AutoStates -Background $bg -Tabs @($Ctx.Tabs) -SendAt $sendAt)
     # the newest chats not open, less any with a row of its own already -
-    # not for the macOS panel, which draws none (Start-ChatOverlayMacHost);
-    # cyberdeck -Print lists them there too, from a context of its own
+    # none for a context that wants none
     if (-not $Ctx.WantRecent) { $Ctx.Recent = @(); $Ctx.RecentMore = @() }
     else {
         try { Update-ChatOverlayRecent $Ctx (@($live | ForEach-Object { [string]$_.SessionId }) + @($rows | ForEach-Object { [string]$_.sessionId })) $now }
@@ -3676,7 +3586,7 @@ function Invoke-ChatOverlayCycle {
                 }
             }
             else { $null })
-        # the switch, on / ask / off, for the Mac menu's check; autoOn as a
+        # the switch, on / ask / off, for a menu's check; autoOn as a
         # yes or no beside it
         autoContinue = [string]$Ctx.Config.autoContinue; autoOn = ($Ctx.Config.autoContinue -eq 'on')
     }
@@ -3689,8 +3599,8 @@ function Invoke-ChatOverlayCycle {
     $odd = @($alive | Where-Object { Get-ChatField $_ 'StatusWord' } | ForEach-Object { [pscustomobject]@{ word = $_.StatusWord; version = $_.Version } })
     if ($odd.Count) { $header | Add-Member -NotePropertyName unknownState -NotePropertyValue $odd }
     $header.notes = @(Get-ChatOverlayNotes $header)
-    # recent beside rows, not in them: the macOS panel and any older reader
-    # draw rows alone, and pass it by. recentMore - the Windows panel's
+    # recent beside rows, not in them: an older reader draws rows alone,
+    # and passes it by. recentMore - the panel's
     # stretch past them (RecentPool) - only that panel draws.
     $snap = [pscustomobject]@{
         schema = 1; version = $script:ChatVersion; pid = $PID; at = 0
@@ -3723,7 +3633,7 @@ function Invoke-ChatOverlayCycle {
     if (-not $Peek -and ($body -ne $Ctx.SavedSig -or ($now - $Ctx.SavedAt).TotalSeconds -ge 10)) {
         try {
             Save-ChatqText $script:ChatOverlayPath (ConvertTo-Json $snap -Depth 6 -Compress); $Ctx.SavedAt = $now; $Ctx.SavedSig = $body
-            # what the macOS menu shows, and so what its answer is about
+            # what a reader of the snapshot shows, and so what its answer is about
             $Ctx.AskSavedKeys = @(if ($header.ask) { $header.ask.keys })
         }
         catch { Write-ChatOverlayLog "overlay.json: $($_.Exception.Message)" }
@@ -3777,7 +3687,7 @@ function Update-ChatOverlayAskTimer {
 function Complete-ChatqResetAsk {
     <#
     Your answer to the reset ask - from the panel's chip or tray, the
-    console, or the macOS menu (-Source), or its timer's continue
+    console, or a menu (-Source), or its timer's continue
     (Update-ChatOverlayAskTimer) - carried out. UI-free; never
     throws. -Keys: the cut-offs you were shown; only those still in
     $Ctx.Ask are acted on, and none left is Stale - the answer is about a
@@ -3938,9 +3848,7 @@ function Receive-ChatOverlayCommands {
     # instead of being lost. Lines older than 5 minutes are dropped: left
     # over from a time the overlay was not running to hear them. One that
     # cannot be taken - held open, or its folder's rights - is left, tried
-    # again each pass and said once, and no wait between passes wakes for
-    # it meanwhile (Test-ChatOverlayCmdWaiting): it would wake at once, each
-    # time, until it went.
+    # again each pass and said once.
     $p = $script:ChatOverlayCmdPath
     if (-not (Test-Path -LiteralPath $p)) { $script:ChatOverlayCmdStuck = $false; return @() }
     $take = "$p.$PID"
@@ -3974,17 +3882,10 @@ function Receive-ChatOverlayCommands {
         })
 }
 
-function Test-ChatOverlayCmdWaiting {
-    # a verb in overlay-cmd for the next pass to take, as the waits between
-    # passes look for one - not a file the last pass could not take
-    # (Receive-ChatOverlayCommands)
-    return (-not $script:ChatOverlayCmdStuck -and [System.IO.File]::Exists($script:ChatOverlayCmdPath))
-}
-
 function Test-ChatOverlayVerbArg {
     <#
     Whether a verb takes these words (Receive-ChatOverlayCommands). ask-go
-    and ask-leave may name the cut-offs they answer - the macOS menu's
+    and ask-leave may name the cut-offs they answer - a menu's
     keys, as it drew them: "ask-go k1,k2". The headless host's panel names
     what its click was on (Invoke-ChatOverlayPanelVerb): "opened <key>
     <exit> [front|behind|none|looking]" or "opened <key> behind|late|nostart",
@@ -4035,39 +3936,6 @@ function Get-ChatOverlayRaisePlan {
     if ($Code -eq 25) { return @{ By = 'name'; Seconds = 0; Words = 0 } }
     if ($Code -eq 26) { return @{ By = 'name'; Seconds = 0; Words = 21 } }
     return $null
-}
-
-function Invoke-ChatOverlayCollectLoop {
-    # The collector on its own - for the macOS host, and the tests: a pass
-    # every -IntervalMs until a stop or restart comes in, -OnCycle returns a
-    # reason to end, or -MaxCycles passes have run. Returns why it ended.
-    # -WakeMs: between passes, a look that often for a command, which starts
-    # the next pass at once - the headless host's, whose panel's clicks come
-    # in as commands. $Ctx.PassNow, set by -OnCycle, starts it at once too:
-    # a click acted on, whose outcome the panel is to draw. $Ctx.WakeAt, a
-    # UTC time, ends a wait sooner: a close by hand's 4 s.
-    param($Ctx, [int]$IntervalMs = 2000, [int]$MaxCycles = 0, [scriptblock]$OnCycle, [int]$WakeMs = 0)
-    $n = 0
-    while ($true) {
-        $snap = $null
-        try { $snap = Invoke-ChatOverlayCycle $Ctx }
-        catch { Write-ChatOverlayLog "pass: $($_.Exception.Message)" }
-        if (@($Ctx.Verbs) -contains 'stop') { return 'stop' }
-        if (@($Ctx.Verbs) -contains 'restart') { return 'restart' }
-        if ($OnCycle) {
-            $why = & $OnCycle $snap
-            if ($why) { return [string]$why }
-        }
-        $n++
-        if ($MaxCycles -gt 0 -and $n -ge $MaxCycles) { return 'max' }
-        if ($Ctx.PassNow) { $Ctx.PassNow = $false; continue }
-        if ($WakeMs -le 0) { Start-Sleep -Milliseconds $IntervalMs; continue }
-        $until = [datetime]::UtcNow.AddMilliseconds($IntervalMs)
-        if ($Ctx.WakeAt -is [datetime] -and $Ctx.WakeAt -lt $until) { $until = $Ctx.WakeAt }
-        while ([datetime]::UtcNow -lt $until -and -not (Test-ChatOverlayCmdWaiting)) {
-            Start-Sleep -Milliseconds ([int][Math]::Max(1, [Math]::Min($WakeMs, ($until - [datetime]::UtcNow).TotalMilliseconds)))
-        }
-    }
 }
 
 function Format-ChatOverlayReset {

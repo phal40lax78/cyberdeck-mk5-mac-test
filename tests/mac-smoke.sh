@@ -263,7 +263,7 @@ config() {
     if [ -n "${1-}" ]; then
         reply=",\"reply\":{\"on\":true,\"listen\":\"always\",\"server\":\"$1\",\"topic\":{\"value\":\"$TOPIC\",\"protected\":false},\"key\":{\"value\":\"$KEY\",\"protected\":false}}"
     fi
-    printf '{"overlay":{"host":"rust","autoStart":false,"liveUsage":false,"copilotUsage":false,"codexUsage":false,"antigravityUsage":false}%s}\n' \
+    printf '{"overlay":{"autoStart":false,"liveUsage":false,"copilotUsage":false,"codexUsage":false,"antigravityUsage":false}%s}\n' \
         "$reply" > "$ROOT/data/config.json"
 }
 forget_native() {
@@ -559,8 +559,8 @@ else
 fi
 
 # ---- case 9: a program that will not start ----------------------------------------------------------
-# the overlay: cyberdeck says why and starts PowerShell's, and no host or
-# panel is left
+# the overlay: cyberdeck says why in one line and starts no overlay, its own
+# or PowerShell's, and no host or panel is left
 cp -p "$exe" "$SMOKE/keep/overlay"
 stand_in() { printf '#!/bin/sh\n%s\n' "$2" > "$1"; chmod 755 "$1"; }
 for how in noexec exits nolock missing; do
@@ -569,26 +569,25 @@ for how in noexec exits nolock missing; do
     rm -f "$exe"
     cp -p "$SMOKE/keep/overlay" "$exe"
     case $how in
-        noexec) chmod 644 "$exe"; say='is not executable - chmod 755' ;;
-        exits) stand_in "$exe" 'exit 3'; say='it says no version' ;;
+        noexec) chmod 644 "$exe"; say='is not executable. Run: chmod 755 ' ;;
+        exits) stand_in "$exe" 'exit 3'; say='macOS did not run ' ;;
         nolock) stand_in "$exe" "[ \"\${1-}\" = --version ] && { echo 'chatq-overlay $V'; exit 0; }; exit 3"
-                say="the Rust host would not start - PowerShell's overlay is started instead" ;;
-        missing) rm -f "$exe"; say='is not there' ;;
+                say='The overlay did not start (its launcher ended with 3). See data/logs/overlay.log' ;;
+        missing) rm -f "$exe"; say="The overlay's program is missing: " ;;
     esac
     : > "$SMOKE/overlay.mark"
     [ -f "$ROOT/data/logs/overlay.log" ] && cp "$ROOT/data/logs/overlay.log" "$SMOKE/overlay.mark"
     ps_run 120 "bad-$how" 'cyberdeck'
     tail -c +$(($(wc -c < "$SMOKE/overlay.mark") + 1)) "$ROOT/data/logs/overlay.log" > "$SMOKE/overlay.new" 2>/dev/null
     grep -qF -- "$say" "$SMOKE/overlay.new" || no "$how: overlay.log does not say '$say'"
-    grep -qF -- "PowerShell's overlay is started instead" "$SMOKE/overlay.new" || no "$how: no fallback line"
-    if [ $how != nolock ]; then
-        grep -qF -- "starting PowerShell's overlay" "$LOGS/bad-$how.txt" || no "$how: cyberdeck said nothing of it"
-    fi
+    grep -qF -- "$say" "$LOGS/bad-$how.txt" || no "$how: cyberdeck does not say '$say'"
+    if grep -qF -- "PowerShell's overlay" "$SMOKE/overlay.new" "$LOGS/bad-$how.txt"; then no "$how: PowerShell's overlay is named"; fi
     sleep 3
     [ -z "$(overlays)" ] || no "$how: a chatq-overlay is left"
+    if lock_held; then no "$how: an overlay holds the lock"; fi
     stop_overlay
     show "$LOGS/bad-$how.txt" "$SMOKE/overlay.new"
-    verdict "9 overlay $how" "cyberdeck says why and starts PowerShell's overlay"
+    verdict "9 overlay $how" 'cyberdeck says why and starts no overlay'
 done
 rm -f "$exe"
 cp -p "$SMOKE/keep/overlay" "$exe"

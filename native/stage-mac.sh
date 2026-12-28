@@ -2,8 +2,7 @@
 # Stages a release's Mac exe where the scripts look for it:
 # R/bin/<version>/universal-apple-darwin/ holds chatq-overlay, both
 # architectures in one file, mode 0755, ad hoc signed, and its
-# THIRD-PARTY-NOTICES.html. The Rust overlay runs only where config.json
-# says overlay.host rust (src/overlay.ps1 Test-ChatOverlayMacRust). A file
+# THIRD-PARTY-NOTICES.html. It is a Mac's only overlay. A file
 # of its own, not a branch of stage.ps1: that one's locked-file and
 # set-aside work is Windows'. native/SPEC.md 4.7.
 #

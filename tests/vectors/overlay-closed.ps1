@@ -15,6 +15,9 @@
 # The file's other keys are not compared: PowerShell writes its own list
 # back, the Rust host every key it found.
 
+# the start and handoff kinds' two functions, which no part loads now
+. (Join-Path $PSScriptRoot 'oracle\closed.ps1')
+
 function Read-NvOverlayClosedBytes {
     $p = $script:ChatOverlayStatePath
     if (-not (Test-Path -LiteralPath $p)) { return $null }

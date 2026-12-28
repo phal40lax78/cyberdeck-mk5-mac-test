@@ -92,7 +92,11 @@ pub(crate) fn agent(proxy: Option<&str>, timeout: Duration) -> Result<Agent, Fai
 }
 
 /// [agent] that follows `redirects` at most.
-fn agent_with(proxy: Option<&str>, timeout: Duration, redirects: u32) -> Result<Agent, Fail> {
+pub(crate) fn agent_with(
+    proxy: Option<&str>,
+    timeout: Duration,
+    redirects: u32,
+) -> Result<Agent, Fail> {
     let proxy = match proxy {
         Some(p) => Some(ureq::Proxy::new(p).map_err(|_| Fail::Proxy)?),
         None => None,

@@ -9,20 +9,23 @@
 //! answer (read's `form.command` as PowerShell hands it) and no `Debug`.
 
 use crate::USAGE;
+use crate::VERSION;
 use crate::claudecli::{self, Claude};
 use crate::http::Fail;
 use crate::outboxcli::config_theirs;
 use crate::paircli::{scrub, setup_log, with_sender};
 use crate::seams::Seams;
 use crate::sys;
-use chatq_core::askchange;
+use chatq_core::askchange::{self, Line};
 use chatq_core::askhook::config::ask_config;
 use chatq_core::askplugin::Want;
 use chatq_core::config::read_config;
 use chatq_core::configfile::{self, ChangeError};
 use chatq_core::culture::Culture;
 use chatq_core::json::{get, truthy};
+use chatq_core::launch::hooks_exe;
 use chatq_core::paths::Paths;
+use chatq_core::permitclifile;
 use chatq_core::phonechange::{self, Plan};
 use chatq_core::phonesave::{self, Cursor, Due, Edited, Msg};
 use chatq_core::replyconfig;
@@ -301,11 +304,13 @@ fn save(req: &Request, paths: &Paths, culture: &Culture, seams: &Seams) -> Resul
     if unparseable(paths, fl) {
         return broken(out);
     }
-    // Codex's and Copilot CLI's hook files are PowerShell's to write: only
-    // where there is nothing to write there is the tick done here
-    if plan.changes.permit_chats.is_some() && !permit_tick_is_ours(paths, fl) {
-        return Err(Theirs);
-    }
+    // Codex's and Copilot CLI's hook files are read and edited in memory
+    // before config.json is written: a file in doubt leaves the whole save,
+    // and nothing written, to PowerShell
+    let tick = match plan.changes.permit_chats {
+        Some(on) => Some(Tick::plan(paths, fl, on)?),
+        None => None,
+    };
     let mut edited = None;
     if plan.changes.is_empty() {
         payload(paths, fl, culture)?;
@@ -327,7 +332,7 @@ fn save(req: &Request, paths: &Paths, culture: &Culture, seams: &Seams) -> Resul
     }
     // from here on nothing is handed back
     if let Some(e) = edited {
-        match after(paths, fl, culture, seams, &e.due) {
+        match after(paths, fl, culture, seams, &e.due, tick.as_ref()) {
             Ok(warn) => {
                 let warn = warn.or(e.warn);
                 out.set("warn", warn.as_ref().map_or(Value::Null, yellow));
@@ -407,23 +412,109 @@ fn write(paths: &Paths, fl: Flavour, culture: &Culture, plan: &Plan) -> Result<W
     }
 }
 
-/// Would the permit tick leave Codex's and Copilot CLI's hook files alone,
-/// and is config.json's permit block one to add a key to.
-/// Deferred: DEFERRED.md "The permit tick with a CLI hook in PowerShell"
-fn permit_tick_is_ours(paths: &Paths, fl: Flavour) -> bool {
-    let cfg = read_config(&paths.config(), fl);
-    let home = claudecli::home(&paths.root);
-    let cli_home = |var: &str, dir: &str| {
-        std::env::var_os(var)
-            .filter(|v| !v.is_empty())
-            .map_or_else(|| Path::new(&home).join(dir), PathBuf::from)
-    };
-    askchange::block_fits(&cfg, "permit")
-        && askchange::cli_hooks_clear(
-            &cfg,
-            &cli_home("CODEX_HOME", ".codex"),
-            &cli_home("COPILOT_HOME", ".copilot"),
+/// What the permit tick needs beside config.json: the hook files' folders,
+/// the exe their entry runs, what was found before the write, and
+/// `permit.chats` as it was.
+struct Tick {
+    codex: PathBuf,
+    copilot: PathBuf,
+    root: String,
+    exe: Option<String>,
+    fl: Flavour,
+    found: permitclifile::Plan,
+    was: Option<Value>,
+    was_on: bool,
+}
+
+impl Tick {
+    fn ctx(&self) -> permitclifile::Ctx<'_> {
+        permitclifile::Ctx {
+            codex_home: &self.codex,
+            copilot_home: &self.copilot,
+            root: &self.root,
+            exe: self.exe.as_deref(),
+            fl: self.fl,
+        }
+    }
+
+    /// Theirs for a permit block no key can be added to, and for a hook file
+    /// in doubt. Writes nothing.
+    fn plan(paths: &Paths, fl: Flavour, on: bool) -> Result<Tick, Theirs> {
+        let cfg = read_config(&paths.config(), fl);
+        if !askchange::block_fits(&cfg, "permit") {
+            return Err(Theirs);
+        }
+        let home = claudecli::home(&paths.root);
+        let cli_home = |var: &str, dir: &str| {
+            std::env::var_os(var)
+                .filter(|v| !v.is_empty())
+                .map_or_else(|| Path::new(&home).join(dir), PathBuf::from)
+        };
+        let codex = cli_home("CODEX_HOME", ".codex");
+        let copilot = cli_home("COPILOT_HOME", ".copilot");
+        let exe = hooks_exe(paths, VERSION, Utc::now(), &cfg);
+        let found = permitclifile::plan(
+            &permitclifile::Ctx {
+                codex_home: &codex,
+                copilot_home: &copilot,
+                root: &paths.root,
+                exe: exe.as_deref(),
+                fl,
+            },
+            on,
+            &permitclifile::chats_in(&cfg),
         )
+        .map_err(|_| Theirs)?;
+        Ok(Tick {
+            codex,
+            copilot,
+            root: paths.root.clone(),
+            exe,
+            fl,
+            found,
+            was: get(get(Some(&cfg), "permit"), "chats").cloned(),
+            was_on: permitclifile::chats_on(&cfg),
+        })
+    }
+
+    /// The hook files as config.json now has it. Where one could not be
+    /// changed for a reason not seen before the write, and the tick was being
+    /// turned on, `permit.chats` and the plugin are put back, and the answer
+    /// says so. A tick turned off stays off: a hook left in a file stands
+    /// aside by itself, and its line names the file.
+    fn sync(&self, paths: &Paths, mut said: Vec<Line>) -> Result<Vec<Line>, String> {
+        let fl = self.fl;
+        let cfg = read_config(&paths.config(), fl);
+        let mut backed = Vec::new();
+        let synced = permitclifile::sync(&self.ctx(), &cfg, Some(&self.found), &mut backed);
+        said.extend(synced.lines.into_iter().map(|l| Line {
+            text: l.text,
+            tone: l.tone,
+            code: l.code,
+        }));
+        let Some((_, why)) = synced.failed else {
+            return Ok(said);
+        };
+        // no key is "on": a tick turned on always had one
+        let Some(was) = self.was.as_ref().filter(|_| !self.was_on) else {
+            return Ok(said);
+        };
+        if !permitclifile::chats_on(&cfg) {
+            return Ok(said);
+        }
+        claude(paths, fl).with_setup(paths, Utc::now(), &cfg, Want::default(), "", |s, c| {
+            askchange::set_permit_chats(s, c, false)
+        })?;
+        askchange::put_back_permit_chats(paths, fl, was)?;
+        let cfg = read_config(&paths.config(), fl);
+        permitclifile::sync(&self.ctx(), &cfg, None, &mut backed);
+        said.push(Line {
+            text: format!("{why} - the approvals setting was put back as it was"),
+            tone: "warn",
+            code: Some("permit-in-kept"),
+        });
+        Ok(said)
+    }
 }
 
 /// `claude` for this op, its stderr apart from the watcher's.
@@ -499,8 +590,9 @@ fn after(
     culture: &Culture,
     seams: &Seams,
     due: &Due,
+    tick: Option<&Tick>,
 ) -> Result<Option<Msg>, String> {
-    if *due == Due::default() {
+    if *due == Due::default() && tick.is_none() {
         return Ok(None);
     }
     with_sender(paths, fl, culture, seams, |sender, env| {
@@ -510,16 +602,22 @@ fn after(
         {
             warn = Some(phonesave::held_not_sent(&scrub(&why)));
         }
-        if let Some(on) = due.permit_chats {
-            let cfg = read_config(&paths.config(), fl);
-            let said = claude(paths, fl).with_setup(
-                paths,
-                Utc::now(),
-                &cfg,
-                Want::default(),
-                "",
-                |s, c| askchange::set_permit_chats(s, c, on),
-            )?;
+        // `tick` is there when the form ticked or cleared it, `due` when
+        // that changes something: PowerShell reads the hook files either way
+        if let Some(tick) = tick {
+            let mut said = Vec::new();
+            if let Some(on) = due.permit_chats {
+                let cfg = read_config(&paths.config(), fl);
+                said = claude(paths, fl).with_setup(
+                    paths,
+                    Utc::now(),
+                    &cfg,
+                    Want::default(),
+                    "",
+                    |s, c| askchange::set_permit_chats(s, c, on),
+                )?;
+            }
+            let said = tick.sync(paths, said)?;
             if let Some(l) = said.into_iter().rfind(|l| l.tone == "warn") {
                 warn = Some(Msg {
                     text: l.text,

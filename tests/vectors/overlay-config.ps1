@@ -188,6 +188,7 @@ Register-NvVector -Name 'overlay-config' -About 'Get-ChatOverlayConfig (src/over
     New-NvOverlayConfigCase 'autoStart null on Linux' '{"overlay": {"autoStart": null, "liveUsage": null}}' -Linux
     New-NvOverlayConfigCase 'host unknown on a Mac' '{"overlay":{"host":"wpf"}}' -Mac
     New-NvOverlayConfigCase 'liveUsage on a Mac' '{"overlay": {"liveUsage": true}}' -Mac
+    New-NvOverlayConfigCase 'host ps on a Mac' '{"overlay":{"host":"ps"}}' -Mac
     New-NvOverlayConfigOver 'hotkey a number' '"hotkey": 5, "consoleHotkey": 1.5, "nextHotkey": 2'
     New-NvOverlayConfigOver 'hotkey true' '"hotkey": true, "consoleHotkey": false, "nextHotkey": true'
     New-NvOverlayConfigOver 'hotkey a list' '"hotkey": ["Ctrl", "K"], "consoleHotkey": [], "nextHotkey": []'

@@ -10,8 +10,8 @@
 # native/overlay/src/model.rs and its neighbours.
 #
 # The dark palette in it is also what native/overlay/src/look.rs's test
-# `dark_is_the_wpf_dark_palette` and tests/overlay-mac-check.js hold the
-# native look and the Mac's colours to: they read it from here.
+# `dark_is_the_wpf_dark_palette` holds the native look to: it reads it from
+# here.
 #
 # Dot-sourced by the generator after the tool is loaded; not edited (see
 # tests/vectors/oracle/console.ps1 for why). tests/sections/find-delete.ps1

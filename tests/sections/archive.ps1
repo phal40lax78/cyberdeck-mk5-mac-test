@@ -51,6 +51,55 @@ chatarchive 'Archive me please' -Force -NoWait *> $null
 Remove-Item env:FAKE_AGENTS
 Check 'a chat still open in a window, which names no tab of it, is not archived' ((Test-Path -LiteralPath $pArch) -and -not (Test-Path -LiteralPath $man))
 
+# An archive cut off part way leaves a chat's files in both places.
+# chatrestore puts back what is missing, file by file, writes over nothing,
+# and keeps the archive's folder where anything in it was not put back
+$hdHome = Split-Path $pArch -Parent
+$hdMake = {
+    param([string]$Id, [string]$Title, [hashtable]$AtHome, [hashtable]$InArch)
+    $dir = Join-Path $script:ChatArchiveDir "claude\$Id"
+    foreach ($set in @(@($hdHome, $AtHome), @((Join-Path $dir 'files'), $InArch))) {
+        foreach ($k in @($set[1].Keys)) {
+            $f = Join-Path $set[0] $k
+            $null = New-Item -ItemType Directory -Path (Split-Path $f -Parent) -Force
+            [System.IO.File]::WriteAllText($f, $set[1][$k], $utf8)
+        }
+    }
+    $null = New-Item -ItemType Directory -Path $dir -Force
+    $items = @(
+        @{ from = (Join-Path $hdHome "$Id.jsonl"); stored = "files\0-$Id.jsonl"; transcript = $true }
+        @{ from = (Join-Path $hdHome $Id); stored = "files\1-$Id"; transcript = $false }
+    )
+    [System.IO.File]::WriteAllText((Join-Path $dir 'manifest.json'), (@{ v = 1; provider = 'claude'; id = $Id; title = $Title; group = 'g'; archivedAt = (Get-Date).ToUniversalTime().ToString('o'); items = $items } | ConvertTo-Json -Depth 4), $utf8)
+}
+$hdSay = { param($Id) '{"type":"user","message":{"role":"user","content":"half done"},"sessionId":"' + $Id + '"}' + "`n" }
+$hdText = { param($f) if (Test-Path -LiteralPath $f) { [System.IO.File]::ReadAllText($f, $utf8) } else { '<none>' } }
+$hd = 1..4 | ForEach-Object { "aaaa000$_-0000-4000-8000-00000000000$_" }
+# 1: the manifest written, nothing moved yet. 2: the transcript moved, its
+# folder not. 3: copies made, the originals still there
+& $hdMake $hd[0] 'Halfdone one' @{ "$($hd[0]).jsonl" = (& $hdSay $hd[0]); "$($hd[0])\a.txt" = 'a' } @{}
+& $hdMake $hd[1] 'Halfdone two' @{ "$($hd[1])\a.txt" = 'a' } @{ "0-$($hd[1]).jsonl" = (& $hdSay $hd[1]) }
+& $hdMake $hd[2] 'Halfdone three' @{ "$($hd[2]).jsonl" = (& $hdSay $hd[2]); "$($hd[2])\a.txt" = 'a' } @{ "0-$($hd[2]).jsonl" = (& $hdSay $hd[2]); "1-$($hd[2])\a.txt" = 'a' }
+foreach ($n in 'one', 'two', 'three') { chatrestore "Halfdone $n" *> $null }
+$hdOk = @(0..2 | Where-Object {
+        (& $hdText (Join-Path $hdHome "$($hd[$_]).jsonl")) -eq (& $hdSay $hd[$_]) -and
+        (& $hdText (Join-Path $hdHome "$($hd[$_])\a.txt")) -eq 'a' -and
+        -not (Test-Path -LiteralPath (Join-Path $script:ChatArchiveDir "claude\$($hd[$_])"))
+    }).Count
+Check 'chatrestore of an archive cut off part way: the chat whole at home, the folder gone' ($hdOk -eq 3) "$hdOk of 3"
+# 4: a folder that is at home again holds some of the files, one newer
+& $hdMake $hd[3] 'Halfdone four' @{ "$($hd[3])\a.txt" = 'newer' } @{ "0-$($hd[3]).jsonl" = (& $hdSay $hd[3]); "1-$($hd[3])\a.txt" = 'old'; "1-$($hd[3])\sub\b.txt" = 'only here' }
+$hdOut = (chatrestore 'Halfdone four' *>&1 | Out-String -Width 400)
+$hdKept = Join-Path $script:ChatArchiveDir "claude\$($hd[3])"
+Check 'chatrestore into a folder that is there: the missing files put back, none written over, the archive kept and said so' (
+    (& $hdText (Join-Path $hdHome "$($hd[3])\sub\b.txt")) -eq 'only here' -and
+    (& $hdText (Join-Path $hdHome "$($hd[3])\a.txt")) -eq 'newer' -and
+    (& $hdText (Join-Path $hdKept "files\1-$($hd[3])\a.txt")) -eq 'old' -and $hdOut -like '*not put back*') $hdOut
+foreach ($i in $hd) {
+    foreach ($f in (Join-Path $hdHome "$i.jsonl"), (Join-Path $hdHome $i), (Join-Path $script:ChatArchiveDir "claude\$i")) { Remove-Item -LiteralPath $f -Recurse -Force -EA SilentlyContinue }
+}
+$null = Sync-ChatIndex -Provider claude
+
 # The row menu's archive (Remove-ChatSessionById -Archive) and chatarchive on
 # a chat open in a window: kept while working or in a terminal, kept when no
 # window names its tab, else archived and the tab asked to close, with the

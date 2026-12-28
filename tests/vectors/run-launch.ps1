@@ -21,8 +21,15 @@
 # refuses a checkout whose sandbox path holds white space or one of
 # " % & | < > ^ ( ). The run's parent environment is the four names of
 # $script:ChatqRunEnv, set or not for the call and put back after. The hub
-# and the bridge (Get-ChatAgyHub, Get-ChatqAgyHubBridge) are stubs: a case
-# that names a hub has one, and the bridge is the exe and script it names.
+# and the two bridges (Get-ChatAgyHub, Get-ChatqAgyHubBridge and the Codex
+# sidebar's pair) are stubs: a case that names a hub has one.
+#
+# A hub run and a Codex sidebar run are where the two sides differ on
+# purpose: PowerShell starts its bridge script, chatqd starts itself
+# (`own`: {exe, root}) with `hub-run` or `sidebar-run`. ConvertTo-NvOwnRun
+# rewrites the answer's line into that form, every value taken from what
+# New-ChatqRunLaunch built and quoted by its own ConvertTo-ChatqArgLine; all
+# else of the answer (stdin, setEnv, out, cwd) is the oracle's as it stands.
 
 function Get-NvRunLaunchBase([string]$Provider) {
     # a case's input before its own changes: a Claude chat queued fresh, or
@@ -95,17 +102,36 @@ function Exit-NvRunLaunchEnv($Aside, $Parent) {
     foreach ($n in @($Aside.Keys)) { if ($null -ne $Aside[$n]) { [Environment]::SetEnvironmentVariable($n, [string]$Aside[$n]) } }
 }
 
+function ConvertTo-NvOwnRun($Launch, $In) {
+    # a bridge's launch as chatqd makes it: its own exe and word, the bridge
+    # script's values under chatqd's names. Any other launch is left alone
+    if ($Launch.Exe -ne 'ps-bridge') { return }
+    $a = @($Launch.Args)
+    $at = { param($n) $a[[array]::IndexOf($a, $n) + 1] }
+    $root = [string]$In.own.root
+    $new = if ((& $at '-File') -eq 'agy-hub-run.ps1') {
+        @('hub-run', '--root', $root, '--home', (& $at '-AgyHome'), '--port', (& $at '-Port'), '--id', (& $at '-Id'))
+    }
+    else {
+        @('sidebar-run', '--root', $root, '--thread', (& $at '-Thread'), '--rollout', (& $at '-Rollout'), '--msg-id', (& $at '-MsgId'), '--exe', (& $at '-Exe'), '--arg-line', (& $at '-ArgLine64'))
+    }
+    $Launch.Exe = [string]$In.own.exe
+    $Launch.Args = [string[]]$new
+    $Launch.ArgLine = ConvertTo-ChatqArgLine $Launch.Args -Exe $Launch.Exe
+    $Launch.CmdLine = "`"$($Launch.Exe)`" $($Launch.ArgLine)"
+}
+
 function Invoke-NvRunLaunch($In, [string]$Case) {
     $rlCaught = @{ Closed = $false }
     function Find-ChatqExe { param([string]$Provider) $In.exe }
     function Get-ChatqCliVersion { param([string]$Exe, [switch]$Fresh) $In.version }
     function Close-ChatqPermitRun { param($Job, $Run) $rlCaught['Closed'] = $true; [pscustomobject]@{ Refused = @(); NoAnswer = @() } }
-    # the sidebar's hub: a case with a hub has one on this port, and the bridge is its exe and script
+    # the sidebar's hub: a case with a hub has one on this port
     function Get-ChatAgyHub { param([string]$AgyHome) if ($In.PSObject.Properties['hub'] -and $null -ne $In.hub) { [pscustomobject]@{ Port = [int]$In.hub.port; Pid = 1; File = 'hub.json' } } }
-    function Get-ChatqAgyHubBridge { [pscustomobject]@{ Exe = [string]$In.bridge.exe; Script = [string]$In.bridge.script } }
-    # the Codex sidebar: whether the thread is the sidebar's is the case's, and the bridge is its exe and script
+    function Get-ChatqAgyHubBridge { [pscustomobject]@{ Exe = 'ps-bridge'; Script = 'agy-hub-run.ps1' } }
+    # the Codex sidebar: whether the thread is the sidebar's is the case's
     function Test-ChatCodexSidebar { param([string]$Rollout) [bool]($In.PSObject.Properties['codexSidebar'] -and $In.codexSidebar) }
-    function Get-ChatqCodexSidebarBridge { [pscustomobject]@{ Exe = [string]$In.codexBridge.exe; Script = [string]$In.codexBridge.script } }
+    function Get-ChatqCodexSidebarBridge { [pscustomobject]@{ Exe = 'ps-bridge'; Script = 'codex-sidebar-run.ps1' } }
     $null = Enter-NvData $Case
     $rlData = $script:ChatqData
     if ($rlData -match '[\s"%&|<>^()]') { throw "the run-launch vector needs a data folder whose path has no white space or one of `" % & | < > ^ ( ): $rlData" }
@@ -140,6 +166,7 @@ function Invoke-NvRunLaunch($In, [string]$Case) {
     $rlAside = Enter-NvRunLaunchEnv $In.parent
     try { $rlL = New-ChatqRunLaunch $rlJob $rlPrompt $rlFiles $rlPermit $rlCarry }
     finally { Exit-NvRunLaunchEnv $rlAside $In.parent }
+    ConvertTo-NvOwnRun $rlL $In
     $rlLines = @()
     $rlLog = Join-Path $script:ChatqLogDir 'jobs.log'
     if (Test-Path -LiteralPath $rlLog) {
@@ -182,7 +209,7 @@ function Invoke-NvRunLaunch($In, [string]$Case) {
     }
 }
 
-Register-NvVector -Name 'run-launch' -About 'New-ChatqRunLaunch (src/queue.ps1) with Get-ChatqCodexRunSandbox, over a job, a prompt, its files, the permit and the carry. input: exe and version (the CLI found, null for none), job {provider, kind, id, seq, title, sessionId, mode, modeAtQueue, runModel, home, cwd, network, sandbox, sandboxUnknown, path}, hub {port} or absent (a live hub of the sidebar''s store), bridge {exe, script} (what a run through the hub is started with), codexSidebar (the thread is the Codex sidebar''s: the stub of Test-ChatCodexSidebar) and codexBridge {exe, script} (the stub of Get-ChatqCodexSidebarBridge) of a codex case, job.attempts when it has any, chatExists (a file at path), prompt or promptUnits (UTF-16 code units), files (full names), permit {mcpPath, settingsPath, timeoutMs} or null, carry {ultracode, effort}, parent (the run environment names set in the parent, any case); %D% is the case''s data folder. expect: {out: {kind, reason} or null, exe, args, argLine, cmdLine, setEnv (name: value, null removing, in insertion order), cwd, mode, stdin: {length, sha256 of the UTF-8 bytes} or null, logPath, ownSet (the path a run without a permit writes Ultracode to) and ownSetText (that file as the case left it, null when none), runAt (whether it was taken), timeoutSec, jobsLog (the lines of jobs.log without their stamp), permit: {closed: Close-ChatqPermitRun was called, ultracodeSaved: the permit''s settings file holds ultracode} or null}. A refused launch keeps what was known: exe, logPath, mode, stdin, and setEnv where it was made. Rust: runlaunch::launch' -Cases {
+Register-NvVector -Name 'run-launch' -About 'New-ChatqRunLaunch (src/queue.ps1) with Get-ChatqCodexRunSandbox, over a job, a prompt, its files, the permit and the carry. input: exe and version (the CLI found, null for none), job {provider, kind, id, seq, title, sessionId, mode, modeAtQueue, runModel, home, cwd, network, sandbox, sandboxUnknown, path}, hub {port} or absent (a live hub of the sidebar''s store), codexSidebar (the thread is the Codex sidebar''s: the stub of Test-ChatCodexSidebar), own {exe, root} (chatqd itself and the tool''s root, which a hub run and a sidebar run are started with in place of PowerShell''s bridge scripts: the one rewrite of the oracle''s answer, its values and quoting the oracle''s), job.attempts when it has any, chatExists (a file at path), prompt or promptUnits (UTF-16 code units), files (full names), permit {mcpPath, settingsPath, timeoutMs} or null, carry {ultracode, effort}, parent (the run environment names set in the parent, any case); %D% is the case''s data folder. expect: {out: {kind, reason} or null, exe, args, argLine, cmdLine, setEnv (name: value, null removing, in insertion order), cwd, mode, stdin: {length, sha256 of the UTF-8 bytes} or null, logPath, ownSet (the path a run without a permit writes Ultracode to) and ownSetText (that file as the case left it, null when none), runAt (whether it was taken), timeoutSec, jobsLog (the lines of jobs.log without their stamp), permit: {closed: Close-ChatqPermitRun was called, ultracodeSaved: the permit''s settings file holds ultracode} or null}. A refused launch keeps what was known: exe, logPath, mode, stdin, and setEnv where it was made. Rust: runlaunch::launch' -Cases {
     $exeCmd = 'C:\Users\a\AppData\Roaming\npm\claude.cmd'
     $codexCmd = 'C:\Users\a\AppData\Roaming\npm\codex.cmd'
     $permit = [ordered]@{ mcpPath = '%D%\permit\j1\mcp.json'; settingsPath = '%D%\permit\j1\settings.json'; timeoutMs = 780000 }
@@ -281,18 +308,18 @@ Register-NvVector -Name 'run-launch' -About 'New-ChatqRunLaunch (src/queue.ps1) 
     New-NvRunLaunchCase 'codex: an empty home' 'codex' @{ job = @{ home = '' } }
     New-NvRunLaunchCase 'codex: the run settings are Claude''s alone' 'codex' @{ parent = @{ BASH_MAX_TIMEOUT_MS = '60' } }
     # codex: a thread the VS Code sidebar has loaded goes through the bridge, which runs the headless line itself when the sidebar does not take the prompt
-    $csBridge = [ordered]@{ exe = 'C:\Program Files\PowerShell\7\pwsh.exe'; script = 'C:\chatq\src\codex-sidebar-run.ps1' }
-    New-NvRunLaunchCase 'codex: a sidebar thread runs through the bridge' 'codex' @{ codexSidebar = $true; codexBridge = $csBridge; job = @{ attempts = 1 } }
-    New-NvRunLaunchCase 'codex: the bridge carries the try in the queue id' 'codex' @{ codexSidebar = $true; codexBridge = $csBridge; job = @{ attempts = 3 } }
-    New-NvRunLaunchCase 'codex: a job with no tries so far' 'codex' @{ codexSidebar = $true; codexBridge = $csBridge }
-    New-NvRunLaunchCase 'codex: a sidebar thread with a codex.cmd: the headless line is the cmd''s' 'codex' @{ codexSidebar = $true; codexBridge = $csBridge; exe = $codexCmd; job = @{ attempts = 1 } }
-    New-NvRunLaunchCase 'codex: a sidebar thread, network on and a pick of the chat''s: the line keeps both' 'codex' @{ codexSidebar = $true; codexBridge = $csBridge; job = @{ attempts = 1; network = $true; sandbox = 'read-only' } }
-    New-NvRunLaunchCase 'codex: a sidebar thread, a prompt with Hangul and a line break' 'codex' @{ codexSidebar = $true; codexBridge = $csBridge; job = @{ attempts = 1 }; prompt = (U '\ud55c\uad6d\uc5b4 \ud504\ub86c\ud504\ud2b8\r\n\ub450 \uc904') }
-    New-NvRunLaunchCase 'codex: a sidebar thread with an image goes headless' 'codex' @{ codexSidebar = $true; codexBridge = $csBridge; job = @{ attempts = 1 }; files = @('C:\nvq\j1\a.png') }
-    New-NvRunLaunchCase 'codex: a sidebar thread with a run model goes headless' 'codex' @{ codexSidebar = $true; codexBridge = $csBridge; job = @{ attempts = 1; runModel = 'gpt-5' } }
-    New-NvRunLaunchCase 'codex: a sidebar thread with a sandbox pick goes headless' 'codex' @{ codexSidebar = $true; codexBridge = $csBridge; job = @{ attempts = 1; mode = 'read-only' } }
-    New-NvRunLaunchCase 'codex: a sidebar thread, no CLI' 'codex' @{ codexSidebar = $true; codexBridge = $csBridge; exe = $null }
-    New-NvRunLaunchCase 'codex: no sidebar, the bridge unused' 'codex' @{ codexSidebar = $false; codexBridge = $csBridge; job = @{ attempts = 1 } }
+    $own = [ordered]@{ exe = 'C:\Program Files\chatq\chatq-overlay.exe'; root = 'C:\nvroot' }
+    New-NvRunLaunchCase 'codex: a sidebar thread runs through the bridge' 'codex' @{ codexSidebar = $true; own = $own; job = @{ attempts = 1 } }
+    New-NvRunLaunchCase 'codex: the bridge carries the try in the queue id' 'codex' @{ codexSidebar = $true; own = $own; job = @{ attempts = 3 } }
+    New-NvRunLaunchCase 'codex: a job with no tries so far' 'codex' @{ codexSidebar = $true; own = $own }
+    New-NvRunLaunchCase 'codex: a sidebar thread with a codex.cmd: the headless line is the cmd''s' 'codex' @{ codexSidebar = $true; own = $own; exe = $codexCmd; job = @{ attempts = 1 } }
+    New-NvRunLaunchCase 'codex: a sidebar thread, network on and a pick of the chat''s: the line keeps both' 'codex' @{ codexSidebar = $true; own = $own; job = @{ attempts = 1; network = $true; sandbox = 'read-only' } }
+    New-NvRunLaunchCase 'codex: a sidebar thread, a prompt with Hangul and a line break' 'codex' @{ codexSidebar = $true; own = $own; job = @{ attempts = 1 }; prompt = (U '\ud55c\uad6d\uc5b4 \ud504\ub86c\ud504\ud2b8\r\n\ub450 \uc904') }
+    New-NvRunLaunchCase 'codex: a sidebar thread with an image goes headless' 'codex' @{ codexSidebar = $true; own = $own; job = @{ attempts = 1 }; files = @('C:\nvq\j1\a.png') }
+    New-NvRunLaunchCase 'codex: a sidebar thread with a run model goes headless' 'codex' @{ codexSidebar = $true; own = $own; job = @{ attempts = 1; runModel = 'gpt-5' } }
+    New-NvRunLaunchCase 'codex: a sidebar thread with a sandbox pick goes headless' 'codex' @{ codexSidebar = $true; own = $own; job = @{ attempts = 1; mode = 'read-only' } }
+    New-NvRunLaunchCase 'codex: a sidebar thread, no CLI' 'codex' @{ codexSidebar = $true; own = $own; exe = $null }
+    New-NvRunLaunchCase 'codex: no sidebar, the bridge unused' 'codex' @{ codexSidebar = $false; own = $own; job = @{ attempts = 1 } }
     # antigravity: the prompt rides in the arguments, stdin is empty
     $agyCmd = 'C:\Users\a\.gemini\bin\agy.cmd'
     New-NvRunLaunchCase 'antigravity: resume' 'antigravity' @{}
@@ -343,21 +370,20 @@ Register-NvVector -Name 'run-launch' -About 'New-ChatqRunLaunch (src/queue.ps1) 
     $sideId = '22222222-2222-4222-8222-222222222222'
     $cliStore = '%D%\gemini\antigravity-cli\brain\22222222-2222-4222-8222-222222222222\.system_generated\logs\transcript.jsonl'
     $hub = [ordered]@{ port = 49152 }
-    $bridge = [ordered]@{ exe = 'C:\Program Files\PowerShell\7\pwsh.exe'; script = 'C:\chatq\src\agy-hub-run.ps1' }
     New-NvRunLaunchCase 'antigravity: a sidebar chat, no hub: --app_data_dir after --conversation' 'antigravity' @{ job = @{ path = $side; sessionId = $sideId } }
     New-NvRunLaunchCase 'antigravity: a sidebar chat, no hub, plan mode, a model' 'antigravity' @{ job = @{ path = $side; sessionId = $sideId; mode = 'plan'; runModel = 'm1' } }
     New-NvRunLaunchCase 'antigravity: a sidebar chat, no hub, an agy.cmd' 'antigravity' @{ exe = $agyCmd; job = @{ path = $side; sessionId = $sideId } }
     New-NvRunLaunchCase 'antigravity: the CLI''s own store, no flag' 'antigravity' @{ job = @{ path = $cliStore; sessionId = $sideId } }
-    New-NvRunLaunchCase 'antigravity: the CLI''s own store ignores a hub' 'antigravity' @{ hub = $hub; bridge = $bridge; job = @{ path = $cliStore; sessionId = $sideId } }
-    New-NvRunLaunchCase 'antigravity: a sidebar chat with a hub runs through the bridge' 'antigravity' @{ hub = $hub; bridge = $bridge; job = @{ path = $side; sessionId = $sideId } }
-    New-NvRunLaunchCase 'antigravity: a hub run, attachments and Hangul in the prompt' 'antigravity' @{ hub = $hub; bridge = $bridge; job = @{ path = $side; sessionId = $sideId }; files = $files2; prompt = (U '\ud55c\uad6d\uc5b4 \ud504\ub86c\ud504\ud2b8\r\n\ub450 \uc904') }
-    New-NvRunLaunchCase 'antigravity: a hub run needs no CLI' 'antigravity' @{ hub = $hub; bridge = $bridge; exe = $null; job = @{ path = $side; sessionId = $sideId } }
-    New-NvRunLaunchCase 'antigravity: a hub run of a chat on default mode and empty model' 'antigravity' @{ hub = $hub; bridge = $bridge; job = @{ path = $side; sessionId = $sideId; mode = ''; modeAtQueue = ''; runModel = ''; effort = '' } }
-    New-NvRunLaunchCase 'antigravity: a hub run has no command line limit' 'antigravity' @{ hub = $hub; bridge = $bridge; job = @{ path = $side; sessionId = $sideId }; prompt = ('x' * 32100) }
-    New-NvRunLaunchCase 'antigravity: a hub takes no plan mode' 'antigravity' @{ hub = $hub; bridge = $bridge; job = @{ path = $side; sessionId = $sideId; mode = 'plan' } }
-    New-NvRunLaunchCase 'antigravity: a hub takes no accept-edits mode' 'antigravity' @{ hub = $hub; bridge = $bridge; job = @{ path = $side; sessionId = $sideId; modeAtQueue = 'acceptEdits'; mode = $null } }
-    New-NvRunLaunchCase 'antigravity: a hub takes no model' 'antigravity' @{ hub = $hub; bridge = $bridge; job = @{ path = $side; sessionId = $sideId; runModel = 'gemini-3-pro' } }
-    New-NvRunLaunchCase 'antigravity: a hub takes no effort' 'antigravity' @{ hub = $hub; bridge = $bridge; job = @{ path = $side; sessionId = $sideId; effort = 'high' } }
+    New-NvRunLaunchCase 'antigravity: the CLI''s own store ignores a hub' 'antigravity' @{ hub = $hub; own = $own; job = @{ path = $cliStore; sessionId = $sideId } }
+    New-NvRunLaunchCase 'antigravity: a sidebar chat with a hub runs through the bridge' 'antigravity' @{ hub = $hub; own = $own; job = @{ path = $side; sessionId = $sideId } }
+    New-NvRunLaunchCase 'antigravity: a hub run, attachments and Hangul in the prompt' 'antigravity' @{ hub = $hub; own = $own; job = @{ path = $side; sessionId = $sideId }; files = $files2; prompt = (U '\ud55c\uad6d\uc5b4 \ud504\ub86c\ud504\ud2b8\r\n\ub450 \uc904') }
+    New-NvRunLaunchCase 'antigravity: a hub run needs no CLI' 'antigravity' @{ hub = $hub; own = $own; exe = $null; job = @{ path = $side; sessionId = $sideId } }
+    New-NvRunLaunchCase 'antigravity: a hub run of a chat on default mode and empty model' 'antigravity' @{ hub = $hub; own = $own; job = @{ path = $side; sessionId = $sideId; mode = ''; modeAtQueue = ''; runModel = ''; effort = '' } }
+    New-NvRunLaunchCase 'antigravity: a hub run has no command line limit' 'antigravity' @{ hub = $hub; own = $own; job = @{ path = $side; sessionId = $sideId }; prompt = ('x' * 32100) }
+    New-NvRunLaunchCase 'antigravity: a hub takes no plan mode' 'antigravity' @{ hub = $hub; own = $own; job = @{ path = $side; sessionId = $sideId; mode = 'plan' } }
+    New-NvRunLaunchCase 'antigravity: a hub takes no accept-edits mode' 'antigravity' @{ hub = $hub; own = $own; job = @{ path = $side; sessionId = $sideId; modeAtQueue = 'acceptEdits'; mode = $null } }
+    New-NvRunLaunchCase 'antigravity: a hub takes no model' 'antigravity' @{ hub = $hub; own = $own; job = @{ path = $side; sessionId = $sideId; runModel = 'gemini-3-pro' } }
+    New-NvRunLaunchCase 'antigravity: a hub takes no effort' 'antigravity' @{ hub = $hub; own = $own; job = @{ path = $side; sessionId = $sideId; effort = 'high' } }
     # a provider chatq has no run for: never claude's
     New-NvRunLaunchCase 'gemini: a CLI exists, no run for it' 'claude' @{ job = @{ provider = 'gemini' } }
     New-NvRunLaunchCase 'gemini: in capitals, a CLI exists' 'codex' @{ job = @{ provider = 'GEMINI' } }

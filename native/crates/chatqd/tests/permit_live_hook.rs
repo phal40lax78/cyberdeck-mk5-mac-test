@@ -387,6 +387,18 @@ fn the_switch_turned_off_ends_it() {
     w.ended(&rid, "off");
 }
 
+/// A hook entry left in a file the window could not change: with the switch
+/// off the hook prints nothing and ends well.
+#[test]
+fn an_entry_left_with_the_switch_off_stands_aside() {
+    let w = cli_world("off-left", "codex");
+    let mut c = config();
+    c["permit"]["chats"] = json!(false);
+    c["permit"]["chatsIn"] = json!(["codex"]);
+    fs::write(w.paths.config(), c.to_string()).unwrap();
+    silent(w.start_cli("codex", AWAY, 20));
+}
+
 /// The key is read again before an answer is taken, not only every 10 s.
 #[test]
 fn an_allow_that_comes_after_the_switch_went_off_is_not_taken() {

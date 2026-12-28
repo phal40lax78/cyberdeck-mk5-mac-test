@@ -120,9 +120,33 @@ pub struct Seams {
     /// `$script:ChatCodexSidebarProcsSeam` does for
     /// [Test-ChatCodexSidebar](src/codex-appserver.ps1), so a twin run never
     /// sees this PC's own VS Code Codex; the rollout's own hold is still
-    /// looked at. The bridge's waits (`codexTakeSec` and the like) are the
-    /// bridge's own reading of the same file.
+    /// looked at.
     pub codex_sidebar_procs: Option<bool>,
+    /// `codexTakeSec`, `codexPollSec`, `codexGoneSec` and `codexRpcSec`:
+    /// `chatqd sidebar-run`'s waits
+    /// ([chatq_core::sidebarrun::Waits]), in seconds, fractions taken
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub codex_take: Option<Duration>,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub codex_poll: Option<Duration>,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub codex_gone: Option<Duration>,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub codex_rpc: Option<Duration>,
+    /// `agyHubPollSec` and `agyHubStartSec`: `chatqd hub-run`'s waits, as the
+    /// tests set `ChatAgyHubPollSec` and `ChatAgyHubStartSec` down
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub agy_hub_poll: Option<Duration>,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub agy_hub_start: Option<Duration>,
+}
+
+/// `[double]` of the seam `name` as a wait; a value that does not cast, or
+/// is under nothing, leaves the real one.
+fn seconds(v: Option<&Value>, name: &str) -> Option<Duration> {
+    json::get(v, name)
+        .and_then(|n| ps_double(Some(n)).ok())
+        .and_then(|s| Duration::try_from_secs_f64(s).ok())
 }
 
 /// What `spawnFail` makes of a spawn: the run's catch path takes this text
@@ -211,6 +235,12 @@ impl Seams {
                 .and_then(|n| ps_double(Some(n)).ok())
                 .map(|n| n.round_ties_even().clamp(0.0, f64::from(u32::MAX)) as u32),
             codex_sidebar_procs: json::get(v, "codexSidebarProcs").map(|a| json::truthy(Some(a))),
+            codex_take: seconds(v, "codexTakeSec"),
+            codex_poll: seconds(v, "codexPollSec"),
+            codex_gone: seconds(v, "codexGoneSec"),
+            codex_rpc: seconds(v, "codexRpcSec"),
+            agy_hub_poll: seconds(v, "agyHubPollSec"),
+            agy_hub_start: seconds(v, "agyHubStartSec"),
         }
     }
 

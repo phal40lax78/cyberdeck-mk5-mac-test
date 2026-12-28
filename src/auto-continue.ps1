@@ -997,7 +997,7 @@ function Update-ChatOverlayAuto {
     <#
     Each collector pass (Invoke-ChatOverlayCycle), right after the cut-off
     scan: the state of every cut-off chat drawn, into $Ctx.AutoStates for
-    the rows - and, -Scan (the Windows and macOS hosts' passes, never -Print
+    the rows - and, -Scan (a host's passes, never -Print
     or a -Peek), once the cut-off list was read afresh, the scan that
     queues, over -Rows: the whole look, not only the rows drawn, so it runs
     with overlay.cutOff false too. The markers are read again with that
@@ -1124,7 +1124,7 @@ function Get-ChatqAutoRowStates {
 
 function Invoke-ChatOverlayAutoVerbs {
     <#
-    The switch from overlay-cmd - the macOS menu's item, or a shell:
+    The switch from overlay-cmd - a menu's item, or a shell:
     auto-on, auto-ask and auto-off, the last one asked for set here
     (Set-ChatqAutoContinue) for every host, and taken out of -Verbs, so
     none is handed on to a renderer. Returns the verbs left, with reload

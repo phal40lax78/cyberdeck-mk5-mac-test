@@ -87,6 +87,17 @@
 //                      the shell's chat index sync, no window: one JSON line
 //                      and an exit code (0 done; 1 not saved; 3 refused,
 //                      nothing written; 64 usage) (indexcli.rs)
+//   --board-scan --format 1 --data DIR --claude-home DIR --codex-home DIR
+//             --gemini-home DIR --copilot-home DIR --out FILE
+//                      the phone's board with the overlay closed, for
+//                      chatqd: one pass, no panel and no lock, written to
+//                      FILE (0 done; 1 not written; 3 another format; 64
+//                      usage) (boardscancli.rs)
+//   --chat-act --format 1 --act delete|archive --data DIR --sid S --cwd C
+//             --title T --home H --transcript P [--at MS] [--len N] --out FILE
+//                      the phone board's archive or delete of one chat, for
+//                      chatqd, no window (0 gone; 1 kept; 3 another format;
+//                      64 usage) (chatactcli.rs)
 //   --recycle PATH...  files and folders into the Recycle Bin, for the
 //                      shell's chatrm, no window: an exit code (0 gone; 1
 //                      one is still there; 64 usage) (recyclecli.rs)
@@ -160,12 +171,14 @@ mod aside;
 mod ask;
 mod banner;
 mod bars;
+mod boardscancli;
 mod brief;
 // on Windows for its tests alone
 #[cfg(any(test, not(windows)))]
 #[path = "mac/calc.rs"]
 mod calc;
 mod card;
+mod chatactcli;
 mod chip;
 mod clock;
 mod cmdline;
@@ -475,6 +488,14 @@ fn overlay() {
     // `--index-sync ...`: the shell's chat index sync (indexcli.rs)
     if indexcli::wants(&argv) {
         std::process::exit(indexcli::main(&argv));
+    }
+    // `--board-scan ...`: chatqd's phone board (boardscancli.rs)
+    if boardscancli::wants(&argv) {
+        std::process::exit(boardscancli::main(&argv));
+    }
+    // `--chat-act ...`: the phone board's archive and delete (chatactcli.rs)
+    if chatactcli::wants(&argv) {
+        std::process::exit(chatactcli::main(&argv));
     }
     // `--recycle ...`: the shell's deleted chats into the bin (recyclecli.rs)
     if recyclecli::wants(&argv) {

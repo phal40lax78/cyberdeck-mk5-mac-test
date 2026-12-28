@@ -14,7 +14,7 @@ use chatq_core::jobs::get_jobs;
 use chatq_core::json::{get, ps_return};
 use chatq_core::live::transcript::slug_in;
 use chatq_core::paths::{Paths, join};
-use chatq_core::phoneboard::{self, Build, Header};
+use chatq_core::phoneboard::{self, Build, Header, Source};
 use chatq_core::random::random_name;
 use chatq_core::replyconfig;
 use chatq_core::replystate::{self, pick_len};
@@ -75,7 +75,23 @@ fn answer(case: &Case, fl: Flavour, dir: &Path) -> Result<Value, String> {
     let now = now();
     let cfg = read_config(&paths.config(), fl);
     let rc = replyconfig::read_in(&cfg, now, fl, zone());
-    let snap = phoneboard::fresh_overlay(&paths, now, fl)?.ok_or("no fresh overlay")?;
+    // a case with a scan given: no overlay is running, and the board is
+    // built of the scan's snapshot
+    let none = serde_json::Map::new();
+    let scan: Option<Value> = input
+        .get("scan")
+        .filter(|s| s.is_object())
+        .map(|s| serde_json::from_str(&s.to_string().replace("%ROOT%", &root)).unwrap());
+    let (snap, source) = match &scan {
+        Some(scan) => {
+            let cut_info = scan["cutInfo"].as_object().unwrap_or(&none);
+            (scan.clone(), Source::Scan { cut_info })
+        }
+        None => {
+            let snap = phoneboard::fresh_overlay(&paths, now, fl)?.ok_or("no fresh overlay")?;
+            (snap, Source::Overlay)
+        }
+    };
     let jobs = get_jobs(&paths.queue_dir(), fl, zone());
     let state = read_json(&paths.state(), fl);
     let blocks = board::blocks(state.as_ref(), now, fl, zone());
@@ -86,6 +102,7 @@ fn answer(case: &Case, fl: Flavour, dir: &Path) -> Result<Value, String> {
     let built = phoneboard::build(Build {
         paths: &paths,
         snap,
+        source,
         jobs: &jobs,
         blocks: &blocks,
         reserve: &[],

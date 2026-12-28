@@ -382,6 +382,8 @@ struct Scripted {
     killer: fn(u32),
     /// written while `wait` runs: a cancel that comes in the exit wait
     on_wait: Option<PathBuf>,
+    /// what `kill` says of the run's own cancel
+    kill_said: Option<String>,
 }
 
 fn nobody(_: u32) {}
@@ -410,6 +412,7 @@ impl Scripted {
             waited: Waited::default(),
             killer: nobody,
             on_wait: None,
+            kill_said: None,
         }
     }
 
@@ -446,11 +449,12 @@ impl RunProc for Scripted {
     fn cut(&self) {
         self.events.lock().unwrap().push("cut".into());
     }
-    fn kill(&self) {
+    fn kill(&self) -> Option<String> {
         self.events.lock().unwrap().push("kill".into());
         if let Some(tx) = self.tx.lock().unwrap().take() {
             let _ = tx.send(Ev::End(self.key));
         }
+        self.kill_said.clone()
     }
     fn wait(&mut self) -> Waited {
         self.events.lock().unwrap().push("wait".into());
@@ -2057,45 +2061,133 @@ fn a_resume_with_no_journal_does_nothing() {
 }
 
 #[test]
-fn only_a_hub_bridge_launch_has_a_hub_cancel() {
+fn only_a_hub_or_sidebar_run_has_a_cancel_of_its_own() {
     let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    let bridge = Launch {
-        exe: "pwsh.exe".into(),
-        args: args(&[
-            "-NoProfile",
-            "-File",
-            "R\\src\\agy-hub-run.ps1",
-            "-AgyHome",
-            "H",
-            "-Port",
-            "4321",
-            "-Id",
-            "c1",
-        ]),
+    for word in ["hub-run", "sidebar-run"] {
+        let l = Launch {
+            exe: "chatqd.exe".into(),
+            args: args(&[word, "--root", "R", "--id", "c1"]),
+            ..Launch::default()
+        };
+        let (exe, a) = hub_cancel_of(&l).expect(word);
+        assert_eq!(exe, "chatqd.exe");
+        assert_eq!(a.last().map(String::as_str), Some("--cancel"));
+        assert_eq!(a[..a.len() - 1], l.args[..]);
+    }
+    // a CLI's own line, one that only holds the word, and no line
+    for other in [
+        &["-p", "hub-run"][..],
+        &["exec", "resume", "sidebar-run", "-"],
+        &[],
+    ] {
+        let l = Launch {
+            exe: "agy.exe".into(),
+            args: args(other),
+            ..Launch::default()
+        };
+        assert!(hub_cancel_of(&l).is_none(), "{other:?}");
+    }
+}
+
+/// [LiveProc::kill] of a hub or sidebar run starts its `--cancel`: a copy of
+/// fake-cli stands for the exe, and the script beside it records the call.
+#[test]
+fn a_killed_runs_own_cancel_is_started() {
+    let c = ctx("hub-cancel");
+    let root = Path::new(&c.args.root);
+    let dir = root.join("cancel");
+    fs::create_dir_all(&dir).unwrap();
+    let exe = dir.join(format!("canceller{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(fakecli::exe(), &exe).unwrap();
+    fs::write(dir.join("fake-script"), "exit 0\n").unwrap();
+    // the run itself hangs until it is killed
+    let hang = dir.join("hang.txt");
+    fs::write(&hang, "hang\n").unwrap();
+    let exe_text = exe.to_string_lossy().into_owned();
+    let launch = Launch {
+        exe: exe_text.clone(),
+        args: ["hub-run", "--id", "c1"].map(String::from).into(),
+        cmd_line: format!("\"{exe_text}\" hub-run --id c1"),
+        cwd: c.args.root.clone(),
+        set_env: vec![(
+            "FAKE_SCRIPT".into(),
+            Some(hang.to_string_lossy().into_owned()),
+        )],
+        log: root.join("run.jsonl"),
         ..Launch::default()
     };
-    let (exe, a) = hub_cancel_of(&bridge).expect("a bridge");
-    assert_eq!(exe, "pwsh.exe");
-    assert_eq!(a.last().map(String::as_str), Some("-Cancel"));
-    assert_eq!(a.len(), bridge.args.len() + 1);
-    let agy = Launch {
-        exe: "agy.exe".into(),
-        args: args(&["-p", "hi", "--output-format", "stream-json"]),
-        ..Launch::default()
+    let events = Events::new();
+    let mut proc = spawn_live(&SpawnAt {
+        launch: &launch,
+        events: &events,
+        stdin: &dir.join("run.stdin"),
+        spool: &dir.join("run.err"),
+        fl: c.fl,
+    })
+    .unwrap();
+    proc.cut();
+    proc.kill();
+    proc.wait();
+    let calls = fs::read_to_string(dir.join("fake-calls.txt")).unwrap_or_default();
+    assert_eq!(
+        calls.lines().collect::<Vec<_>>(),
+        ["hub-run\t--id\tc1\t--cancel"]
+    );
+}
+
+/// A cancel that fails says so, and nothing of its arguments is in the words.
+#[test]
+fn a_cancel_that_fails_is_told_without_its_arguments() {
+    let c = ctx("hub-cancel-fails");
+    let dir = Path::new(&c.args.root).join("cancel");
+    fs::create_dir_all(&dir).unwrap();
+    let exe = dir.join(format!("canceller{}", std::env::consts::EXE_SUFFIX));
+    let exe_text = exe.to_string_lossy().into_owned();
+    let args = ["hub-run", "--cancel"].map(String::from);
+    let wait = Duration::from_secs(30);
+
+    // no such program
+    let none = dir.join("gone").to_string_lossy().into_owned();
+    assert_eq!(
+        send_cancel(&none, &args, wait),
+        Some("did not start".into())
+    );
+
+    fs::copy(fakecli::exe(), &exe).unwrap();
+    fs::write(dir.join("fake-script"), "exit 3\n").unwrap();
+    assert_eq!(send_cancel(&exe_text, &args, wait), Some("ended 3".into()));
+
+    // it ends by itself after the wait has given up
+    fs::write(dir.join("fake-script"), "sleep 2000\nexit 0\n").unwrap();
+    assert_eq!(
+        send_cancel(&exe_text, &args, Duration::from_millis(100)),
+        Some("has not ended after 0 s".into())
+    );
+}
+
+#[test]
+fn a_failed_cancel_is_one_line_of_the_log() {
+    let c = ctx("hub-cancel-logged");
+    queue_job(&c, "say hi");
+    let events = Log::default();
+    let mut p = Scripted::new(7061, &[INIT], true, &events);
+    p.kill_said = Some("did not start".into());
+    let asked = Rc::default();
+    let mut start = once(p, &asked);
+    let cancel = c.p.queue_dir().join(format!("{ID}.cancel"));
+    // the pre-run removes a stale cancel file, so it is made at the spawn
+    let mut spawn = |at: &SpawnAt| {
+        fs::write(&cancel, "").unwrap();
+        start(at)
     };
-    assert!(hub_cancel_of(&agy).is_none());
-    let sidebar = Launch {
-        exe: "pwsh.exe".into(),
-        args: args(&[
-            "-NoProfile",
-            "-File",
-            "R\\src\\codex-sidebar-run.ps1",
-            "-Thread",
-            "t1",
-        ]),
-        ..Launch::default()
-    };
-    let (exe, a) = hub_cancel_of(&sidebar).expect("a Codex sidebar bridge");
-    assert_eq!(exe, "pwsh.exe");
-    assert_eq!(a.last().map(String::as_str), Some("-Cancel"));
+    let mut h = StubHost::new(&c);
+    go(&c, &mut h, &mut spawn, &[], None);
+
+    let said: Vec<_> = h
+        .seen
+        .dlog
+        .iter()
+        .filter(|l| l.contains("its cancel"))
+        .collect();
+    assert_eq!(said, [&format!("run #{SEQ}: its cancel did not start")]);
 }

@@ -1473,6 +1473,41 @@ function Move-ChatItem {
     catch { return $false }
 }
 
+function Test-ChatSameFile {
+    param([string]$One, [string]$Other)
+    try {
+        $a = Get-Item -LiteralPath $One -Force -EA Stop
+        $b = Get-Item -LiteralPath $Other -Force -EA Stop
+        if ($a.PSIsContainer -or $b.PSIsContainer -or $a.Length -ne $b.Length) { return $false }
+        return (Get-FileHash -LiteralPath $One -EA Stop).Hash -eq (Get-FileHash -LiteralPath $Other -EA Stop).Hash
+    }
+    catch { return $false }
+}
+
+function Restore-ChatItem {
+    # one thing out of an archive. What is not at home moves there; in a folder
+    # that is, its files one by one; nothing is written over. $true when none
+    # of it is left that home does not have
+    param([string]$From, [string]$To)
+    if (-not (Test-Path -LiteralPath $To)) { return (Move-ChatItem $From $To) }
+    $a = Get-Item -LiteralPath $From -Force -EA SilentlyContinue
+    $b = Get-Item -LiteralPath $To -Force -EA SilentlyContinue
+    if (-not $a -or -not $b) { return $false }
+    if ($a.PSIsContainer -and $b.PSIsContainer) {
+        # a link is not gone into, from either side
+        if (($a.Attributes -bor $b.Attributes) -band [System.IO.FileAttributes]::ReparsePoint) { return $false }
+        $all = $true
+        foreach ($c in @(Get-ChildItem -LiteralPath $From -Force)) {
+            if (-not (Restore-ChatItem $c.FullName (Join-Path $To $c.Name))) { $all = $false }
+        }
+        if ($all) { Remove-Item -LiteralPath $From -Recurse -Force -EA SilentlyContinue }
+        return $all
+    }
+    if (-not (Test-ChatSameFile $From $To)) { return $false }
+    Remove-Item -LiteralPath $From -Force -EA SilentlyContinue
+    return $true
+}
+
 function Save-ChatArchive {
     # $true when the chat was archived. -Live is the registry as the caller
     # has it, else it is asked (Get-ChatqLiveSessions, which can take
@@ -1774,7 +1809,10 @@ function Restore-ChatArchive {
     $items = @($Row.Manifest.items)
     $main = @($items | Where-Object { $_.transcript }) | Select-Object -First 1
     if (-not $main) { Write-Host '  this archive has no transcript in it' -ForegroundColor Yellow; return $false }
-    if (Test-Path -LiteralPath $main.from) {
+    # an archive cut off part way has items that never left home, or none
+    # stored: those are skipped
+    $stored = Join-Path $Row.Dir $main.stored
+    if ((Test-Path -LiteralPath $stored) -and (Test-Path -LiteralPath $main.from) -and -not (Test-ChatSameFile $stored $main.from)) {
         # the window's stub, written back after the archive - that may go; a
         # real chat written since may not, and nothing is moved over it
         $f = Get-Item -LiteralPath $main.from -EA SilentlyContinue
@@ -1790,14 +1828,19 @@ function Restore-ChatArchive {
     foreach ($it in $items) {
         $src = Join-Path $Row.Dir $it.stored
         if (-not (Test-Path -LiteralPath $src)) { continue }
-        # a leftover recreated since - a newer file-history, say - wins
-        if (-not $it.transcript -and (Test-Path -LiteralPath $it.from)) { continue }
-        if (-not (Move-ChatItem $src $it.from)) {
+        # a file recreated since - a newer file-history, say - wins, and the
+        # archive keeps its own
+        if (-not (Restore-ChatItem $src $it.from) -and $it.transcript) {
             Write-Host "  could not move $src back to $($it.from)" -ForegroundColor Yellow
-            if ($it.transcript) { return $false }
+            return $false
         }
     }
-    Remove-Item -LiteralPath $Row.Dir -Recurse -Force -EA SilentlyContinue
+    $left = @(Get-ChildItem -LiteralPath $Row.Dir -Recurse -File -Force -EA SilentlyContinue |
+            Where-Object { -not ($_.DirectoryName -eq $Row.Dir -and $_.Name -like 'manifest.*') })
+    if ($left.Count) {
+        Write-Host "  $($left.Count) file(s) not put back, a newer one being there or the move failing - kept in $($Row.Dir)" -ForegroundColor Yellow
+    }
+    else { Remove-Item -LiteralPath $Row.Dir -Recurse -Force -EA SilentlyContinue }
     $null = Sync-ChatIndex -Provider claude
     Write-Host "  restored $($Row.Title)" -ForegroundColor Green
     return $true

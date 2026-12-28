@@ -1,5 +1,6 @@
 //! The release's own `chatq-overlay.exe`, run for the phone board: the
-//! index sync of `list` and the open of `open`
+//! scan of `board` with no overlay running, the index sync of `list`, the
+//! open of `open` and the `archive` and `delete` of a chat
 //! ([launch::overlay_path](chatq_core::launch::overlay_path), never
 //! `bin/current`).
 //!
@@ -21,19 +22,35 @@ use std::time::{Duration, Instant};
 pub const SYNC_WAIT: Duration = Duration::from_secs(30);
 /// The longest an open may take.
 pub const OPEN_WAIT: Duration = Duration::from_secs(45);
+/// The longest an archive or a delete may take: past it the disk is asked
+/// how far it got.
+pub const ACT_WAIT: Duration = Duration::from_secs(120);
+/// The longest the board's scan may take.
+pub const SCAN_WAIT: Duration = Duration::from_secs(20);
 /// `$script:ChatIndexFormat`
 const INDEX_FORMAT: &str = "1";
+/// boardscancli.rs' `FORMAT`
+const BOARD_FORMAT: &str = "1";
+/// chatactcli.rs' `FORMAT`
+pub const ACT_FORMAT: &str = "1";
 
-/// What the plan of a `list` or an `open` and its run both read:
+/// What the plan of a `board`, a `list`, an `open` or a `delete` and its run
+/// both read:
 /// [Live](super::looping::Live) and its poller hold the one.
 pub struct Panel {
     /// the index sync of a `list` hung, did not start or ended as it would
     /// again: a `list` that needs one is the step's. PowerShell keeps this
     /// for one process, here it is the watcher's life
     pub index_refused: Cell<bool>,
-    /// the longest the sync and an open may take, a test's shorter
+    /// the board's scan hung, did not start or ended as it would again (101
+    /// is an exe from before the verb): a `board` with no overlay is the
+    /// step's, for the watcher's life
+    pub scan_refused: Cell<bool>,
+    /// the longest the scan, the sync and an open may take, a test's shorter
+    pub scan_wait: Cell<Duration>,
     pub sync_wait: Cell<Duration>,
     pub open_wait: Cell<Duration>,
+    pub act_wait: Cell<Duration>,
     /// where the homes and the two `=ps` switches are read
     env: RefCell<EnvVars>,
 }
@@ -46,8 +63,11 @@ impl Default for Panel {
     fn default() -> Panel {
         Panel {
             index_refused: Cell::new(false),
+            scan_refused: Cell::new(false),
+            scan_wait: Cell::new(SCAN_WAIT),
             sync_wait: Cell::new(SYNC_WAIT),
             open_wait: Cell::new(OPEN_WAIT),
+            act_wait: Cell::new(ACT_WAIT),
             env: RefCell::new(Box::new(|name| std::env::var(name).ok())),
         }
     }
@@ -137,14 +157,14 @@ impl End {
     }
 }
 
-/// The arguments of `--index-sync` for the list's four providers.
-pub fn sync_args(data: &str, homes: &Homes) -> Vec<String> {
+/// `verb` in `format`, with the data folder and the homes.
+fn verb_args(verb: &str, format: &str, data: &str, homes: &Homes) -> Vec<String> {
     let text = |p: &Path| p.to_string_lossy().into_owned();
     let data = std::path::absolute(data).map_or_else(|_| data.to_string(), |d| text(&d));
     [
-        "--index-sync",
+        verb,
         "--format",
-        INDEX_FORMAT,
+        format,
         "--data",
         &data,
         "--claude-home",
@@ -155,11 +175,23 @@ pub fn sync_args(data: &str, homes: &Homes) -> Vec<String> {
         &text(&homes.gemini),
         "--copilot-home",
         &text(&homes.copilot),
-        "--provider",
-        "claude,codex,antigravity,copilotcli",
     ]
     .map(String::from)
     .to_vec()
+}
+
+/// The arguments of `--index-sync` for the list's four providers.
+pub fn sync_args(data: &str, homes: &Homes) -> Vec<String> {
+    let mut args = verb_args("--index-sync", INDEX_FORMAT, data, homes);
+    args.extend(["--provider", "claude,codex,antigravity,copilotcli"].map(String::from));
+    args
+}
+
+/// The arguments of `--board-scan`, its snapshot to `out`.
+pub fn scan_args(data: &str, homes: &Homes, out: &Path) -> Vec<String> {
+    let mut args = verb_args("--board-scan", BOARD_FORMAT, data, homes);
+    args.extend(["--out".into(), out.to_string_lossy().into_owned()]);
+    args
 }
 
 /// `exe` run with `args` and no pipe, waited for up to `wait`, then ended:

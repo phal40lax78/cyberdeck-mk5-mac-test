@@ -360,6 +360,9 @@ pub struct Live<'a> {
     /// the `board` answer last sent and when it was built, sent again within
     /// 10 s ([super::boardlist])
     pub(super) board_cache: Option<(Instant, Value)>,
+    /// the exe's scan a board was built of with no overlay running, and when
+    /// it was made, built on again within 40 s; dropped where the board is
+    pub(super) board_scan: Option<(Instant, Value)>,
     /// `data/ask/` last tidied for a board
     pub(super) ask_tidied_at: Option<Instant>,
     /// what the board's `list` and `open` are planned and run by, the
@@ -422,6 +425,7 @@ impl<'a> Live<'a> {
             wake_asked: None,
             board_stale: false,
             board_cache: None,
+            board_scan: None,
             ask_tidied_at: None,
             panel,
             limited_toasted: None,

@@ -1,5 +1,5 @@
 {
-  "about": "The setup window's ask op and its permit chats tick (src/phone-setup.ps1, src/ask.ps1): the lines said, every claude command with what config.json said as it ran, config.json's ask and permit blocks afterwards, and the plugin's hooks as written; and whether Sync-ChatqPermitCliHooks would leave Codex's and Copilot CLI's hook files alone and say nothing.",
+  "about": "The setup window's ask op and its permit chats tick (src/phone-setup.ps1, src/ask.ps1): the lines said, every claude command with what config.json said as it ran, config.json's ask and permit blocks afterwards, and the plugin's hooks as written.",
   "cases": [
     {
       "name": "on",
@@ -1555,86 +1555,6 @@
         "plugin": false,
         "mark": false
       }
-    },
-    {
-      "name": "clear: no files",
-      "input": {"op": "clear", "config": {"permit": {"chats": true}}, "codex": null, "copilot": null},
-      "expect": {"clear": true}
-    },
-    {
-      "name": "clear: files with other hooks",
-      "input": {
-        "op": "clear",
-        "config": {"permit": {"chats": true}},
-        "codex": "{\"hooks\":{\"PreToolUse\":[]}}",
-        "copilot": "{\"version\":1}"
-      },
-      "expect": {"clear": true}
-    },
-    {
-      "name": "clear: chatsIn not a list",
-      "input": {
-        "op": "clear",
-        "config": {"permit": {"chats": true, "chatsIn": "codex"}},
-        "codex": null,
-        "copilot": null
-      },
-      "expect": {"clear": true}
-    },
-    {
-      "name": "clear: chatsIn empty",
-      "input": {"op": "clear", "config": {"permit": {"chatsIn": []}}, "codex": null, "copilot": null},
-      "expect": {"clear": true}
-    },
-    {
-      "name": "clear: chatsIn another name",
-      "input": {"op": "clear", "config": {"permit": {"chatsIn": ["gemini"]}}, "codex": null, "copilot": null},
-      "expect": {"clear": true}
-    },
-    {
-      "name": "clear: chatsIn names codex",
-      "input": {"op": "clear", "config": {"permit": {"chatsIn": ["codex"]}}, "codex": null, "copilot": null},
-      "expect": {"clear": false}
-    },
-    {
-      "name": "clear: chatsIn names Copilot CLI, chats off",
-      "input": {
-        "op": "clear",
-        "config": {"permit": {"chats": false, "chatsIn": ["CopilotCLI"]}},
-        "codex": null,
-        "copilot": null
-      },
-      "expect": {"clear": false}
-    },
-    {
-      "name": "clear: codex holds the entry",
-      "input": {
-        "op": "clear",
-        "config": {"permit": {"chats": true}},
-        "codex": "{\"hooks\":{\"PermissionRequest\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"cmd.exe /d /c call \\\"C:\\\\x\\\\chatqd.exe\\\" permit-hook --provider codex\",\"timeout\":1}]}]}}",
-        "copilot": null
-      },
-      "expect": {"clear": false}
-    },
-    {
-      "name": "clear: copilot file broken and naming the hook",
-      "input": {
-        "op": "clear",
-        "config": {"permit": {"chats": true}},
-        "codex": null,
-        "copilot": "{ permit-hook"
-      },
-      "expect": {"clear": false}
-    },
-    {
-      "name": "clear: codex file not UTF-8",
-      "input": {
-        "op": "clear",
-        "config": {"permit": {"chats": true}},
-        "codex": [123, 255, 125],
-        "copilot": null
-      },
-      "expect": {"clear": false}
     }
   ]
 }

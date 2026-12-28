@@ -325,25 +325,20 @@ fn what_is_powershell_s_leaves_the_files_and_sends_nothing() {
         )
         .0
     };
-    // the tick where a CLI's hook file holds chatq's entry, or permit.chatsIn
-    // names one: those files are PowerShell's to write
+    // the tick where a CLI's hook file is in doubt: two keys that differ by
+    // case alone, which 5.1 and pwsh 7 read each their own way
     let mut f = form.clone();
     f["permitChats"] = json!(!was["permitChats"].as_bool().unwrap());
     f["quiet"] = json!("9");
     let hooks = root.dir.join("home").join("hooks.json");
-    fs::write(&hooks, "{\"x\": \"chatqd permit-hook\"}").unwrap();
+    let doubt = "{\"a\": \"chatqd permit-hook\", \"A\": 1}";
+    fs::write(&hooks, doubt).unwrap();
     assert_eq!(ask(&f, &was), 2);
     assert_eq!(root.files(), before);
-    fs::remove_file(&hooks).unwrap();
-    let mut named = paired();
-    named["permit"] = json!({"chatsIn": ["codex"]});
-    fs::write(root.paths.config(), named.to_string()).unwrap();
-    let kept = root.files();
-    assert_eq!(ask(&f, &was), 2);
-    assert_eq!(root.files(), kept);
+    assert_eq!(fs::read_to_string(&hooks).unwrap(), doubt);
+    assert!(!root.dir.join("home").join("hooks.json.bak").exists());
     assert_eq!(root.claude(), Vec::<String>::new());
-    fs::write(root.paths.config(), paired().to_string()).unwrap();
-    let before = root.files();
+    fs::remove_file(&hooks).unwrap();
     // a field the window never sends so
     let mut f = form.clone();
     f["present"] = json!("yes");
@@ -387,6 +382,116 @@ fn a_plain_permit_tick_is_done_here() {
     for s in on {
         assert_eq!(s.config["permit"]["chats"], false, "{}", s.args);
     }
+}
+
+#[test]
+fn the_permit_tick_writes_and_removes_the_cli_hooks() {
+    let mut cfg = paired();
+    cfg["permit"] = json!({"chats": false, "chatsIn": ["codex", "copilotcli"]});
+    let root = Root::new("permit-hooks", &cfg);
+    let home = root.dir.join("home");
+    let (codex, copilot) = (
+        home.join("hooks.json"),
+        home.join("hooks").join("chatq-permit.json"),
+    );
+    let mine = "{\n  \"mine\": 1\n}\n";
+    fs::write(&codex, mine).unwrap();
+
+    let (code, a) = root.save(|f| f["permitChats"] = json!(true));
+    assert_eq!(code, 0, "{a}");
+    assert_eq!(root.config()["permit"]["chats"], true);
+    let on = fs::read_to_string(&codex).unwrap();
+    assert!(on.starts_with("{\n  \"mine\": 1,\n"), "{on}");
+    assert!(on.contains("permit-hook"), "{on}");
+    assert!(
+        fs::read_to_string(&copilot)
+            .unwrap()
+            .contains("permit-hook")
+    );
+    assert_eq!(
+        fs::read_to_string(home.join("hooks.json.bak")).unwrap(),
+        mine
+    );
+    let warn = a["warn"].to_string();
+    assert!(warn.contains("permit-in-copilot"), "{a}");
+
+    let (code, a) = root.save(|f| f["permitChats"] = json!(false));
+    assert_eq!(code, 0, "{a}");
+    assert_eq!(fs::read_to_string(&codex).unwrap(), mine);
+    assert!(!copilot.exists(), "the file chatq made goes");
+}
+
+#[test]
+fn a_hook_file_that_will_not_write_puts_the_tick_back() {
+    let mut cfg = paired();
+    cfg["permit"] = json!({"chats": false, "chatsIn": ["codex", "copilotcli"]});
+    let root = Root::new("permit-back", &cfg);
+    let home = root.dir.join("home");
+    // the swap's own file cannot be made: a folder holds its name
+    fs::create_dir_all(home.join("hooks.json.tmp")).unwrap();
+    let (code, a) = root.save(|f| {
+        f["permitChats"] = json!(true);
+        f["quiet"] = json!("9");
+    });
+    assert_eq!(code, 0, "{a}");
+    assert_eq!(root.config()["permit"]["chats"], false, "{a}");
+    assert_eq!(root.config()["quietMinutes"], 9, "the rest stays saved");
+    let warn = a["warn"].to_string();
+    assert!(warn.contains("permit-in-kept"), "{a}");
+    assert!(warn.contains("the approvals setting was put back"), "{a}");
+    assert!(!home.join("hooks.json").exists());
+    // and the other CLI's entry, written before the put back, is gone
+    assert!(
+        !home.join("hooks").join("chatq-permit.json").exists(),
+        "{a}"
+    );
+}
+
+/// Off stays off where a hook file will not be changed: the other entries
+/// go, and the file that keeps its own is named. A left entry stands aside
+/// by itself, the config saying off.
+#[test]
+fn turning_off_stays_off_where_a_hook_file_will_not_write() {
+    let mut cfg = paired();
+    cfg["permit"] = json!({"chats": false, "chatsIn": ["codex", "copilotcli"]});
+    let root = Root::new("permit-off-kept", &cfg);
+    let home = root.dir.join("home");
+    let codex = home.join("hooks.json");
+    let copilot = home.join("hooks").join("chatq-permit.json");
+    let (code, a) = root.save(|f| f["permitChats"] = json!(true));
+    assert_eq!(code, 0, "{a}");
+    let entry = fs::read_to_string(&codex).unwrap();
+    assert!(copilot.exists(), "{a}");
+    // no .bak can be made now, so the file is not changed
+    let _ = fs::remove_file(home.join("hooks.json.bak"));
+    fs::create_dir_all(home.join("hooks.json.bak")).unwrap();
+    let (code, a) = root.save(|f| f["permitChats"] = json!(false));
+    assert_eq!(code, 0, "{a}");
+    assert_eq!(root.config()["permit"]["chats"], false, "{a}");
+    assert!(!copilot.exists(), "{a}");
+    assert_eq!(fs::read_to_string(&codex).unwrap(), entry);
+    let warn = a["warn"].to_string();
+    assert!(warn.contains("permit-in-kept"), "{a}");
+    assert!(warn.contains("hooks.json was left alone"), "{a}");
+    assert!(!warn.contains("put back"), "{a}");
+}
+
+#[test]
+fn a_put_back_keeps_the_first_backup() {
+    let mut cfg = paired();
+    cfg["permit"] = json!({"chats": false, "chatsIn": ["codex", "copilotcli"]});
+    let root = Root::new("permit-first-bak", &cfg);
+    let home = root.dir.join("home");
+    let copilot = home.join("hooks").join("chatq-permit.json");
+    let mine = "{\n  \"version\": 1,\n  \"mine\": 1\n}\n";
+    fs::create_dir_all(copilot.parent().unwrap()).unwrap();
+    fs::write(&copilot, mine).unwrap();
+    fs::create_dir_all(home.join("hooks.json.tmp")).unwrap();
+    let (code, a) = root.save(|f| f["permitChats"] = json!(true));
+    assert_eq!(code, 0, "{a}");
+    assert!(a["warn"].to_string().contains("put back"), "{a}");
+    let bak = home.join("hooks").join("chatq-permit.json.bak");
+    assert_eq!(fs::read_to_string(bak).unwrap(), mine, "{a}");
 }
 
 #[test]

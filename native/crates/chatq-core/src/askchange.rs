@@ -12,11 +12,12 @@ use crate::askhook::config::ask_config;
 use crate::askplugin::{self, Cli, Setup, Want};
 use crate::config::read_config;
 use crate::configfile;
-use crate::json::{get, ieq, truthy};
+use crate::json::{get, truthy};
 use crate::pairing::{key_of, set};
+use crate::paths::Paths;
 use crate::replyconfig;
+use crate::time::Flavour;
 use serde_json::{Map, Value, json};
-use std::path::Path;
 
 /// One line of what was done, as the window takes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,6 +56,22 @@ fn put(s: &Setup, block: &str, key: &str, v: bool) -> Result<(), String> {
             .unwrap_or_else(Map::new);
         set(&mut b, key, json!(v));
         set(cfg, block, Value::Object(b));
+        Ok(true)
+    })
+    .map_err(String::from)
+}
+
+/// `permit.chats` as it was before a change that could not be finished.
+pub fn put_back_permit_chats(p: &Paths, fl: Flavour, was: &Value) -> Result<(), String> {
+    configfile::change(p, fl, |cfg| {
+        let Some(k) = key_of(cfg, "permit") else {
+            return Ok(false);
+        };
+        let Some(mut b) = cfg.get(&k).and_then(Value::as_object).cloned() else {
+            return Ok(false);
+        };
+        set(&mut b, "chats", was.clone());
+        set(cfg, "permit", Value::Object(b));
         Ok(true)
     })
     .map_err(String::from)
@@ -221,30 +238,4 @@ pub fn set_permit_chats(s: &Setup, cli: Cli, on: bool) -> Result<Vec<Line>, Stri
         }
     };
     Ok(vec![said])
-}
-
-/// Would [Sync-ChatqPermitCliHooks](src/permit.ps1) do and say nothing:
-/// permit.chatsIn names neither Codex nor Copilot CLI, and neither one's hook
-/// file holds an entry of chatq's to take out. A file that cannot be read as
-/// UTF-8 is not clear.
-pub fn cli_hooks_clear(cfg: &Value, codex_home: &Path, copilot_home: &Path) -> bool {
-    let named = get(get(Some(cfg), "permit"), "chatsIn")
-        .and_then(Value::as_array)
-        .is_some_and(|l| {
-            l.iter()
-                .filter_map(Value::as_str)
-                .any(|v| ieq(v, "codex") || ieq(v, "copilotcli"))
-        });
-    let untouched = |file: &Path| {
-        if !file.exists() {
-            return true;
-        }
-        std::fs::read(file)
-            .ok()
-            .and_then(|b| String::from_utf8(b).ok())
-            .is_some_and(|t| !t.to_lowercase().contains("permit-hook"))
-    };
-    !named
-        && untouched(&codex_home.join("hooks.json"))
-        && untouched(&copilot_home.join("hooks").join("chatq-permit.json"))
 }

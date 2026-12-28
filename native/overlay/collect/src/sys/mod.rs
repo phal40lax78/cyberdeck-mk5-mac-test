@@ -5,10 +5,12 @@
 //! names the window in front and lets the host's console come forward,
 //! [mem] reads Windows' memory, [spawn] starts a PowerShell step (SPEC 3.9)
 //! and waits for it, or ends it past its time, [trash] fills the Recycle
-//! Bin; the small ones every area may need are here.
+//! Bin, [bin] reads whether the bin would keep a file; the small ones every area may need are here.
 
 #![allow(unsafe_code)]
 
+#[cfg(windows)]
+pub mod bin;
 pub mod front;
 pub mod http;
 pub mod mem;

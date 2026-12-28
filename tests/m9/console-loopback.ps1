@@ -44,7 +44,7 @@ $script:fail = 0
 function Check([string]$Name, [bool]$Ok, [string]$Detail = '') {
     if ($Ok) { $script:pass++; "PASS $Name" } else { $script:fail++; "FAIL $Name : $Detail" }
 }
-# overlay.json as the headless host writes it (Invoke-ChatOverlayCollectLoop),
+# overlay.json as the headless host writes it (Invoke-ChatOverlayCycle),
 # $script:snapAge ms old
 function Write-Snap([int]$Rows = -1) {
     $script:n++

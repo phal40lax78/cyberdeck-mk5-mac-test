@@ -41,6 +41,25 @@ function New-NvPhoneBoardCase([string]$Name, $Files, $Dirs, $Config) {
     return [ordered]@{ name = $Name; input = $in }
 }
 
+function New-NvPhoneBoardScanCase([string]$Name, $Files, $Scan, [switch]$Kept) {
+    # no overlay.json: the board is built of $Scan, in Get-ChatqBoardScan's
+    # place, or with -Kept of one an ask 20 s ago made
+    $case = New-NvPhoneBoardCase $Name $Files
+    $case.input['scan'] = $Scan
+    if ($Kept) { $case.input['kept'] = $true }
+    return $case
+}
+
+function ConvertTo-NvPhoneBoardScan($Value, [string]$Root) {
+    # as Get-ChatqBoardScan gives it: objects, CutInfo a hashtable
+    $s = (ConvertTo-NvJson $Value -Compress).Replace('%ROOT%', $Root) | ConvertFrom-Json
+    $info = @{}
+    foreach ($p in @($s.cutInfo.PSObject.Properties)) { $info[$p.Name] = $p.Value }
+    $s.PSObject.Properties.Remove('cutInfo')
+    Add-Member -InputObject $s -NotePropertyName CutInfo -NotePropertyValue $info
+    return $s
+}
+
 function ConvertTo-NvPhoneBoardAnswer($Value, [string]$Dir) {
     # the scratch folder as %ROOT%, every path with '/' (the runner does the
     # same, so the file reads alike off Windows)
@@ -63,6 +82,12 @@ function Invoke-NvPhoneBoard($In) {
     # data/state.json is the lanes' view, as a watcher running keeps it: the
     # tool's own scan would read this PC's chats
     function Test-ChatqWatcherAlive { return $true }
+    $given = if ($In.scan) { ConvertTo-NvPhoneBoardScan $In.scan $root }
+    $kept = [bool]$In.kept
+    function Get-ChatqBoardScan {
+        if ($kept -or -not $given) { throw 'no scan is made in this case' }
+        return $given
+    }
     try {
         foreach ($d in @($In.dirs)) { $null = New-Item -ItemType Directory -Path (Join-Path $dir $d) -Force }
         foreach ($f in @($In.files)) {
@@ -75,6 +100,10 @@ function Invoke-NvPhoneBoard($In) {
         $script:ChatClaudeHome = Join-Path $dir 'claude'
         $script:ChatqBoardCache = $null
         $script:ChatqAskTidiedAt = $null
+        if ($kept) {
+            $at = ([datetime]::SpecifyKind([datetime]'2026-10-15T11:59:40', 'Utc')).ToLocalTime()
+            $script:ChatqBoardCache = @{ At = $at; Body = [ordered]@{}; Scan = $given; ScanAt = $at }
+        }
         $script:ChatqAskAliveSeam = { param($Req) $true }
         $seeded = @{}
         $was = Read-ChatqJson $script:ChatqReplyPath
@@ -233,6 +262,25 @@ Register-NvVector -Name 'phone-board' -About ('Get-ChatqPhoneBoardAnswer (src/ph
         New-NvPhoneBoardCase $t[0] @((Get-NvPhoneBoardOverlay @()), (Get-NvPhoneBoardFile 'data/vscode-theme.json' $t[1])) @() $vs
     }
     New-NvPhoneBoardCase 'an overlay setting that is no number leaves no look' (Get-NvPhoneBoardOverlay @()) @() ([ordered]@{ reply = [ordered]@{ on = $true }; overlay = [ordered]@{ width = 'wide' } })
+
+    # the overlay closed: an unread row is offered no dot act, and a cut-off
+    # chat has its reset from CutInfo
+    $auto = [ordered]@{ cutWhy = 'limit'; long = 'continues at 13:00' }
+    $scan = [ordered]@{
+        rows = @(
+            (Get-NvPhoneBoardRow 'idle-1' 'idle' ([ordered]@{ unread = $true; mode = 'plan' }))
+            (Get-NvPhoneBoardRow 'abcdef12-3456-7890-abcd-ef1234567890' 'idle' ([ordered]@{ prompt = 'do it' }))
+            (Get-NvPhoneBoardRow 'cut-1' 'cutoff' ([ordered]@{ kind = 'cutoff'; status = 'cutoff'; detail = 'limit reached'; auto = $auto; path = '%ROOT%/claude/projects/x/cut-1.jsonl' }))
+            (Get-NvPhoneBoardRow 'cut-2' 'cutoff' ([ordered]@{ kind = 'cutoff'; status = 'cutoff'; detail = '529 overloaded' })))
+        recent = @([ordered]@{ kind = 'recent'; sessionId = 'rec-1'; title = 'an old chat'; cwd = '%ROOT%/work'; project = 'work'; since = ($script:NvPhoneBoardMs - 7200000); where = '' })
+        header = [ordered]@{ usage = @([ordered]@{ provider = 'claude'; at = ($script:NvPhoneBoardMs - 900000); stale = $true; status = 'as of 11:45'; windows = @([ordered]@{ label = '5h'; percent = 42; resetsAt = ($script:NvPhoneBoardMs + 3600000); limited = $false; severity = 'normal' }) }) }
+        ui = [ordered]@{ windows = @([ordered]@{ cwd = '%ROOT%/Other' }) }
+        cutInfo = [ordered]@{ 'cut-1' = ($script:NvPhoneBoardMs + 3600000) }
+    }
+    $mode = '{"type":"user","permissionMode":"acceptEdits","message":{"role":"user","content":"hi"}}' + "`n"
+    $chats = @((Get-NvPhoneBoardFile 'claude/projects/%SLUG%/rec-1.jsonl' $mode), (Get-NvPhoneBoardFile 'claude/projects/x/cut-1.jsonl' $mode))
+    New-NvPhoneBoardScanCase 'a scan with no overlay running' $chats $scan
+    New-NvPhoneBoardScanCase 'a scan kept, and a job queued since' @($chats + (Get-NvPhoneBoardJob 1 'queued')) $scan -Kept
 } -Expect {
     param($In, $Name)
     return (Invoke-NvPhoneBoard $In)

@@ -562,7 +562,7 @@ pub fn write_stdin(mut stdin: PipeWriter, bytes: Vec<u8>, file: Option<&Path>) {
 
 /// A reader thread over `stdout`: each line, split as [LineReader] splits
 /// them, goes over the channel. The channel ends with the stream.
-pub(super) fn read_lines(mut stdout: PipeReader, fl: Flavour) -> Receiver<String> {
+pub(crate) fn read_lines(mut stdout: PipeReader, fl: Flavour) -> Receiver<String> {
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
         let mut reader = LineReader::new(fl);

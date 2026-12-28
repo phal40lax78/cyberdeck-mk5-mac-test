@@ -3317,7 +3317,7 @@ function Get-ChatqLiveAlertStatusText {
     if ($qm -le 0 -and -not $wp) { return 'on, but quiet minutes is 0 - you never count as away, so none go' }
     if (-not $script:ChatqIsWindows) { return 'on - but only the Windows overlay sends them' }
     # An overlay on older code is no longer a case to name here: it restarts
-    # on what is on disk within a minute or so (Test-ChatOverlayCodeChanged).
+    # onto a new version within a minute or so.
     $run = if (-not (Test-ChatqLockHeld $script:ChatOverlayLockPath)) { ' - the overlay is not running, so none go now (cyberdeck)' } else { '' }
     $when = if ($wp) { 'even while you use this PC' } else { "while you are away $qm min" }
     return "on - waiting on you or finished, $when$run"

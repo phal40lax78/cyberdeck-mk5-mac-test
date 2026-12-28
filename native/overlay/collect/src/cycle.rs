@@ -83,6 +83,10 @@ pub struct PsInputs {
     /// ([crate::host::tokens]): the key is absent until a first sum is in,
     /// and a PowerShell host never has one
     pub tokens: Option<Value>,
+    /// background work read to its end in this pass, past the slice and the
+    /// 8 MB a pass: the board's scan ([crate::boardscan]), which has no next
+    /// pass. A host's is false
+    pub whole: bool,
 }
 
 /// The errors only PowerShell raises, by their lead: background work's,
@@ -247,6 +251,7 @@ impl PsInputs {
             look_errors: Vec::new(),
             ask_out: false,
             tokens: None,
+            whole: false,
         }
     }
 
@@ -733,6 +738,7 @@ pub fn pass(
         &wr.alive,
         &ctx.text,
         pass,
+        ps.whole,
         seams,
         env,
     );

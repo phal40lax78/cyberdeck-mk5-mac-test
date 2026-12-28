@@ -88,16 +88,13 @@ pub trait LaunchIo {
     /// [Get-ChatAgyHub](src/agyhub.ps1) of a sidebar-store home: the hub a
     /// run goes through, None for none
     fn agy_hub(&mut self, home: &str) -> Option<AgyHub>;
-    /// [Get-ChatqAgyHubBridge](src/agyhub.ps1): the PowerShell a hub run is
-    /// started as, and the bridge's script, `(exe, script)`
-    fn hub_bridge(&mut self) -> (String, String);
+    /// This program's own path: what a hub run and a Codex sidebar run are
+    /// started as, with `hub-run` or `sidebar-run` (PowerShell starts its
+    /// two bridge scripts, src/agy-hub-run.ps1 and src/codex-sidebar-run.ps1)
+    fn own_exe(&mut self) -> String;
     /// [Test-ChatCodexSidebar](src/codex-appserver.ps1) of a rollout: held
     /// open for writing, and an extension's app-server runs
     fn codex_sidebar(&mut self, rollout: &str) -> bool;
-    /// [Get-ChatqCodexSidebarBridge](src/codex-appserver.ps1): the
-    /// PowerShell a Codex sidebar run is started as, and the bridge's
-    /// script, `(exe, script)`
-    fn codex_bridge(&mut self) -> (String, String);
     /// [Test-ChatqFreshChat](src/queue.ps1): a new chat's job whose chat
     /// does not exist yet.
     fn fresh_chat(&mut self, job: &Value) -> bool;
@@ -336,7 +333,7 @@ pub fn launch<I: LaunchIo>(
         text.push_str(&footer(&all));
     }
     // agy's prompt rides in its arguments, with nothing on stdin; a hub run's
-    // bridge reads it there
+    // words read it there
     if agy && !cfg!(windows) {
         l.out = Some(failed("Antigravity runs are Windows-only for now"));
         return Ok(l);
@@ -387,9 +384,9 @@ pub fn launch<I: LaunchIo>(
         l.set_env = run_delta(Cli::Codex, home.as_deref(), None, cx.parent, System::HERE);
         // A thread the VS Code Codex sidebar has loaded takes the prompt as a
         // queued item (src/codex-appserver.ps1 "the Codex sidebar"); the
-        // bridge runs the headless line above itself when the sidebar does
-        // not. The queue carries text alone, and the sidebar runs the thread
-        // on its own settings.
+        // sidebar-run starts the headless line above itself when the sidebar
+        // does not. The queue carries text alone, and the sidebar runs the
+        // thread on its own settings.
         // Deferred: DEFERRED.md "Images, a run model or a sandbox pick go headless"
         if images.is_empty()
             && !sb.picked
@@ -399,31 +396,25 @@ pub fn launch<I: LaunchIo>(
             use base64::{Engine, engine::general_purpose::STANDARD};
             let line = arg_line_for(&c, &exe, cx.fl).map_err(|no| String::from_utf16_lossy(&no))?;
             let attempts = crate::jobs::ps_int(get(Some(job), "attempts"), cx.fl).unwrap_or(0);
-            let (bridge_exe, script) = io.codex_bridge();
-            let codex_exe = std::mem::replace(&mut exe, bridge_exe);
+            let codex_exe = std::mem::replace(&mut exe, io.own_exe());
             l.exe = exe.clone();
             c = [
-                "-NoProfile",
-                "-NonInteractive",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
+                "sidebar-run",
+                "--root",
+                &cx.paths.root,
+                "--thread",
+                &field(job, "sessionId"),
+                "--rollout",
+                &field(job, "path"),
+                "--msg-id",
+                &format!("chatq-{id}-{attempts}"),
+                "--exe",
+                &codex_exe,
+                "--arg-line",
+                &STANDARD.encode(line),
             ]
             .map(String::from)
             .into();
-            c.extend([
-                script,
-                "-Thread".to_string(),
-                field(job, "sessionId"),
-                "-Rollout".to_string(),
-                field(job, "path"),
-                "-MsgId".to_string(),
-                format!("chatq-{id}-{attempts}"),
-                "-Exe".to_string(),
-                codex_exe,
-                "-ArgLine64".to_string(),
-                STANDARD.encode(line),
-            ]);
         }
         c
     } else if let Some((store, h)) = &hub {
@@ -441,29 +432,21 @@ pub fn launch<I: LaunchIo>(
             ));
             return Ok(l);
         }
-        let (bridge_exe, script) = io.hub_bridge();
-        exe = bridge_exe;
+        exe = io.own_exe();
         l.exe = exe.clone();
-        let mut c: Vec<String> = [
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
+        let c: Vec<String> = [
+            "hub-run",
+            "--root",
+            &cx.paths.root,
+            "--home",
+            &store.home,
+            "--port",
+            &h.port.to_string(),
+            "--id",
+            &store.id,
         ]
         .map(String::from)
         .into();
-        c.extend([
-            "-File".to_string(),
-            script,
-            "-AgyHome".to_string(),
-            store.home.clone(),
-        ]);
-        c.extend([
-            "-Port".to_string(),
-            h.port.to_string(),
-            "-Id".to_string(),
-            store.id.clone(),
-        ]);
         c
     } else if agy {
         // No --mode for a chat left on default: the user's own preset decides
@@ -720,14 +703,11 @@ mod tests {
         fn agy_hub(&mut self, _: &str) -> Option<AgyHub> {
             self.hub.clone()
         }
-        fn hub_bridge(&mut self) -> (String, String) {
-            ("pwsh.exe".into(), "R\\src\\agy-hub-run.ps1".into())
+        fn own_exe(&mut self) -> String {
+            "chatqd.exe".into()
         }
         fn codex_sidebar(&mut self, _: &str) -> bool {
             self.sidebar
-        }
-        fn codex_bridge(&mut self) -> (String, String) {
-            ("pwsh.exe".into(), "R\\src\\codex-sidebar-run.ps1".into())
         }
         fn exe(&mut self, _: &str) -> Result<ExeFound, String> {
             match &self.exe_err {
@@ -919,7 +899,8 @@ mod tests {
         };
         let l = run(&mut io, &job, "hello", &[]).unwrap();
         assert_eq!(l.out, None);
-        assert_eq!(l.exe, "pwsh.exe");
+        assert_eq!(l.exe, "chatqd.exe");
+        assert_eq!(l.args[..3], ["sidebar-run", "--root", "R"]);
         assert_eq!(l.stdin, b"hello");
         let at = |k: &str| {
             l.args
@@ -927,11 +908,11 @@ mod tests {
                 .position(|a| a == k)
                 .map(|i| l.args[i + 1].as_str())
         };
-        assert_eq!(at("-Thread"), Some("t1"));
-        assert_eq!(at("-Rollout"), Some("C:\\c\\rollout-t1.jsonl"));
-        assert_eq!(at("-MsgId"), Some("chatq-j-2"));
-        assert_eq!(at("-Exe"), Some("C:\\x\\codex.exe"));
-        let line = String::from_utf8(STANDARD.decode(at("-ArgLine64").unwrap()).unwrap()).unwrap();
+        assert_eq!(at("--thread"), Some("t1"));
+        assert_eq!(at("--rollout"), Some("C:\\c\\rollout-t1.jsonl"));
+        assert_eq!(at("--msg-id"), Some("chatq-j-2"));
+        assert_eq!(at("--exe"), Some("C:\\x\\codex.exe"));
+        let line = String::from_utf8(STANDARD.decode(at("--arg-line").unwrap()).unwrap()).unwrap();
         assert!(line.starts_with("exec resume --json --skip-git-repo-check -c sandbox_mode="));
         assert!(line.ends_with(" t1 -"));
         // headless: a run model, a sandbox pick, an image
@@ -980,10 +961,22 @@ mod tests {
         };
         let l = run(&mut io, &job, "hello", &[]).unwrap();
         assert_eq!(l.out, None);
-        assert_eq!(l.exe, "pwsh.exe");
+        assert_eq!(l.exe, "chatqd.exe");
         assert_eq!(l.stdin, b"hello");
-        assert_eq!(l.args.last().map(String::as_str), Some("c1"));
-        assert!(l.args.iter().any(|a| a == "4321"));
+        assert_eq!(
+            l.args,
+            [
+                "hub-run",
+                "--root",
+                "R",
+                "--home",
+                "C:\\g\\antigravity",
+                "--port",
+                "4321",
+                "--id",
+                "c1"
+            ]
+        );
         // a mode, a model or an effort is refused, as is a CLI run's too-long prompt let through
         let plan = json!({"provider": "antigravity", "id": "j", "mode": "plan",
             "path": "C:\\g\\antigravity\\brain\\c1\\.system_generated\\logs\\transcript.jsonl"});

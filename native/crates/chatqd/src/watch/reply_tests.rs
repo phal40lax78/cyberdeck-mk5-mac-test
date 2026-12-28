@@ -117,7 +117,7 @@ fn reply(aid: &str, act: &str, nonce: &str, more: Value) -> String {
     )
 }
 
-/// A message chatqd hands over: the board's `list`, its compose id `cid`.
+/// A message chatqd hands over: an archive naming no chat, its id `cid`.
 fn sealed(cid: &str) -> String {
     composed(cid, "archive", &format!("n-{cid}"), json!({}))
 }
@@ -4931,8 +4931,9 @@ fn a_board_is_built_from_the_overlay_and_sent_under_the_cid() {
     assert!(live.board_cache.is_some());
 }
 
-/// No overlay, one that stopped writing, and one of another schema are the
-/// step's, which scans: nothing is saved here.
+/// No overlay, one that stopped writing, and one of another schema, with no
+/// exe to scan with, are the step's, which scans itself: nothing is saved
+/// here.
 #[test]
 fn a_board_with_no_fresh_overlay_is_the_steps() {
     for (name, snap) in [
@@ -5112,6 +5113,217 @@ mod panel_exe {
             ..Poller::default()
         };
         poller.poll(ctx, w, 0, &PollArgs::loop_poll(), Utc::now(), rec);
+    }
+
+    fn scanned() -> Value {
+        json!({"schema": 1, "at": 1, "rows": [open_chat("s-9", "from the scan")],
+            "recent": [], "header": {"usage": []}, "ui": {"windows": []}, "cutInfo": {}})
+    }
+
+    /// fake-cli as an exe whose `--board-scan` writes `snap` and ends by
+    /// `end`.
+    fn scan_exe(ctx: &Ctx, snap: &str, end: &str) {
+        // the exe makes the out file's folder itself; the fake does not
+        fs::create_dir_all(scan_file(ctx).parent().unwrap()).unwrap();
+        fake_exe(ctx, &format!("write-arg --out scan.json\n{end}"));
+        fs::write(exe_of(ctx).with_file_name("scan.json"), snap).unwrap();
+    }
+
+    fn scan_file(ctx: &Ctx) -> PathBuf {
+        Path::new(&ctx.p.data)
+            .join("native")
+            .join("board-scan.json")
+    }
+
+    /// A ctx with [board_pick] whose ntfy answers `lines`, and `panel` set.
+    fn scan_ctx(name: &str, lines: &[String]) -> (Fake, Ctx) {
+        let (fake, ctx) = send_ctx(name, lines);
+        scan_exe(&ctx, &scanned().to_string(), "exit 0");
+        (fake, ctx)
+    }
+
+    #[test]
+    fn a_board_with_no_fresh_overlay_is_built_of_the_exes_scan() {
+        let (_f, mut ctx) = scan_ctx("scan-built", &[board_msg("aaa1", "n1")]);
+        let dir = captured(&mut ctx);
+        overlay(&ctx, 1, 180, json!([open_chat("s-1", "stale")]));
+        let (mut w, mut live) = (WatchState::default(), Live::new(&ctx));
+        sandbox(&ctx, &live.panel, "");
+        live.poll(&mut w, 0, &PollArgs::loop_poll());
+        let started = calls(&ctx);
+        assert_eq!(started.len(), 1, "{started:?}");
+        assert!(
+            started[0].starts_with("--board-scan\t--format\t1\t--data\t"),
+            "{started:?}"
+        );
+        assert!(started[0].contains("\t--out\t"), "{started:?}");
+        let sent = downs(&dir);
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(sent[0]["kind"], "board", "{sent:?}");
+        assert_eq!(sent[0]["from"], "scan");
+        assert_eq!(sent[0]["open"][0]["t"], "from the scan");
+        let acts = sent[0]["open"][0]["acts"].to_string();
+        assert!(!acts.contains("seen"), "{acts}");
+        let handle = sent[0]["open"][0]["h"].as_str().unwrap();
+        assert_eq!(replies(&ctx)["picks"][handle]["sessionId"], "s-9");
+        assert!(!scan_file(&ctx).exists(), "read and removed");
+        assert!(w.reply_seen("n1"));
+        assert!(!live.panel.scan_refused.get());
+    }
+
+    #[test]
+    fn a_board_that_cannot_be_scanned_here_is_the_steps_unsaved() {
+        for (name, exe, refused) in [
+            ("scan-no-exe", false, false),
+            ("scan-refused", true, true),
+            ("scan-lanes", true, false),
+            ("scan-tombstone", true, false),
+            ("scan-drive-job", true, false),
+            ("scan-drive-console", true, false),
+            ("scan-dated-job", true, false),
+        ] {
+            let line = board_msg("aaa1", "n1");
+            let (_f, mut ctx) = send_ctx(name, std::slice::from_ref(&line));
+            if exe {
+                scan_exe(&ctx, &scanned().to_string(), "exit 0");
+            }
+            let panel = Rc::new(Panel::default());
+            sandbox(&ctx, &panel, "");
+            panel.scan_refused.set(refused);
+            match name {
+                "scan-tombstone" => ctx.fl = Flavour::Desktop,
+                "scan-dated-job" => ctx.fl = Flavour::Core,
+                _ => {}
+            }
+            let queue = ctx.p.queue_dir();
+            let queued = |more: Value| {
+                job(&ctx, "queued");
+                let mut j = job_of(&ctx);
+                for (k, v) in more.as_object().unwrap() {
+                    j[k] = v.clone();
+                }
+                fs::write(queue.join(format!("{JOB}.json")), j.to_string()).unwrap();
+            };
+            match name {
+                "scan-lanes" => {
+                    fs::write(ctx.p.state(), json!({"listening": true}).to_string()).unwrap();
+                    let home = Path::new(&ctx.args.root).join("home");
+                    let cache = r#"{"cachedUsageUtilization":{"fetchedAtMs":"soon"}}"#;
+                    fs::write(home.join(".claude.json"), cache).unwrap();
+                    queued(json!({"home": home.to_str()}));
+                }
+                "scan-tombstone" => {
+                    let line = format!("{}\tC:\\x\\\u{d55c}.jsonl\r\n", stamp_utc(Utc::now()));
+                    fs::write(ctx.p.tombstones(), line).unwrap();
+                }
+                "scan-drive-job" => queued(json!({"cwd": "C:"})),
+                "scan-drive-console" => {
+                    let state = json!({"folders": ["C:\\"]});
+                    fs::write(ctx.p.console_state(), state.to_string()).unwrap();
+                }
+                "scan-dated-job" => queued(json!({"title": "2026-10-15T10:00:00Z"})),
+                _ => {}
+            }
+            declines(&ctx, &panel, name);
+        }
+    }
+
+    /// A scan that fails is answered as a failed board, no step: the next one
+    /// is the step's unless the file alone was not written.
+    #[test]
+    fn a_scan_that_fails_is_answered_and_may_leave_the_next_to_the_step() {
+        let good = scanned().to_string();
+        for (name, snap, end, refuses) in [
+            ("scan-exit-101", good.as_str(), "exit 101", true),
+            ("scan-exit-3", good.as_str(), "exit 3", true),
+            ("scan-hangs", good.as_str(), "hang", true),
+            ("scan-unwritten", good.as_str(), "exit 1", false),
+            ("scan-broken", "{ not json", "exit 0", false),
+            ("scan-other", "{}", "exit 0", false),
+        ] {
+            let fake = fake_of(vec![board_msg("aaa1", "n1"), board_msg("aaa2", "n2")]);
+            let mut ctx = ctx(name, Some(&fake.base));
+            board_pick(&ctx, json!({}));
+            let dir = captured(&mut ctx);
+            scan_exe(&ctx, snap, end);
+            let (mut w, mut live) = (WatchState::default(), Live::new(&ctx));
+            sandbox(&ctx, &live.panel, "");
+            if end == "hang" {
+                live.panel.scan_wait.set(Duration::from_secs(2));
+            }
+            live.poll(&mut w, 0, &PollArgs::loop_poll());
+            let sent = downs(&dir);
+            assert_eq!(sent.len(), 1, "{name} {sent:?}");
+            assert_eq!(sent[0]["kind"], "ack", "{name}");
+            assert_eq!(sent[0]["ok"], false, "{name}");
+            assert_eq!(sent[0]["say"], "the PC could not build its board", "{name}");
+            assert!(w.reply_seen("n1"), "{name}");
+            assert!(!scan_file(&ctx).exists(), "{name}");
+            assert_eq!(live.panel.scan_refused.get(), refuses, "{name}");
+            let mut rec = Rec::new(&ctx);
+            walk_by(&ctx, &mut w, &live.panel, &mut rec);
+            if refuses {
+                assert!(rec.acts.is_empty(), "{name} {:?}", rec.names());
+                assert_eq!(rec.steps.len(), 1, "{name}");
+            } else {
+                assert_eq!(rec.names(), ["board board"], "{name}");
+            }
+        }
+    }
+
+    /// A board within 10 s is sent again with no scan; past that and within
+    /// 40 s of the scan it is built on the kept one, the queue read anew.
+    #[test]
+    fn a_scan_is_kept_40_s_and_the_board_built_of_it_10_s() {
+        let (_f, mut ctx) = scan_ctx("scan-kept", &[board_msg("aaa1", "n1")]);
+        let dir = captured(&mut ctx);
+        let (mut w, mut live) = (WatchState::default(), Live::new(&ctx));
+        sandbox(&ctx, &live.panel, "");
+        let mut ask = |live: &mut Live, id: &str, nonce: &str| {
+            let again = Fake::body(board_msg(id, nonce).as_bytes());
+            let mut cfg: Value =
+                serde_json::from_str(&fs::read_to_string(ctx.p.config()).unwrap()).unwrap();
+            cfg["reply"]["server"] = json!(again.base);
+            fs::write(ctx.p.config(), cfg.to_string()).unwrap();
+            live.poll(&mut w, 0, &PollArgs::loop_poll());
+            (again, downs(&dir).pop().unwrap())
+        };
+        let (_a, first) = ask(&mut live, "bbb1", "m1");
+        assert_eq!(first["from"], "scan", "{first}");
+        job(&ctx, "queued");
+        let (_b, again) = ask(&mut live, "bbb2", "m2");
+        assert_eq!(again["queue"], first["queue"]);
+        assert_eq!(calls(&ctx).len(), 1);
+        // the board aged past 10 s, its scan 20 s old
+        let ago = |s| Utc::now() - TimeDelta::seconds(s);
+        live.board_cache.as_mut().unwrap().0 = ago(11);
+        live.board_scan.as_mut().unwrap().0 = ago(20);
+        let (_c, later) = ask(&mut live, "bbb3", "m3");
+        assert_eq!(later["queue"].as_array().unwrap().len(), 1, "{later}");
+        assert_eq!(calls(&ctx).len(), 1, "the kept scan");
+        assert!(
+            live.board_scan.as_ref().unwrap().0 < ago(19),
+            "no longer kept"
+        );
+        live.board_cache.as_mut().unwrap().0 = ago(11);
+        live.board_scan.as_mut().unwrap().0 = ago(41);
+        ask(&mut live, "bbb4", "m4");
+        assert_eq!(calls(&ctx).len(), 2, "scanned again");
+    }
+
+    #[test]
+    fn an_act_that_changes_the_queue_drops_the_kept_scan() {
+        let lines = [
+            board_msg("aaa1", "n1"),
+            msg("bbb1", &send_of("n2", json!({}))),
+        ];
+        let (_f, mut ctx) = scan_ctx("scan-then-send", &lines);
+        let dir = captured(&mut ctx);
+        let (mut w, mut live) = (WatchState::default(), Live::new(&ctx));
+        sandbox(&ctx, &live.panel, "");
+        live.poll(&mut w, 0, &PollArgs::loop_poll());
+        assert_eq!(downs(&dir)[0]["from"], "scan");
+        assert!(live.board_cache.is_none() && live.board_scan.is_none());
     }
 
     /// Handed over with nothing written and nothing started.
@@ -5442,5 +5654,235 @@ mod panel_exe {
         let h = sent[0]["chats"][0]["h"].as_str().unwrap();
         assert!(!h.is_empty(), "{sent:?}");
         assert_eq!(replies(&ctx)["picks"][h]["sessionId"], "cx", "{h}");
+    }
+
+    fn act_msg(id: &str, nonce: &str, act: &str) -> String {
+        let more = json!({"v": 3, "h": HANDLE, "id": "s-1"});
+        msg(id, &composed(CID, act, nonce, more))
+    }
+
+    /// A ctx whose ntfy answers `lines`, s-1's transcript on disk and
+    /// fake-cli as an exe that runs `script`, its answer file `answer`.
+    fn act_ctx(name: &str, lines: &[String], script: &str, answer: &str) -> (Fake, Ctx) {
+        let (fake, ctx) = send_ctx(name, lines);
+        fs::write(chat_file(&ctx), "{}\n").unwrap();
+        fake_exe(&ctx, script);
+        fs::write(exe_of(&ctx).with_file_name("act.json"), answer).unwrap();
+        // the exe makes the out file's folder itself; the fake does not
+        fs::create_dir_all(Path::new(&ctx.p.data).join("native")).unwrap();
+        (fake, ctx)
+    }
+
+    fn chat_file(ctx: &Ctx) -> PathBuf {
+        std::path::absolute(&ctx.args.root)
+            .unwrap()
+            .join("s-1.jsonl")
+    }
+
+    /// One poll; the ack's `ok` and words, which one push says too.
+    /// `short` shortens the exe's wait.
+    fn acted(ctx: &mut Ctx, name: &str, act: &str, short: bool) -> (bool, String) {
+        let dir = captured(ctx);
+        let (mut w, mut live) = (WatchState::default(), Live::new(ctx));
+        sandbox(ctx, &live.panel, "");
+        if short {
+            live.panel.act_wait.set(Duration::from_secs(2));
+        }
+        live.poll(&mut w, 0, &PollArgs::loop_poll());
+        let sent = downs(&dir);
+        assert_eq!(sent.len(), 1, "{name} {sent:?}");
+        assert_eq!(sent[0]["kind"], "ack", "{name}");
+        assert_eq!(sent[0]["act"], act, "{name}");
+        assert!(w.reply_seen("n1"), "{name}");
+        let left = fs::read_dir(Path::new(&ctx.p.data).join("native"))
+            .unwrap()
+            .count();
+        assert_eq!(left, 0, "{name}: no answer file stays");
+        let say = sent[0]["say"].as_str().unwrap().to_string();
+        let pushed = join_urls(&dir);
+        assert_eq!(pushed.len(), 1, "{name} {pushed:?}");
+        assert!(pushed[0].contains(&say), "{name} {pushed:?}");
+        (sent[0]["ok"].as_bool().unwrap(), say)
+    }
+
+    const ANSWER: &str = "write-arg --out act.json\n";
+
+    /// What the exe says is the ack's, its `why` goes to replies.log, and the
+    /// message sent twice starts it once.
+    #[test]
+    fn an_archive_and_a_delete_are_the_exes_and_its_answer_the_acks() {
+        for (name, act, exit, ok, say, why) in [
+            (
+                "act-delete",
+                "delete",
+                0,
+                true,
+                "Deleted \"start the build\".",
+                None,
+            ),
+            (
+                "act-archive-kept",
+                "archive",
+                1,
+                false,
+                "that chat could not be archived - replies.log at the PC says why",
+                Some("the registry could not be read"),
+            ),
+        ] {
+            let line = act_msg("aaa1", "n1", act);
+            let answer = json!({"ok": ok, "say": say, "why": why}).to_string();
+            let script = format!("{ANSWER}exit {exit}");
+            let lines = [line.clone(), line.replace("aaa1", "aaa2")];
+            let (_f, mut ctx) = act_ctx(name, &lines, &script, &answer);
+            let got = acted(&mut ctx, name, act, false);
+            assert_eq!(got, (ok, say.into()), "{name}");
+            let started = calls(&ctx);
+            assert_eq!(started.len(), 1, "{name} {started:?}");
+            let args: Vec<&str> = started[0].split('\t').collect();
+            assert_eq!(args[..5], ["--chat-act", "--format", "1", "--act", act]);
+            let value = |flag: &str| args[args.iter().position(|a| *a == flag).unwrap() + 1];
+            assert_eq!(value("--sid"), "s-1");
+            assert_eq!(value("--title"), "start the build");
+            assert!(value("--transcript").ends_with("s-1.jsonl"), "{args:?}");
+            assert!(value("--cwd").ends_with("work"), "{args:?}");
+            assert!(value("--home").ends_with(".claude"), "{args:?}");
+            assert!(Path::new(value("--data")).is_absolute(), "{args:?}");
+            assert!(value("--at").parse::<i64>().unwrap() > 0, "{args:?}");
+            assert!(!args.contains(&"--len"), "{args:?}");
+            let prefix = format!("{act}: ");
+            let said: Vec<_> = log(&ctx, "replies.log")
+                .into_iter()
+                .filter(|l| l.starts_with(&prefix))
+                .collect();
+            let want: Vec<_> = why.iter().map(|w| format!("{act}: {w}")).collect();
+            assert_eq!(said, want, "{name}");
+        }
+    }
+
+    /// An exe that ends with no answer is not tried again: the ack says what
+    /// is on disk. An answer beside an end that is not 0 or 1 is no answer.
+    #[test]
+    fn an_exe_that_dies_over_an_act_is_answered_from_the_disk() {
+        let lie = json!({"ok": true, "say": "Deleted."}).to_string();
+        let kept = |done: &str| format!("not {done}, look at the PC");
+        for (name, act, end, gone, manifest, ok, say) in [
+            (
+                "act-dies-kept",
+                "delete",
+                "exit 101",
+                false,
+                false,
+                false,
+                kept("deleted"),
+            ),
+            (
+                "act-hangs-kept",
+                "archive",
+                "hang",
+                false,
+                false,
+                false,
+                kept("archived"),
+            ),
+            (
+                "act-dies-gone",
+                "delete",
+                "exit 101",
+                true,
+                false,
+                true,
+                "Deleted \"start the build\".".into(),
+            ),
+            (
+                "act-dies-part",
+                "archive",
+                "exit 101",
+                true,
+                false,
+                false,
+                "moved to the archive only in part - look at the PC".into(),
+            ),
+            (
+                "act-dies-archived",
+                "archive",
+                "exit 101",
+                true,
+                true,
+                true,
+                "Archived \"start the build\".".into(),
+            ),
+        ] {
+            let line = act_msg("aaa1", "n1", act);
+            let lines = [line.clone(), line.replace("aaa1", "aaa2")];
+            // the chat goes while the exe runs, as the exe's own work
+            let gate = if gone { "wait-line gate 1\n" } else { "" };
+            let script = format!("{ANSWER}{gate}{end}");
+            let (_f, mut ctx) = act_ctx(name, &lines, &script, &lie);
+            if manifest {
+                let dir = Path::new(&ctx.p.data).join("archive/claude/s-1");
+                fs::create_dir_all(&dir).unwrap();
+                fs::write(dir.join("manifest.json"), "{}").unwrap();
+            }
+            let going = gone.then(|| {
+                let chat = chat_file(&ctx);
+                let calls = exe_of(&ctx).with_file_name("fake-calls.txt");
+                let gate = exe_of(&ctx).with_file_name("gate");
+                thread::spawn(move || {
+                    for _ in 0..6000 {
+                        if calls.exists() {
+                            fs::remove_file(chat).unwrap();
+                            fs::write(gate, "go\n").unwrap();
+                            return;
+                        }
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                })
+            });
+            let got = acted(&mut ctx, name, act, end == "hang");
+            assert_eq!(got, (ok, say), "{name}");
+            if let Some(t) = going {
+                t.join().unwrap();
+            }
+            assert_eq!(calls(&ctx).len(), 1, "{name}");
+            let lines = log(&ctx, "watcher.log");
+            let ours = format!("{act} (phone) s-1: ");
+            assert_eq!(
+                lines.iter().filter(|l| l.contains(&ours)).count(),
+                1,
+                "{name} {lines:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_act_refused_here_starts_nothing_and_one_not_run_here_is_the_steps() {
+        for (name, say, more) in [
+            ("act-gone", "that chat is gone", json!({})),
+            (
+                "act-codex",
+                "delete is for Claude chats only",
+                json!({"provider": "codex"}),
+            ),
+        ] {
+            let line = act_msg("aaa1", "n1", "delete");
+            let (_f, mut ctx) = send_ctx(name, &[line]);
+            board_pick(&ctx, more);
+            if name == "act-gone" {
+                // the alert of [board_pick] wrote it
+                let _ = fs::remove_file(chat_file(&ctx));
+            }
+            fake_exe(&ctx, "exit 0");
+            fs::create_dir_all(Path::new(&ctx.p.data).join("native")).unwrap();
+            let got = acted(&mut ctx, name, "delete", false);
+            assert_eq!(got, (false, say.into()), "{name}");
+            assert!(calls(&ctx).is_empty(), "{name}");
+        }
+        let line = act_msg("aaa1", "n1", "delete");
+        let (_f, ctx) = send_ctx("act-no-exe", &[line]);
+        fs::write(chat_file(&ctx), "{}\n").unwrap();
+        let panel = Rc::new(Panel::default());
+        sandbox(&ctx, &panel, "");
+        declines(&ctx, &panel, "act-no-exe");
+        assert!(chat_file(&ctx).exists());
     }
 }

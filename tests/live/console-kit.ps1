@@ -142,7 +142,7 @@ function Write-ConsoleUtf8([string]$Path, [string]$Text) {
     [IO.File]::WriteAllText($Path, $Text, [Text.UTF8Encoding]::new($false))
 }
 
-# overlay.json as the headless host writes it (Invoke-ChatOverlayCollectLoop); $AgeMs old
+# overlay.json as the headless host writes it (Invoke-ChatOverlayCycle); $AgeMs old
 function Write-ConsoleSnap([int]$AgeMs = 0) {
     $script:ConsoleSnapN++
     $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - $AgeMs

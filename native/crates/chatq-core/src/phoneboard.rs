@@ -1,12 +1,13 @@
-//! The phone's board out of the running overlay's snapshot:
+//! The phone's board out of the running overlay's snapshot, or with none out
+//! of the scan its exe makes (`--board-scan`, [Source::Scan]):
 //! [Get-ChatqPhoneBoard](src/phone-board.ps1) with what it reads,
 //! [ConvertTo-ChatqPhoneBoard](src/phone-board.ps1) and
-//! [Complete-ChatqDownHeader](src/phone-board.ps1). The scan
-//! ([Get-ChatqBoardScan](src/phone-board.ps1)) stays PowerShell's: with no
-//! fresh snapshot there is no board here.
+//! [Complete-ChatqDownHeader](src/phone-board.ps1).
 //!
 //! An Err is a decline: something PowerShell throws on, or a text this
 //! PowerShell reads as something else (a date-shaped string under pwsh 7).
+//! A scan's own texts never went through ConvertFrom-Json, so that is not
+//! asked of them; the queue's and the settings' are.
 //! Vector: native/vectors/phone-board.json.
 //!
 //! [mark] is the board's `seen` and `unseen`, which change a dot of the same
@@ -227,12 +228,16 @@ pub fn group_key(path: &str) -> String {
     k.trim_end_matches('/').to_ascii_lowercase()
 }
 
+/// `C:`, with nothing after it.
+fn bare_drive(c: &str) -> bool {
+    c.len() == 2 && c.as_bytes()[1] == b':'
+}
+
 /// `Split-Path -Leaf` and `-Parent` of a folder with no trailing separator;
 /// the parent is None where PowerShell gives none. Err for a bare drive,
 /// whose leaf is the process's own folder on it.
 pub(crate) fn split_path(c: &str, fl: Flavour) -> Result<(String, Option<String>), String> {
-    let b = c.as_bytes();
-    if b.len() == 2 && b[1] == b':' {
+    if bare_drive(c) {
         return Err("a chat's folder is a bare drive".into());
     }
     let sep = std::path::MAIN_SEPARATOR_STR;
@@ -279,11 +284,42 @@ fn ask_what(view: &Value) -> String {
     }
 }
 
+/// Where the snapshot came from.
+#[derive(Clone, Copy)]
+pub enum Source<'a> {
+    /// the running overlay's overlay.json
+    Overlay,
+    /// the scan made with no overlay running
+    /// ([Get-ChatqBoardScan](src/phone-board.ps1)): it keeps no unread dot,
+    /// so no row is offered `seen` or `unseen`
+    Scan {
+        /// CutInfo: session id to the reset of a cut-off chat, epoch ms
+        cut_info: &'a Map<String, Value>,
+    },
+}
+
+impl Source<'_> {
+    /// The edition the snapshot's own texts are read as: a scan's are as
+    /// they are.
+    fn snap_fl(self, fl: Flavour) -> Flavour {
+        match self {
+            Source::Overlay => fl,
+            Source::Scan { .. } => Flavour::Desktop,
+        }
+    }
+
+    /// A scan's chat in a bare drive: left out of the folders and windows,
+    /// where an overlay's is a decline ([split_path]).
+    fn skips_folder(self, dir: &str) -> bool {
+        matches!(self, Source::Scan { .. }) && bare_drive(dir)
+    }
+}
+
 /// What [convert] reads, the parameters of
-/// [ConvertTo-ChatqPhoneBoard](src/phone-board.ps1) for a snapshot of the
-/// overlay's.
+/// [ConvertTo-ChatqPhoneBoard](src/phone-board.ps1).
 pub struct Convert<'a> {
     pub snap: &'a Value,
+    pub source: Source<'a>,
     pub jobs: &'a [Value],
     /// [board::eta]'s, by job id
     pub eta: &'a [(String, String)],
@@ -392,7 +428,7 @@ impl Rows<'_, '_> {
 
     /// `m`, `mc`, `known` for a row whose chat's mode was read, then `acts`.
     fn mode_and_acts(&self, r: &Value, row: &mut Value) -> Result<(), String> {
-        let fl = self.c.fl;
+        let fl = self.c.source.snap_fl(self.c.fl);
         let m = field(r, "mode", fl)?;
         if !m.is_empty() {
             let lim = limit_phone_mode(&m, self.c.cap, "");
@@ -407,7 +443,8 @@ impl Rows<'_, '_> {
             .jobs
             .iter()
             .any(|j| ieq(&to_ps_string(get(Some(j), "sessionId")), &sid) && job_holds(j));
-        let new = row_markable(r).then(|| truthy(get(Some(r), "unread")));
+        let new = (matches!(self.c.source, Source::Overlay) && row_markable(r))
+            .then(|| truthy(get(Some(r), "unread")));
         row["acts"] = json!(chat_acts(new, &cwd, &place, &sid, held, &status));
         Ok(())
     }
@@ -488,6 +525,8 @@ pub(crate) fn first8(s: &str) -> String {
 /// [ConvertTo-ChatqPhoneBoard](src/phone-board.ps1). Pure.
 pub fn convert(c: &Convert) -> Result<Board, String> {
     let (fl, zone) = (c.fl, c.zone);
+    // the snapshot's texts are read as `sfl`, the queue's and console's as `fl`
+    let sfl = c.source.snap_fl(fl);
     let cutoff12 = c.now - Duration::hours(12);
     let board_jobs: Vec<&Value> = c
         .jobs
@@ -513,39 +552,45 @@ pub fn convert(c: &Convert) -> Result<Board, String> {
         if !truthy(Some(r)) {
             continue;
         }
-        let kind = field(r, "kind", fl)?;
-        let mut chat = field(r, "chat", fl)?;
-        let sid = field(r, "sessionId", fl)?;
+        let kind = field(r, "kind", sfl)?;
+        let mut chat = field(r, "chat", sfl)?;
+        let sid = field(r, "sessionId", sfl)?;
         if sid.is_empty() || ieq(&kind, "job") {
             continue;
         }
-        let raw_title = field(r, "title", fl)?;
+        let raw_title = field(r, "title", sfl)?;
         let title = format_title(&raw_title, 60);
-        let cwd = field(r, "cwd", fl)?;
+        let cwd = field(r, "cwd", sfl)?;
         let since = get(Some(r), "since");
-        let status = field(r, "status", fl)?;
+        let status = field(r, "status", sfl)?;
         let g = group_key(&cwd);
         if ieq(&chat, "cutoff") || ieq(&status, "cutoff") {
             if cut.len() >= 10 {
                 more += 1;
                 continue;
             }
-            let detail = field(r, "detail", fl)?;
+            let detail = field(r, "detail", sfl)?;
             let auto = get(Some(r), "auto").filter(|a| truthy(Some(a)));
             let cut_why = match auto {
-                Some(a) => field(a, "cutWhy", fl)?,
+                Some(a) => field(a, "cutWhy", sfl)?,
                 None => String::new(),
             };
             let busy =
                 ieq(&cut_why, "overloaded") || (cut_why.is_empty() && detail.starts_with("529"));
-            let h = b.chat_key(&sid, &cwd, &raw_title, Some(field(r, "path", fl)?));
+            let h = b.chat_key(&sid, &cwd, &raw_title, Some(field(r, "path", sfl)?));
             let jobs = b.jobs_of(&sid)?;
             let mut row = json!({"h": h, "id8": first8(&sid), "t": title,
-                "f": field(r, "project", fl)?, "g": g, "where": field(r, "where", fl)?,
+                "f": field(r, "project", sfl)?, "g": g, "where": field(r, "where", sfl)?,
                 "why": if busy { "overloaded" } else { "limit" }, "d": detail,
                 "reset": null, "age": iso(since, fl, zone), "jobs": jobs});
+            if let Source::Scan { cut_info } = c.source
+                && let Some(at) = cut_info.iter().find(|(k, _)| ieq(k, &sid))
+                && truthy(Some(at.1))
+            {
+                row["reset"] = iso(Some(at.1), fl, zone);
+            }
             if let Some(a) = auto {
-                let long = field(a, "long", fl)?;
+                let long = field(a, "long", sfl)?;
                 if !long.is_empty() {
                     row["al"] = long.into();
                 }
@@ -558,7 +603,7 @@ pub fn convert(c: &Convert) -> Result<Board, String> {
         if !ieq(&kind, "session") || !["waiting", "busy", "idle"].iter().any(|s| ieq(&chat, s)) {
             continue;
         }
-        let provider = field(r, "provider", fl)?;
+        let provider = field(r, "provider", sfl)?;
         if ["codex", "antigravity", "copilotcli"]
             .iter()
             .any(|p| ieq(&provider, p))
@@ -576,14 +621,14 @@ pub fn convert(c: &Convert) -> Result<Board, String> {
         let h = b.chat_key(&sid, &cwd, &raw_title, None);
         let what = match ask {
             Some(v) => ask_what(v),
-            None if ieq(&chat, "waiting") => field(r, "detail", fl)?,
+            None if ieq(&chat, "waiting") => field(r, "detail", sfl)?,
             None => String::new(),
         };
         let jobs = b.jobs_of(&sid)?;
         let mut row = json!({"h": h, "id8": first8(&sid), "t": title,
-            "f": field(r, "project", fl)?, "g": g, "where": field(r, "where", fl)?,
+            "f": field(r, "project", sfl)?, "g": g, "where": field(r, "where", sfl)?,
             "state": chat, "what": what,
-            "prompt": board_line(&field(r, "prompt", fl)?, 120),
+            "prompt": board_line(&field(r, "prompt", sfl)?, 120),
             "new": truthy(get(Some(r), "unread")), "age": iso(since, fl, zone), "jobs": jobs});
         if let Some(q) = get(Some(r), "quiet").filter(|q| truthy(Some(q)))
             && ask.is_none()
@@ -652,7 +697,7 @@ pub fn convert(c: &Convert) -> Result<Board, String> {
         if !truthy(Some(r)) {
             continue;
         }
-        let sid = field(r, "sessionId", fl)?;
+        let sid = field(r, "sessionId", sfl)?;
         if sid.is_empty() {
             continue;
         }
@@ -660,23 +705,24 @@ pub fn convert(c: &Convert) -> Result<Board, String> {
             more += 1;
             continue;
         }
-        let title = field(r, "title", fl)?;
-        let h = b.chat_key(&sid, &field(r, "cwd", fl)?, &title, None);
+        let title = field(r, "title", sfl)?;
+        let h = b.chat_key(&sid, &field(r, "cwd", sfl)?, &title, None);
         let mut row = json!({"h": h, "id8": first8(&sid), "t": format_title(&title, 60),
-            "f": field(r, "project", fl)?, "age": iso(get(Some(r), "since"), fl, zone)});
+            "f": field(r, "project", sfl)?, "age": iso(get(Some(r), "since"), fl, zone)});
         b.mode_and_acts(r, &mut row)?;
         recent.push(row);
     }
     // where a new chat can start: folders chatq knows, a task's row aside
     let mut cands = Vec::new();
     for r in items(get(Some(c.snap), "rows")) {
-        if !ieq(&field(r, "kind", fl)?, "task") {
-            cands.push(field(r, "cwd", fl)?);
+        if !ieq(&field(r, "kind", sfl)?, "task") {
+            cands.push(field(r, "cwd", sfl)?);
         }
     }
     for r in items(get(Some(c.snap), "recent")) {
-        cands.push(field(r, "cwd", fl)?);
+        cands.push(field(r, "cwd", sfl)?);
     }
+    cands.retain(|d| !c.source.skips_folder(d.trim_end_matches(['\\', '/'])));
     cands.extend(c.folders.iter().cloned());
     for j in &b.jobs {
         cands.push(field(j, "cwd", fl)?);
@@ -727,14 +773,14 @@ pub fn convert(c: &Convert) -> Result<Board, String> {
             if matches!(pct, Some(Value::String(_))) {
                 ps_double(pct)?;
             }
-            parts.push(json!({"w": field(w, "label", fl)?,
+            parts.push(json!({"w": field(w, "label", sfl)?,
                 "pct": ps_int32(pct.unwrap_or(&Value::Null))?,
                 "reset": iso(get(Some(w), "resetsAt"), fl, zone),
                 "limited": truthy(get(Some(w), "limited")),
-                "sev": field(w, "severity", fl)?}));
+                "sev": field(w, "severity", sfl)?}));
         }
-        usage.push(json!({"p": field(u, "provider", fl)?, "parts": parts,
-            "asof": iso(at, fl, zone), "stale": stale, "st": field(u, "status", fl)?}));
+        usage.push(json!({"p": field(u, "provider", sfl)?, "parts": parts,
+            "asof": iso(at, fl, zone), "stale": stale, "st": field(u, "status", sfl)?}));
     }
     // a window on a folder no open or cut-off chat is in: its name only
     let mut row_g: Vec<String> = open
@@ -748,10 +794,10 @@ pub fn convert(c: &Convert) -> Result<Board, String> {
         if !truthy(Some(w)) {
             continue;
         }
-        let cwd = field(w, "cwd", fl)?;
+        let cwd = field(w, "cwd", sfl)?;
         let wc = cwd.trim().trim_end_matches(['\\', '/']);
         let g = group_key(wc);
-        if g.is_empty() || row_g.iter().any(|x| ieq(x, &g)) {
+        if g.is_empty() || row_g.iter().any(|x| ieq(x, &g)) || c.source.skips_folder(wc) {
             continue;
         }
         row_g.push(g.clone());
@@ -760,8 +806,12 @@ pub fn convert(c: &Convert) -> Result<Board, String> {
         windows.push(json!({"n": name, "g": g}));
         b.dir(&g, wc);
     }
+    let from = match c.source {
+        Source::Overlay => "overlay",
+        Source::Scan { .. } => "scan",
+    };
     let body = json!({"v": 3, "kind": "board", "ref": "", "ts": 0, "host": "", "cap": "",
-        "newMode": "", "listen": "", "until": null, "compose": true, "from": "overlay",
+        "newMode": "", "listen": "", "until": null, "compose": true, "from": from,
         "left": 0, "usage": usage, "open": open, "cut": cut, "windows": windows,
         "dirs": b.dirs, "queue": queue, "recent": recent, "folders": folders, "more": more});
     Ok(Board {
@@ -773,8 +823,9 @@ pub fn convert(c: &Convert) -> Result<Board, String> {
 /// What [build] reads beside the files.
 pub struct Build<'a> {
     pub paths: &'a Paths,
-    /// [fresh_overlay]'s
+    /// [fresh_overlay]'s, or a scan's
     pub snap: Value,
+    pub source: Source<'a>,
     pub jobs: &'a [Value],
     /// the lanes the watcher holds ([Get-ChatqBlocks](src/alerts.ps1))
     pub blocks: &'a [(String, Block)],
@@ -826,18 +877,19 @@ fn asks(b: &Build, snap: &Value, cfg: &Value) -> Result<Vec<(String, Value)>, St
         .map(|q| to_ps_string(get(Some(q), "session")))
         .collect();
     let mut out: Vec<(String, Value)> = Vec::new();
+    let sfl = b.source.snap_fl(b.fl);
     for r in items(get(Some(snap), "rows")) {
-        if !ieq(&field(r, "kind", b.fl)?, "session") {
+        if !ieq(&field(r, "kind", sfl)?, "session") {
             continue;
         }
-        let sid = field(r, "sessionId", b.fl)?;
-        let chat = field(r, "chat", b.fl)?;
+        let sid = field(r, "sessionId", sfl)?;
+        let chat = field(r, "chat", sfl)?;
         let waits =
             ieq(&chat, "waiting") || (ieq(&chat, "busy") && held.iter().any(|h| ieq(h, &sid)));
         if sid.is_empty() || !waits || out.iter().any(|(k, _)| ieq(k, &sid)) {
             continue;
         }
-        let cwd = field(r, "cwd", b.fl)?;
+        let cwd = field(r, "cwd", sfl)?;
         if cwd.is_empty() {
             continue;
         }
@@ -869,7 +921,7 @@ fn asks(b: &Build, snap: &Value, cfg: &Value) -> Result<Vec<(String, Value)>, St
     Ok(out)
 }
 
-/// [Get-ChatqPhoneBoard](src/phone-board.ps1) over a fresh snapshot. Writes
+/// [Get-ChatqPhoneBoard](src/phone-board.ps1) over a snapshot. Writes
 /// nothing: the tidy of `data/ask/` is the caller's, once it may write.
 pub fn build(mut b: Build) -> Result<Board, String> {
     let (fl, zone, now) = (b.fl, b.zone, b.now);
@@ -902,6 +954,7 @@ pub fn build(mut b: Build) -> Result<Board, String> {
     let cap = max_mode(&cfg);
     let mut out = convert(&Convert {
         snap: &snap,
+        source: b.source,
         jobs: b.jobs,
         eta: &eta,
         now,

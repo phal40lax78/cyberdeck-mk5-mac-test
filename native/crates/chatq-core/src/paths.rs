@@ -248,13 +248,9 @@ impl Paths {
     pub fn native_step(&self) -> PathBuf {
         PathBuf::from(join(&join(&self.root, "src"), "native-step.ps1"))
     }
-    /// R/src/agy-hub-run.ps1, the bridge a hub run is started as in agy's place
-    pub fn agy_hub_run(&self) -> PathBuf {
-        PathBuf::from(join(&join(&self.root, "src"), "agy-hub-run.ps1"))
-    }
-    /// R/src/codex-sidebar-run.ps1, the bridge a Codex sidebar run is started as in codex's place
-    pub fn codex_sidebar_run(&self) -> PathBuf {
-        PathBuf::from(join(&join(&self.root, "src"), "codex-sidebar-run.ps1"))
+    /// R/data/agy-hub-sent, the notes of the hub runs that sent their prompt
+    pub fn agy_hub_sent_dir(&self) -> PathBuf {
+        PathBuf::from(join(&self.data, "agy-hub-sent"))
     }
     /// R/Chat-Session-Agent-Mk5.ps1, where `chatqd version` reads the
     /// loader's version
@@ -344,14 +340,6 @@ mod tests {
         assert_eq!(
             p.native_step(),
             PathBuf::from(r"C:\Users\me\chatq\src\native-step.ps1")
-        );
-        assert_eq!(
-            p.agy_hub_run(),
-            PathBuf::from(r"C:\Users\me\chatq\src\agy-hub-run.ps1")
-        );
-        assert_eq!(
-            p.codex_sidebar_run(),
-            PathBuf::from(r"C:\Users\me\chatq\src\codex-sidebar-run.ps1")
         );
     }
 

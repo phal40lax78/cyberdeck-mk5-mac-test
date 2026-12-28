@@ -3,7 +3,7 @@ The native panel end to end with no real input (TESTING.md, "Overlay panel"): th
 release chatq-overlay.exe on a data folder of its own, hidden
 (CHATQ_CLOAK), with no tray (CHATQ_NOTRAY) and never in front
 (CHATQ_NOFRONT); a synthetic overlay.json each second, shaped as the
-headless host writes it (Invoke-ChatOverlayCollectLoop); the panel driven through
+headless host writes it (Invoke-ChatOverlayCycle); the panel driven through
 CHATQ_PANEL_DRIVE (native/overlay/src/app/pointer.rs, App::drive_line);
 what it says read back from overlay-cmd and overlay-ui.json. An open runs a
 stub Show-ChatFresh that ends 15. -Minutes > 0 is the soak instead: the

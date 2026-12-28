@@ -96,8 +96,10 @@ pub trait RunProc {
     fn took(&self, line: &Line);
     /// stops the writes and the sends of the reader: before the kill
     fn cut(&self);
-    /// ends the process and its tree ([sys::kill_tree])
-    fn kill(&self);
+    /// ends the process and its tree ([sys::kill_tree]). Some where the
+    /// cancel of a hub or sidebar run failed, in words for the log: no
+    /// argument, prompt or token is in them.
+    fn kill(&self) -> Option<String>;
     /// the exit wait, the stderr wait and the reader's join
     fn wait(&mut self) -> Waited;
     /// what [RunGuard] kills the tree with
@@ -162,26 +164,46 @@ pub struct LiveProc {
     spool: PathBuf,
     stdin: PathBuf,
     fl: Flavour,
-    /// a hub run's bridge: its exe and args with `-Cancel`, run after the kill
+    /// a hub or sidebar run: its exe and args with `--cancel`, run after the
+    /// kill
     hub_cancel: Option<(String, Vec<String>)>,
 }
 
-/// How long [LiveProc::kill] waits for the bridge's `-Cancel` (the hub call's
+/// How long [LiveProc::kill] waits for the run's `--cancel` (the hub call's
 /// own limit is 10 s)
 const HUB_CANCEL_WAIT: Duration = Duration::from_secs(15);
 
-/// `agy-hub-run.ps1 ... -Cancel` for a launch that is a hub run's bridge, or
-/// `codex-sidebar-run.ps1 ... -Cancel` for a Codex sidebar run's, which takes
-/// its prompt's queue item back
-/// ([New-ChatqRunLaunch](src/queue.ps1)'s `-File <script>` of it), else None.
+/// Runs a run's `--cancel` and waits up to `wait`; Some says what failed. It
+/// starts in the exe's own folder: the run's may be gone by now, and an empty
+/// folder fails the start on Windows.
+fn send_cancel(exe: &str, args: &[String], wait: Duration) -> Option<String> {
+    let dir = Path::new(exe)
+        .parent()
+        .and_then(Path::to_str)
+        .filter(|d| !d.is_empty())
+        .unwrap_or(".");
+    let Ok(mut c) = sys::spawn_waited(exe, args, dir) else {
+        return Some("did not start".into());
+    };
+    match c.wait(wait) {
+        Some(0) => None,
+        Some(code) => Some(format!("ended {code}")),
+        None => Some(format!("has not ended after {} s", wait.as_secs())),
+    }
+}
+
+/// `hub-run ... --cancel` for a launch that is a hub run, or `sidebar-run ...
+/// --cancel` for a Codex sidebar run, which takes its prompt's queue item
+/// back ([launch](chatq_core::runlaunch) builds both lines), else None.
 fn hub_cancel_of(l: &Launch) -> Option<(String, Vec<String>)> {
-    let f = l.args.iter().position(|a| a == "-File")?;
-    let script = l.args.get(f + 1)?;
-    if !script.ends_with("agy-hub-run.ps1") && !script.ends_with("codex-sidebar-run.ps1") {
+    if !matches!(
+        l.args.first().map(String::as_str),
+        Some("hub-run" | "sidebar-run")
+    ) {
         return None;
     }
     let mut args = l.args.clone();
-    args.push("-Cancel".into());
+    args.push("--cancel".into());
     Some((l.exe.clone(), args))
 }
 
@@ -241,15 +263,12 @@ impl RunProc for LiveProc {
         self.reader.cut();
     }
 
-    fn kill(&self) {
+    fn kill(&self) -> Option<String> {
         sys::kill_tree(self.child.pid());
-        // a hub run's bridge died with no code run: the hub gets the cancel
-        // of the sidebar's turn from here (what Stop-ChatAgyHubRun does)
-        if let Some((exe, args)) = &self.hub_cancel
-            && let Ok(mut c) = sys::spawn_waited(exe, args, "")
-        {
-            let _ = c.wait(HUB_CANCEL_WAIT);
-        }
+        // a hub or sidebar run died with no code run: its cancel is sent from
+        // a process of its own (what Stop-ChatAgyHubRun does)
+        let (exe, args) = self.hub_cancel.as_ref()?;
+        send_cancel(exe, args, HUB_CANCEL_WAIT)
     }
 
     fn wait(&mut self) -> Waited {
@@ -761,17 +780,20 @@ impl Cell {
         let stopped = self
             .tick
             .run(io.host(), w, &a, &plan, &self.st, self.fl, shared);
-        self.stop(stopped)
+        self.stop(stopped, io.host())
     }
 
     /// The look found the run stopped: the cut and then the kill happen here,
     /// as a run's tick has them, not at a finish that may wait behind other
     /// runs'. Once: a later look finds the same stop.
-    fn stop(&mut self, stopped: Option<Stopped>) -> Option<Stopped> {
+    fn stop(&mut self, stopped: Option<Stopped>, h: &mut dyn Host) -> Option<Stopped> {
         if stopped.is_some() && self.stopped.is_none() {
             // the cut first: no line is written or sent after the kill
             self.proc.cut();
-            self.proc.kill();
+            if let Some(why) = self.proc.kill() {
+                let seq = &self.picked.seq;
+                h.dlog(&format!("run #{seq}: its cancel {why}"));
+            }
         }
         self.stopped = stopped.or(self.stopped);
         stopped
@@ -838,7 +860,7 @@ impl Cell {
         let plan = TickPlan::of(&self.plan);
         let a = self.picked.as_pick();
         let stopped = self.tick.judge(io.host(), &a, &plan, now);
-        self.stop(stopped)
+        self.stop(stopped, io.host())
     }
 
     /// The end of the run (items 3 to 6): the exit waits, the post-run through the journal, W's save and the

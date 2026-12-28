@@ -74,6 +74,7 @@ impl Effects for Phone<'_, '_> {
         board_from_step(&out, &mut self.live.board_stale);
         // a step may have changed what the kept board shows
         self.live.board_cache = None;
+        self.live.board_scan = None;
         out
     }
 

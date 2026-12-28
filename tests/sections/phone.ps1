@@ -2559,7 +2559,7 @@ $wpSt5On = Get-ChatqLiveAlertStatusText ([pscustomobject]@{ quietMinutes = 5; ph
 Check 'the live-alert status line: phoneWhilePresent on is not "none go" at quietMinutes 0, and says at the PC too instead of the away minutes' (
     $wpSt0 -like '*never count as away, so none go*' -and $wpSt0On -notlike '*never count as away*' -and $wpSt0On -like '*even while you use this PC*' -and
     $wpSt5On -like '*even while you use this PC*' -and $wpSt5On -notlike '*while you are away*') "$wpSt0 / $wpSt0On / $wpSt5On"
-# The overlay restarts on newer code by itself (Test-ChatOverlayCodeChanged),
+# The overlay restarts onto a new version by itself,
 # so a running one is all the status names - no "older copy" any more - and
 # one not running says that alone.
 New-ChatqDir (Split-Path -Parent $script:ChatOverlayLockPath)

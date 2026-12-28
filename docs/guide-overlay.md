@@ -53,7 +53,7 @@ Windows no wider than a chat's tile, about 150 units:
   claude.ai in the browser, the Antigravity sidebar, another PC on the same
   account (the overlay notes when a window's percent rose, in
   `data/overlay.json`'s `header.usage[].spentAt`). Copilot's has no rows,
-  so it shows only when its usage was spent lately - collapsed too. On macOS and in `cyberdeck -Print` it
+  so it shows only when its usage was spent lately - collapsed too. In `cyberdeck -Print` it
   is a line each, `Claude  5h 41% · week 74% · Fable week 2%   22:22`,
   ending with when its figure is from; the window you wait on says when it
   resets - `5h 100% resets 13:00` - the latest reset of those at their
@@ -76,8 +76,8 @@ Windows no wider than a chat's tile, about 150 units:
   at - with no age, since the clock tells that. The tile is the row's
   **open**: under the pointer a ring lights round it ([Open a chat from
   its row](#the-overlay)), and the chip that rings it has **delete** as a
-  small bin. No row there shows what you typed; the card does. On macOS
-  and in `cyberdeck -Print` a row is its project and title by a dot in its
+  small bin. No row there shows what you typed; the card does. In
+  `cyberdeck -Print` a row is its project and title by a dot in its
   colour, its age in its words and its newest prompt under it - none with
   compact rows (`cyberdeck -Compact on`). A chat
   open in two windows is one row. A VS Code Claude tab with no process
@@ -196,7 +196,7 @@ Windows no wider than a chat's tile, about 150 units:
   hint). It stands above the panel, a few units clear of its edge, and
   under it where the screen's top is too near; it is there in Panel view,
   folded or not, and Character view has its own notes. `cyberdeck
-  -Print` and the macOS panel keep their lines of words.
+  -Print` keeps its lines of words.
 - <a id="a-service-incident-badge"></a>**A service-incident badge.** On
   Windows the overlay host asks status.claude.com about every 2 minutes
   (status.openai.com too while Codex's home folder exists) and, when
@@ -400,19 +400,15 @@ process each, not a program's sum, so more VS Code windows, chats or
 compilers are not a leak; one not running 10 minutes back is not
 counted. `overlay.leakGB` sets the amount; 0 turns it off.
 
-**It starts again when it holds too much.** The overlay's own memory
-climbs slowly over a day or two. After the heap compaction it runs every
-5 minutes, at 300 MB or more, 50 MB over the least it held from 30
-minutes in and an hour up, it restarts as it does for an update, once
-nothing is under way, and `overlay.log` says why. That is the
-PowerShell host's figure, macOS's; the Rust host, Windows's, holds far
-less, so its own limit is 100 MB unless `overlay.restartMB` is set, with
-the same 50 MB and the hour. Something under way holds the restart for
-10 minutes at most, in both. That forgets the unread
+**It starts again when it holds too much.** On Windows, at 100 MB or
+more (`overlay.restartMB`), 50 MB over the least it held from 30 minutes
+in and an hour up, the overlay restarts as it does for an update, once
+nothing is under way, and `overlay.log` says why. Something under way
+holds the restart for 10 minutes at most. That forgets the unread
 dots, a reset ask's phone alert still waiting for you to be away, and
 when the tray last spoke of memory. `overlay.restartMB` sets the figure;
-0 turns it off. The Rust host on a Mac does not restart for memory at all:
-no real Mac has been measured.
+0 turns it off. On a Mac it does not restart for memory at all: no real
+Mac has been measured.
 
 **It stays up when it cannot be updated.** When the overlay cannot save
 its snapshot for 20 seconds (a full drive, another program holding
@@ -861,7 +857,7 @@ transcript as it comes up - the last 256 KB, or more while one line is
 longer, up to 4 MB - and again on the panel's 2 s pass only while it
 shows and the transcript grew. A Codex or Antigravity row's card shows its
 talk and calls the same way, read from the file its job names, but no todo
-list. macOS has no card.
+list.
 
 #### Answer a question from its card
 
@@ -1171,8 +1167,7 @@ Text too faint to read on its background is made lighter or darker until it
 reads, and the state colours (waiting, busy, cut off and the rest) keep
 their hues. A theme whose colours cannot be read, one that is not a `.json`
 file among them, is drawn as the stock dark or light look, whichever it is.
-It does not reach Character view, which keeps its own look, and on macOS
-`vscode` draws dark.
+It does not reach Character view, which keeps its own look.
 
 **The desk device (Windows).** On the **Desk device** page, plug the device
 into the PC by USB, type the 6-digit code its screen shows, the WiFi's name
@@ -2189,8 +2184,7 @@ Antigravity job when the week is used up ([Antigravity
 chats](guide-find-delete.md#antigravity-chats)).
 
 **What it costs.** One process, `chatq-overlay.exe`, which starts itself
-again at 100 MB unless `overlay.restartMB` says otherwise (on macOS the
-PowerShell host takes 250 to 290 MB and 5% of a core).
+again at 100 MB on Windows unless `overlay.restartMB` says otherwise.
 It reads a file again only once that file has changed, and a transcript only from
 where it last stopped. The first look at a 20 MB chat reads the last 256 KB.
 
@@ -2203,23 +2197,22 @@ them at once; after editing the file by hand, `cyberdeck -Stop` and start it aga
 from that line, as `-Opacity` does; one out of range in the file is held
 to the range.
 
-**The panel and host in Rust.** On Windows the overlay is
-`chatq-overlay.exe` (native/SPEC.md 3.10 and 8): one
+**The panel and host in Rust.** On Windows and macOS the overlay is
+`chatq-overlay`, `chatq-overlay.exe` on Windows (native/SPEC.md 3.10 and 8): one
 process that collects the chats, carries out what you click and draws the
 panel in Rust and Slint, with the character's art in Character view
 (7.5 MiB for the built-in skin, up to 64 MiB for a pack, held only while
-that view shows it). It is the only overlay on Windows. What
-is still PowerShell: starting it where the exe cannot do that itself (a
+that view shows it). It is the only overlay there is. What
+is still PowerShell on Windows: starting it where the exe cannot do that itself (a
 hidden `powershell.exe` then starts it and ends once it holds the lock: the
 exe is blocked or stale, a restart's exe is missing, or
 `CHATQ_ENGINE_LAUNCH=ps` is set), and the short steps it runs for the work not yet ported. The console and the
 Settings window are the exe's own. Measured
 on this PC, the console's process takes about 8 MB while it is open.
-`"host"` under
-`overlay` in `config.json` chooses on macOS
-([the Rust overlay on a Mac](#the-rust-overlay-on-a-mac)), where
-PowerShell's is the default; `"host"` and `"panel"` are ignored on Windows:
-`overlay.log` says so once a version where `ps` or `shadow` is set, or
+`"host"` and
+`"panel"` under `overlay` in `config.json` are ignored
+([the Rust overlay on a Mac](#the-rust-overlay-on-a-mac) says what differs
+there): `overlay.log` says so once a version where `ps` or `shadow` is set, or
 `CHATQ_RUST_HOST=0` is in the environment.
 
 The VS Code extension carries the exe once, with its licence notices, and
@@ -2306,22 +2299,22 @@ Ask) on the Settings window's General page sets it.
 
 ```powershell
 cyberdeck -Rows 12              # up to 12 chats before "+N more"
-cyberdeck -Compact on           # no prompt lines (macOS, -Print)
+cyberdeck -Compact on           # no prompt lines (-Print)
 cyberdeck -ChipDelay 250        # the open chip and card after a 250 ms rest
 cyberdeck -Recent 10            # ten chats not open under the rest; 0 for none
 ```
 
 | key | default | |
 |---|---|---|
-| `width` | 380 | macOS: pixels at 100% scaling, 260–800; `cyberdeck -Width 460`. The Windows panel is as wide as a tile, whatever this says |
+| `width` | 380 | 260–800, `cyberdeck -Width 460`; kept from older versions. The panel is as wide as a tile, whatever this says |
 | `maxRows` | 8 | 1–30; the rest become `+3 more · 2 idle`, and so do the rows that would run past the screen's bottom from wherever the panel sits. The oldest idle chats go first, whichever folder they are in; each folder's newest stays longer than those, and a chat that needs you, is cut off, is at work or has finished unread stays longest. The panel's top or bottom edge (kept as you let go), the settings box or the slider on the Settings window's General page, or `cyberdeck -Rows 12` |
 | `opacity` | 0.94 | 0.3–1; the settings box's slider, the slider on the Settings window's General page (by 5 %), or `cyberdeck -Opacity 85`. In Character view it fades the gauge and quest windows, the tags and the bar, never the character |
 | `hudSize` | 150 | 50–200 (%); the **HUD size** slider on the Settings window's Skin page stops at 50, 100, 150 and 200. Scales Character view's HUD (card, speech box, gauges, quests, pickup log, QUEST COMPLETE, NEW QUEST and QUEST FAILED banners) against the monitor's scale; 150 is the game's size. Panel view, menus and chips are not scaled |
 | `characterSize` | 150 | 50–200 (%); **Character size** on the Skin page, the same four. Scales Character view's stage (the character and its tags), as `hudSize` does the HUD; the bar over it stays at the default size |
 | `animations` | `on` | `on`, `off` or `windows`; **Animations** on the Settings window's General page. Whether the native panel moves: `on` whatever Windows says, `off` never, `windows` as Windows' own Animation effects. The look switch's short fade plays either way |
 | `panelLines` | `off` | `on` or `off`; **Show lines in Panel view** on the Settings window's Skin page (General in a panel-only build, which has no Skin page). `on` shows your picked skin's line (in Panel view too, where the rest stays the built-in's) in a card beside the tile panel in Panel view, folded or not, every part of the line at once; a click on it puts it away. Character view is not changed, its quest list folded or not. Lines can name your chats |
-| `theme` | `vscode` | `vscode` follows VS Code's colour theme ("The VS Code theme", above; Windows); a theme already picked stays, and a word not known draws `dark`. `dark` is the cyber look: blue-black with cyan lines, project names and accent (a faint cyan under the pointer), warm white text, gold for what waits on you and warns, red for cut off and errors, mint green for work in Panel view (cyan in Character view), the chats' titles in a condensed face (Bahnschrift) in the console; `light` is the plain one and `system` follows the OS; `cyberdeck -Theme system` |
-| `prompts` | `true` | `false`: compact rows - on macOS and in `-Print` no prompt lines, one line a chat, good for screen sharing. The Windows panel's row is its tile alone either way. `cyberdeck -Compact on` |
+| `theme` | `vscode` | `vscode` follows VS Code's colour theme ("The VS Code theme", above); a theme already picked stays, and a word not known draws `dark`. `dark` is the cyber look: blue-black with cyan lines, project names and accent (a faint cyan under the pointer), warm white text, gold for what waits on you and warns, red for cut off and errors, mint green for work in Panel view (cyan in Character view), the chats' titles in a condensed face (Bahnschrift) in the console; `light` is the plain one and `system` follows the OS; `cyberdeck -Theme system` |
+| `prompts` | `true` | `false`: compact rows - in `-Print` no prompt lines, one line a chat, good for screen sharing. The panel's row is its tile alone either way. `cyberdeck -Compact on` |
 | `chipDelayMs` | 400 | 100–3000; how long the pointer rests on a row before its open chip and card come (the short card; it expands when the pointer moves onto it); `cyberdeck -ChipDelay 250` |
 | `recent` | 5 | 0–20; how many chats not open the Recent list shows, 0 for none - in the panel, `-Print` and the phone board alike; the panel's top or bottom edge stretched past the open chats (kept as you let go), the settings box (off, 5, 10) or the Settings window's General page, or `cyberdeck -Recent 10` |
 | `hotkey` | `Ctrl+Alt+Shift+O` | `cyberdeck -Hotkey Ctrl+Win+F9`; `none` for no key |
@@ -2329,26 +2322,26 @@ cyberdeck -Recent 10            # ten chats not open under the rest; 0 for none
 | `nextHotkey` | `Ctrl+Alt+Shift+U` | opens the next chat that needs you (**The next chat that needs you**, above); `cyberdeck -NextHotkey none` for no key. Held by another program, a balloon says so, and the clicks on a project's title and on the folded panel still work |
 | `cutOff` | `true` | `false`: no cut-off rows; the scan for them still runs while `autoContinue` asks, or auto-continue is on for anything, and stops with all off |
 | `autoStart` | `true` on Windows, `false` on macOS | with every new shell and VS Code window; `"vscode"`: with every VS Code window, never a shell; `cyberdeck -AutoStart on\|off\|vscode`, or **Chat Manager: Overlay: start by itself...** in VS Code's command palette |
-| `usageView` | `lines` | macOS and `-Print`: `bars` for a bar and reset countdown per window; `cyberdeck -UsageView bars`. The Windows panel draws a gauge, its figures on its card, whatever this says |
+| `usageView` | `lines` | `-Print`: `bars` for a bar and reset countdown per window; `cyberdeck -UsageView bars`. The panel draws a gauge, its figures on its card, whatever this says |
 | `liveUsage` | `true`, `false` on macOS | `cyberdeck -LiveUsage off` |
 | `copilotUsage` | `true` | `cyberdeck -CopilotUsage off`: no Copilot line, and `gh` never run for it |
 | `codexUsage` | `true` | `cyberdeck -CodexUsage off`: Codex's line only from its rollouts, and `codex app-server` never started for it |
 | `antigravityUsage` | `true` | `cyberdeck -AntigravityUsage off`: no Antigravity line, and `agy` never run for usage; a queued Antigravity job is then never held for a used-up week |
 | `serviceStatus` | `true` | Windows: the overlay asks status.claude.com (and status.openai.com with Codex installed) about every 2 minutes and shows a badge when a component Cyberdeck runs is not operational ([the badge](#a-service-incident-badge)). `cyberdeck -ServiceStatus off`: nothing is asked. Read from the file at start and whenever it changes, so the switch needs no restart |
-| `panel` | `native` | Ignored on Windows, where the panel is `chatq-overlay.exe` alone ([the panel and host in Rust](#the-overlay)); macOS has no choice either. `ps` in the file is logged once a version as ignored |
-| `host` | `rust` on Windows, `ps` elsewhere | Windows: always the Rust host, `chatq-overlay.exe --host`; `ps` and `shadow` in the file are ignored there, with one line in `data/logs/overlay.log` a version. macOS: `ps`, PowerShell's host, by default, or `rust`, to [try the Rust one](#the-rust-overlay-on-a-mac); anything else reads as the default |
+| `panel` | `native` | Ignored on Windows and macOS, where the panel is `chatq-overlay` alone ([the panel and host in Rust](#the-overlay)). `ps` in the file is logged once a version as ignored |
+| `host` | `rust` | Windows and macOS: always the Rust host, `chatq-overlay --host`; `ps` and `shadow` in the file are ignored, with one line in `data/logs/overlay.log` a version. Linux has no overlay |
 | `hostCheck` | `false` | With the Rust host: a PowerShell checker runs beside it (about 130 MB) and its look is compared with the host's, logged to `data/logs/overlay-check.log`. Read at start. `cyberdeck -HostCheck on` |
 | `stepPowerShell` | none | the full path to a `pwsh.exe` not on the PATH, for the host's one-minute PowerShell steps; without it, pwsh on the PATH or in its standard install, else Windows PowerShell 5.1 |
 | `usageSeconds` | 300 | how often usage is asked while a chat works - Codex's while Codex works (three times that while idle, and for Copilot and Antigravity); 60 at least |
 | `memoryWarn` | 95 | 0–99; the percent of Windows' commit limit in use at which the panel and the tray say memory runs short ([it says so](#the-overlay)); 0 for never (the status box's percent is still read, and shows above 85) |
 | `leakGB` | 2 | 0–64, parts of a GB too; how much one process grows in 10 minutes before the panel and the tray say it keeps growing, memory low or not ([it says so](#the-overlay)); 0 for never |
-| `restartMB` | 300 (macOS's PowerShell host; the Rust host's, Windows, is 100 unless set; none under the Rust host on a Mac) | 0–4096; the overlay's own private MB (after a compaction, for PowerShell's host) at which it starts again, given 50 MB over where the run settled and an hour up, and held 10 minutes at most by something under way ([it says so](#the-overlay)); 0 for never |
+| `restartMB` | 100 (Windows; a Mac does not restart for memory) | 0–4096; the overlay's own private MB at which it starts again, given 50 MB over where the run settled and an hour up, and held 10 minutes at most by something under way ([it says so](#the-overlay)); 0 for never |
 | `diskWarnGB` | 5 | 0–100000, parts of a GB too; the free space on the drive `data/` is on under which the host pages the phone that the disk is low (the Rust host, Windows; [it says so](#the-overlay)); 0 for never. Read from the file every 10 seconds; not in the snapshot or the settings windows |
 | `diskUrgentGB` | 1 | as `diskWarnGB`, for the urgent page: the drive is nearly full and the overlay's files cannot be saved; 0 for never |
 | `askAutoSeconds` | 0 | 0–3600; the cut-off ask left unanswered this many seconds continues the chats by itself ([When the limit is over](guide-queue.md#when-the-limit-is-over)); 0 for never |
 
 - **Claude, Codex, Antigravity and Copilot chats get live rows** while they
-  are open, in VS Code or in a terminal; on macOS Claude's alone do. What each
+  are open, in VS Code or in a terminal; on macOS Codex's and Antigravity's do not. What each
   tells differs:
   - *Codex* does not write down that it waits for your approval, so such a
     chat reads as working. In some Codex chats in VS Code the pickup log has
@@ -2366,51 +2359,44 @@ cyberdeck -Recent 10            # ten chats not open under the rest; 0 for none
 - **A full screen app or a presentation** hides it on Windows until it
   ends ([it steps aside](#the-overlay)); a game Windows does not report as
   full screen draws over it, as it does over anything.
-- **macOS** (untested): a floating panel and a `CQ` menu bar item, with no
-  hotkey, no bar of buttons, no stretching into Recent and no collapsed
-  view; the menu has
-  Unlock, Hide, Move, **Auto-continue cut-off chats** and Quit - and, at
-  its top while the overlay asks
-  about the chats the limit cut off, **Continue N cut-off chats** and
-  **Leave them**, with a notification once per ask; a cut-off row says what
-  auto-continue does with it - and `-Theme` (`vscode` draws dark there),
-  `-Opacity`, `-Rows`, `-Compact` and `-Refresh` apply there too; `-Width`
-  from its next start.
-  A row is a dot, its newest prompt under it, with no tile or clock. A
-  terminal's chat has `>_` before its title, and one a queued prompt
-  runs in a hollow play triangle; there is no Recent list,
-  no open chip, no card and no unread dot. Live usage
-  reads the login from the keychain there, and the first read by another
-  program asks for your password, so it stays off until
+- **macOS** (untested by hand): the same overlay,
+  [in Rust](#the-rust-overlay-on-a-mac), with no Settings window. Live
+  usage reads the login from the keychain there, and the first read by
+  another program asks for your password, so it stays off until
   `cyberdeck -LiveUsage on`.
 - **Linux:** `cyberdeck -Print`.
 
 #### The Rust overlay on a Mac
 
-Barely tested: it has started, drawn and quit on GitHub's Mac, and nobody
-has used it on one. No package carries it, so it is built from a
-checkout, with Rust, Apple's command line tools and both targets
+It is the default on a Mac, and untested by hand on one: it has started,
+drawn and quit on GitHub's Mac, and nobody has used it. The VS Code extension
+carries `chatq-overlay` and `install.ps1` downloads it, both into
+`bin/<version>/universal-apple-darwin/`. A checkout builds its own, with
+Rust, Apple's command line tools and both targets
 (`rustup target add aarch64-apple-darwin x86_64-apple-darwin`):
 
 ```sh
 sh native/stage-mac.sh
 ```
 
-That puts `chatq-overlay` in `bin/<version>/universal-apple-darwin/`. Then
-set `"host": "rust"` under `overlay` in `data/config.json` and run
-`cyberdeck -Stop`, then `cyberdeck`. Run the script again after an
-update. A copy that was downloaded, not built here, is quarantined by macOS:
-`xattr -d com.apple.quarantine <file>`.
+Run the script again after an update. A copy that was downloaded in a
+browser is quarantined by macOS: `xattr -d com.apple.quarantine <file>`.
 
-PowerShell's overlay is started instead, and `data/logs/overlay.log` says
-why, where the program is missing, is not executable, is another version's or
-does not start. That one stays PowerShell's, its own restarts included,
-until it is stopped and started again. Two ends leave **no overlay**: a panel
-that keeps exiting, and a host that ended unasked 3 times in 10 minutes. The
-log says so; `cyberdeck` tries again.
+Its chip's delete cannot be undone on a Mac, as `chatrm`'s cannot: a chat
+goes for good. There is no Settings window: set things with `cyberdeck`'s
+switches or in `data/config.json`.
 
-To go back, remove `host` or set it to `ps`, then `cyberdeck -Stop` and
-`cyberdeck`.
+Where the program cannot be started there is **no overlay**: `cyberdeck`
+says why in one line, and `data/logs/overlay.log` has the same.
+
+- `The overlay's program is missing: <path>. Reinstall the extension, or run install.ps1 again.`
+- `<path> is not executable. Run: chmod 755 <path>`
+- `macOS did not run <path>. If it was downloaded in a browser, run: xattr -d com.apple.quarantine <path>`
+- `<path> is version A, this copy is B.`, and to reinstall
+- `The overlay did not start (<why>). See data/logs/overlay.log`
+
+A panel that keeps exiting, and a host that ended unasked 3 times in 10
+minutes, leave no overlay too. The log says so; `cyberdeck` tries again.
 
 It does not restart for memory, and there is no service badge.
 

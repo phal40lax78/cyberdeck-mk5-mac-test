@@ -1,7 +1,7 @@
 <#
 The overlay's collector in a sandbox of its own:
-Invoke-ChatOverlayCollectLoop against the real transcripts, read only,
-saving (not -Peek) into the sandbox's own data/, with nothing able to act
+Invoke-ChatOverlayCycle, pass after pass, against the real transcripts,
+read only, saving (not -Peek) into the sandbox's own data/, with nothing able to act
 on a real chat.
 
     powershell -NoProfile -ExecutionPolicy Bypass -File tests\m9\collect.ps1 -Root <folder> [-Variant a|b] [-Seconds N | -Passes N]
@@ -23,7 +23,7 @@ usage fetches (no network, no gh, no codex app-server), the front calls
 (CHATQ_NOFRONT), the show and stop calls.
 
 -Variant a loads every part, as CHATQ_ALLPARTS does; b only the parts a
-CHATQ_OVERLAY process loads (no overlay-mac).
+CHATQ_OVERLAY process loads.
 Every 5 minutes the real compaction, Invoke-ChatOverlayHeapCompact, when
 the part that holds it is loaded. -UsageJson: a recorded usage payload
 (the endpoint's JSON) for the usage seam; without it, one 5h window.
@@ -105,7 +105,7 @@ $script:ChatOverlayCopilotSeam = { @{ Ok = $false; Status = 0; Why = 'seamed for
 $script:ChatOverlayCodexUsageSeam = { param($h) @{ Ok = $false; Why = 'seamed for M9'; Quiet = $true } }
 $script:ChatOverlayAgyUsageSeam = { @{ Ok = $false; Status = 0; Why = 'seamed for M9'; Quiet = $true } }
 
-# the Windows host's context, as Start-ChatOverlayMacHost builds its own
+# a host's context
 $ctx = New-ChatOverlayContext
 $ctx.WantAsk = $true
 $ctx.WantAuto = $true
@@ -115,11 +115,17 @@ $script:M9Compact = [bool](Get-Command Invoke-ChatOverlayHeapCompact -EA Silentl
 $script:M9Started = Get-Date
 $script:M9CompactAt = $script:M9Started
 Write-Output "m9 collect: pid $PID, variant $Variant, root $Root, compaction $($script:M9Compact)"
-$why = Invoke-ChatOverlayCollectLoop $ctx -IntervalMs $IntervalMs -MaxCycles $Passes -OnCycle {
-    param($snap)
+$why = $null
+$n = 0
+while (-not $why) {
+    try { $null = Invoke-ChatOverlayCycle $ctx }
+    catch { Write-ChatOverlayLog "pass: $($_.Exception.Message)" }
+    $n++
     $now = Get-Date
     if ($script:M9Compact -and ($now - $script:M9CompactAt).TotalMinutes -ge 5) { $null = Invoke-ChatOverlayHeapCompact; $script:M9CompactAt = $now }
-    if ($Seconds -gt 0 -and ($now - $script:M9Started).TotalSeconds -ge $Seconds) { return 'seconds' }
-    return $null
+    if (@($ctx.Verbs) -contains 'stop') { $why = 'stop' }
+    elseif ($Passes -gt 0 -and $n -ge $Passes) { $why = 'max' }
+    elseif ($Seconds -gt 0 -and ($now - $script:M9Started).TotalSeconds -ge $Seconds) { $why = 'seconds' }
+    else { Start-Sleep -Milliseconds $IntervalMs }
 }
 Write-Output "m9 collect: ended ($why) after $($ctx.Cycle) passes"

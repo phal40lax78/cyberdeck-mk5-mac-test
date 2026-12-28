@@ -48,6 +48,21 @@ $script:NvScratch = Join-Path $sb 'nv'
 $script:NvUtf8 = New-Object System.Text.UTF8Encoding $false
 $script:NvEdition = [string]$PSVersionTable.PSEdition
 $script:NvOther = if ($script:NvEdition -eq 'Core') { 'Desktop' } else { 'Core' }
+# pwsh 7.7 runs on .NET 11, which answers these otherwise than the .NET of pwsh
+# 7.6 and before, whose answers the files hold and the Rust keeps to: base64
+# with its unused bits set is refused, hour 24 is read, and [math]::Round to a
+# place rounds the double itself. Under it the file's answer stands.
+$script:NvNet11 = if ($script:NvEdition -eq 'Core' -and [Environment]::Version.Major -ge 11) {
+    @{
+        'overlay-memory' = @('memory: GB to one place, half to even, a fourth program left out')
+        'reply-triage'   = @('triage paired: chatq1, the MAC''s unused bits set: the same MAC', 'triage pairing: the ciphertext''s unused bits set')
+        'stamps'         = @('date space form hour 24')
+        'wire'           = @('unb64 4', 'unb64 5', 'unb64 8', 'unb64 12') + @(foreach ($t in 'chatq1', 'chatq3c') {
+                "open ${t}: the MAC's last character one on, its unused bits set: the same MAC"
+                "open ${t}: the iv's last character one on: the same iv, but the MAC covers the text"
+            })
+    }
+} else { @{} }
 # the tool's own data/, which Enter-NvData moves every path away from
 $script:NvDataHome = $script:ChatqData
 $script:NvSaved = $null
@@ -531,18 +546,21 @@ function Invoke-NvVector([string]$Name, [switch]$Write) {
         $shared = New-Object System.Collections.Generic.List[object]
         $own = New-Object System.Collections.Generic.List[object]
         $theirs = New-Object System.Collections.Generic.List[object]
+        $stood = 0
         foreach ($c in $fresh) {
             try {
                 $prev = if ($old.Contains($c.Name)) { $old[$c.Name] } else { $null }
                 if ($prev -and [string]$prev.by -cne [string]$c.By) { $prev = $null }
                 $kept = $null -ne $prev -and (ConvertTo-NvJson $prev.input -Compress) -ceq $c.InText
-                $ans = Get-NvAnswer $v.Expect $c.In $c.Name
+                if ($kept -and $script:NvNet11[$Name] -ccontains $c.Name) { $ans = (Get-NvEditionAnswer $prev $ed).Value; $stood++ }
+                else { $ans = Get-NvAnswer $v.Expect $c.In $c.Name }
                 $m = Merge-NvCase $c.Name $c.By $c.In $ans $prev $kept
                 if ($c.By) { $own.Add($m) } else { $shared.Add($m) }
             }
             catch { $problems.Add("'$($c.Name)': $(Get-NvError $_)") }
             finally { Exit-NvData }
         }
+        if ($stood) { $notes.Add("$stood cases not made: .NET 11 answers them otherwise, the file's answer stands") }
         # the other PowerShell's own inputs, answered here from the file
         foreach ($n in @($old.Keys)) {
             $prev = $old[$n]

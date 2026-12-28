@@ -831,8 +831,8 @@ function chat {
     Write-Host '  cyberdeck -Print           the same, once, in this console' -ForegroundColor Cyan
     Write-Host '  cyberdeck -Theme           dark, light, system or vscode; -Opacity 85' -ForegroundColor Cyan
     Write-Host '  cyberdeck -Rows            1 to 30 chats shown' -ForegroundColor Cyan
-    Write-Host '  cyberdeck -UsageView       lines, or bars with reset countdowns (macOS, -Print)' -ForegroundColor Cyan
-    Write-Host '  cyberdeck -Compact         on: no prompt lines (macOS, -Print); -ChipDelay 400 ms' -ForegroundColor Cyan
+    Write-Host '  cyberdeck -UsageView       lines, or bars with reset countdowns (-Print)' -ForegroundColor Cyan
+    Write-Host '  cyberdeck -Compact         on: no prompt lines (-Print); -ChipDelay 400 ms' -ForegroundColor Cyan
     Write-Host '  cyberdeck -Recent          0 to 20 chats not open listed under them' -ForegroundColor Cyan
     Write-Host '  cyberdeck -ServiceStatus on|off  a badge when Claude Code or Codex is down on its status page' -ForegroundColor Cyan
     Write-Host '  chatconsole            write, queue and continue chats in a window' -ForegroundColor Cyan

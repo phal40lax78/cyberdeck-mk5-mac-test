@@ -938,64 +938,28 @@ $probe3 = "Remove-Item env:CHATQ_WATCHER -EA SilentlyContinue; Set-StrictMode -V
 $nosrc = @(& $exe -NoProfile -NonInteractive -Command $probe3 *>&1 | ForEach-Object { "$_" })
 Check 'without src/ it names the missing parts and defines no command' (($nosrc -join ' ') -like '*missing from*core.ps1*overlay.ps1*' -and $nosrc[-1] -eq 'defined: False') ($nosrc -join ' | ')
 
-# A shell's load leaves out the Mac's part, so nothing a shell runs may call
-# into it. Every call from the rest into it would be one of these, each
-# looked at: one is known now - Start-ChatOverlayHost (src/overlay.ps1, the
-# name an old copy's restart calls) says the Mac host's name off Windows, and
-# the loader's stand-in for it calls Start-ChatOverlayHost back. The Rust host's
-# start, whose launch sets no CHATQ_ALLPARTS, reaches none of it. (The WPF
-# panel's parts, the WPF console and the phone setup's WPF window are gone:
-# the native ones are the exe's.) And whatever reaches it is
-# called from inside it, and never at a part's top level. A new one is a new
-# path to look at.
+# The parts and what each defines, for the checks below.
 $gtRoot = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'Chat-Session-Agent-Mk5.ps1'), [ref]$null, [ref]$null)
 $gtParts = @($gtRoot.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$chatParts' }, $true).Right.FindAll(
         { param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Value })
-$gtGated = 'overlay-mac'
 $gtAst = @{ '(root)' = $gtRoot }
 $gtDefs = @{}
 foreach ($p in $gtParts) {
     $gtAst[$p] = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $root "src\$p.ps1"), [ref]$null, [ref]$null)
     foreach ($f in $gtAst[$p].FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { $gtDefs[$f.Name] = $p }
 }
-# every call outside the three parts, with the function it is in - none at a top level
-$gtCalls = @(foreach ($k in @($gtAst.Keys | Where-Object { $_ -notin $gtGated })) {
-        foreach ($c in $gtAst[$k].FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true)) {
-            $to = $c.GetCommandName()
-            if (-not $to) { continue }
-            $f = $c.Parent
-            while ($f -and $f -isnot [System.Management.Automation.Language.FunctionDefinitionAst]) { $f = $f.Parent }
-            [pscustomobject]@{ From = $(if ($f) { $f.Name } else { '' }); To = $to }
-        }
-    })
-$gtIn = { param($n) $gtDefs.ContainsKey($n) -and $gtDefs[$n] -in $gtGated }
-$gtBridges = @($gtCalls | Where-Object { $_.From -and (& $gtIn $_.To) } | ForEach-Object { "$($_.From)>$($_.To)" } | Sort-Object -Unique) -join ','
-# what reaches them: those calls' functions, then their callers until none is new
-$gtReach = @{}
-foreach ($c in $gtCalls) { if ($c.From -and (& $gtIn $c.To)) { $gtReach[$c.From] = $true } }
-do {
-    $gtNew = 0
-    foreach ($c in $gtCalls) { if ($c.From -and $gtReach.ContainsKey($c.To) -and -not $gtReach.ContainsKey($c.From)) { $gtReach[$c.From] = $true; $gtNew++ } }
-} while ($gtNew)
-$gtCalledIn = { param($n) @(foreach ($p in $gtGated) { $gtAst[$p].FindAll({ param($x) $x -is [System.Management.Automation.Language.CommandAst] -and $x.GetCommandName() -eq $n }, $true) }).Count -gt 0 }
-$gtLoose = @($gtReach.Keys | Where-Object { $n = $_; -not @($gtCalls | Where-Object { $_.From -and $_.To -eq $n }).Count -and -not (& $gtCalledIn $n) })
-$gtTop = @($gtCalls | Where-Object { -not $_.From -and ((& $gtIn $_.To) -or $gtReach.ContainsKey($_.To)) } | ForEach-Object { $_.To })
 # the Rust host's start (what a headless host was: its launch sets no
 # CHATQ_ALLPARTS). The old headless host's name stays as a shim that starts
 # the Rust host.
 $gtHeadless = @($gtAst['overlay-host'].FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Start-ChatOverlayHeadlessHost' }, $true))
-$gtHeadlessCmd = (Get-ChatOverlayLaunch -UiExe 'C:\ui\chatq-overlay.exe' -Rust).Command
-$gtWant = 'Start-ChatOverlayHost>Start-ChatOverlayMacHost'
-Check 'a shell''s load leaves out the Mac''s part: every call into it from the rest a known one, reached from inside it; the headless host reaches none; none at a top level' (
-    $gtBridges -eq $gtWant -and -not $gtLoose.Count -and -not $gtTop.Count -and
-    $gtHeadless.Count -eq 1 -and -not $gtReach.ContainsKey('Start-ChatOverlayHeadlessHost') -and
-    $gtHeadlessCmd -like '*Watch-ChatOverlayRustStart $p -UiExe*' -and $gtHeadlessCmd -notlike '*CHATQ_ALLPARTS=''1''*') "$($gtParts.Count) / $gtBridges / loose $($gtLoose -join ',') / top $($gtTop -join ',')"
-# and the load itself, in a process of its own: a shell's without them, but
-# with cyberdeck (and charlie, its alias) and chatconsole - which start or
-# tell the overlay's own process - and the console's folders the phone's
-# board reads; the same with CHATQ_OVERLAY, the guard of every process the
-# overlay starts and of the question hook, but for the Mac host's stand-in;
-# CHATQ_ALLPARTS loads the Mac's part too
+$gtHeadlessCmd = (Get-ChatOverlayLaunch -UiExe 'C:\ui\chatq-overlay.exe').Command
+Check 'the headless host''s shim is one, and the Rust host''s start loads no every-part switch' (
+    $gtHeadless.Count -eq 1 -and
+    $gtHeadlessCmd -like '*Watch-ChatOverlayRustStart $p -UiExe*' -and $gtHeadlessCmd -notlike '*CHATQ_ALLPARTS=''1''*') "$($gtParts.Count) / $gtHeadlessCmd"
+# and the load itself, in a process of its own: a shell's with cyberdeck (and
+# charlie, its alias), chatconsole and the console's folders the phone's board
+# reads; the same with CHATQ_OVERLAY, the guard of every process the overlay
+# starts and of the question hook, plus a stand-in of the Mac's JXA host's name
 $gtLoad = {
     param([string]$Set)
     Invoke-Sta 'gate-load' @"
@@ -1008,8 +972,9 @@ $Set
 $gtPlain = & $gtLoad ''
 $gtOverlay = & $gtLoad "`$env:CHATQ_OVERLAY = '1'"
 $gtAll = & $gtLoad "`$env:CHATQ_ALLPARTS = '1'"
-Check 'a shell''s load: the Mac''s part left out, cyberdeck, chatconsole and the console''s folders kept - with CHATQ_OVERLAY too, but for a stand-in of the Mac host; CHATQ_ALLPARTS loads it' (
-    $gtPlain -eq '101111|True|True' -and $gtOverlay -eq '111111|True|True' -and $gtAll -eq '111111|True|True') "$gtPlain $gtOverlay $gtAll"
+$gtBoth = & $gtLoad "`$env:CHATQ_OVERLAY = '1'; `$env:CHATQ_ALLPARTS = '1'"
+Check 'a shell''s load: cyberdeck, chatconsole and the console''s folders; the Mac host''s stand-in with CHATQ_OVERLAY alone or with CHATQ_ALLPARTS, never without' (
+    $gtPlain -eq '101111|True|True' -and $gtOverlay -eq '111111|True|True' -and $gtAll -eq '101111|True|True' -and $gtBoth -eq '111111|True|True') "$gtPlain $gtOverlay $gtAll $gtBoth"
 # A role's load - the permission bridge's, the question hook's - is the
 # parts its entry reaches: every function it calls, on through theirs, and
 # every part whose top level sets a variable one of them reads but never
@@ -1144,22 +1109,20 @@ Check 'the overlay''s acting step''s load: its op, the act entry and the switch,
 # no role and no every-part switch: what Invoke-ChatqPhoneSetupOp reaches is
 # none of the gated one, and a load that way has the op
 $grPs = & $grReach 'Invoke-ChatqPhoneSetupOp'
-$grPsGated = @($grPs | Where-Object { $_ -in 'overlay-mac' })
 $grPsLoad = Invoke-Sta 'phone-setup-ops-load' @"
 Remove-Item env:CHATQ_OVERLAY, env:CHATQ_ALLPARTS, env:CHATQ_ROLE -EA SilentlyContinue
 `$env:CHATQ_OVERLAY = '1'
 . '$(Join-Path $sb 'tool\Chat-Session-Agent-Mk5.ps1')'
 ((@('Invoke-ChatqPhoneSetupOp', 'Get-ChatqPhoneSetupChangeSet') | ForEach-Object { [int][bool](Get-Command `$_ -CommandType Function -EA SilentlyContinue) }) -join '')
 "@
-Check 'the phone setup helper''s load: Invoke-ChatqPhoneSetupOp reaches the phone-setup part and not the Mac part, and a default load has it' (
-    -not $grPsGated.Count -and $grPs -contains 'phone-setup' -and $grPsLoad -eq '11') "gated $($grPsGated -join ',') / reached $($grPs -join ',') / load $grPsLoad"
+Check 'the phone setup helper''s load: Invoke-ChatqPhoneSetupOp reaches the phone-setup part, and a default load has it' (
+    $grPs -contains 'phone-setup' -and $grPsLoad -eq '11') "reached $($grPs -join ',') / load $grPsLoad"
 
-# A copy from before the gate - an overlay restarting itself onto this one,
-# a terminal opened before it - starts the overlay with CHATQ_OVERLAY alone
-# and calls it by name: it is started again the way this copy starts it, its
-# launch's CHATQ_ALLPARTS and all. Why it could not start is thrown, for the
-# old launch's catch to log. (The phone setup's WPF window was a second such
-# caller, until the native window replaced it.)
+# A copy from before - an overlay restarting itself onto this one, a terminal
+# opened before it - starts the overlay with CHATQ_OVERLAY and calls it by
+# name: it is started again the way this copy starts it. Why it could not
+# start is thrown, for the old launch's catch to log. (The phone setup's WPF
+# window was a second such caller, until the native window replaced it.)
 $gtOld = Invoke-Sta 'gate-old' @"
 Remove-Item env:CHATQ_OVERLAY, env:CHATQ_ALLPARTS -EA SilentlyContinue
 `$env:CHATQ_OVERLAY = '1'
@@ -1175,6 +1138,22 @@ try { Start-ChatOverlayHost; `$global:GtOld += 'no throw' } catch { `$global:GtO
 "@
 Check 'an older copy''s launch of the overlay - console or not, Windows or Mac - CHATQ_OVERLAY alone: started again from here, the way this copy starts it, why it could not thrown' (
     $gtOld -eq 'overlay:console,overlay:,overlay:,threw:cannot start the overlay: no room') "$gtOld"
+# The chain an older Mac's JXA overlay takes as it restarts onto this copy:
+# its launch text sets CHATQ_OVERLAY and CHATQ_ALLPARTS, loads the loader and
+# calls its host by name - the Rust host is started
+$gtJxa = Invoke-Sta 'gate-jxa' @"
+`$env:CHATQ_OVERLAY = '1'
+`$env:CHATQ_ALLPARTS = '1'
+. '$(Join-Path $sb 'tool\Chat-Session-Agent-Mk5.ps1')'
+`$script:ChatqIsWindows = `$false
+`$script:ChatIsMac = `$true
+`$global:GtJxa = @()
+`$script:ChatOverlaySpawn = { param(`$Open, `$UiExe, `$Kind) `$global:GtJxa += "`$Kind|`$Open"; `$true }
+Start-ChatOverlayMacHost
+`$global:GtJxa -join ','
+"@
+Check 'the JXA overlay''s restart onto this copy - CHATQ_OVERLAY and CHATQ_ALLPARTS, its host''s name - starts the Rust host' (
+    $gtJxa -eq 'rust|') "$gtJxa"
 # A C# compile's working files in data/tmp, not TEMP: TEMP pointed for the
 # compile at a folder of its own there, put back after and the folder gone,
 # a compile that fails too; what a process killed mid-compile left there
@@ -1664,4 +1643,4 @@ $orMiss = @(@(foreach ($g in 'tests\vectors\jobs-create.ps1', 'tests\vectors\ove
     }) | Sort-Object -Unique)
 Check 'the frozen oracles define what the vector generators and the loopback call, and no part defines one again' (
     $orDefs.Count -ge 30 -and $orClash.Count -eq 0 -and $orMiss.Count -eq 0 -and
-    (@(Get-ChildItem -LiteralPath (Join-Path $root 'tests\vectors\oracle') -Filter '*.ps1').Count) -eq 2) "defined $($orDefs.Count); in a part too [$($orClash -join ',')]; called, defined nowhere [$($orMiss -join ',')]"
+    (@(Get-ChildItem -LiteralPath (Join-Path $root 'tests\vectors\oracle') -Filter '*.ps1').Count) -eq 3) "defined $($orDefs.Count); in a part too [$($orClash -join ',')]; called, defined nowhere [$($orMiss -join ',')]"

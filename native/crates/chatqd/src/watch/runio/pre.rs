@@ -595,27 +595,14 @@ impl LaunchIo for LaunchAdapter<'_, '_> {
         live_hub(home)
     }
 
-    fn hub_bridge(&mut self) -> (String, String) {
-        (
-            self.w.ctx.args.ps.clone(),
-            self.w.ctx.p.agy_hub_run().to_string_lossy().into_owned(),
-        )
+    fn own_exe(&mut self) -> String {
+        std::env::current_exe()
+            .map(|e| e.to_string_lossy().into_owned())
+            .unwrap_or_default()
     }
 
     fn codex_sidebar(&mut self, rollout: &str) -> bool {
         live_codex_sidebar(rollout, self.w.ctx.seams.codex_sidebar_procs)
-    }
-
-    fn codex_bridge(&mut self) -> (String, String) {
-        (
-            self.w.ctx.args.ps.clone(),
-            self.w
-                .ctx
-                .p
-                .codex_sidebar_run()
-                .to_string_lossy()
-                .into_owned(),
-        )
     }
 
     fn exe(&mut self, provider: &str) -> Result<ExeFound, String> {

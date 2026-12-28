@@ -18,17 +18,6 @@ $script:ChatOverlayUiPath = Join-Path $script:ChatqData 'overlay-ui.json'
 # { key; at; model } - Get-ChatOverlayCardModel's, its masking unchanged
 $script:ChatOverlayCardPath = Join-Path $script:ChatqData 'card.json'
 
-function Lock-ChatOverlay {
-    # A few tries, not one: an overlay handing over to a newer copy lets go
-    # of the lock only as it exits.
-    for ($try = 1; $try -le 5; $try++) {
-        $l = try { [System.IO.File]::Open($script:ChatOverlayLockPath, 'OpenOrCreate', 'ReadWrite', 'None') } catch { $null }
-        if ($l) { return $l }
-        if ($try -lt 5) { Start-Sleep -Milliseconds 200 }
-    }
-    return $null
-}
-
 function Invoke-ChatOverlayHeapCompact {
     <#
     A full collection, the large object heap compacted with it. A start

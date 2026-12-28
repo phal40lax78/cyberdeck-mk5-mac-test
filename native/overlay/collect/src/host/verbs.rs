@@ -164,8 +164,7 @@ pub struct Ask {
 /// One pass's verbs, sorted as the PowerShell host takes them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Batch {
-    /// any `stop`: the host ends ([Invoke-ChatOverlayCollectLoop](src/overlay-data.ps1)
-    /// looks for it before `restart`)
+    /// any `stop`: the host ends (looked for before `restart`)
     pub stop: bool,
     pub restart: bool,
     /// the last of `auto-on`, `auto-ask` and `auto-off`, past its `auto-`,

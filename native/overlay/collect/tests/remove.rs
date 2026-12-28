@@ -22,7 +22,7 @@
 
 mod common;
 
-use chatq_core::fsx::try_lock;
+use chatq_core::fsx::{self, try_lock};
 use chatq_core::time::{Flavour, Instant, Zone, parse_stamp_in, stamp_in};
 use chatq_overlay_collect::remove::store::{self, Reload, csv_records};
 use chatq_overlay_collect::remove::{
@@ -224,6 +224,9 @@ fn seams(inp: &Value, real: bool, dir: &Path) -> (RemoveSeams, Arc<Mutex<Option<
         },
         asked: Some(Arc::new(asked)),
         bin: Arc::new(guard::remove),
+        keep: Arc::new(guard::remove),
+        across: false,
+        step: None,
     };
     (sm, kept)
 }
@@ -656,6 +659,9 @@ fn a_process_table_that_will_not_read_refuses_the_verb() {
         now: Arc::new(pinned),
         asked: None,
         bin: Arc::new(guard::remove),
+        keep: Arc::new(guard::remove),
+        across: false,
+        step: None,
     };
     let row = json!({ "key": "k1", "kind": "session", "sessionId": sid, "status": "idle",
         "where": "panel", "cwd": "C:/p/hc", "title": "t" });
@@ -692,6 +698,9 @@ fn an_antigravity_row_is_kept_and_its_store_untouched() {
         now: Arc::new(pinned),
         asked: None,
         bin: Arc::new(guard::remove),
+        keep: Arc::new(guard::remove),
+        across: false,
+        step: None,
     };
     let row = json!({ "key": "k1", "kind": "session", "provider": "antigravity", "sessionId": sid,
         "status": "idle", "where": "panel", "cwd": "C:/p/hc", "title": "t" });
@@ -767,6 +776,9 @@ fn quiet() -> RemoveSeams {
         now: Arc::new(pinned),
         asked: None,
         bin: Arc::new(guard::remove),
+        keep: Arc::new(guard::remove),
+        across: false,
+        step: None,
     }
 }
 
@@ -927,4 +939,451 @@ fn a_job_row_whose_chat_is_gone_removes_the_job() {
     .expect("answered");
     assert!(!r.done, "a queued job is kept");
     assert!(q.join(format!("{id}.json")).exists());
+}
+
+// --- what a kill, a link and a stray name may not cost --------------------------
+
+const KSID: &str = "aaaaaaaa-0000-4000-8000-00000000000b";
+
+/// A chat with a subagent, a task file and a debug log, under `dir`/home.
+fn chat_files(dir: &Path) -> Vec<(PathBuf, String)> {
+    let home = dir.join("home");
+    let slug = home.join("projects").join("C--p-hc");
+    let files: Vec<(PathBuf, String)> = vec![
+        (slug.join(format!("{KSID}.jsonl")), "{\"n\":1}\n".into()),
+        (
+            slug.join(KSID).join("subagents").join("a.jsonl"),
+            "sub\n".into(),
+        ),
+        (home.join("tasks").join(KSID).join("1.json"), "{}".into()),
+        (home.join("debug").join(format!("{KSID}.txt")), "log".into()),
+    ];
+    for (p, t) in &files {
+        put(p, t.as_bytes());
+    }
+    files
+}
+
+fn act_on(op: &str, sid: &str, dir: &Path, sm: &RemoveSeams) -> Result<(bool, String), String> {
+    let env = env_of(&json!({}), dir, Flavour::Core);
+    let row = json!({ "key": "k1", "kind": "session", "sessionId": sid, "status": "idle",
+        "where": "panel", "cwd": "C:/p/hc", "title": "t" });
+    let r = answer(&format!("{op} k1"), Some(&row), &env, sm, &mut |_| {})?;
+    Ok((r.done, json!(r.say).to_string()))
+}
+
+/// Seams that call `at` with each step's number and name.
+fn stepping(at: impl Fn(usize, &str) + Send + Sync + 'static) -> RemoveSeams {
+    let n = std::sync::atomic::AtomicUsize::new(0);
+    RemoveSeams {
+        step: Some(Arc::new(move |name: &str| {
+            at(n.fetch_add(1, std::sync::atomic::Ordering::SeqCst), name)
+        })),
+        ..quiet()
+    }
+}
+
+fn steps_of(op: &str, n: usize, across: bool) -> usize {
+    let dir = fresh(n, Flavour::Core);
+    chat_files(&dir);
+    let seen = Arc::new(Mutex::new(0));
+    let count = seen.clone();
+    let mut sm = stepping(move |_, _| *count.lock().unwrap() += 1);
+    sm.across = across;
+    assert!(act_on(op, KSID, &dir, &sm).unwrap().0, "{op}");
+    let n = *seen.lock().unwrap();
+    assert!(n > 0, "{op} has steps");
+    n
+}
+
+fn killed_at(op: &str, dir: &Path, k: usize, across: bool) {
+    let mut sm = stepping(move |i, name| assert!(i != k, "killed after {name}"));
+    sm.across = across;
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| act_on(op, KSID, dir, &sm)));
+    assert!(r.is_err(), "step {k} was reached");
+}
+
+fn holds(p: &Path, text: &str) -> bool {
+    fs::read_to_string(p).is_ok_and(|t| t == text)
+}
+
+/// Every file of `files` is in the chat's archive as its manifest lists it.
+fn archived_whole(dir: &Path, files: &[(PathBuf, String)]) -> bool {
+    let dest = dir.join("archive").join("claude").join(KSID);
+    let Some(m) = read_text(&dest.join("manifest.json")) else {
+        return false;
+    };
+    let m: Value = serde_json::from_str(&m).unwrap();
+    let items = m["items"].as_array().unwrap();
+    files.iter().all(|(p, text)| {
+        items.iter().any(|it| {
+            let from = PathBuf::from(it["from"].as_str().unwrap());
+            let Ok(rest) = p.strip_prefix(&from) else {
+                return false;
+            };
+            let mut at = dest.join(it["stored"].as_str().unwrap().replace('\\', "/"));
+            if !rest.as_os_str().is_empty() {
+                at = at.join(rest);
+            }
+            holds(&at, text)
+        })
+    })
+}
+
+#[test]
+fn a_kill_after_any_step_of_an_archive_leaves_every_byte_and_the_next_finishes() {
+    for across in [false, true] {
+        let base = if across { 9150 } else { 9100 };
+        for k in 0..steps_of("archive", base, across) {
+            let dir = fresh(base + 1 + k, Flavour::Core);
+            let files = chat_files(&dir);
+            killed_at("archive", &dir, k, across);
+            let kept = |what: &str| {
+                for f in &files {
+                    assert!(
+                        holds(&f.0, &f.1) || archived_whole(&dir, std::slice::from_ref(f)),
+                        "step {k}, across {across}, {what}: {} is at home or listed",
+                        f.0.display()
+                    );
+                }
+            };
+            kept("after the kill");
+            // a copy that was placed, its originals still there, is
+            // chatrestore's to put right
+            if files[0].0.exists() {
+                let (done, say) = act_on("archive", KSID, &dir, &quiet()).unwrap();
+                let placed = dir.join("archive/claude").join(KSID);
+                assert!(done || across && placed.is_dir(), "step {k}: {say}");
+                kept("after the next archive");
+            }
+        }
+    }
+}
+
+/// A window can write a deleted chat back: the tombstone that takes it
+/// back is there whenever the transcript is not.
+#[test]
+fn a_kill_after_any_step_of_a_delete_leaves_no_gone_chat_without_its_tombstone() {
+    for k in 0..steps_of("delete", 9200, false) {
+        let dir = fresh(9201 + k, Flavour::Core);
+        let files = chat_files(&dir);
+        killed_at("delete", &dir, k, false);
+        let tomb = read_text(&dir.join("rewritten.txt")).unwrap_or_default();
+        assert!(
+            files[0].0.exists() || tomb.contains(KSID),
+            "step {k}: {tomb:?}"
+        );
+    }
+}
+
+#[test]
+fn a_delete_the_bin_refuses_leaves_the_tombstones_as_they_were() {
+    let dir = fresh(9300, Flavour::Core);
+    let files = chat_files(&dir);
+    let other = "2026-12-01T00:00:00.0000000Z\tC:\\x\\other.jsonl\r\n";
+    put(&dir.join("rewritten.txt"), other.as_bytes());
+    let sm = RemoveSeams {
+        bin: Arc::new(|_, _| Err(std::io::Error::other("not taken"))),
+        ..quiet()
+    };
+    assert!(!act_on("delete", KSID, &dir, &sm).unwrap().0);
+    assert!(files[0].0.exists());
+    assert_eq!(read_text(&dir.join("rewritten.txt")).unwrap(), other);
+}
+
+#[test]
+fn a_manifest_that_will_not_write_keeps_the_chat() {
+    let dir = fresh(9400, Flavour::Core);
+    let files = chat_files(&dir);
+    let claude = dir.join("archive").join("claude");
+    let sm = stepping(move |i, _| {
+        if i == 0 {
+            // a folder where the manifest's file is to be
+            fs::create_dir_all(claude.join(KSID).join("manifest.json")).unwrap();
+        }
+    });
+    let r = act_on("archive", KSID, &dir, &sm);
+    for (p, t) in &files {
+        assert!(holds(p, t), "{} stays: {r:?}", p.display());
+    }
+    let (done, say) = r.expect("a sentence, not a throw");
+    assert!(!done && say.contains("could not be archived"), "{say}");
+    assert!(
+        !dir.join("rewritten.txt").exists(),
+        "no tombstone of a kept chat"
+    );
+}
+
+/// The rename takes what a window appended at the last moment with it.
+#[test]
+fn a_late_append_goes_into_the_archive() {
+    let dir = fresh(9401, Flavour::Core);
+    let mut files = chat_files(&dir);
+    let transcript = files[0].0.clone();
+    let sm = stepping(move |_, name| {
+        if name == "tombstone" {
+            fsx::append(&transcript, "{\"n\":2}\n").unwrap();
+        }
+    });
+    assert!(act_on("archive", KSID, &dir, &sm).unwrap().0);
+    files[0].1.push_str("{\"n\":2}\n");
+    assert!(!files[0].0.exists());
+    assert!(archived_whole(&dir, &files));
+}
+
+/// A file opened so that nothing may delete or rename it.
+#[cfg(windows)]
+fn pinned_open(p: &Path) -> File {
+    use std::os::windows::fs::OpenOptionsExt;
+    fs::OpenOptions::new()
+        .read(true)
+        .share_mode(3)
+        .open(p)
+        .unwrap()
+}
+
+#[cfg(windows)]
+#[test]
+fn a_transcript_that_will_not_move_leaves_no_archive() {
+    let dir = fresh(9402, Flavour::Core);
+    let files = chat_files(&dir);
+    let held = pinned_open(&files[0].0);
+    let (done, say) = act_on("archive", KSID, &dir, &quiet()).unwrap();
+    drop(held);
+    assert!(!done && say.contains("could not be archived"), "{say}");
+    assert!(files.iter().all(|(p, t)| holds(p, t)));
+    assert!(!dir.join("archive/claude").join(KSID).exists());
+    assert!(!dir.join("rewritten.txt").exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn a_leftover_that_will_not_move_stays_at_home_and_is_not_listed() {
+    let dir = fresh(9403, Flavour::Core);
+    let files = chat_files(&dir);
+    let held = pinned_open(&files[2].0);
+    let (done, say) = act_on("archive", KSID, &dir, &quiet()).unwrap();
+    drop(held);
+    assert!(done, "{say}");
+    assert!(holds(&files[2].0, "{}"));
+    assert!(!archived_whole(&dir, &files[2..3]));
+    assert!(archived_whole(&dir, &files[..2]));
+    assert!(archived_whole(&dir, &files[3..]));
+}
+
+type Gone = Arc<Mutex<Vec<PathBuf>>>;
+
+/// Seams of an archive on another volume, whose bin is a folder of the test's.
+fn across(
+    dir: &Path,
+    refuse: impl Fn(&Path) -> Option<std::io::Error> + Send + Sync + 'static,
+) -> (RemoveSeams, Gone) {
+    let gone = Gone::default();
+    let (seen, bin) = (gone.clone(), dir.join("bin"));
+    let sm = RemoveSeams {
+        across: true,
+        bin: Arc::new(|p, _| panic!("{} deleted", p.display())),
+        keep: Arc::new(move |p: &Path, _: &[&Path]| {
+            if let Some(e) = refuse(p) {
+                return Err(e);
+            }
+            let mut seen = seen.lock().unwrap();
+            fs::create_dir_all(&bin)?;
+            fs::rename(p, bin.join(seen.len().to_string()))?;
+            seen.push(p.to_path_buf());
+            Ok(())
+        }),
+        ..quiet()
+    };
+    (sm, gone)
+}
+
+#[test]
+fn an_archive_on_another_volume_sends_the_originals_to_the_bin() {
+    let dir = fresh(9404, Flavour::Core);
+    let files = chat_files(&dir);
+    let (sm, gone) = across(&dir, |_| None);
+    assert!(act_on("archive", KSID, &dir, &sm).unwrap().0);
+    assert!(files.iter().all(|(p, _)| !p.exists()));
+    assert!(archived_whole(&dir, &files));
+    assert_eq!(gone.lock().unwrap().len(), 4);
+}
+
+#[test]
+fn a_bin_that_will_not_take_the_transcript_keeps_the_chat_and_says_why() {
+    let dir = fresh(9405, Flavour::Core);
+    let files = chat_files(&dir);
+    let (sm, _) = across(&dir, |_| Some(std::io::ErrorKind::Unsupported.into()));
+    let (done, say) = act_on("archive", KSID, &dir, &sm).unwrap();
+    assert!(
+        !done && say.contains("cannot go to the Recycle Bin") && say.contains("nothing archived"),
+        "{say}"
+    );
+    assert!(files.iter().all(|(p, t)| holds(p, t)));
+    let claude = dir.join("archive/claude");
+    assert_eq!(fs::read_dir(claude).unwrap().count(), 0, "our copy is gone");
+    assert!(!dir.join("rewritten.txt").exists());
+}
+
+/// A folder the bin took only part of keeps its copy and its place in the
+/// manifest.
+#[test]
+fn a_folder_partly_binned_stays_listed() {
+    let dir = fresh(9406, Flavour::Core);
+    let files = chat_files(&dir);
+    let side = files[1].0.clone();
+    let part = side.clone();
+    let (sm, _) = across(&dir, move |p| {
+        part.starts_with(p).then(|| {
+            fs::remove_file(&part).unwrap();
+            std::io::Error::other("held")
+        })
+    });
+    assert!(act_on("archive", KSID, &dir, &sm).unwrap().0);
+    assert!(!side.exists() && archived_whole(&dir, &files));
+}
+
+#[test]
+fn an_empty_folder_where_the_archive_goes_does_not_block_it() {
+    let dir = fresh(9407, Flavour::Core);
+    let files = chat_files(&dir);
+    fs::create_dir_all(dir.join("archive/claude").join(KSID)).unwrap();
+    let (done, say) = act_on("archive", KSID, &dir, &quiet()).unwrap();
+    assert!(done, "{say}");
+    assert!(archived_whole(&dir, &files));
+}
+
+/// An archive of this chat without its transcript, a leftover only there:
+/// the next archive carries on, and the leftover stays listed.
+#[test]
+fn an_archive_without_its_transcript_is_carried_on_from() {
+    let dir = fresh(9408, Flavour::Core);
+    let files = chat_files(&dir);
+    let dest = dir.join("archive/claude").join(KSID);
+    let only = dest.join(format!("files/0-{KSID}")).join("old.json");
+    put(&only, b"only here");
+    let manifest = json!({"v": 1, "provider": "claude", "id": KSID, "items": [
+        {"from": files[0].0.to_string_lossy(), "stored": format!("files\\9-{KSID}.jsonl"),
+         "transcript": true},
+        {"from": files[0].0.with_extension("").join("gone").to_string_lossy(),
+         "stored": format!("files\\0-{KSID}"), "transcript": false},
+    ]});
+    put(&dest.join("manifest.json"), manifest.to_string().as_bytes());
+    let (done, say) = act_on("archive", KSID, &dir, &quiet()).unwrap();
+    assert!(done, "{say}");
+    assert!(archived_whole(&dir, &files));
+    assert!(holds(&only, "only here"));
+    let m = read_text(&dest.join("manifest.json")).unwrap();
+    assert!(
+        m.contains(&format!("0-{KSID}\"")) && m.contains("gone"),
+        "{m}"
+    );
+}
+
+/// Windows PowerShell writes the tombstones as ANSI.
+#[test]
+fn a_tombstone_is_withdrawn_from_a_file_that_is_not_utf8() {
+    let dir = fresh(9409, Flavour::Core);
+    let tomb = dir.join("rewritten.txt");
+    let other = b"2026-12-01T00:00:00.0000000Z\tC:\\x\\\xc7\xd1\\other.jsonl\r\n";
+    put(&tomb, other);
+    let line = store::add_tombstone(&tomb, Path::new("C:/x/mine.jsonl"), pinned(), utc());
+    store::drop_tombstone(&tomb, &line);
+    assert_eq!(fs::read(&tomb).unwrap(), other);
+}
+
+#[test]
+fn an_archive_that_is_not_this_one_is_left_as_it_is() {
+    for (n, manifest) in [(9410, None), (9411, Some(r#"{"v":1,"items":[]}"#))] {
+        let dir = fresh(n, Flavour::Core);
+        let files = chat_files(&dir);
+        let dest = dir.join("archive").join("claude").join(KSID);
+        let theirs = dest.join("files").join(format!("0-{KSID}.jsonl"));
+        put(&theirs, b"older\n");
+        if let Some(m) = manifest {
+            put(&dest.join("manifest.json"), m.as_bytes());
+        }
+        let (done, say) = act_on("archive", KSID, &dir, &quiet()).unwrap();
+        assert!(!done, "{say}");
+        assert!(holds(&theirs, "older\n"), "{n}");
+        assert!(files.iter().all(|(p, t)| holds(p, t)), "{n}");
+    }
+}
+
+#[cfg(windows)]
+fn junction(at: &Path, to: &Path) {
+    fs::create_dir_all(at.parent().unwrap()).unwrap();
+    let ran = std::process::Command::new("cmd.exe")
+        .args(["/d", "/c", "mklink", "/J"])
+        .arg(at.to_string_lossy().replace('/', "\\"))
+        .arg(to.to_string_lossy().replace('/', "\\"))
+        .output()
+        .unwrap();
+    assert!(ran.status.success(), "mklink /J");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_link_among_a_chats_files_is_not_followed_into_the_archive() {
+    let dir = fresh(9420, Flavour::Core);
+    let files = chat_files(&dir);
+    let outside = dir.join("outside");
+    put(&outside.join("secret.txt"), b"mine");
+    let side = files[0].0.with_extension("");
+    junction(&side.join("link"), &outside);
+    assert!(act_on("archive", KSID, &dir, &quiet()).unwrap().0);
+    assert!(holds(&outside.join("secret.txt"), "mine"));
+    let dest = dir.join("archive").join("claude").join(KSID);
+    let stored = tree(&dest).to_string();
+    assert!(!stored.contains("secret.txt"), "{stored}");
+}
+
+/// The user's own move of `projects`, or of one big project, to another
+/// place is no reason to keep its chats.
+#[cfg(windows)]
+#[test]
+fn a_moved_projects_folder_or_project_does_not_keep_the_chat() {
+    for (n, linked) in [(9430, "projects/C--p-hc"), (9431, "projects")] {
+        let dir = fresh(n, Flavour::Core);
+        let at = dir.join("home").join(linked);
+        let elsewhere = dir.join("elsewhere");
+        fs::create_dir_all(&elsewhere).unwrap();
+        junction(&at, &elsewhere);
+        let files = chat_files(&dir);
+        let (done, say) = act_on("delete", KSID, &dir, &quiet()).unwrap();
+        assert!(done, "{linked}: {say}");
+        assert!(!files[0].0.exists(), "{linked}");
+    }
+}
+
+/// Only those levels: a link further down leads out of the home.
+#[cfg(windows)]
+#[test]
+fn a_link_deeper_than_a_project_is_refused() {
+    let dir = fresh(9432, Flavour::Core);
+    let home = dir.join("home");
+    fs::create_dir_all(dir.join("elsewhere")).unwrap();
+    for at in ["projects/C--p-hc/deep", "tasks/one"] {
+        junction(&home.join(at), &dir.join("elsewhere"));
+        let file = home.join(at).join("a.jsonl");
+        assert!(!guard::unlinked(&file, &[&home]), "{at}");
+    }
+    assert!(guard::unlinked(
+        &home.join("projects/C--p-hc/a.jsonl"),
+        &[&home]
+    ));
+}
+
+/// `..jsonl` has the stem `.`, which would name the whole project folder
+/// and every chat's tasks.
+#[test]
+fn a_stray_dot_jsonl_takes_nothing_that_is_not_its_own() {
+    let dir = fresh(9440, Flavour::Core);
+    let files = chat_files(&dir);
+    let slug = files[0].0.parent().unwrap().to_path_buf();
+    put(&slug.join("..jsonl"), b"{}\n");
+    let _ = act_on("delete", ".", &dir, &quiet());
+    for (p, t) in &files {
+        assert!(holds(p, t), "{} stays", p.display());
+    }
 }

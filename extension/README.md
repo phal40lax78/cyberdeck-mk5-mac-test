@@ -93,7 +93,7 @@ Then open a new terminal and type `chat` for the list of commands.
 - VS Code 1.75 or later.
 - Windows, with Windows PowerShell 5.1 (every Windows has it) or PowerShell 7.
   macOS and Linux need PowerShell 7 and are untested. The native overlay
-  panel is Windows x64 only.
+  panel is for Windows x64 and macOS, untested by hand on a Mac.
 - In a Remote, WSL or SSH window the extension still runs on your local PC:
   the tool folder and the overlay are the local PC's.
 - Claude Code 2.1.259 or later for the queue; the Claude Code extension for

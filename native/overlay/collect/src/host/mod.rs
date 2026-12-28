@@ -402,9 +402,8 @@ pub fn host<S: PanelSpawn>(data: &str, version: &str, rig: Rig<S>) -> Why {
             .map(|t| t.with_timezone(&chrono::Local).format("%H:%M").to_string())
             .unwrap_or_default();
         log.line(&format!(
-            "the Rust host ended unasked {} times in 10 minutes under {version} - not started again until {until}, the next version, or cyberdeck; the lines above say why{}",
-            life::FUSE_STARTS,
-            none_instead(rig.plat)
+            "the Rust host ended unasked {} times in 10 minutes under {version} - not started again until {until}, the next version, or cyberdeck; the lines above say why",
+            life::FUSE_STARTS
         ));
         drop(lock);
         // once per blown fuse, not once per launcher that tries: the page
@@ -496,23 +495,12 @@ pub fn host<S: PanelSpawn>(data: &str, version: &str, rig: Rig<S>) -> Why {
         // the panel will not stay up: nothing is started in its place, and
         // the end counts against the guard
         Why::Panel(pw) => log.line(&format!(
-            "the native panel gave up ({pw}) - the overlay stops; cyberdeck or the next shell starts it again{}",
-            none_instead(rig.plat)
+            "the native panel gave up ({pw}) - the overlay stops; cyberdeck or the next shell starts it again"
         )),
         Why::Restart | Why::Memory | Why::Panics => relaunch(&rig, &paths, open, &log),
         _ => {}
     }
     why
-}
-
-/// What a Mac's log adds where a host gives up: it has PowerShell's overlay,
-/// which is not started by itself here, so no overlay runs.
-fn none_instead(plat: Plat) -> &'static str {
-    if plat.mac {
-        ". No overlay runs now: PowerShell's is not started in its place (overlay.host ps brings it back)"
-    } else {
-        ""
-    }
 }
 
 /// The dying page for a host ending as `why` ([dying::ended]; none for an
@@ -1403,8 +1391,7 @@ fn live<S: PanelSpawn>(
     }
 }
 
-/// What the loop keeps from one pass to the next for the panel
-/// ([Invoke-ChatOverlayCollectLoop](src/overlay-data.ps1)'s $Ctx).
+/// What the loop keeps from one pass to the next for the panel.
 #[derive(Default)]
 struct Between {
     /// the snapshot's `commands`
@@ -1775,8 +1762,14 @@ fn announce<S: PanelSpawn>(
     if n > 3 {
         list += &format!(" and {} more", n - 3);
     }
+    // a Mac's notification takes no click
+    let how = if rig.seams.is_windows {
+        "Click to see them."
+    } else {
+        "Answer on the panel."
+    };
     let mut b = events::Balloon::new(format!(
-        "{} can continue: {list}. Click to see them.",
+        "{} can continue: {list}. {how}",
         crate::notes::ask_count(&j)
     ));
     b.title = format!("Mk.5 - {}", crate::notes::ask_head(&j, now, zone));
@@ -3206,7 +3199,8 @@ mod tests {
     fn an_ask_is_announced_once_in_the_log_a_balloon_and_a_shown_mark() {
         let s = setup("collect-host-ask-announce");
         let (_, key) = limit_chat(&s);
-        let (r, _, _) = own_rig(&s, "hide", 10, all_done);
+        let (mut r, _, _) = own_rig(&s, "hide", 10, all_done);
+        r.seams.is_windows = true;
         assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
         let l = log(&s);
         assert_eq!(
@@ -3220,6 +3214,19 @@ mod tests {
         let ev = std::fs::read_to_string(s.paths.events()).unwrap();
         assert_eq!(ev.matches("can continue: ").count(), 1, "{ev}");
         assert!(ev.contains("1 chat it cut off can continue: "), "{ev}");
+        assert!(ev.contains(". Click to see them."), "{ev}");
+    }
+
+    #[test]
+    fn a_macs_ask_promises_no_click() {
+        let s = setup("collect-host-ask-mac-words");
+        limit_chat(&s);
+        let (mut r, _, _) = own_rig(&s, "hide", 10, all_done);
+        r.seams.is_windows = false;
+        assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
+        let ev = std::fs::read_to_string(s.paths.events()).unwrap();
+        assert!(ev.contains(". Answer on the panel."), "{ev}");
+        assert!(!ev.contains("Click to see"), "{ev}");
     }
 
     /// The job files in the queue folder, parsed.
@@ -4309,32 +4316,6 @@ mod tests {
             ),
             "{l}"
         );
-    }
-
-    #[test]
-    fn a_macs_give_up_says_no_overlay_runs() {
-        let s = setup("collect-host-mac-gave-up");
-        let mac = || {
-            let mut r = rig(&s, None, true, 0);
-            r.plat = Plat {
-                windows: false,
-                mac: true,
-            };
-            r
-        };
-        for _ in 0..3 {
-            let why = host(&s.data.to_string_lossy(), "0.11.22", mac());
-            assert!(matches!(why, Why::Panel(_)), "{why:?}");
-        }
-        assert_eq!(
-            host(&s.data.to_string_lossy(), "0.11.22", mac()),
-            Why::GaveUp
-        );
-        let l = log(&s);
-        let said = ". No overlay runs now: PowerShell's is not started in its place";
-        assert_eq!(l.matches(said).count(), 4, "{l}");
-        assert!(l.contains(&format!("the lines above say why{said}")), "{l}");
-        assert_eq!(*s.relaunched.borrow(), 0);
     }
 
     #[test]

@@ -92,16 +92,12 @@ impl LaunchIo for VectorLaunch {
         None
     }
 
-    fn hub_bridge(&mut self) -> (String, String) {
-        (String::new(), String::new())
+    fn own_exe(&mut self) -> String {
+        String::new()
     }
 
     fn codex_sidebar(&mut self, _: &str) -> bool {
         false
-    }
-
-    fn codex_bridge(&mut self) -> (String, String) {
-        (String::new(), String::new())
     }
 
     fn exe(&mut self, _: &str) -> Result<ExeFound, String> {

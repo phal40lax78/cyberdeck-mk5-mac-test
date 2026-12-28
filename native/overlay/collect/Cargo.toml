@@ -37,16 +37,18 @@ libc = "0.2.191"
 # (src/sys/spawn.rs), and a process's session, for the sign-in time
 # (src/sys/procs.rs), and the user's culture for a watcher's launch
 # (src/sys/mod.rs current_culture). And the Recycle Bin
-# (src/remove/recycle.rs)
+# (src/remove/recycle.rs, its COM call in src/sys/trash.rs)
 windows = { version = "0.62.2", features = [
     "Wdk_System_SystemInformation",
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Security",
     "Win32_Storage_FileSystem",
+    "Win32_System_Com",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_JobObjects",
     "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
     "Win32_System_RemoteDesktop",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",

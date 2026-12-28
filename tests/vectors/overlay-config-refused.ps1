@@ -10,7 +10,7 @@
 #   bare     $Ctx.Config = Get-ChatOverlayConfig, no try anywhere
 #   try      the same inside a try
 #   called   inside a function called from a try: a reload in
-#            Invoke-ChatOverlayCycle, under Invoke-ChatOverlayCollectLoop's
+#            Invoke-ChatOverlayCycle, under a collector loop's
 #   literal  New-ChatOverlayContext's hashtable literal, no try
 #   hosted   the literal called from a try: the host's start
 # The answer is each way's: new, null or old (what Config holds after),
@@ -80,7 +80,7 @@ function Invoke-NvOverlayConfigRefusedWay {
     }
 }
 
-Register-NvVector -Name 'overlay-config-refused' -About 'What $Ctx.Config holds after Get-ChatOverlayConfig (src/overlay-data.ps1) fails on a config it refuses, called five ways, each in a runspace of its own: bare, in a try, in a function called from a try (a reload under Invoke-ChatOverlayCollectLoop), in New-ChatOverlayContext''s hashtable literal, and that literal called from a try (the host''s start). Each answer is new, null, old, threw (the catch ran, Config untouched) or none (no context made).' -Cases {
+Register-NvVector -Name 'overlay-config-refused' -About 'What $Ctx.Config holds after Get-ChatOverlayConfig (src/overlay-data.ps1) fails on a config it refuses, called five ways, each in a runspace of its own: bare, in a try, in a function called from a try (a reload under a collector loop), in New-ChatOverlayContext''s hashtable literal, and that literal called from a try (the host''s start). Each answer is new, null, old, threw (the catch ran, Config untouched) or none (no context made).' -Cases {
     foreach ($c in @(
             @('a config it takes', '{"overlay": {"width": 500}}'),
             @('width as a word', '{"overlay": {"width": "wide"}}'),

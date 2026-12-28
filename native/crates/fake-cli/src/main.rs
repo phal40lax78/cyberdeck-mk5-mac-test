@@ -38,6 +38,8 @@
 //!     two minutes, and writes its pid to the file. It inherits what a
 //!     child of the real CLI would (std's rules: on Windows the pipe ends
 //!     too), so the reader sees no end of file while it lives
+//!   - `write-arg <flag> <file>`: the file's bytes to the path given after
+//!     `<flag>` in this program's arguments, as a verb writes its `--out`
 //!   - `hang`: until killed
 //!   - `exit <code>`: ends the script with the code
 //!
@@ -112,6 +114,10 @@ enum Op {
         ms: u64,
     },
     Grandchild(PathBuf),
+    WriteArg {
+        flag: String,
+        file: PathBuf,
+    },
     Hang,
     Exit(u8),
 }
@@ -227,6 +233,10 @@ fn parse(text: &str, dir: &Path) -> Result<Vec<Op>, Fail> {
                 },
             },
             "grandchild" => Op::Grandchild(path(0)?),
+            "write-arg" => Op::WriteArg {
+                flag: words.first().copied().unwrap_or_default().to_string(),
+                file: path(1)?,
+            },
             "hang" => Op::Hang,
             "exit" => Op::Exit(u8::try_from(num(0)?).map_err(|_| bad(n, "exit wants 0 to 255"))?),
             other => return Err(bad(n, &format!("no op {other}"))),
@@ -332,6 +342,12 @@ fn play(ops: &[Op], stdin_done: &(Mutex<bool>, Condvar)) -> Result<u8, Fail> {
                     .env_remove("FAKE_SCRIPT")
                     .spawn()?;
                 fs::write(pidfile, child.id().to_string())?;
+            }
+            Op::WriteArg { flag, file } => {
+                let mut args = std::env::args_os().skip_while(|a| *a != flag.as_str());
+                if let Some(to) = args.nth(1) {
+                    fs::write(to, fs::read(file)?)?;
+                }
             }
             Op::Hang => loop {
                 thread::sleep(Duration::from_secs(3600));

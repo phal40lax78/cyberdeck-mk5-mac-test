@@ -147,7 +147,11 @@ pub fn overlay_config(cfg: &Value, plat: Plat, fl: Flavour) -> Option<OverlayCon
         Some(one_of(&text(n, d)?, words, fl))
     };
     let panel = word("panel", "", &["ps", "native"])?;
-    let d = if plat.windows { "rust" } else { "ps" };
+    let d = if plat.windows || plat.mac {
+        "rust"
+    } else {
+        "ps"
+    };
     Some(OverlayConfig {
         width: int("width", 380, 260, 800)?,
         max_rows: int("maxRows", 8, 1, 30)?,

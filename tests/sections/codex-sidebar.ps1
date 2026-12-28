@@ -236,6 +236,51 @@ try {
     $csFixture = @([System.IO.File]::ReadAllLines((Join-Path $here 'fixtures\stream\codex-done.jsonl'), $utf8) | Where-Object { $_.Trim() } | ForEach-Object { $_.Replace('{{SESSION}}', '00000000-0000-4000-8000-000000000000') })
     Check 'the bridge, not taken: the route line, then codex''s own lines through, whole, and its exit code' (
         $csCode -eq 0 -and $csLines[0] -eq '{"type":"chatq.sidebar","route":"headless","why":"not taken"}' -and (($csLines | Select-Object -Skip 1) -join "`n") -eq ($csFixture -join "`n")) ($csLines -join ' | ')
+
+    # --- chatqd's own words for the same run (run-tests.ps1 -Chatqd) -------------
+    if ($suiteChatqd) {
+        $env:CHATQ_NATIVE_SEAMS = $csSeams
+        function Invoke-CsNative($Thread, [string]$MsgId, [string]$Prompt, [switch]$Cancel) {
+            $line = ConvertTo-ChatqArgLine @('exec', 'resume', '--json', '--skip-git-repo-check', '-c', 'sandbox_mode=workspace-write', $Thread.Id, '-') -Exe (Find-ChatqExe codex)
+            $a = @('sidebar-run', '--root', [string]$script:ChatRoot, '--thread', $Thread.Id, '--rollout', $Thread.Path, '--msg-id', $MsgId,
+                '--exe', (Find-ChatqExe codex), '--arg-line', [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($line)))
+            if ($Cancel) { $a += '--cancel' }
+            $got = [System.Collections.Generic.List[string]]::new()
+            $p = Invoke-ChatqProcess -Exe (Join-Path $suiteBin 'chatqd.exe') -ArgList $a -WorkDir $projA -StdIn $Prompt -OnLine { param($x) $got.Add($x) } -TimeoutSec 90
+            [pscustomobject]@{ Code = $p.ExitCode; Lines = @($got); Text = "exit $($p.ExitCode): $($got -join ' | ') $($p.StdErr)" }
+        }
+        $r = Set-CsCase 'native-taken'
+        $csN = Invoke-CsNative $csA 'chatq-native-1' 'native prompt'
+        $csNo = @($csN.Lines | ForEach-Object { $_ | ConvertFrom-Json })
+        Check 'chatqd sidebar-run, taken: the lines codex exec --json would write, led by the route, exit 0 - one add, codex exec never ran' (
+            $csN.Code -eq 0 -and ($csNo.type -join ',') -eq 'chatq.sidebar,thread.started,turn.started,item.completed,turn.completed' -and $csNo[0].route -eq 'sidebar' -and
+            $csNo[1].thread_id -eq $csA.Id -and $csNo[3].item.text -eq 'fake sidebar reply: native prompt' -and
+            @(Get-CsRpc $r | Where-Object { $_.method -eq 'thread/queue/add' }).Count -eq 1 -and -not (Test-CsExecRan $r)) $csN.Text
+        $r = Set-CsCase 'native-headless' @{ codexTakeSec = 1 }
+        $csN = Invoke-CsNative $csB 'chatq-native-2' 'native nobody takes'
+        $csStdin = if (Test-CsExecRan $r) { [System.IO.File]::ReadAllText((Join-Path $r 'stdin.bin'), $utf8) } else { '' }
+        $csFixture = @([System.IO.File]::ReadAllLines((Join-Path $here 'fixtures\stream\codex-done.jsonl'), $utf8) | Where-Object { $_.Trim() } | ForEach-Object { $_.Replace('{{SESSION}}', '00000000-0000-4000-8000-000000000000') })
+        Check 'chatqd sidebar-run, not taken: taken back, then the headless codex with the prompt on stdin, its lines through whole, its exit code' (
+            $csN.Code -eq 0 -and $csN.Lines[0] -eq '{"type":"chatq.sidebar","route":"headless","why":"not taken"}' -and
+            (($csN.Lines | Select-Object -Skip 1) -join "`n") -eq ($csFixture -join "`n") -and @(Get-CsQueue).Count -eq 0 -and $csStdin -eq 'native nobody takes') "$($csN.Text) [$csStdin]"
+        $r = Set-CsCase 'native-cancel'
+        $null = Invoke-ChatqCodexRpc -Method 'thread/queue/add' -Experimental -CodexHome $codexHome -Params ([ordered]@{ threadId = $csJ.Id; clientUserMessageId = 'chatq-native-3'; input = @([ordered]@{ type = 'text'; text = 'queued'; text_elements = @() }) })
+        $csHadItem = @(Get-CsQueue).Count
+        $csN = Invoke-CsNative $csJ 'chatq-native-3' '' -Cancel
+        Check 'chatqd sidebar-run --cancel takes the queued item back, runs no turn, writes nothing, exits 0' (
+            $csHadItem -eq 1 -and @(Get-CsQueue).Count -eq 0 -and $csN.Code -eq 0 -and $csN.Lines.Count -eq 0 -and -not (Test-CsExecRan $r)) "had $csHadItem now $(@(Get-CsQueue).Count) $($csN.Text)"
+        # the whole way: the native watcher queues the job through its own
+        # words, and a cancel takes the item back
+        $r = Set-CsCase 'native-watch' @{ codexTakeSec = 120 }
+        $csQ = New-TestJob $csJ.Title 'watched, then cancelled'
+        $csW = Invoke-NativeWatcherCancel 'codex' $csQ.id @{ codexTakeSec = 120; codexPollSec = 0.5; codexGoneSec = 2; codexRpcSec = 4; codexSidebarProcs = $true } {
+            @(Get-CsQueue).Count -eq 1
+        }
+        Check 'a native watcher''s sidebar job, cancelled: queued once, then deleted; the job failed as cancelled, codex exec never ran, no PowerShell started' (
+            $csW.Asked -and $csW.Exited -and $csW.Job.state -eq 'failed' -and $csW.Job.result.reason -eq 'cancelled' -and -not $csW.ScriptRan -and @(Get-CsQueue).Count -eq 0 -and
+            @(Get-CsRpc $r | Where-Object { $_.method -eq 'thread/queue/add' }).Count -eq 1 -and
+            @(Get-CsRpc $r | Where-Object { $_.method -eq 'thread/queue/delete' }).Count -ge 1 -and -not (Test-CsExecRan $r)) "queue $(@(Get-CsQueue).Count); $((Get-CsRpc $r | ForEach-Object method) -join ','); $($csW.Text)"
+    }
 }
 finally {
     Stop-FakeCodexSidebar $csSide

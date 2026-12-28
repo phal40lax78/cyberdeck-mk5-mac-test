@@ -1,0 +1,347 @@
+//! The phone board's archive and delete of one Claude chat
+//! ([Invoke-ChatqPhoneChatAct](src/phone-board.ps1)), for
+//! `chatq-overlay --chat-act`, which chatqd starts. Every check comes before
+//! the first write, and any doubt keeps the chat and says why. The delete
+//! itself is the panel's [super::by_id], the chat's files into the Recycle
+//! Bin; where the bin cannot keep them the chat stays.
+
+use super::{Cx, Gate, RemoveEnv, RemoveSeams, archive, by_id, job_paths, no_bin, store::there};
+use crate::background::update_background;
+use crate::types::{Entry, Pass, TextEntry, TextState};
+use crate::words::text;
+use chatq_core::json::{get, ieq, truthy};
+use chatq_core::movedon::{Shown, moved_on};
+use chatq_core::time::Instant;
+use serde_json::Value;
+use std::cell::Cell;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// The act asked for: the chat as the phone's board showed it.
+pub struct Ask<'a> {
+    pub archive: bool,
+    pub sid: &'a str,
+    pub cwd: &'a str,
+    pub title: &'a str,
+    /// the transcript chatqd found for the pick
+    pub transcript: &'a Path,
+    /// when the board was made, and the transcript's length then
+    pub since: Option<Instant>,
+    pub since_len: Option<i64>,
+}
+
+/// How it ended: whether the chat went, the line for the phone, and, for a
+/// doubt, a fixed reason for replies.log.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Outcome {
+    pub ok: bool,
+    pub say: String,
+    pub why: Option<&'static str>,
+}
+
+fn kept(say: String) -> Outcome {
+    Outcome {
+        ok: false,
+        say,
+        why: None,
+    }
+}
+
+/// PowerShell's catch: the chat is kept, and replies.log gets the reason.
+fn doubt(archive: bool, why: &'static str) -> Outcome {
+    let done = if archive { "archived" } else { "deleted" };
+    Outcome {
+        ok: false,
+        say: format!("that chat could not be {done} - replies.log at the PC says why"),
+        why: Some(why),
+    }
+}
+
+/// `bin` is [super::binok::takes]: a test's own says what it likes.
+pub fn run(
+    ask: &Ask,
+    env: &RemoveEnv,
+    seams: &RemoveSeams,
+    bin: Arc<dyn Fn(&Path) -> bool + Send + Sync>,
+) -> Outcome {
+    let act = if ask.archive { "archive" } else { "delete" };
+    if !there(ask.transcript) {
+        return kept("that chat is gone".into());
+    }
+    let Some(paths) = job_paths(env) else {
+        return doubt(ask.archive, "no data folder");
+    };
+    let e = &env.env;
+    let shown = Shown {
+        since: ask.since,
+        since_len: ask.since_len,
+        path: &ask.transcript.to_string_lossy(),
+        provider: "claude",
+        session_id: ask.sid,
+        ..Shown::default()
+    };
+    match moved_on(&paths, &shown, e.fl, e.zone, (seams.now)()) {
+        Some(m) if m.why.is_none() => {}
+        Some(_) => {
+            return kept(
+                "that chat moved on at the PC - the list is out of date, refresh it".into(),
+            );
+        }
+        None => return doubt(ask.archive, "whether the chat moved on cannot be told"),
+    }
+    // nothing the bin will not take is ever removed, whatever finds it later
+    let checked = |real: super::Bin| -> super::Bin {
+        let takes = bin.clone();
+        Arc::new(move |p, roots| {
+            if takes(p) {
+                real(p, roots)
+            } else {
+                Err(std::io::ErrorKind::Unsupported.into())
+            }
+        })
+    };
+    let mut strict = seams.clone();
+    strict.bin = checked(seams.bin.clone());
+    strict.keep = checked(seams.keep.clone());
+    let mut cx = Cx {
+        env,
+        seams: &strict,
+        procs: None,
+        keep_unbinned: true,
+    };
+    if !registry_reads(env) {
+        return doubt(ask.archive, "the registry of open chats cannot be read");
+    }
+    let Ok(live) = cx.live() else {
+        return doubt(ask.archive, "the open chats cannot be told");
+    };
+    if working_in_background(&cx, ask, &live) {
+        return kept(format!(
+            "that chat still has work running in the background - {act} it once that ends"
+        ));
+    }
+    let gate = Holds {
+        env,
+        seams: &strict,
+        paths,
+        sid: ask.sid,
+        archive: ask.archive,
+        transcript: ask.transcript,
+        bin: bin.as_ref(),
+        doubt: Cell::new(None),
+    };
+    let done = by_id(
+        &mut cx,
+        ask.sid,
+        ask.cwd,
+        ask.title,
+        &live,
+        ask.archive,
+        Some(&gate),
+    );
+    if let Some(why) = gate.doubt.get() {
+        return doubt(ask.archive, why);
+    }
+    match done {
+        Ok((ok, say, _)) => Outcome { ok, say, why: None },
+        Err(_) => doubt(
+            ask.archive,
+            "a file of the overlay or of the chat would not do",
+        ),
+    }
+}
+
+/// Every entry of the registry there to be read: one that is not would be a
+/// chat at work taken for a closed one.
+fn registry_reads(env: &RemoveEnv) -> bool {
+    let dir = env.env.claude_home.join("sessions");
+    let files = match std::fs::read_dir(&dir) {
+        Ok(rd) => rd,
+        Err(e) => return e.kind() == std::io::ErrorKind::NotFound,
+    };
+    files.into_iter().all(|f| {
+        let Ok(f) = f else { return false };
+        let name = f.file_name().to_string_lossy().into_owned();
+        let entry = name
+            .to_ascii_lowercase()
+            .strip_suffix(".json")
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        !entry || chatq_core::fsx::read_json(&f.path(), env.env.fl).is_some() || !there(&f.path())
+    })
+}
+
+/// An idle chat's workflow, agent or shell dies with it, and the registry
+/// says nothing of them: the overlay's own reading, whole.
+fn working_in_background(cx: &Cx, ask: &Ask, live: &[Entry]) -> bool {
+    let own: Vec<Entry> = live
+        .iter()
+        .filter(|e| {
+            ieq(&e.session_id, ask.sid) && (e.kind.is_empty() || ieq(&e.kind, "interactive"))
+        })
+        .cloned()
+        .collect();
+    if own.is_empty() {
+        return false;
+    }
+    let mut texts = TextState::default();
+    let entry = TextEntry {
+        path: Some(ask.transcript.to_path_buf()),
+        ..TextEntry::default()
+    };
+    texts.text.insert(ask.sid.to_string(), entry);
+    let e = &cx.env.env;
+    let seams = cx.seams.seams();
+    let mut pass = Pass::start(cx.now(), e.zone);
+    pass.slice_ms = i64::MAX;
+    let out = update_background(
+        &mut Default::default(),
+        &own,
+        live,
+        &texts,
+        &pass,
+        true,
+        &seams,
+        e,
+    );
+    out.contains_key(ask.sid)
+}
+
+/// The job holds ([Test-ChatJobsHold](src/chatrm.ps1)), the bin and the
+/// archive's place, inside [by_id].
+struct Holds<'a> {
+    env: &'a RemoveEnv,
+    seams: &'a RemoveSeams,
+    paths: chatq_core::paths::Paths,
+    sid: &'a str,
+    archive: bool,
+    transcript: &'a Path,
+    bin: &'a (dyn Fn(&Path) -> bool + Send + Sync),
+    doubt: Cell<Option<&'static str>>,
+}
+
+impl Holds<'_> {
+    /// The chat's jobs, or None where the queue will not all read.
+    fn jobs(&self) -> Option<Vec<Value>> {
+        let e = &self.env.env;
+        match std::fs::read_dir(&self.env.queue_dir) {
+            Ok(rd) => {
+                for f in rd {
+                    let p: PathBuf = f.ok()?.path();
+                    let json = p
+                        .extension()
+                        .is_some_and(|x| x.eq_ignore_ascii_case("json"));
+                    if json && p.is_file() && chatq_core::fsx::read_json(&p, e.fl).is_none() {
+                        return None;
+                    }
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return None,
+        }
+        let all = chatq_core::jobs::get_jobs(&self.env.queue_dir, e.fl, e.zone);
+        Some(
+            all.into_iter()
+                .filter(|j| ieq(&text(get(Some(j), "sessionId")), self.sid))
+                .collect(),
+        )
+    }
+
+    fn unreadable(&self) -> Option<String> {
+        self.doubt.set(Some("the queue cannot be read"));
+        Some(String::new())
+    }
+
+    fn held(&self, t: &str, held: &[&Value]) -> Option<String> {
+        if held.is_empty() {
+            return None;
+        }
+        let nums: Vec<String> = held
+            .iter()
+            .map(|j| format!("#{}", text(get(Some(j), "seq"))))
+            .collect();
+        let drop = if self.archive {
+            "chatarchive"
+        } else {
+            "chatrm"
+        };
+        Some(format!(
+            "{t} has {} queued for it - kept. {drop} -DropJobs drops them first.",
+            nums.join(" ")
+        ))
+    }
+}
+
+fn state(j: &Value, s: &str) -> bool {
+    ieq(&text(get(Some(j), "state")), s)
+}
+
+/// A continue auto-continue queued is no reason to keep a chat.
+fn parked_continue(j: &Value) -> bool {
+    state(j, "queued") && truthy(get(Some(j), "auto"))
+}
+
+impl Gate for Holds<'_> {
+    fn refuse(&self, file: &Path, id: &str, t: &str) -> Option<String> {
+        let Some(jobs) = self.jobs() else {
+            return self.unreadable();
+        };
+        let held: Vec<&Value> = jobs
+            .iter()
+            .filter(|j| state(j, "running") || (state(j, "queued") && !parked_continue(j)))
+            .collect();
+        if let Some(say) = self.held(t, &held) {
+            return Some(say);
+        }
+        // the file the checks above read, and no other
+        let real = |p: &Path| std::fs::canonicalize(p).ok();
+        let same = real(file).is_some_and(|f| Some(f) == real(self.transcript));
+        if !same {
+            self.doubt
+                .set(Some("the chat has another transcript beside this one"));
+            return Some(String::new());
+        }
+        if self.archive {
+            // one this chat's own archive left half way is finished
+            let dest = self.env.archive_dir.join("claude").join(id);
+            let found = archive::standing(&dest, id, file, self.env.env.fl);
+            if matches!(found, archive::Standing::Taken) {
+                return Some(format!(
+                    "{t} could not be archived - another process holds it, or it is archived already."
+                ));
+            }
+            return None;
+        }
+        let home = &self.env.env.claude_home;
+        let mut all = super::leftovers::of(file, home, self.env.env.fl);
+        all.push(file.to_path_buf());
+        if all.iter().any(|p| there(p) && !(self.bin)(p)) {
+            return Some(no_bin(t));
+        }
+        None
+    }
+
+    fn before(&self, t: &str) -> Option<String> {
+        let e = &self.env.env;
+        let Some(jobs) = self.jobs() else {
+            return self.unreadable();
+        };
+        for j in jobs.iter().filter(|j| parked_continue(j)) {
+            chatq_core::jobstore::remove_job(
+                &self.paths,
+                j,
+                "chatrm",
+                e.fl,
+                e.zone,
+                (self.seams.now)(),
+            );
+        }
+        let Some(jobs) = self.jobs() else {
+            return self.unreadable();
+        };
+        let held: Vec<&Value> = jobs
+            .iter()
+            .filter(|j| state(j, "running") || state(j, "queued"))
+            .collect();
+        self.held(t, &held)
+    }
+}

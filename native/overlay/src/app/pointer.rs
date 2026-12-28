@@ -3387,6 +3387,7 @@ impl App {
 
     /// Character view has no tooltips: the game's HUD shows none.
     pub(super) fn want_tip(&mut self, text: String) {
+        let text = model::tip_said(text, cfg!(target_os = "macos"));
         if self.hud_shown {
             self.hide_tip();
         } else if self.tip_want.as_ref().is_none_or(|(t, _)| *t != text) {

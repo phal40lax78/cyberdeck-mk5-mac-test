@@ -1,8 +1,8 @@
-//! A codex app-server session that asks the one question the probe has:
-//! `account/rateLimits/read`. It follows
+//! A codex app-server session that asks one question: the probe's
+//! `account/rateLimits/read`, or a sidebar run's `thread/queue/*`. It follows
 //! [Start-ChatqCodexRpc](src/codex-appserver.ps1),
 //! [Receive-ChatqCodexRpc](src/codex-appserver.ps1) and
-//! [Close-ChatqCodexRpc](src/codex-appserver.ps1) for that one request. Every
+//! [Close-ChatqCodexRpc](src/codex-appserver.ps1) for one request. Every
 //! message it reads or writes is [chatq_core::codexrpc]'s, so the overlay and
 //! chatqd read a line the same way; each keeps its own process code.
 //!
@@ -13,7 +13,7 @@ use super::run::read_lines;
 use super::version::Versions;
 use crate::sys::{self, Piped};
 use chatq_core::clifind::version_ok;
-use chatq_core::codexrpc::{self, Heard, INITIALIZE_ID, RATE_LIMITS_ID};
+use chatq_core::codexrpc::{self, Heard, INITIALIZE_ID, REQUEST_ID};
 use chatq_core::runenv::{System, block, child_env};
 use chatq_core::time::Flavour;
 use serde_json::Value;
@@ -97,6 +97,41 @@ pub fn read(
     find_exe: &mut dyn FnMut() -> Option<String>,
     versions: &mut Versions,
 ) -> Answer {
+    ask(
+        session,
+        find_exe,
+        versions,
+        false,
+        &codexrpc::rate_limits_read(),
+    )
+}
+
+/// [read] for any one request: `thread/queue/*` with `experimental`, as
+/// Invoke-ChatqCodexRpc's `-Experimental` asks for them.
+#[cfg_attr(not(windows), allow(dead_code))] // `sidebar-run` alone asks
+pub fn call(
+    session: &Session,
+    find_exe: &mut dyn FnMut() -> Option<String>,
+    versions: &mut Versions,
+    method: &str,
+    params: &Value,
+) -> Answer {
+    ask(
+        session,
+        find_exe,
+        versions,
+        true,
+        &codexrpc::request(method, params),
+    )
+}
+
+fn ask(
+    session: &Session,
+    find_exe: &mut dyn FnMut() -> Option<String>,
+    versions: &mut Versions,
+    experimental: bool,
+    request: &str,
+) -> Answer {
     let start = Instant::now();
     let deadline = start + session.limits.deadline;
     let ended = |result: Option<Value>,
@@ -164,7 +199,12 @@ pub fn read(
         let _ = io::copy(&mut e, &mut io::sink());
     });
     let lines = read_lines(stdout, session.fl);
-    let said = converse(&mut stdin, &lines, deadline, session.client_version);
+    let hello = if experimental {
+        codexrpc::initialize_experimental(session.client_version)
+    } else {
+        codexrpc::initialize(session.client_version)
+    };
+    let said = converse(&mut stdin, &lines, deadline, &hello, request);
     // End of stdin is the server's own way out; one that is still there a
     // moment later is ended with all it started.
     drop(stdin);
@@ -189,18 +229,19 @@ fn converse(
     stdin: &mut dyn Write,
     lines: &Receiver<String>,
     deadline: Instant,
-    client_version: &str,
+    hello: &str,
+    request: &str,
 ) -> Result<Reply, String> {
-    if !send(stdin, &codexrpc::initialize(client_version)) {
+    if !send(stdin, hello) {
         return Err("exited".into());
     }
     if let Err(e) = receive(stdin, lines, deadline, INITIALIZE_ID)? {
         return Err(format!("initialize: {e}"));
     }
-    if !send(stdin, &codexrpc::initialized()) || !send(stdin, &codexrpc::rate_limits_read()) {
+    if !send(stdin, &codexrpc::initialized()) || !send(stdin, request) {
         return Err("exited".into());
     }
-    receive(stdin, lines, deadline, RATE_LIMITS_ID)
+    receive(stdin, lines, deadline, REQUEST_ID)
 }
 
 /// One message, one line, UTF-8 with no BOM. False when it cannot be
@@ -275,7 +316,14 @@ mod tests {
             r#"{"method":"remoteControl/status/changed","params":{}}"#,
             r#"{"id":1,"result":{"rateLimits":{}}}"#,
         ]);
-        let got = converse(&mut sent, &rx, soon(), "1.2.3").unwrap();
+        let got = converse(
+            &mut sent,
+            &rx,
+            soon(),
+            &codexrpc::initialize("1.2.3"),
+            &codexrpc::rate_limits_read(),
+        )
+        .unwrap();
         assert_eq!(got, Ok(Some(serde_json::json!({"rateLimits": {}}))));
         assert_eq!(
             written(&sent),
@@ -295,7 +343,14 @@ mod tests {
             r#"{"id":"srv-7","method":"item/tool/requestUserInput","params":{}}"#,
             r#"{"id":1,"result":{"ok":true}}"#,
         ]);
-        let got = converse(&mut sent, &rx, soon(), "1").unwrap();
+        let got = converse(
+            &mut sent,
+            &rx,
+            soon(),
+            &codexrpc::initialize("1"),
+            &codexrpc::rate_limits_read(),
+        )
+        .unwrap();
         assert_eq!(got, Ok(Some(serde_json::json!({"ok": true}))));
         let said = written(&sent);
         assert_eq!(
@@ -312,12 +367,25 @@ mod tests {
             r#"{"id":1,"result":{"cut"#,
             r#"{"id":1,"result":{"late":1}}"#,
         ]);
-        let got = converse(&mut sent, &rx, soon(), "1").unwrap();
+        let got = converse(
+            &mut sent,
+            &rx,
+            soon(),
+            &codexrpc::initialize("1"),
+            &codexrpc::rate_limits_read(),
+        )
+        .unwrap();
         assert_eq!(got, Err("a reply that could not be read".into()));
         // the same unreadable line under another id is skipped
         let rx = fed(&[r#"{"id":0,"result":{}}"#, r#"{"id":2,"result":{"cut"#]);
         assert_eq!(
-            converse(&mut Vec::new(), &rx, soon(), "1"),
+            converse(
+                &mut Vec::new(),
+                &rx,
+                soon(),
+                &codexrpc::initialize("1"),
+                &codexrpc::rate_limits_read()
+            ),
             Err("exited".into())
         );
     }
@@ -327,7 +395,13 @@ mod tests {
         let mut sent = Vec::new();
         let rx = fed(&[r#"{"id":0,"error":{"code":-1,"message":"nope"}}"#]);
         assert_eq!(
-            converse(&mut sent, &rx, soon(), "1"),
+            converse(
+                &mut sent,
+                &rx,
+                soon(),
+                &codexrpc::initialize("1"),
+                &codexrpc::rate_limits_read()
+            ),
             Err("initialize: nope".into())
         );
         assert_eq!(written(&sent).len(), 1);
@@ -341,7 +415,8 @@ mod tests {
             &mut Vec::new(),
             &rx,
             Instant::now() + Duration::from_millis(300),
-            "1",
+            &codexrpc::initialize("1"),
+            &codexrpc::rate_limits_read(),
         );
         assert_eq!(got, Err("timed out".into()));
         assert!(t.elapsed() < Duration::from_secs(3));
@@ -352,7 +427,13 @@ mod tests {
     fn a_server_that_ends_is_exited() {
         let rx = fed(&[r#"{"id":0,"result":{}}"#]);
         assert_eq!(
-            converse(&mut Vec::new(), &rx, soon(), "1"),
+            converse(
+                &mut Vec::new(),
+                &rx,
+                soon(),
+                &codexrpc::initialize("1"),
+                &codexrpc::rate_limits_read()
+            ),
             Err("exited".into())
         );
     }
@@ -369,7 +450,16 @@ mod tests {
             }
         }
         let rx = fed(&[]);
-        assert_eq!(converse(&mut Gone, &rx, soon(), "1"), Err("exited".into()));
+        assert_eq!(
+            converse(
+                &mut Gone,
+                &rx,
+                soon(),
+                &codexrpc::initialize("1"),
+                &codexrpc::rate_limits_read()
+            ),
+            Err("exited".into())
+        );
     }
 
     #[test]

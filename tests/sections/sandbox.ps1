@@ -547,6 +547,52 @@ $script:SeamsAtStart = @{ Stop = $script:ChatStopSeam; Parent = $script:ChatPare
 # records each request as {method, body, tokenOk} in .Seen - never the header.
 # The token is a made-up one. Any other method is a 404, recorded.
 $script:FakeHubToken = 'fake-csrf-0000'
+function Invoke-NativeWatcherCancel([string]$Name, [string]$Id, [hashtable]$Seams, [scriptblock]$Ready) {
+    # One queued job run by a real `chatqd watch` over a root of its own, and
+    # cancelled once $Ready says its prompt is out. The job's files move there,
+    # so no other job of the sandbox is picked up; the alerts are captured; its
+    # --script is a stub that only says it was run.
+    $root = Join-Path $sb "native-watch-$Name"
+    Remove-Item -LiteralPath $root -Recurse -Force -EA SilentlyContinue
+    $queue = Join-Path $root 'data\queue'
+    $cap = Join-Path $root 'capture'
+    $userHome = Join-Path $root 'home'
+    foreach ($d in $queue, $cap, $userHome) { $null = New-Item -ItemType Directory -Path $d -Force }
+    [System.IO.File]::WriteAllText((Join-Path $root 'data\config.json'), '{}', $utf8)
+    $j = Find-ChatqJob $Id -Exact
+    foreach ($f in (Get-ChatqPromptPath $j), (Join-Path $script:ChatqQueueDir "$Id.json")) { Move-Item -LiteralPath $f -Destination $queue }
+    $ran = Join-Path $root 'script-ran.txt'
+    $stub = Join-Path $root 'stub.ps1'
+    [System.IO.File]::WriteAllText($stub, "[System.IO.File]::AppendAllText('$ran', 'ran'); exit 1", $utf8)
+    $all = @{ capture = $cap; spawn = $true }
+    foreach ($k in $Seams.Keys) { $all[$k] = $Seams[$k] }
+    $seamFile = Join-Path $root 'seams.json'
+    [System.IO.File]::WriteAllText($seamFile, ($all | ConvertTo-Json), $utf8)
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = Join-Path $suiteBin 'chatqd.exe'
+    $psi.Arguments = 'watch --root "' + $root + '" --script "' + $stub + '" --ps "' + (Get-Process -Id $PID).Path + '"'
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.EnvironmentVariables['CHATQ_NATIVE_SEAMS'] = $seamFile
+    $psi.EnvironmentVariables['USERPROFILE'] = $userHome
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $asked = $false
+    try {
+        $until = (Get-Date).AddSeconds(60)
+        while (-not $asked -and -not $p.HasExited -and (Get-Date) -lt $until) {
+            if (& $Ready) { [System.IO.File]::WriteAllText((Join-Path $queue "$Id.cancel"), '', $utf8); $asked = $true }
+            else { Start-Sleep -Milliseconds 100 }
+        }
+        $exited = $p.WaitForExit(60000)
+    }
+    finally { if (-not $p.HasExited) { $p.Kill() } }
+    $job = @(Get-ChildItem -LiteralPath (Join-Path $root 'data') -Recurse -Filter "$Id.json" -File | Select-Object -First 1 | ForEach-Object { [System.IO.File]::ReadAllText($_.FullName, $utf8) | ConvertFrom-Json })
+    $log = (@(Get-ChildItem -LiteralPath (Join-Path $root 'data\logs') -Filter '*.log' -File -EA SilentlyContinue | ForEach-Object { [System.IO.File]::ReadAllText($_.FullName) }) -join "`n")
+    [pscustomobject]@{
+        Asked = $asked; Exited = $exited; Job = $(if ($job.Count) { $job[0] }); Log = $log; ScriptRan = (Test-Path -LiteralPath $ran)
+        Text = "asked $asked, exited $exited, job $($job[0].state) $($job[0].result.reason), script ran $(Test-Path -LiteralPath $ran); $log"
+    }
+}
 function Start-FakeAgyHub {
     param([string]$AgyHome, [hashtable]$Chats = @{}, [switch]$NoFile)
     $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)

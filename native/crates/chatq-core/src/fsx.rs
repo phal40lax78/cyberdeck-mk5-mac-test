@@ -73,6 +73,11 @@ pub fn drop_dots(path: &Path) -> PathBuf {
 /// swapped in, so a reader never sees half a file. Up to 5 tries, 100·n ms
 /// apart, as a reader holding the file open is waited out there.
 pub fn save_text(path: &Path, text: &str) -> io::Result<()> {
+    save_bytes(path, text.as_bytes())
+}
+
+/// [save_text] of bytes, for a file whose encoding is another writer's.
+pub fn save_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
@@ -81,7 +86,7 @@ pub fn save_text(path: &Path, text: &str) -> io::Result<()> {
     let tmp = Path::new(&tmp);
     let mut tries = 1;
     loop {
-        let r = fs::write(tmp, text.as_bytes()).and_then(|()| {
+        let r = fs::write(tmp, bytes).and_then(|()| {
             if path.exists() {
                 replace(tmp, path)
             } else {

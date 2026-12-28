@@ -50,29 +50,6 @@ fn state(config: &Path) -> String {
     )
 }
 
-fn clear(dir: &Path, i: &Value) -> Value {
-    let (codex, copilot) = (dir.join("codex"), dir.join("copilot"));
-    fs::create_dir_all(&codex).expect("codex");
-    fs::create_dir_all(copilot.join("hooks")).expect("copilot");
-    for (key, path) in [
-        ("codex", codex.join("hooks.json")),
-        ("copilot", copilot.join("hooks").join("chatq-permit.json")),
-    ] {
-        let bytes = match &i[key] {
-            Value::Null => continue,
-            Value::String(s) => s.as_bytes().to_vec(),
-            v => v
-                .as_array()
-                .expect("bytes")
-                .iter()
-                .map(|b| u8::try_from(b.as_u64().expect("a byte")).expect("a byte"))
-                .collect(),
-        };
-        fs::write(path, bytes).expect("a hook file");
-    }
-    json!({"clear": askchange::cli_hooks_clear(&i["config"], &codex, &copilot)})
-}
-
 fn change(dir: &Path, i: &Value, fl: Flavour) -> Value {
     let p = Paths::new(dir.to_str().expect("a UTF-8 path"));
     let claude_home = dir.join("claude");
@@ -185,12 +162,7 @@ fn ask_change_vectors() {
         let i = &case.input;
         for fl in case.flavours() {
             let dir = scratch(&case.name, fl);
-            let got = if i["op"] == "clear" {
-                clear(&dir, i)
-            } else {
-                change(&dir, i, fl)
-            };
-            report.check(&case, fl, &got);
+            report.check(&case, fl, &change(&dir, i, fl));
         }
     }
     report.finish();

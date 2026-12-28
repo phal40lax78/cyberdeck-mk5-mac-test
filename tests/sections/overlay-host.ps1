@@ -71,17 +71,8 @@ try {
     Check 'close and phone are the headless host''s, not in its panel''s commands; lock is; a plain context keeps close' (
         (@($hsSv.commands | ForEach-Object { $_.verb }) -join ',') -eq 'lock' -and (@($hsSp.commands | ForEach-Object { $_.verb }) -join ',') -eq 'close') "$(@($hsSv.commands | ForEach-Object { $_.verb }) -join ',') / $(@($hsSp.commands | ForEach-Object { $_.verb }) -join ',')"
 
-    # a command between passes starts the next at once (-WakeMs)
-    Remove-Item -LiteralPath $script:ChatOverlayCmdPath -Force -EA SilentlyContinue
-    $script:HsPass = 0
-    $hsSw = [System.Diagnostics.Stopwatch]::StartNew()
-    $hsWake = Invoke-ChatOverlayCollectLoop (New-ChatOverlayContext) -IntervalMs 6000 -MaxCycles 2 -WakeMs 50 -OnCycle {
-        param($s) $script:HsPass++; if ($script:HsPass -eq 1) { Send-ChatOverlayCommand 'lock' } }
-    $hsMs = $hsSw.ElapsedMilliseconds
-    Check 'the collector loop with -WakeMs: a command come in between passes starts the next at once, not after the interval' ($hsWake -eq 'max' -and $hsMs -lt 5000) "$hsWake $hsMs ms"
-    # an overlay-cmd no pass can take (held open, no sharing) wakes no wait:
-    # the passes keep their interval, said once in overlay.log, and once it
-    # is let go the next pass takes it
+    # an overlay-cmd no pass can take (held open, no sharing): said once in
+    # overlay.log, and once it is let go the next pass takes it
     Remove-Item -LiteralPath $script:ChatOverlayCmdPath -Force -EA SilentlyContinue
     Send-ChatOverlayCommand 'lock'
     foreach ($k in @($script:ChatOverlayLogSeen.Keys)) { if ("$k" -like 'overlay-cmd cannot be taken*') { $script:ChatOverlayLogSeen.Remove($k) } }
@@ -89,17 +80,15 @@ try {
     $hsStuck0 = & $hsStuckLog
     $hsHeld = [System.IO.File]::Open($script:ChatOverlayCmdPath, 'Open', 'ReadWrite', 'None')
     try {
-        $hsSw = [System.Diagnostics.Stopwatch]::StartNew()
-        $hsWakeL = Invoke-ChatOverlayCollectLoop (New-ChatOverlayContext) -IntervalMs 1500 -MaxCycles 3 -WakeMs 50
-        $hsLockMs = $hsSw.ElapsedMilliseconds
-        $hsWaitL = Test-ChatOverlayCmdWaiting
+        $hsNone = @(Receive-ChatOverlayCommands) + @(Receive-ChatOverlayCommands)
+        $hsStuck = $script:ChatOverlayCmdStuck
     }
     finally { $hsHeld.Dispose() }
     $hsStuckN = (& $hsStuckLog) - $hsStuck0
     $hsTaken = @(Receive-ChatOverlayCommands)
-    Check 'an overlay-cmd no pass can take: no wait wakes for it, the passes keep their interval, said once; let go, the next pass takes it' (
-        $hsWakeL -eq 'max' -and $hsLockMs -ge 2800 -and -not $hsWaitL -and $hsStuckN -eq 1 -and ($hsTaken -join ',') -eq 'lock' -and
-        -not $script:ChatOverlayCmdStuck -and -not (Test-Path -LiteralPath $script:ChatOverlayCmdPath)) "$hsWakeL $hsLockMs ms / waiting $hsWaitL / said $hsStuckN / $($hsTaken -join ',')"
+    Check 'an overlay-cmd no pass can take: nothing taken, said once; let go, the next pass takes it' (
+        -not $hsNone.Count -and $hsStuck -and $hsStuckN -eq 1 -and ($hsTaken -join ',') -eq 'lock' -and
+        -not $script:ChatOverlayCmdStuck -and -not (Test-Path -LiteralPath $script:ChatOverlayCmdPath)) "$($hsNone -join ',') / stuck $hsStuck / said $hsStuckN / $($hsTaken -join ',')"
 
     # the Rust host's exe (Get-ChatOverlayPanelExe): staged beside the script
     # as chatqd is, under the version the script on disk says, and only
@@ -297,22 +286,13 @@ try {
         (Test-ChatOverlayVerbArg 'config' 'opacity 0.85') -and (Test-ChatOverlayVerbArg 'config' 'theme system') -and (Test-ChatOverlayVerbArg 'config' 'theme vscode') -and -not (Test-ChatOverlayVerbArg 'config' 'hotkey Ctrl+Q') -and
         (Test-ChatOverlayVerbArg 'auto-chip' 's:a continue') -and -not (Test-ChatOverlayVerbArg 'auto-chip' 's:a later')) ''
 
-    # a verb acted on starts the next pass at once ($Ctx.PassNow)
-    $hsPn = New-ChatOverlayContext
-    $script:HsPnN = 0
-    $hsSw = [System.Diagnostics.Stopwatch]::StartNew()
-    $hsPw = Invoke-ChatOverlayCollectLoop $hsPn -IntervalMs 6000 -MaxCycles 2 -OnCycle { param($s) if (-not ($script:HsPnN++)) { $hsPn.PassNow = $true } }
-    Check 'the collector loop: PassNow set, the next pass starts at once, and is let go' ($hsPw -eq 'max' -and $hsSw.ElapsedMilliseconds -lt 5000 -and -not $hsPn.PassNow) "$hsPw $($hsSw.ElapsedMilliseconds) ms"
-
     # the Rust host's launch loads only the collector's parts: CHATQ_OVERLAY, no CHATQ_ALLPARTS
-    $hsLu = Get-ChatOverlayLaunch -UiExe 'C:\ui\chatq-overlay.exe' -Rust
-    $hsLw = Get-ChatOverlayLaunch
-    $hsLc = Get-ChatOverlayLaunch -UiExe 'C:\ui\chatq-overlay.exe' -Open console -Rust
-    Check 'the Rust host''s launch: CHATQ_OVERLAY, no CHATQ_ALLPARTS; the Mac''s still both; chatconsole''s opens the console' (
+    $hsLu = Get-ChatOverlayLaunch -UiExe 'C:\ui\chatq-overlay.exe'
+    $hsLc = Get-ChatOverlayLaunch -UiExe 'C:\ui\chatq-overlay.exe' -Open console
+    Check 'the Rust host''s launch: CHATQ_OVERLAY, no CHATQ_ALLPARTS; chatconsole''s opens the console' (
         $hsLu.Command -like "*`$env:CHATQ_OVERLAY='1'*" -and $hsLu.Command -notlike '*$env:CHATQ_ALLPARTS=*' -and $hsLu.Command -notlike '*--open console*' -and
-        $hsLw.Command -like "*`$env:CHATQ_ALLPARTS='1'*" -and $hsLw.Command -like "*`$env:CHATQ_OVERLAY='1'*" -and
         $hsLc.Command -like "*Watch-ChatOverlayRustStart `$p -UiExe 'C:\ui\chatq-overlay.exe' -Open 'console')*" -and $hsLc.Command -like '*--open console*' -and
-        $hsLc.Command -notlike '*$env:CHATQ_ALLPARTS=*') "$($hsLu.Command) / $($hsLw.Command) / $($hsLc.Command)"
+        $hsLc.Command -notlike '*$env:CHATQ_ALLPARTS=*') "$($hsLu.Command) / $($hsLc.Command)"
 
     # NoFetch, the console's own process's context: no usage endpoint asked
     $script:HsNf = @{ Usage = 0; Codex = 0; Copilot = 0; Agy = 0 }
@@ -432,7 +412,7 @@ ConvertTo-Json ([ordered]@{ ok = $global:HsOk; say = @($global:HsSay) }) -Compre
 & {
     try {
         $global:ChatProcessTableSeam = { @() }
-        $global:HsOk.parts = -not ${function:New-ChatOverlayWindow} -and -not ${function:New-ChatConsole} -and -not ${function:Show-ChatOverlayMacNotice} -and
+        $global:HsOk.parts = -not ${function:New-ChatOverlayWindow} -and -not ${function:New-ChatConsole}  -and
             -not ('ChatOverlayNative' -as [type]) -and $null -eq $global:ChatOverlayNativeCode -and [bool]${function:Invoke-ChatOverlayPanelVerb}
         New-ChatqDir $global:ChatqData
         $v = New-ChatOverlayHeadlessState

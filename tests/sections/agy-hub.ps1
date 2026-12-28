@@ -45,16 +45,18 @@ $hbNoCli = New-HbChat 'NoCli'
 $hbDel = New-HbChat 'Del'
 $hbKeep = New-HbChat 'Keep'
 $hbBridge = New-HbChat 'Bridge'
+$hbNat = New-HbChat 'Native'
 $hbNoStart = New-HbChat 'NoStart'
 $hbMode = New-HbChat 'Mode'
 $hbOut = New-HbChat 'Out'
 $hbDead = New-HbChat 'Dead'
 $hbCli = New-HbChat 'Cli'
 $hbCliDel = New-HbChat 'CliDel'
+$hbWatch = New-HbChat 'Watched'
 $hub = Start-FakeAgyHub -AgyHome $agSide -Chats @{
     $hbA.Id = @{}; $hbErr.Id = @{ ShortError = 'quota exceeded for fake-model' }; $hbBusy.Id = @{ BusyFirst = 2 }
     $hbHeld.Id = @{}; $hbNoCli.Id = @{}; $hbDel.Id = @{}; $hbKeep.Id = @{ FailDelete = $true }
-    $hbBridge.Id = @{}; $hbNoStart.Id = @{ NoStart = $true }; $hbMode.Id = @{}; $hbOut.Id = @{}
+    $hbBridge.Id = @{}; $hbNat.Id = @{ BusyFirst = 1 }; $hbNoStart.Id = @{ NoStart = $true }; $hbMode.Id = @{}; $hbOut.Id = @{}; $hbWatch.Id = @{ RunPolls = 100000 }
 }
 $hbAgyAt = ([string](Read-TestFile $alertsLog)).Length
 try {
@@ -204,13 +206,77 @@ try {
     Check 'and the bridge''s -Cancel (chatqd''s way) sends the same cancel and runs no turn: one request, the cancel, with the token' (
         $hbCan2.Count -eq 1 -and $hbCan2[0].method -eq 'CancelCascadeInvocation' -and $hbCan2[0].tokenOk -and ($hbCan2[0].body | ConvertFrom-Json).cascadeId -eq $hbBridge.Id) (($hbCan2 | ForEach-Object method) -join ',')
 
+    # --- chatqd's own words for the same run (run-tests.ps1 -Chatqd) ----------------
+    # what the native watcher starts in the bridge's place, against the same hub
+    $hbNatOut = ''
+    if ($suiteChatqd) {
+        $hbWasSeams = $env:CHATQ_NATIVE_SEAMS
+        $hbSeams = Join-Path $sb 'agy-hub-seams.json'
+        [IO.File]::WriteAllText($hbSeams, (@{ agyHubPollSec = 0.2; agyHubStartSec = 1 } | ConvertTo-Json), $utf8)
+        $env:CHATQ_NATIVE_SEAMS = $hbSeams
+        function Invoke-HbNative([string]$Id, [int]$Port, [string]$Prompt, [switch]$Cancel) {
+            $a = @('hub-run', '--root', [string]$script:ChatRoot, '--home', $agSide, '--port', [string]$Port, '--id', $Id)
+            if ($Cancel) { $a += '--cancel' }
+            $got = [System.Collections.Generic.List[string]]::new()
+            $p = Invoke-ChatqProcess -Exe (Join-Path $suiteBin 'chatqd.exe') -ArgList $a -WorkDir $sb -StdIn $Prompt -OnLine { param($x) $got.Add($x) } -TimeoutSec 60
+            [pscustomobject]@{ Code = $p.ExitCode; Lines = @($got); Objs = @($got | ForEach-Object { $_ | ConvertFrom-Json }); Text = "exit $($p.ExitCode): $($got -join ' | ') $($p.StdErr)" }
+        }
+        try {
+            $hbPrompt = "native prompt $([char]0xD55C) `"q`""
+            $hbSeenAt = $hub.Seen.Count
+            $hbN = Invoke-HbNative $hbNat.Id $hub.Port $hbPrompt
+            $hbNatOut += $hbN.Text
+            $hbNs = @($hub.Seen.ToArray() | Select-Object -Skip $hbSeenAt)
+            $hbNsend = @($hbNs | Where-Object { $_.method -eq 'SendUserCascadeMessage' })
+            Check 'chatqd hub-run: init, a step_update with the reply, a SUCCESS result, exit 0 - the prompt sent once, whole, each call with the token' (
+                $hbN.Code -eq 0 -and $hbN.Objs.Count -eq 3 -and $hbN.Objs[0].event -eq 'init' -and $hbN.Objs[0].conversation_id -eq $hbNat.Id -and
+                $hbN.Objs[1].step_update.text_delta -eq "fake reply: $hbPrompt" -and $hbN.Objs[2].result.status -eq 'SUCCESS' -and $hbN.Objs[2].result.response -eq "fake reply: $hbPrompt" -and
+                $hbNsend.Count -eq 1 -and ($hbNsend[0].body | ConvertFrom-Json).items[0].text -eq $hbPrompt -and @($hbNs | Where-Object { -not $_.tokenOk }).Count -eq 0) $hbN.Text
+            $hbN = Invoke-HbNative $hbNoStart.Id $hub.Port 'never started'
+            $hbNatOut += $hbN.Text
+            Check 'chatqd hub-run on a hub that never starts the turn: "did not start the turn", exit 1' (
+                $hbN.Code -eq 1 -and $hbN.Objs[-1].result.error -eq 'the Antigravity sidebar did not start the turn') $hbN.Text
+            $hbSeenAt = $hub.Seen.Count
+            $hbN = Invoke-HbNative $hbNat.Id ($hub.Port + 1) 'wrong port'
+            Check 'chatqd hub-run with a port that is not the live hub''s: one ERROR line, nothing sent' (
+                $hbN.Code -eq 1 -and $hbN.Lines.Count -eq 1 -and $hbN.Objs[0].result.error -eq 'the Antigravity sidebar closed before the prompt was sent' -and $hub.Seen.Count -eq $hbSeenAt) $hbN.Text
+            # the first run's note stays, as the bridge's does
+            Remove-Item -LiteralPath (Get-ChatAgyHubSentPath $hbNat.Id) -Force -EA SilentlyContinue
+            $hbSeenAt = $hub.Seen.Count
+            $hbN = Invoke-HbNative $hbNat.Id $hub.Port '' -Cancel
+            Check 'chatqd hub-run --cancel with no note of a send: the hub is asked nothing' ($hbN.Code -eq 0 -and $hbN.Lines.Count -eq 0 -and $hub.Seen.Count -eq $hbSeenAt) $hbN.Text
+            $null = New-Item -ItemType Directory -Path $script:ChatAgyHubSentDir -Force
+            [IO.File]::WriteAllText((Get-ChatAgyHubSentPath $hbNat.Id), '')
+            $hbSeenAt = $hub.Seen.Count
+            $hbN = Invoke-HbNative $hbNat.Id $hub.Port '' -Cancel
+            $hbNc = @($hub.Seen.ToArray() | Select-Object -Skip $hbSeenAt)
+            Check 'chatqd hub-run --cancel where PowerShell''s note says a prompt was sent: one CancelCascadeInvocation with the token, the note gone' (
+                $hbN.Code -eq 0 -and $hbNc.Count -eq 1 -and $hbNc[0].method -eq 'CancelCascadeInvocation' -and $hbNc[0].tokenOk -and ($hbNc[0].body | ConvertFrom-Json).cascadeId -eq $hbNat.Id -and
+                -not (Test-Path -LiteralPath (Get-ChatAgyHubSentPath $hbNat.Id))) (($hbNc | ForEach-Object method) -join ',')
+            # the whole way: the native watcher runs the job through its own
+            # words, and a cancel reaches the hub
+            $hbQ = New-ChatqJob -Row (Get-HbRow $hbWatch) -Prompt 'watched, then cancelled'
+            $hbSeenAt = $hub.Seen.Count
+            $hbW = Invoke-NativeWatcherCancel 'agy' $hbQ.Job.id @{ agyHubPollSec = 0.2; agyHubStartSec = 5 } {
+                @($hub.Seen.ToArray() | Select-Object -Skip $hbSeenAt | Where-Object { $_.method -eq 'SendUserCascadeMessage' }).Count -gt 0
+            }
+            $hbNatOut += $hbW.Text
+            $hbWs = @(Get-HbSeen $hub $hbWatch)
+            Check 'a native watcher''s hub job, cancelled: the prompt sent once, then CancelCascadeInvocation; the job failed as cancelled, no PowerShell started' (
+                $hbW.Asked -and $hbW.Exited -and $hbW.Job.state -eq 'failed' -and $hbW.Job.result.reason -eq 'cancelled' -and -not $hbW.ScriptRan -and
+                @($hbWs | Where-Object { $_.method -eq 'SendUserCascadeMessage' }).Count -eq 1 -and
+                @($hbWs | Where-Object { $_.method -eq 'CancelCascadeInvocation' -and $_.tokenOk }).Count -eq 1) "$(($hbWs | ForEach-Object method | Group-Object | ForEach-Object { "$($_.Name) $($_.Count)" }) -join ', '); $($hbW.Text)"
+        }
+        finally { if ($null -eq $hbWasSeams) { Remove-Item env:CHATQ_NATIVE_SEAMS -EA SilentlyContinue } else { $env:CHATQ_NATIVE_SEAMS = $hbWasSeams } }
+    }
+
     # --- the token is a secret: in no file chatq wrote and in no output ---------------
     $hbTok = $script:FakeHubToken
     $hbLeaks = @(Get-ChildItem -LiteralPath $script:ChatqData -Recurse -File -EA SilentlyContinue | Where-Object {
             try { [System.IO.File]::ReadAllText($_.FullName, $utf8).Contains($hbTok) } catch { $false }
         })
     Check 'the hub''s token is in no file under data\ - no log, job, alert or history - and in no command output above' (
-        $hbLeaks.Count -eq 0 -and -not $hbOut1.Contains($hbTok) -and -not $hbOut2.Contains($hbTok) -and -not $hbAl.Contains($hbTok) -and
+        $hbLeaks.Count -eq 0 -and -not $hbOut1.Contains($hbTok) -and -not $hbOut2.Contains($hbTok) -and -not $hbAl.Contains($hbTok) -and -not $hbNatOut.Contains($hbTok) -and
         -not (($hbObjs | ConvertTo-Json -Depth 8).Contains($hbTok))) (($hbLeaks | ForEach-Object FullName) -join ', ')
 }
 finally { Stop-FakeAgyHub $hub }

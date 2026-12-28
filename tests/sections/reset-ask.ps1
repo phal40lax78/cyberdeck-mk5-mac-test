@@ -480,22 +480,6 @@ Check 'the macOS menu names what it showed (ask-leave k1,k2): a cut-off it did n
     $k6Kept -and $m6.answer -eq 'leave' -and $m6.source -eq 'mac' -and -not (Test-Path -LiteralPath (Join-Path $script:ChatqAutoDir "$raNo.json")) -and
     -not @($cxPh.Commands | Where-Object { $_.verb -like 'ask-*' }).Count) "$k6Kept $($m6 | ConvertTo-Json -Compress)"
 
-# --- the macOS host's notifications, through the seam in osascript's place ----------
-$script:RaNotes = [System.Collections.Generic.List[object]]::new()
-$script:ChatOverlayMacNotifySeam = { param($n) $script:RaNotes.Add($n) }
-$macAt = (Get-Date).AddMinutes(-20)
-$macItems = @('Say "hi" \ there', 'Beta chat', 'Gamma chat', 'Delta chat') | ForEach-Object { [pscustomobject]@{ Id = 'x'; Title = $_ } }
-$macCtx = [pscustomobject]@{ AskNews = [pscustomobject]@{ Ask = [pscustomobject]@{ Count = 4; ResetsAt = $macAt; Items = @($macItems); Keys = @() }; Keys = @() }
-    AskSaid = 'queued 4 continues ahead of the prompts waiting - one at a time, each when its limit is over' }
-Update-ChatOverlayMacAsk $macCtx
-Update-ChatOverlayMacAsk $macCtx
-$script:ChatOverlayMacNotifySeam = $null
-$macText = "limit over at $(& $raAt $macAt) - 4 chats it cut off can continue: Say `"hi`" \ there, Beta chat, Gamma chat and 1 more. Continue or leave them from the CQ menu."
-Check 'macOS: a new ask said once as a notification - three titles and the rest counted, pointing at the CQ menu, escaped for AppleScript - then what an answer did' (
-    $script:RaNotes.Count -eq 2 -and $script:RaNotes[0].Text -eq $macText -and $script:RaNotes[0].Title -eq 'Mk.5' -and
-    $script:RaNotes[0].Script -eq ('display notification "' + ($macText -replace '\\', '\\' -replace '"', '\"') + '" with title "Mk.5"') -and
-    $script:RaNotes[1].Text -eq 'queued 4 continues ahead of the prompts waiting - one at a time, each when its limit is over' -and $null -eq $macCtx.AskNews -and $null -eq $macCtx.AskSaid) "$(@($script:RaNotes | ForEach-Object { $_.Script }) -join ' // ')"
-
 # --- put it all back ------------------------------------------------------------------
 foreach ($j in @(Get-ChatqJobs | Where-Object { [string]$_.id -notin $raJobsBefore })) { $null = Remove-ChatqJob $j 'test' }
 foreach ($p in $raPaths) { Remove-Item -LiteralPath $p -Force -EA SilentlyContinue }

@@ -10,7 +10,10 @@
 //! before the save and acked only where refused; the job buttons are
 //! [chatq_core::phonejob::plan_job_act]'s; `list` is [super::boardlist]'s; and
 //! `open` is judged by [plan_open](chatq_core::phonejob::plan_open) and done
-//! by the overlay's exe ([super::panelexe]). An act not in [TAKEN] is the
+//! by the overlay's exe ([super::panelexe]), as `archive` and `delete` are:
+//! judged here only for the provider and a chat that is gone, decided and
+//! done by `--chat-act`, and never tried a second time - an exe that dies is
+//! answered from what is on disk. An act not in [TAKEN] is the
 //! `reply` step's, as is one with no plan and one the save would refuse.
 
 use super::boardlist::{ListPlan, Listing};
@@ -31,17 +34,18 @@ use chatq_core::replyconfig::{self, ReplyConfig};
 use chatq_core::replystate::{self, ComposeMsg, Error as StateError, Pick};
 use chatq_core::state::WatchState;
 use chatq_core::time::{Instant, Zone};
+use chatq_core::title::format_title;
 use chatq_send::answer::ts_double;
 use chatq_send::down::{Look, plan_earlier, plan_read};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// The acts [Poller::take_act] takes.
-// Deferred: DEFERRED.md "The board's acts left to PowerShell"
 const TAKEN: &[&str] = &[
     "status", //
     "board", "answer", "read", "earlier", "seen", "unseen", "now", "skip", "stop", "retry",
-    "allow", "list", "open",
+    "allow", "list", "open", "archive", "delete",
 ];
 
 /// Whether `act` is one of [TAKEN], in any case.
@@ -67,6 +71,28 @@ pub enum Plan {
     List(Box<ListPlan>),
     /// `open`: refused, or the exe's run
     Open(Box<Opening>),
+    /// `archive` and `delete`: refused, or the exe's run
+    Act(Box<Acting>),
+}
+
+/// What an `archive` or a `delete` is left to do.
+pub enum Acting {
+    /// refused, in these words
+    Say(String),
+    Run {
+        exe: PathBuf,
+        /// without `--out`
+        args: Vec<String>,
+        act: Gone,
+    },
+}
+
+/// What the disk is asked where the exe says nothing.
+pub struct Gone {
+    pub archive: bool,
+    pub sid: String,
+    pub title: String,
+    pub transcript: PathBuf,
 }
 
 /// What an `open` is left to do.
@@ -244,6 +270,7 @@ impl Poller {
             "seen" | "unseen" => self.plan_mark(ctx, act, payload, now),
             "list" => self.plan_list(ctx, rc, quick),
             "open" => self.plan_open(ctx, act, payload, now),
+            "archive" | "delete" => self.plan_chat_act(ctx, act, payload, now),
             _ => None,
         }
     }
@@ -347,6 +374,80 @@ impl Poller {
         Some(Plan::Open(Box::new(Opening::Run { exe, args, sid })))
     }
 
+    /// `archive` or `delete`: the two refusals an open makes too, then None,
+    /// which hands it over, where the release's exe is not there. Everything
+    /// else is the exe's, all of it before its first write.
+    fn plan_chat_act(
+        &mut self,
+        ctx: &Ctx,
+        act: &str,
+        payload: &Value,
+        now: Instant,
+    ) -> Option<Plan> {
+        let (st, _, mut env) = self.planning(ctx)?;
+        let h = to_ps_string(get(Some(payload), "h"));
+        let pick = st.compose_pick(act, &h, now)?;
+        env.claude_home = panelexe::Homes::read(&self.panel, &ctx.p.root).claude;
+        let chat = match plan_open(&ctx.p, act, &pick, &env) {
+            OpenPlan::Refused(say) => return Some(Plan::Act(Box::new(Acting::Say(say)))),
+            OpenPlan::Chat(chat) => chat,
+        };
+        if !cfg!(windows) {
+            ctx.dlog(&format!("{act}: not done here: not Windows"));
+            return None;
+        }
+        let Some(exe) = panelexe::exe(&ctx.p) else {
+            ctx.dlog(&format!(
+                "{act}: not done here: the overlay's exe is not there"
+            ));
+            return None;
+        };
+        let OpenChat {
+            sid,
+            cwd,
+            title,
+            home,
+            transcript,
+        } = *chat;
+        let archive = ieq(act, "archive");
+        let data = std::path::absolute(&ctx.p.data)
+            .map_or_else(|_| ctx.p.data.clone(), |d| d.to_string_lossy().into_owned());
+        let mut args = [
+            "--chat-act",
+            "--format",
+            panelexe::ACT_FORMAT,
+            "--act",
+            if archive { "archive" } else { "delete" },
+            "--data",
+            &data,
+            "--sid",
+            &sid,
+            "--cwd",
+            &cwd,
+            "--title",
+            &title,
+            "--home",
+            &home,
+            "--transcript",
+            &transcript,
+        ]
+        .map(String::from)
+        .to_vec();
+        if let Some(at) = pick.at {
+            args.extend(["--at".into(), at.timestamp_millis().to_string()]);
+        }
+        if let Some(len) = pick.len {
+            args.extend(["--len".into(), len.to_string()]);
+        }
+        let act = Gone {
+            archive,
+            sid,
+            title,
+            transcript: PathBuf::from(transcript),
+        };
+        Some(Plan::Act(Box::new(Acting::Run { exe, args, act })))
+    }
+
     /// The handle's job, as [plan_job_act] judges it under the phone's cap.
     fn plan_job(&mut self, ctx: &Ctx, act: &str, payload: &Value, now: Instant) -> Option<Plan> {
         let (st, cap, env) = self.planning(ctx)?;
@@ -385,6 +486,7 @@ impl Phone<'_, '_> {
             // sends its own down body
             Plan::List(plan) => return self.phone_list(w, c, plan),
             Plan::Open(open) => self.board_open(open),
+            Plan::Act(act) => self.board_chat_act(act),
         };
         self.compose_done(w, &c.cid, &c.act, c.budget, done)
     }
@@ -423,6 +525,81 @@ impl Phone<'_, '_> {
             push: None,
             job: None,
         }
+    }
+
+    /// The exe's archive or delete, waited for and run once. Its answer is
+    /// read from its file; where there is none, the disk says how far it got.
+    fn board_chat_act(&mut self, act: &Acting) -> Done {
+        let (ok, say) = match act {
+            Acting::Say(say) => (false, say.clone()),
+            Acting::Run { exe, args, act } => self.run_chat_act(exe, args, act),
+        };
+        Done {
+            ok,
+            say,
+            push: None,
+            job: None,
+        }
+    }
+
+    fn run_chat_act(&mut self, exe: &Path, args: &[String], act: &Gone) -> (bool, String) {
+        static RUNS: AtomicU32 = AtomicU32::new(0);
+        let p = &self.live.ctx.p;
+        let name = format!(
+            "chat-act-{}-{}.json",
+            std::process::id(),
+            RUNS.fetch_add(1, Ordering::Relaxed)
+        );
+        let out = p.native_file(&name);
+        let out = std::path::absolute(&out).unwrap_or(out);
+        // one left by an earlier watcher of this process's id is not its own
+        let _ = std::fs::remove_file(&out);
+        let mut args = args.to_vec();
+        args.extend(["--out".into(), out.to_string_lossy().into_owned()]);
+        let wait = self.live.panel.act_wait.get();
+        let end = panelexe::run(exe, &args, wait);
+        let said = matches!(end.code(), Some(0 | 1))
+            .then(|| chatq_core::fsx::read_json(&out, self.live.ctx.fl))
+            .flatten()
+            .and_then(|v| {
+                let ok = v["ok"].as_bool()?;
+                let say = v["say"].as_str().filter(|s| !s.is_empty())?.to_string();
+                Some((ok, say, v["why"].as_str().map(str::to_string)))
+            });
+        let _ = std::fs::remove_file(&out);
+        let verb = if act.archive { "archive" } else { "delete" };
+        if let Some((ok, say, why)) = said {
+            if let Some(why) = why {
+                self.log(&format!("{verb}: {why}"));
+            }
+            return (ok, say);
+        }
+        self.live.ctx.wlog(&format!(
+            "{verb} (phone) {}: no answer from the overlay's exe: {}",
+            act.sid.get(..8).unwrap_or(&act.sid),
+            end.words(wait)
+        ));
+        let done = if act.archive { "archived" } else { "deleted" };
+        // a disk that will not say is a chat still there
+        if act.transcript.try_exists().unwrap_or(true) {
+            return (false, format!("not {done}, look at the PC"));
+        }
+        let manifest = Path::new(&self.live.ctx.p.data)
+            .join("archive")
+            .join("claude")
+            .join(&act.sid)
+            .join("manifest.json");
+        if act.archive && !manifest.is_file() {
+            return (
+                false,
+                "moved to the archive only in part - look at the PC".into(),
+            );
+        }
+        let done = if act.archive { "Archived" } else { "Deleted" };
+        (
+            true,
+            format!("{done} \"{}\".", format_title(&act.title, 40)),
+        )
     }
 
     fn board_answer(
@@ -535,6 +712,7 @@ impl Phone<'_, '_> {
         self.live.board_stale |= end.drop_board;
         if end.drop_board {
             self.live.board_cache = None;
+            self.live.board_scan = None;
         }
         if budget {
             let seq = done.job.as_ref().and_then(|j| j["seq"].as_i64());
