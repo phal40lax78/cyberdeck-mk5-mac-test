@@ -9,8 +9,15 @@ use std::io::Write as _;
 pub enum Colour {
     Plain,
     DarkGray,
+    Gray,
     Yellow,
+    DarkYellow,
     Cyan,
+    DarkCyan,
+    Red,
+    Green,
+    Blue,
+    Magenta,
 }
 
 impl Colour {
@@ -18,8 +25,15 @@ impl Colour {
         match self {
             Colour::Plain => None,
             Colour::DarkGray => Some("90"),
+            Colour::Gray => Some("37"),
             Colour::Yellow => Some("93"),
+            Colour::DarkYellow => Some("33"),
             Colour::Cyan => Some("96"),
+            Colour::DarkCyan => Some("36"),
+            Colour::Red => Some("91"),
+            Colour::Green => Some("92"),
+            Colour::Blue => Some("94"),
+            Colour::Magenta => Some("95"),
         }
     }
 }
@@ -125,6 +139,11 @@ pub fn line(text: &str) {
 
 pub fn say(text: &str, colour: Colour) {
     write(To::Out, text, colour, true);
+}
+
+/// A piece of a line in its colour, no newline after it.
+pub fn part(text: &str, colour: Colour) {
+    write(To::Out, text, colour, false);
 }
 
 /// Another program's output, as it stands.

@@ -7311,6 +7311,12 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
     check('make-chat-manager: the out dir is the third argument, data/chat-manager of the checkout without one',
         mcmA.out === path.join(sbx, 'repo', 'data', 'chat-manager') && mcmA.stage === path.join(sbx, 'tmp', 'chat-manager-stage') &&
         mcmB.out === path.resolve('o') && mcmB.stage === path.resolve('st') && mcmB.exe === path.resolve('p.exe'), JSON.stringify([mcmA, mcmB]));
+    const mcmE = mcm._packEnv({ PATH: 'p', CHATQ_OVERLAY_MAC_EXE: 'm', CHATQ_REQUIRE_MAC: '1' }, 'x.exe');
+    check('make-chat-manager: build.js gets the exe and must find it whole, and no Mac exe of the caller\'s',
+        JSON.stringify(mcmE) === JSON.stringify({ PATH: 'p', CHATQ_OVERLAY_EXE: 'x.exe', CHATQ_REQUIRE_BIN: '1' }), JSON.stringify(mcmE));
+    const cmPack = fs.readFileSync(path.join(__dirname, '..', 'tools', 'pack.ps1'), 'utf8');
+    check('pack: Chat Manager\'s exe is built panel-only and the watcher too, chatq-cli beside it',
+        /--no-default-features --features 'panel-only,watcher' /.test(cmPack) && /-p chatq-cli --target-dir \$panelOnly/.test(cmPack));
     // stageBin: the one native exe into payload/bin, from CHATQ_OVERLAY_EXE
     const peOf = (machine) => {
         const b = Buffer.alloc(0x80);
@@ -7366,11 +7372,6 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
     check('build: an exe that does not answer as this version\'s chatqd - another version, told the scripts are another one, or no watcher in it - fails it even locally, and nothing is staged',
         /not chatqd 0\.7\.1/.test(stq6.err || '') && /the scripts are 0\.7\.0/.test(stq7.err || '') && /version --root .* says ""/.test(stq5.err || '') &&
         [stq5, stq6, stq7].every(x => !fs.existsSync(path.join(x.p, 'bin'))), stq5.err + ' / ' + stq6.err + ' / ' + stq7.err);
-    // CHATQ_NO_CHATQD=1: the Chat Manager package is the panel alone
-    stgArgs.length = 0;
-    const stq8 = stage('qd-off', { CHATQ_OVERLAY_EXE: stgExe, CHATQ_NO_CHATQD: '1', CHATQ_REQUIRE_BIN: '1' });
-    check('build: CHATQ_NO_CHATQD=1 packs the exe without asking it as chatqd, and says it is no watcher',
-        !stq8.err && stagedOne(stq8) && stq8.facts.watcher === false && stgArgs.join('|') === '--version|--version' && stgWarn.length === 0, stq8.err + ' / ' + stgWarn.join(' | ') + ' / ' + stgArgs.join('|'));
     // the real asker: a non-zero exit that said something (chatqd's 2 and 3) is its answer; one that said nothing throws
     const ev = (code, text) => bj._exeVersion(process.execPath, ['-e', (text ? 'console.log(' + JSON.stringify(text) + ');' : '') + 'process.exit(' + code + ')']);
     let evSilent = false;
@@ -7431,10 +7432,9 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
         msCli.every(x => !fs.existsSync(path.join(x.p, 'bin')) && x.facts.mac === undefined), msCli.map(x => x.err).join(' / '));
     const ms2 = macStage('none', { env: { CHATQ_OVERLAY_MAC_EXE: '', CHATQ_REQUIRE_BIN: '1' } });
     const ms3 = macStage('required', { env: { CHATQ_OVERLAY_MAC_EXE: '', CHATQ_REQUIRE_MAC: '1' } });
-    const ms4 = macStage('manager', { env: { CHATQ_NO_CHATQD: '1', CHATQ_REQUIRE_MAC: '1' } });
-    check('mac: with no Mac exe named the package says it holds no Mac part - an error with CHATQ_REQUIRE_MAC=1 alone, never with CHATQ_REQUIRE_BIN; Chat Manager\'s takes none',
+    check('mac: with no Mac exe named the package says it holds no Mac part - an error with CHATQ_REQUIRE_MAC=1 alone, never with CHATQ_REQUIRE_BIN',
         !ms2.err && ms2.r === null && ms2.facts.mac === undefined && ms2.warned.length === 1 && /no Mac part/.test(ms2.warned[0]) &&
-        /CHATQ_REQUIRE_MAC=1/.test(ms3.err || '') && !ms4.err && ms4.r === null && ms4.warned.length === 0, ms2.warned.join() + ' / ' + ms3.err + ' / ' + ms4.err);
+        /CHATQ_REQUIRE_MAC=1/.test(ms3.err || ''), ms2.warned.join() + ' / ' + ms3.err);
     const txt = path.join(stg, 'text.exe');
     fs.writeFileSync(txt, 'echo not an exe');
     const sb5 = stage('text', { CHATQ_OVERLAY_EXE: txt });
@@ -7448,7 +7448,7 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
     fs.writeFileSync(path.join(bare, 'chatq-cli.exe'), peOf(0x8664));
     stgWarn.length = 0;
     const sb7 = stage('bare-ci', { CHATQ_OVERLAY_EXE: path.join(bare, 'chatq-overlay.exe'), CHATQ_REQUIRE_BIN: '1' });
-    const sb8 = stage('bare-local', { CHATQ_OVERLAY_EXE: path.join(bare, 'chatq-overlay.exe'), CHATQ_NO_CHATQD: '1' });
+    const sb8 = stage('bare-local', { CHATQ_OVERLAY_EXE: path.join(bare, 'chatq-overlay.exe') });
     check('build: no licence notices beside the exe fail CI\'s build; a local one warns and stages the exe alone',
         /THIRD-PARTY-NOTICES/.test(sb7.err || '') && !sb8.err && fs.existsSync(path.join(sb8.r, 'chatq-overlay.exe')) &&
         !fs.existsSync(path.join(sb8.r, 'THIRD-PARTY-NOTICES.html')) && stgWarn.length === 1 && /cargo about/.test(stgWarn[0]), sb7.err + ' / ' + stgWarn.join(' | '));

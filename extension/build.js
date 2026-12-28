@@ -124,9 +124,8 @@ function exeVersion(exe, args) {
 // x64 Windows exe whose version is this version, asked both ways: --version,
 // and as the watcher `version --root <the checkout>`, whose loader says this
 // version (chatqd has no version answer without a root); anything else fails
-// the build, and nothing is written. CHATQ_NO_CHATQD=1 - Chat Manager's
-// package - says the exe is the panel alone, which is not asked as the watcher.
-// o.facts.watcher is set to which it was, for build.json. With
+// the build, and nothing is written. o.facts.watcher is then set, for
+// build.json. With
 // CHATQ_REQUIRE_BIN=1 - CI's package and publish - a missing exe, chatq-cli.exe
 // or notices fail it too; without, a local build warns and packs no exe: the panel will
 // not start on Windows, and the script watcher is the only engine. Throws what
@@ -156,8 +155,7 @@ function stageBin(payload, version, env, o) {
         if (said !== want) throw new Error(exe + ' ' + args.join(' ') + ' says "' + said + '", not ' + want);
     };
     says(['--version'], 'chatq-overlay ' + version);
-    const watcher = env.CHATQ_NO_CHATQD !== '1';
-    if (watcher) says(['version', '--root', o.root || root], 'chatqd ' + version + ' ' + TARGET);
+    says(['version', '--root', o.root || root], 'chatqd ' + version + ' ' + TARGET);
     // the console program the chat* commands run (src/thin.ps1), from the
     // same build, in every package the panel's exe is in
     const cli = path.join(path.dirname(exe), CLI);
@@ -184,7 +182,7 @@ function stageBin(payload, version, env, o) {
     if (hasNotices) fs.copyFileSync(notices, path.join(to, NOTICES));
     const board = path.join(path.dirname(path.dirname(path.resolve(exe))), BOARD);
     if (fs.existsSync(board)) fs.cpSync(board, path.join(payload, 'bin', version, BOARD), { recursive: true });
-    if (o.facts) o.facts.watcher = watcher;
+    if (o.facts) o.facts.watcher = true;
     return to;
 }
 
@@ -220,13 +218,12 @@ function isUniversalMac(buf) {
 // releases it only where tree is the native/ being released. None named: the
 // package has no Mac part, warned, and with CHATQ_REQUIRE_MAC=1 - a release's
 // build (publish.yml) - an error. Not CHATQ_REQUIRE_BIN, which every local
-// Package sets, before any Mac has built anything. Chat Manager's package
-// (CHATQ_NO_CHATQD=1) is Windows'. Returns the folder staged, or null.
+// Package sets, before any Mac has built anything. Returns the folder staged,
+// or null.
 function stageMac(payload, version, env, o) {
     o = o || {};
     const warn = o.warn || ((m) => console.warn('build: warning: ' + m));
     const exe = env.CHATQ_OVERLAY_MAC_EXE;
-    if (env.CHATQ_NO_CHATQD === '1') return null;
     const miss = (m) => {
         if (env.CHATQ_REQUIRE_MAC === '1') throw new Error(m + ' (CHATQ_REQUIRE_MAC=1)');
         warn(m + ' - packing no Mac part; this package brings a Mac no overlay and no native watcher');

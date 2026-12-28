@@ -661,7 +661,8 @@ function cyberdeck {
         [ValidateSet('on', 'off')][string]$ServiceStatus
     )
     Set-StrictMode -Off
-    if ($Print) { Write-ChatOverlayPrint; return }
+    # one pass of the collector in chatq-cli, which writes nothing
+    if ($Print) { Invoke-ChatCli 'cyberdeck' @{ Print = $Print; Width = (Get-ChatqWidth) }; return }
     $alive = Test-ChatOverlayAlive
     if ($Stop) {
         # A close by hand, kept against this sign-in: the overlay keeps its
@@ -824,7 +825,7 @@ function cyberdeck {
 
     # Deferred: DEFERRED.md "The overlay on Linux"
     if (-not $script:ChatqIsWindows -and -not $script:ChatIsMac) {
-        Write-Host '  the panel is Windows and macOS only - cyberdeck -Print shows the same here' -ForegroundColor Yellow
+        Write-Host '  the panel is Windows and macOS only' -ForegroundColor Yellow
         return
     }
     if ($alive) {

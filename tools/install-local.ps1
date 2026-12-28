@@ -140,7 +140,7 @@ function Install-Payload([string]$Payload, [string]$Folder, [string]$V, [string]
     if (-not (Test-Path -LiteralPath $cli)) { throw "the VSIX has no chatq-cli.exe in bin\$V\$Triple - was it packed without it?" }
     $built = Join-Path $Payload 'build.json'
     if (-not (Test-Path -LiteralPath $built) -or -not ([IO.File]::ReadAllText($built) | ConvertFrom-Json).watcher) {
-        throw "the VSIX's build.json does not say its chatq-overlay.exe is the watcher too - Chat Manager's, or packed before it was one exe? Pack again"
+        throw "the VSIX's build.json does not say its chatq-overlay.exe is the watcher too - packed before it was one exe? Pack again"
     }
     $binTo = [IO.Path]::Combine($Folder, 'bin', $V, $Triple)
     Remove-SetAside $binTo

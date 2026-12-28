@@ -230,8 +230,8 @@ function put(from, to) {
 // way through (pruneBin)
 const VERSION_DIR = /^\d+\.\d+\.\d+(\.prune)?$/;
 
-// Whether build.js says the package's exe is the watcher too: Chat Manager's
-// is the panel alone. Read from build.json, so nothing is started to ask.
+// Whether build.js says the package's exe is the watcher too: it is not in a
+// package with no exe. Read from build.json, so nothing is started to ask.
 function hasWatcher(payload) {
     try { return JSON.parse(fs.readFileSync(path.join(payload, 'build.json'), 'utf8')).watcher === true; }
     catch (e) { return false; }

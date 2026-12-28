@@ -667,6 +667,7 @@ dependencies = [
  "base64 0.22.1",
  "chatq-core",
  "chatq-overlay-collect",
+ "chatqd",
  "chrono",
  "embed-resource",
  "libc",

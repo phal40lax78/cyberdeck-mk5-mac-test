@@ -36,6 +36,13 @@ try {
         $tnOut[1] -ceq "  $($env:CHATQ_CLI): no such file") "$LASTEXITCODE $($tnOut -join ' | ')"
     $tnOut = @(Get-ChatCliCompletion jobs '' *>&1)
     Check 'and a Tab completion offers nothing and says nothing' ($tnOut.Count -eq 0) ($tnOut -join ' | ')
+    $tnBad = @()
+    foreach ($tnDo in { chatqrun -Foreground }, { cyberdeck -Print }) {
+        $global:LASTEXITCODE = 0
+        $tnOut = @(& $tnDo 6>&1 | ForEach-Object { "$_" })
+        if ($LASTEXITCODE -ne 1 -or $tnOut.Count -ne 2 -or $tnOut[0] -cne "  $tnGone") { $tnBad += "$tnDo`: $LASTEXITCODE $($tnOut -join ' | ')" }
+    }
+    Check 'chatqrun -Foreground and cyberdeck -Print are chatq-cli''s: with none each says so, and PowerShell runs no loop and no pass' (-not $tnBad) ($tnBad -join '; ')
 
     $env:CHATQ_CLI = Join-Path $tnBase 'broken\chatq-cli.exe'
     $null = New-Item -ItemType Directory -Path (Split-Path $env:CHATQ_CLI -Parent) -Force

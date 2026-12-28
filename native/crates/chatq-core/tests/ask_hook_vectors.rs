@@ -245,6 +245,10 @@ fn run_request(input: &Value) -> Value {
         }
         texts.push(text.clone());
     }
+    // off Windows the file's own line ends are LF, as PowerShell's are there
+    if cfg!(not(windows)) {
+        texts = texts.iter().map(|t| t.replace('\n', "\r\n")).collect();
+    }
     json!({"texts": texts})
 }
 

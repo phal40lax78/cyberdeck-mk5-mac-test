@@ -2495,7 +2495,8 @@ function chatqrun {
     }
     if ($Foreground) {
         if ($Now) { Send-ChatqWake 'now' }
-        Invoke-ChatqWatchLoop -Foreground
+        # the loop runs in chatq-cli, on the watcher's own lock
+        Invoke-ChatCli 'chatqrun' @{ Foreground = $Foreground; Ps = (Get-Process -Id $PID).Path; Culture = (Get-ChatqCultureArg) }
         return
     }
     # -Now travels as the watcher's one wake-up write: sent separately, the

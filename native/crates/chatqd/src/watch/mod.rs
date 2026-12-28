@@ -254,6 +254,20 @@ fn sweep_leftovers(p: &Paths) {
 }
 
 pub fn run(args: Args) -> ExitCode {
+    start(args, None);
+    ExitCode::SUCCESS
+}
+
+/// The watcher in the caller's own console: no launch to ack, no handover to
+/// a newer copy, and no last.json, so a console closed on it is counted as
+/// no crash. False where another watcher holds the lock. `held` runs once
+/// this one holds it and has started.
+pub fn foreground(args: Args, held: &mut dyn FnMut()) -> bool {
+    start(args, Some(held))
+}
+
+fn start(args: Args, mut front: Option<&mut dyn FnMut()>) -> bool {
+    let fg = front.is_some();
     // first, so everything this process starts inherits it (SPEC 2.5)
     sys::set_env("CHATQ_WATCHER", Some("1"));
     sys::set_env("PSExecutionPolicyPreference", None);
@@ -321,6 +335,9 @@ pub fn run(args: Args) -> ExitCode {
     }));
 
     let Some(lock) = take_lock(p) else {
+        if fg {
+            return false;
+        }
         // another watcher has it: ack this launch, and leave last.json to
         // the one holding the lock (SPEC 4.2)
         ack(p, ctx.pid);
@@ -329,21 +346,27 @@ pub fn run(args: Args) -> ExitCode {
         } else {
             ctx.dlog("another watcher holds the lock - leaving");
         }
-        return ExitCode::SUCCESS;
+        return true;
     };
     sweep_leftovers(p);
     // a watcher runs again: why none could be started is history
     let _ = fs::remove_file(p.down());
-    let _ = write_last(p, ctx.pid, VERSION, "holding", Utc::now());
-    ack(p, ctx.pid);
+    if !fg {
+        let _ = write_last(p, ctx.pid, VERSION, "holding", Utc::now());
+        ack(p, ctx.pid);
+    }
 
     let mut w = WatchState {
         started_at: chatq_core::time::stamp_utc(Utc::now()),
         ..Default::default()
     };
     let mut host = looping::Live::new(&ctx);
+    host.foreground = fg;
     let exit = match catch_unwind(AssertUnwindSafe(|| {
         looping::start(&ctx, &mut w);
+        if let Some(held) = front.as_mut() {
+            held();
+        }
         looping::run(&mut host, &mut w)
     })) {
         Ok(e) => e,
@@ -371,10 +394,13 @@ pub fn run(args: Args) -> ExitCode {
         Exit::Stopped => "stopped",
         Exit::Restart => "handed-over",
     };
-    let _ = write_last(p, ctx.pid, VERSION, state, Utc::now());
-    // Once more: a launcher that learns the pid only after the start (PS
-    // Start-Process, macOS) can write pending.json after the first ack.
-    ack(p, ctx.pid);
+    if !fg {
+        let _ = write_last(p, ctx.pid, VERSION, state, Utc::now());
+        // Once more: a launcher that learns the pid only after the start
+        // (PS Start-Process, macOS) can write pending.json after the first
+        // ack.
+        ack(p, ctx.pid);
+    }
     drop(lock);
     ctx.wlog(&format!("watcher {} stopped", ctx.pid));
 
@@ -389,7 +415,7 @@ pub fn run(args: Args) -> ExitCode {
         }
         Exit::Stopped => {}
     }
-    ExitCode::SUCCESS
+    true
 }
 
 /// [Save-ChatqWatchState](src/watcher.ps1): never throws. `runs` is the

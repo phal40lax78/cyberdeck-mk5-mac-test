@@ -1,9 +1,11 @@
 //! The commands, one module each.
 
 mod console;
+mod print;
 mod qlog;
 pub mod runs;
 mod usage;
+mod watch;
 
 use crate::ask::{Key, Keys};
 use crate::out;
@@ -13,9 +15,11 @@ pub fn run(r: &Request) -> i32 {
     match r.cmd.as_str() {
         "chatconsole" => console::run(r),
         "chatqlog" => qlog::run(r),
+        "chatqrun" if r.flag("Foreground") => watch::run(r),
         "chatrun" => runs::run(r),
         "chatruns" => runs::list(r),
         "chatusage" => usage::run(r),
+        "cyberdeck" if r.flag("Print") => print::run(r),
         "probe-keys" => probe_keys(r),
         "probe-echo" => probe_echo(r),
         _ => 64,

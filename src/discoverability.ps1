@@ -281,7 +281,7 @@ function Get-ChatDoctorChecks {
     & $try 'the watcher' {
         if (Test-ChatqWatcherAlive) {
             $p = try { Get-Process -Id ([int](Get-Content -LiteralPath $script:ChatqPidPath -TotalCount 1)) -EA Stop } catch { $null }
-            $what = if (-not $p) { 'a watcher' } elseif ($p.ProcessName -eq 'chatqd') { 'chatqd, the native watcher' } else { 'the PowerShell watcher' }
+            $what = if (-not $p) { 'a watcher' } elseif ($p.ProcessName -in 'chatqd', 'chatq-cli') { 'chatqd, the native watcher' } else { 'the PowerShell watcher' }
             & $add 'ok' "$what is running" $null
         }
         elseif ($queued.Count) { & $add 'warn' "no watcher is running, and $($queued.Count) queued job$(if ($queued.Count -ne 1) { 's' }) wait for one" 'chatqrun' }

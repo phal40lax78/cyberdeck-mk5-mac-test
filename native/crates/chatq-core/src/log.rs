@@ -12,6 +12,15 @@ use std::path::Path;
 /// to `<name>.1`, over any old one, before the next line.
 pub const ROLL_BYTES: u64 = 1024 * 1024;
 
+/// What also takes each line of watcher.log: set by a watcher run in a
+/// console (`chatqrun -Foreground`), which says them there.
+static ECHO: std::sync::OnceLock<fn(&str)> = std::sync::OnceLock::new();
+
+/// Has `f` given each line this process writes to watcher.log from now on.
+pub fn echo_watcher_log(f: fn(&str)) {
+    let _ = ECHO.set(f);
+}
+
 /// [Add-ChatqLogLine](src/queue.ps1) in the system's zone:
 /// `<local o><two spaces><text>\n`, UTF-8 without a BOM, LF on every OS,
 /// the text as it came.
@@ -31,7 +40,13 @@ pub fn add_log_line_in(
     fs::create_dir_all(log_dir)?;
     let p = log_dir.join(name);
     roll(&p)?;
-    crate::fsx::append(&p, &format!("{}  {}\n", stamp_in(now, zone), text))
+    crate::fsx::append(&p, &format!("{}  {}\n", stamp_in(now, zone), text))?;
+    if name == "watcher.log"
+        && let Some(f) = ECHO.get()
+    {
+        f(text);
+    }
+    Ok(())
 }
 
 /// The roll: a log longer than [ROLL_BYTES] moves to `<name>.1`, over any

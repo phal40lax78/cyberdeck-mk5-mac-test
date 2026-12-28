@@ -425,7 +425,7 @@ fn host_args(mut argv: impl Iterator<Item = String>) -> Option<(String, bool)> {
 /// The one Windows exe: the watcher (chatqd's lib.rs) when it is started as
 /// chatqd.exe or with one of the watcher's words, before anything of the
 /// overlay's runs; the overlay otherwise. A build without the `watcher`
-/// feature (Chat Manager's) is the overlay alone.
+/// feature is the overlay alone.
 fn main() -> std::process::ExitCode {
     #[cfg(feature = "watcher")]
     {

@@ -95,6 +95,15 @@ fn main() {
         .skip(1)
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
+    // a Codex sidebar run and an Antigravity hub run are started as the
+    // watcher's own program, which in `chatqrun -Foreground` is this one
+    #[cfg(windows)]
+    if matches!(
+        argv.first().map(String::as_str),
+        Some("hub-run" | "sidebar-run")
+    ) {
+        chatqd::main();
+    }
     let code = run(&argv);
     out::flush();
     // a run's own code, passed on, may be any i32

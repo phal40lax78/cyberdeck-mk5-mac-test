@@ -314,8 +314,9 @@ if ($ChatManager) {
         # its own target dir: a panel-only exe in the release/ the launcher
         # looks in would be the one it starts
         # remap.toml: stage.ps1's, above, which keeps the user's name out of the exe
-        # no default features: the watcher stays out of Chat Manager
-        Invoke-Step 'cargo build (panel-only)' { & cargo build --release --locked --manifest-path native/overlay/Cargo.toml --config native/.cargo/config.toml --config (Join-Path $targetDir 'remap.toml') --target $target -j 4 --no-default-features --features panel-only --target-dir $panelOnly }
+        # panel-only: Panel view alone. watcher: the exe is chatqd too, which
+        # setup.js puts beside it under that name
+        Invoke-Step 'cargo build (panel-only)' { & cargo build --release --locked --manifest-path native/overlay/Cargo.toml --config native/.cargo/config.toml --config (Join-Path $targetDir 'remap.toml') --target $target -j 4 --no-default-features --features 'panel-only,watcher' --target-dir $panelOnly }
         # the console program its commands run, beside the panel's exe
         Invoke-Step 'cargo build (chatq-cli)' { & cargo build --release --locked --manifest-path native/overlay/Cargo.toml --config native/.cargo/config.toml --config (Join-Path $targetDir 'remap.toml') --target $target -j 4 -p chatq-cli --target-dir $panelOnly }
         $exe = Join-Path $panelOnly "$target\release\chatq-overlay.exe"

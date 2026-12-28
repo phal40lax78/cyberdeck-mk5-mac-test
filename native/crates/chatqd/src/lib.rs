@@ -137,6 +137,24 @@ pub fn main() -> ExitCode {
     }
 }
 
+/// `chatqrun -Foreground` (chatq-cli): the watcher in the caller's process,
+/// `ps` and `culture` the shell's that asked (empty and None: this machine's).
+/// False where another watcher holds the lock; `held` runs once this one
+/// does.
+pub fn foreground(root: &str, ps: &str, culture: Option<String>, held: &mut dyn FnMut()) -> bool {
+    let args = watch::Args {
+        root: root.to_string(),
+        script: Paths::new(root).loader().to_string_lossy().into_owned(),
+        ps: if ps.is_empty() {
+            watch::host_ps()
+        } else {
+            ps.to_string()
+        },
+        culture,
+    };
+    watch::foreground(args, held)
+}
+
 /// `unfuse --root R`: the strike fuse cleared, for the callers who ask for a
 /// watcher by hand. 1 where fuse.json cannot be removed.
 fn unfuse(args: &[String]) -> ExitCode {

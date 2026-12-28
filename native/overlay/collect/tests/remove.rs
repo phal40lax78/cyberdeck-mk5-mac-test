@@ -1235,8 +1235,13 @@ fn a_bin_that_will_not_take_the_transcript_keeps_the_chat_and_says_why() {
     let files = chat_files(&dir);
     let (sm, _) = across(&dir, |_| Some(std::io::ErrorKind::Unsupported.into()));
     let (done, say) = act_on("archive", KSID, &dir, &sm).unwrap();
+    let bin = if cfg!(target_os = "macos") {
+        "cannot go to the Trash"
+    } else {
+        "cannot go to the Recycle Bin"
+    };
     assert!(
-        !done && say.contains("cannot go to the Recycle Bin") && say.contains("nothing archived"),
+        !done && say.contains(bin) && say.contains("nothing archived"),
         "{say}"
     );
     assert!(files.iter().all(|(p, t)| holds(p, t)));

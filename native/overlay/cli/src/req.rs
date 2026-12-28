@@ -138,6 +138,23 @@ pub const COMMANDS: &[(&str, &[Param])] = &[
     ),
 ];
 
+/// What one switch of a PowerShell command hands the exe, with what only the
+/// shell knows: no command of the exe's own, so no param block to hold it to.
+pub const BRIDGES: &[(&str, &[Param])] = &[
+    (
+        "chatqrun",
+        &[
+            p("Foreground", Kind::Switch),
+            p("Ps", Kind::Text),
+            p("Culture", Kind::Text),
+        ],
+    ),
+    (
+        "cyberdeck",
+        &[p("Print", Kind::Switch), p("Width", Kind::Int(0, 100_000))],
+    ),
+];
+
 /// The table as JSON, for the check against `Get-Command` (tests/sections/thin.ps1).
 pub fn describe() -> String {
     let mut all = Map::new();
@@ -263,7 +280,7 @@ pub fn parse(text: &str, completing: bool) -> Result<Request, Bad> {
 }
 
 fn check(cmd: &str, args: &Map<String, Value>) -> Result<(), Bad> {
-    let Some((_, params)) = COMMANDS.iter().find(|(n, _)| *n == cmd) else {
+    let Some((_, params)) = COMMANDS.iter().chain(BRIDGES).find(|(n, _)| *n == cmd) else {
         return Err(Bad::Wrong(format!("unknown command {cmd}")));
     };
     for (name, v) in args {
@@ -288,6 +305,11 @@ fn check(cmd: &str, args: &Map<String, Value>) -> Result<(), Bad> {
     Ok(())
 }
 
+/// [TEST_ROOT]'s folder, under a test.
+pub fn test_root() -> Option<String> {
+    std::env::var(TEST_ROOT).ok().filter(|s| !s.is_empty())
+}
+
 /// Under [TEST_ROOT], why a path of the request lies outside it, or None.
 pub fn outside_test_root(r: &Request) -> Option<String> {
     outside(&[&r.root, &r.claude])
@@ -295,7 +317,7 @@ pub fn outside_test_root(r: &Request) -> Option<String> {
 
 /// [outside_test_root] of the paths a word was given, an empty one passed by.
 pub fn outside(paths: &[&str]) -> Option<String> {
-    let base = std::env::var(TEST_ROOT).ok().filter(|s| !s.is_empty())?;
+    let base = test_root()?;
     paths
         .iter()
         .filter(|p| !p.is_empty())

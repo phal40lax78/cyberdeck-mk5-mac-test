@@ -335,6 +335,9 @@ pub struct Live<'a> {
     /// `parallel` in config.json was not a whole number, and chatqd.log said so
     parallel_said: bool,
     handover: spawn::Handover,
+    /// run in a console (`chatqrun -Foreground`): no handover, as
+    /// PowerShell's foreground loop takes none
+    pub(super) foreground: bool,
     /// `$W.CutCache`: what the auto scan has read of each transcript, kept
     /// for chatqd's life (docs/m7-spec.md 5.4; a handoff starts the PS
     /// watcher's empty). Not in W, which no step carries it in any more.
@@ -410,6 +413,7 @@ impl<'a> Live<'a> {
             down_error_at: None,
             parallel_said: false,
             handover: Default::default(),
+            foreground: false,
             cut_cache: CiMap::new(),
             auto_said: Said::default(),
             permits_asked: Vec::new(),
@@ -736,6 +740,9 @@ impl Host for Live<'_> {
         self.ctx.p.stop().exists()
     }
     fn take_restart(&mut self) -> bool {
+        if self.foreground {
+            return false;
+        }
         let ctx = self.ctx;
         let asked = take(ctx.p.restart());
         self.handover.due(
@@ -746,7 +753,7 @@ impl Host for Live<'_> {
         )
     }
     fn restart_waiting(&mut self) -> bool {
-        self.ctx.p.restart().exists()
+        !self.foreground && self.ctx.p.restart().exists()
     }
     fn parallel(&mut self) -> u32 {
         let (n, bad) = parallel_in_force(self.ctx);

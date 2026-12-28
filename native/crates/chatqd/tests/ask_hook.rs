@@ -144,7 +144,10 @@ fn fake_claude(dir: &Path) -> Child {
 /// system program is ended by macOS), reading a stdin nothing closes.
 #[cfg(target_os = "macos")]
 fn fake_claude(dir: &Path) -> Child {
-    let exe = dir.join("claude");
+    // not beside the Claude folder, which has that name
+    let bin = dir.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let exe = bin.join("claude");
     fs::copy(BIN, &exe).unwrap();
     Command::new(&exe)
         .args(["ask-hook", "--root"])

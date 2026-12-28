@@ -617,9 +617,11 @@ $S['build-pack-publish.1'] = @{ What = 'pack.ps1 Tree, Head and -ChatManager in 
         $r = Invoke-BuildScript $sb 'pack-cm' $pack @('-From', 'Head', '-ChatManager') $repo
         $cm = Join-Path $repo 'data\chat-manager\chat-manager.vsix'
         $cargo = Read-BuildFile (Join-Path $sb.Bin 'cargo-calls.txt')
-        $null = Assert-RealCheck $id ($r.Exit -eq 0 -and (Test-Path -LiteralPath $cm) -and $r.Out -match 'pack: Chat Manager 7\.7\.7 from HEAD' -and $cargo -match '--features panel-only' -and $cargo -match 'panel-only') "ChatManager: chat-manager.vsix written after the panel-only cargo build ($(Get-RunText $r))"
+        $null = Assert-RealCheck $id ($r.Exit -eq 0 -and (Test-Path -LiteralPath $cm) -and $r.Out -match 'pack: Chat Manager 7\.7\.7 from HEAD' -and $cargo -match '--features panel-only,watcher' -and $cargo -match '-p chatq-cli') "ChatManager: chat-manager.vsix written after the cargo builds of the panel-only watcher exe and chatq-cli ($(Get-RunText $r))"
         $st = if (Test-Path -LiteralPath $cm) { (Get-VsixText $cm 'extension/payload/build.json') | ConvertFrom-Json } else { $null }
         $pkg = if (Test-Path -LiteralPath $cm) { (Get-VsixText $cm 'extension/package.json') | ConvertFrom-Json } else { $null }
+        $cmExes = if (Test-Path -LiteralPath $cm) { (Get-VsixText $cm 'extension/payload/bin/7.7.7/x86_64-pc-windows-msvc/chatq-cli.exe') } else { $null }
+        $null = Assert-RealCheck $id ($st -and $st.watcher -eq $true -and $cmExes) "ChatManager: the stamp says its exe is the watcher, and chatq-cli is beside it in the VSIX"
         $null = Assert-RealCheck $id ($st -and $st.commit -eq $sha -and $st.dirty -eq $false -and $pkg -and $pkg.displayName -eq 'Chat Manager' -and (Test-Path -LiteralPath (Join-Path $repo 'data\chat-manager\HOW-TO-INSTALL.md'))) "ChatManager: the stamp names HEAD (CHATQ_COMMIT, the stage dir has no .git), the listing says Chat Manager, HOW-TO-INSTALL.md beside it"
         $bad = Invoke-BuildScript $sb 'pack-cm-tree' $pack @('-From', 'Tree', '-ChatManager') $repo
         $null = Assert-RealCheck $id ($bad.Exit -eq 1 -and $bad.Err -match '-ChatManager packs HEAD only') "ChatManager with -From Tree is refused ($(Get-RunText $bad))"

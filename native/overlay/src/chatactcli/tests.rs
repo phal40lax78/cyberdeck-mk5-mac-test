@@ -344,7 +344,11 @@ fn a_chat_the_bin_will_not_keep_stays_with_its_jobs() {
     let auto = c.job(1, "queued", true);
     c.kept(
         "delete",
-        "\"a chat\" cannot go to the Recycle Bin (a network drive, the bin off, or a file too large or too deep for it) - nothing deleted.",
+        if cfg!(target_os = "macos") {
+            "\"a chat\" cannot go to the Trash (its volume has none, or macOS would not move it there) - nothing deleted."
+        } else {
+            "\"a chat\" cannot go to the Recycle Bin (a network drive, the bin off, or a file too large or too deep for it) - nothing deleted."
+        },
     );
     assert!(auto.exists());
     // an archive is a move, which needs no bin
