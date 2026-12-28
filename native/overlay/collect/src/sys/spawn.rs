@@ -142,6 +142,13 @@ pub fn launch_kept(exe: &str, args: &[String], cwd: &str, env_remove: &[&str]) -
     kept::launch(exe, args, cwd, env_remove)
 }
 
+/// [launch_kept] of a program with a window of its own, so not started
+/// hidden: a GUI exe's first ShowWindow honours SW_HIDE.
+#[cfg(windows)]
+pub fn launch_shown(exe: &str, args: &[String], cwd: &str) -> io::Result<Kept> {
+    kept::launch_as(exe, args, cwd, &[], false)
+}
+
 /// Waits until `pid` has ended, at most `limit`; at once where there is no
 /// such process to open.
 pub fn wait_pid(pid: u32, limit: Duration) {
@@ -187,6 +194,16 @@ mod kept {
     }
 
     pub fn launch(exe: &str, args: &[String], cwd: &str, env_remove: &[&str]) -> io::Result<Kept> {
+        launch_as(exe, args, cwd, env_remove, true)
+    }
+
+    pub fn launch_as(
+        exe: &str,
+        args: &[String],
+        cwd: &str,
+        env_remove: &[&str],
+        hidden: bool,
+    ) -> io::Result<Kept> {
         let mut line: Vec<u16> = super::command_line(exe, args)
             .encode_utf16()
             .chain([0])
@@ -195,7 +212,11 @@ mod kept {
         let env = env_block(env_remove);
         let si = STARTUPINFOW {
             cb: size_of::<STARTUPINFOW>() as u32,
-            dwFlags: STARTF_USESHOWWINDOW,
+            dwFlags: if hidden {
+                STARTF_USESHOWWINDOW
+            } else {
+                Default::default()
+            },
             wShowWindow: SW_HIDE.0 as u16,
             ..Default::default()
         };

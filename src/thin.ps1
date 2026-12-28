@@ -61,8 +61,16 @@ function Get-ChatCliArgs {
 function Write-ChatCliMissing {
     param([string]$Exe, [string]$Why)
     $global:LASTEXITCODE = 1
-    $leaf = if ($script:ChatqIsWindows) { 'chatq-cli.exe' } else { 'chatq-cli' }
-    Write-Host "  $leaf is missing or Windows blocked it (it is not signed). Nothing was done. See 'Windows blocks the program' in the guide, or run chatdoctor." -ForegroundColor Yellow
+    # a Mac is told of its own ways, never of Windows: no file, no exec bit,
+    # or a download's quarantine
+    $said = if (-not $script:ChatIsMac) {
+        $leaf = if ($script:ChatqIsWindows) { 'chatq-cli.exe' } else { 'chatq-cli' }
+        "$leaf is missing or Windows blocked it (it is not signed). Nothing was done. See 'Windows blocks the program' in the guide, or run chatdoctor."
+    }
+    elseif ($Why -eq 'no such file') { 'chatq-cli is missing. Nothing was done. Reinstall the extension, or run install.ps1 again.' }
+    elseif ($Why -match 'Permission denied') { "$Exe is not executable. Nothing was done. Run: chmod 755 $Exe" }
+    else { "macOS did not run $Exe. Nothing was done. If it was downloaded in a browser, run: xattr -d com.apple.quarantine $Exe" }
+    Write-Host "  $said" -ForegroundColor Yellow
     Write-Host "  ${Exe}: $Why" -ForegroundColor DarkGray
 }
 

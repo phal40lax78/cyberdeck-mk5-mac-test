@@ -107,7 +107,7 @@ pub fn add_idle_ended(
 /// Read-ChatIdleEnded: the notes of the file, none when it is missing or
 /// cannot be read; a note only with a truthy `sessionId` and a `hostPid`
 /// above 0 as `[int]`. A byte-order mark is trimmed.
-fn read_notes(path: &Path) -> Vec<Value> {
+pub fn read_notes(path: &Path) -> Vec<Value> {
     let Ok(bytes) = std::fs::read(path) else {
         return Vec::new();
     };
@@ -134,7 +134,7 @@ fn read_notes(path: &Path) -> Vec<Value> {
 /// Test-ChatIdleEndedHost: a note's host pid in `table`, started when the
 /// note says, to 3 s. A note or a table row with no start goes by the pid
 /// alone.
-fn host_is_here(note: &Value, table: &HostStarts) -> bool {
+pub fn host_is_here(note: &Value, table: &HostStarts) -> bool {
     let Some(start) = table.get(&ps_int(json::get(Some(note), "hostPid"))) else {
         return false;
     };

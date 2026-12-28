@@ -98,12 +98,10 @@ fn put_with(env: &Env, cli: askplugin::Cli) -> Result<Put, String> {
     };
     let now = chrono::Utc::now();
     let version = env!("CARGO_PKG_VERSION");
-    let ps = askplugin::windows_ps(&std::env::var("SystemRoot").unwrap_or_default());
-    let exe = hooks_exe(&paths, version, now, &cfg);
+    let exe = hooks_exe(&paths, version, now);
     let site = Site {
         root: &paths.root,
         data: &paths.data,
-        ps: &ps,
         exe: exe.as_deref(),
     };
     let want = askplugin::wanted(&cfg, askplugin::saver_on(&paths), fl).at(&site);

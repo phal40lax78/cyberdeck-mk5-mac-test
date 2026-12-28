@@ -10,12 +10,13 @@ publish = false
 [dependencies]
 base64 = "0.22.1"
 chatq-core = { path = "../../crates/chatq-core" }
+# the launcher's detached start, which hands a child no handle, and what the
+# extension's words reuse of the panel's collector
+chatq-overlay-collect = { path = "../collect" }
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 
 [target.'cfg(windows)'.dependencies]
-# its launcher's detached start alone, which hands a child no handle
-chatq-overlay-collect = { path = "../collect" }
 windows = { version = "0.62.2", features = [
     "Win32_Foundation",
     "Win32_System_Console",

@@ -290,10 +290,15 @@ fn check(cmd: &str, args: &Map<String, Value>) -> Result<(), Bad> {
 
 /// Under [TEST_ROOT], why a path of the request lies outside it, or None.
 pub fn outside_test_root(r: &Request) -> Option<String> {
+    outside(&[&r.root, &r.claude])
+}
+
+/// [outside_test_root] of the paths a word was given, an empty one passed by.
+pub fn outside(paths: &[&str]) -> Option<String> {
     let base = std::env::var(TEST_ROOT).ok().filter(|s| !s.is_empty())?;
-    let claude = Some(&r.claude).filter(|c| !c.is_empty());
-    std::iter::once(&r.root)
-        .chain(claude)
+    paths
+        .iter()
+        .filter(|p| !p.is_empty())
         .find(|p| !under(Path::new(p), Path::new(&base)))
         .map(|p| format!("{p} is outside {base}"))
 }

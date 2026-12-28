@@ -216,7 +216,7 @@ fn written_since(f: &ProjectFile, cut: NaiveDateTime, fl: Flavour, zone: Zone) -
 /// also the answer when the tail holds no time (an old format, a file that
 /// could not be read), and is never exceeded: a clock set back makes no
 /// record newer than the file.
-fn last_written(path: &Path, wrote: NaiveDateTime, fl: Flavour, zone: Zone) -> NaiveDateTime {
+pub fn last_written(path: &Path, wrote: NaiveDateTime, fl: Flavour, zone: Zone) -> NaiveDateTime {
     let stamp = read_tail(path, LAST_WRITTEN_BYTES, fl).and_then(|t| last_stamp(&t, fl));
     match stamp {
         Some(t) => zone.wall(t).min(wrote),

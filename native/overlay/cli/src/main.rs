@@ -10,6 +10,7 @@ mod complete;
 mod out;
 mod req;
 mod target;
+mod words;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -28,6 +29,7 @@ fn run(argv: &[String]) -> i32 {
             out::line(&req::describe());
             return 0;
         }
+        [word, rest @ ..] if words::is_word(word) => return words::run(word, rest),
         ["complete", what, rest @ ..] => (Some(*what), rest),
         rest => (None, rest),
     };

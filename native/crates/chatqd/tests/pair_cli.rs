@@ -435,6 +435,21 @@ fn a_replies_file_of_nuls_is_put_aside() {
     assert!(root.logs().contains("put aside as replies.json.bad"));
 }
 
+/// A cut that `reply.hours` makes impossible is no fault of the file.
+#[test]
+fn a_good_replies_file_is_not_put_aside_for_an_odd_reply_hours() {
+    let mut cfg = channels();
+    cfg["reply"]["hours"] = json!(1.00000001);
+    let root = Root::new("odd-hours", cfg);
+    let good = r#"{"alerts":{},"nonces":{}}"#;
+    fs::write(root.paths.replies(), good).unwrap();
+    let (code, a) = root.verb("start", ask());
+    assert_eq!(code, 1, "{a}");
+    let file = root.paths.replies();
+    assert_eq!(fs::read_to_string(&file).unwrap(), good);
+    assert!(!file.with_file_name("replies.json.bad").exists());
+}
+
 #[test]
 fn a_test_push_is_sent_or_says_there_is_no_channel() {
     let root = Root::new("test", channels());

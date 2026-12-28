@@ -451,19 +451,153 @@ function pruneBin(folder, keep, log) {
     }
 }
 
+// One message a cause a window for what nobody asked for: setup, the overlay's
+// own start, its blocked line, Show it. A click is answered each time, and
+// marks its cause too. On Windows missing and blocked are one sentence, so one
+// cause. True the first time.
+const causesSaid = new Set();
+function firstSaid(why, platform) {
+    const cause = why === 'missing' && binOf(platform || process.platform) !== MAC_BIN ? 'blocked' : why;
+    if (causesSaid.has(cause)) return false;
+    causesSaid.add(cause);
+    return true;
+}
+function forgetSaid() { causesSaid.clear(); }
+
 // The console program started once with --version, right after it was put:
 // one Windows blocks (it is not signed) is said here first, not at the first
 // command. The same sentence as the command's own (src/thin.ps1).
 async function startCli(folder, version, log, platform) {
-    const os = binOf(platform || process.platform);
-    if (!os) return true;
-    const exe = path.join(folder, 'bin', version, os.target, os.cli);
-    if (!fs.existsSync(exe)) return true;
-    const r = await module.exports._run(exe, ['--version'], '--version', 15000, log);
-    if (r.ok) return true;
-    log('setup: ' + texts.blocked(os.cli) + ' (' + exe + ')');
-    vs().window.showWarningMessage(texts.blocked(os.cli));
+    const on = platform || process.platform;
+    if (!binOf(on)) return true;
+    const m = module.exports;
+    // the program the words will use (nativeUse): a package with none is not asked
+    const found = m._nativeOf(folder, 'cli', on, version);
+    if (!found.exe && !found.spare) return true;
+    const use = await m._nativeUse(folder, 'cli', on, version, VERSION_MS);
+    const exe = use.exe || found.spare;
+    let why = use.why, code = use.code;
+    if (use.exe) {
+        const r = await m._run(exe, ['--version'], '--version', VERSION_MS, log);
+        if (r.ok) return true;
+        why = r.why || 'blocked';
+        code = r.code;
+    }
+    // slow is not blocked: a virus scanner's first look at a new program
+    const name = path.basename(exe);
+    const said = why === 'timeout' ? texts.slowStart(name) : why === 'failed' ? texts.failedStart(name, code) : notRun(why, exe, on, code);
+    log('setup: ' + said + ' (' + exe + ')');
+    if (firstSaid(why, on)) vs().window.showWarningMessage(said);
     return false;
+}
+
+// --- the words the extension asks of chatq-cli -------------------------------
+// One of the tool folder's programs for this system: exe, that of the
+// loader's own version (or the version given), which matches the scripts
+// beside it; where that is not there, spare, bin/current's, to be used only
+// once it says it is that version (nativeUse). expected is what a message
+// names when neither can be used.
+function nativeOf(folder, which, platform, version) {
+    const os = binOf(platform);
+    if (!os) return { exe: null, spare: null, expected: '', version: null };
+    const loader = findLoader(folder);
+    const v = version || (loader ? readVersionFile(loader) : null);
+    const at = (d) => path.join(folder, 'bin', d, os.target, os[which]);
+    const own = v ? at(v) : null, current = at('current');
+    const exe = own && fs.existsSync(own) ? own : null;
+    return { exe, spare: !exe && fs.existsSync(current) ? current : null, expected: own || current, version: v };
+}
+
+// long enough for a virus scanner's first look at a new program
+const VERSION_MS = 60000;
+// what a program said its version is, by file and its time and size
+const versionsSaid = new Map();
+function versionSaid(exe, timeout) {
+    let key = exe;
+    try { const s = fs.statSync(exe); key += '|' + s.mtimeMs + '|' + s.size; } catch (e) { }
+    if (versionsSaid.has(key)) return Promise.resolve({ why: '', said: versionsSaid.get(key) });
+    return new Promise(resolve => {
+        const done = (err, stdout) => {
+            if (err) return resolve({ why: cliWhy(err), said: '', code: err.code });
+            const said = lastSaid(stdout, /\S/).split(/\s+/).pop();
+            versionsSaid.set(key, said);
+            resolve({ why: '', said });
+        };
+        try { module.exports._execCli(exe, ['--version'], { timeout, windowsHide: true }, done); }
+        catch (e) { done(e, ''); }
+    });
+}
+
+// The program to run: { exe, expected, why }. exe null with why as cliWhy has
+// it; a bin/current of another version is 'missing', as Get-ChatqNativeStablePath's
+// readers take it: never a program of another version than the scripts.
+async function nativeUse(folder, which, platform, version, timeout) {
+    const f = module.exports._nativeOf(folder, which, platform, version);
+    if (f.exe) return { exe: f.exe, expected: f.expected, why: '' };
+    if (!f.spare || !f.version) return { exe: null, expected: f.expected, why: 'missing' };
+    const r = await versionSaid(f.spare, timeout || VERSION_MS);
+    if (!r.why && r.said === f.version) return { exe: f.spare, expected: f.expected, why: '' };
+    return { exe: null, expected: f.expected, why: r.why === 'blocked' || r.why === 'timeout' ? r.why : 'missing', code: r.code, said: r.said };
+}
+
+// Why a program that was started gave no answer:
+//   missing  no file          blocked  the system did not run it
+//   old      exit 64: it is from before this command
+//   timeout  stopped by us    failed   it ran, and said nothing usable
+// Pure.
+function cliWhy(err) {
+    if (!err) return 'failed';
+    if (err.killed) return 'timeout';
+    if (err.code === 64) return 'old';
+    if (err.code === 'ENOENT') return 'missing';
+    // a spawn errno (EACCES, EPERM, UNKNOWN), and a Mac's kill of a program it
+    // will not run; node's own ERR_* is about a child that ran
+    if ((typeof err.code === 'string' && !/^ERR_/.test(err.code)) || err.signal === 'SIGKILL') return 'blocked';
+    return 'failed';
+}
+
+// One word of chatq-cli on the tool folder: `<word> --root <folder> [...]`,
+// which prints one JSON line. { why: '', json } when it answered, else why as
+// cliWhy has it, or 'none' on a system with no program (Windows and Mac only
+// for now). exe: the program asked, or looked for. Never rejects.
+function askCli(folder, args, o) {
+    const m = module.exports;
+    const platform = (o && o.platform) || process.platform;
+    if (!binOf(platform)) return Promise.resolve({ why: 'none', json: null, exe: '', detail: 'Windows and Mac only for now' });
+    const timeout = (o && o.timeout) || 60000;
+    const ask = (exe) => new Promise(resolve => {
+        const done = (err, stdout, stderr) => {
+            let json = null;
+            try { json = JSON.parse(lastSaid(stdout, /^\{/)); } catch (e) { }
+            if (!err && json && typeof json === 'object') return resolve({ why: '', json, exe, detail: '' });
+            const said = String(stderr || '').split(/\r?\n/).map(l => l.trim()).find(Boolean) || '';
+            resolve({ why: cliWhy(err), json: null, exe, code: err && err.code, detail: (err ? err.message : 'no answer') + (said ? ' - ' + said : '') });
+        };
+        try {
+            m._execCli(exe, [args[0], '--root', folder, ...args.slice(1)],
+                { timeout, windowsHide: true, maxBuffer: 1 << 20 }, done);
+        } catch (e) { done(e, '', ''); }
+    });
+    const found = m._nativeOf(folder, 'cli', platform);
+    if (found.exe) return ask(found.exe);
+    return m._nativeUse(folder, 'cli', platform, undefined, timeout).then(use => use.exe ? ask(use.exe) : {
+        why: use.why, json: null, exe: use.why === 'missing' ? use.expected : found.spare, code: use.code,
+        detail: 'no ' + use.expected + (use.said ? ' (bin/current is ' + use.said + ')' : '')
+    });
+}
+
+// The sentence for a program that cannot do what was asked - missing, blocked
+// or older than the extension - else ''. A Mac is never told of Windows. Pure.
+function notRun(why, exe, platform, code) {
+    const os = binOf(platform);
+    if (!os) return '';
+    // the program that was asked: Show it's is the panel's, the words' is the cli
+    const name = String(exe || '').split(/[\\/]/).pop() || os.cli;
+    if (why === 'old') return texts.old(name, exe);
+    if (why !== 'missing' && why !== 'blocked') return '';
+    if (os !== MAC_BIN) return texts.blocked(name);
+    if (why === 'missing') return texts.macMissing(name);
+    return code === 'EACCES' ? texts.macNotExecutable(exe) : texts.macRefused(exe);
 }
 
 // The panel's exe first (copyBin), then every part, then the loader, as
@@ -546,7 +680,7 @@ function run(exe, args, shown, timeoutMs, log) {
             const out = String(stdout || '').trim();
             if (out) log(out.split(/\r?\n/).map(l => '    ' + l).join('\n'));
             if (err) log('  failed: ' + err.message + (stderr ? ' ' + String(stderr).trim().slice(0, 500) : ''));
-            resolve({ ok: !err, stdout: String(stdout || '') });
+            resolve({ ok: !err, code: err ? err.code : 0, why: err ? cliWhy(err) : '', stdout: String(stdout || '') });
         });
     });
 }
@@ -608,6 +742,14 @@ const texts = {
     addFailed: 'The chat commands could not be added to your PowerShell profile. Chat Manager: Show log has the details, and Chat Manager: Install terminal commands tries again.',
     present: 'Your PowerShell profile already loads the chat commands.',
     blocked: (name) => name + ' is missing or Windows blocked it (it is not signed). See \'Windows blocks the program\' in the guide, or run chatdoctor.',
+    macMissing: (name) => name + ' is missing. Reinstall the extension, or run install.ps1 again.',
+    macNotExecutable: (exe) => exe + ' is not executable. Run: chmod 755 ' + exe,
+    macRefused: (exe) => 'macOS did not run ' + exe + '. If it was downloaded in a browser, run: xattr -d com.apple.quarantine ' + exe,
+    old: (name, exe) => name + ' is older than this extension and has no such command (' + exe + '). Update the tool folder.',
+    slowStart: (name) => name + ' did not answer within 60 seconds. A virus scanner\'s first look at a new program can take that long; the next command starts it again.',
+    failedStart: (name, code) => name + ' started and ended with ' + code + ' when asked its version. Chat Manager: Show log has the details.',
+    notRestarted: (why) => 'Chat Manager was updated, but a running watcher and overlay could not be asked to restart, so they are still the old version. ' +
+        why + ' To restart the overlay: cyberdeck -Stop, then cyberdeck.',
     noPayload: 'This build of the extension carries no scripts - nothing to install.'
 };
 
@@ -636,7 +778,15 @@ async function profileStep(o) {
     const changed = action === 'install' || action === 'update';
     if (changed) {
         for (const exe of have) await m._runPs(exe, loader, 'chatinstall -NoRestart *>&1 | Out-String -Width 200', CHATINSTALL_MS, log);
-        await m._runPs(exes[0], loader, 'Restart-ChatBackground *>&1 | Out-String -Width 200', 60000, log);
+        const restart = await m._askCli(folder, ['restart-background'], { timeout: 60000 });
+        log('setup: restart-background ' + (restart.why ? 'failed: ' + restart.detail : JSON.stringify(restart.json)));
+        // the old watcher and overlay go on running: said, not only logged
+        if (restart.why && restart.why !== 'none' && action === 'update') {
+            const known = notRun(restart.why, restart.exe, process.platform, restart.code);
+            if (known) firstSaid(restart.why, process.platform);
+            vscode.window.showWarningMessage(texts.notRestarted(known ||
+                (restart.why === 'timeout' ? 'chatq-cli did not answer in time.' : 'Chat Manager: Show log says why.')));
+        }
     }
     let state = readState(folder);
     const added = [], failed = [];
@@ -851,6 +1001,7 @@ module.exports = {
     _put: put, _stablePut: put, _putExec: putExec, _chmod: (p, m) => fs.chmodSync(p, m), _renameFile: (a, b) => fs.renameSync(a, b), _unlinkFile: (p) => fs.unlinkSync(p),
     _renameDir: (a, b) => fs.renameSync(a, b),
     _openForWrite: (p) => fs.closeSync(fs.openSync(p, 'r+')), _rmDir: (p) => fs.rmSync(p, { recursive: true, force: true }),
+    _nativeOf: nativeOf, _nativeUse: nativeUse, _firstSaid: firstSaid, _forgetSaid: forgetSaid, _askCli: askCli, _execCli: (exe, args, opts, done) => cp.execFile(exe, args, opts, done), _cliWhy: cliWhy, notRun, binOf,
     _hosts: hosts, _runPs: runPs, _policyOf: policyOf, _allowScripts: allowScripts, _profileStep: profileStep, _usable: usable,
     _saidForeign: false, _saidUnusable: false
 };

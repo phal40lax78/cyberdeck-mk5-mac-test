@@ -20,7 +20,7 @@ use chatq_core::permit::Where;
 use chatq_core::random::random_name;
 use chatq_core::replystate::{self, Error as StateError, ReplyState};
 use chatq_core::time::{Instant, Zone, stamp_utc};
-use chatq_core::{configfile, qr, replyconfig, rsa};
+use chatq_core::{configfile, fsx, qr, replyconfig, rsa};
 use chrono::TimeDelta;
 use serde_json::{Map, Value};
 use std::fs;
@@ -136,8 +136,13 @@ pub fn start(s: &Sender, carry: &mut Carry, qr: bool, quick: bool) -> Result<Don
         let path = s.paths.replies();
         let mut moved = false;
         // a file there that cannot be read would wedge replies for good
-        // PsOnly here is a list: the caller has looked at reply.hours
-        if matches!(e, StateError::Unreadable(_) | StateError::PsOnly(_)) && path.exists() {
+        // (a list among them, but no good file that a reply.hours cannot cut)
+        let bad = match e {
+            StateError::Unreadable(_) => true,
+            StateError::PsOnly(_) => fsx::read_json(&path, s.fl).is_some_and(|v| v.is_array()),
+            _ => false,
+        };
+        if bad && path.exists() {
             match fs::rename(&path, path.with_file_name("replies.json.bad")) {
                 Ok(()) => moved = true,
                 Err(e) => why = e.to_string(),

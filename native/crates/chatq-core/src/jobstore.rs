@@ -992,7 +992,27 @@ fn full_path(cwd: &str, base: &Path) -> Option<String> {
         return None;
     }
     let p = std::path::absolute(base.join(cwd)).ok()?;
+    #[cfg(not(windows))]
+    let p = dots_resolved(&p);
     p.to_str().map(str::to_string)
+}
+
+/// `p`, absolute, with each `..` taking the folder before it, as .NET's
+/// GetFullPath does everywhere and [std::path::absolute] on Windows only.
+#[cfg(not(windows))]
+fn dots_resolved(p: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::from("/");
+    for c in p.components() {
+        match c {
+            Component::Normal(n) => out.push(n),
+            Component::ParentDir => {
+                out.pop();
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 fn no_such_folder(cwd: &str) -> NewChatErr {
@@ -1463,6 +1483,21 @@ mod new_chat_tests {
             mk(r"\\no-such-host.invalid\x", "", "x").unwrap_err(),
             NewChatErr::Refused(r"no such folder: \\no-such-host.invalid\x".into())
         );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_folder_off_windows_is_made_absolute_as_net_makes_it() {
+        let at = |cwd| full_path(cwd, Path::new("/w/base")).unwrap();
+        for (cwd, want) in [
+            ("/w/proj/../other", "/w/other"),
+            ("../other/./x", "/w/other/x"),
+            ("/../..", "/"),
+            ("//w//proj", "/w/proj"),
+            ("proj", "/w/base/proj"),
+        ] {
+            assert_eq!(at(cwd), want, "{cwd}");
+        }
     }
 
     #[cfg(windows)]

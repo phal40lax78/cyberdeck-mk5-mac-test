@@ -23,6 +23,8 @@ Check 'the five thin commands keep their help' (
 # --- no exe, and an exe that does not start -----------------------------------
 $tnSaid = "missing or Windows blocked it (it is not signed). Nothing was done. See 'Windows blocks the program' in the guide, or run chatdoctor."
 $tnLeaf = if ($script:ChatqIsWindows) { 'chatq-cli.exe' } else { 'chatq-cli' }
+# the whole line with no program, a Mac's its own
+$tnGone = if ($script:ChatIsMac) { 'chatq-cli is missing. Nothing was done. Reinstall the extension, or run install.ps1 again.' } else { "$tnLeaf is $tnSaid" }
 try {
     $env:CHATQ_CLI = Join-Path $tnBase 'nowhere\chatq-cli.exe'
     $global:LASTEXITCODE = 0
@@ -30,7 +32,7 @@ try {
     $tnOut = @()
     try { $tnOut = @(chatqlog 1 6>&1 | ForEach-Object { "$_" }) } catch { $tnThrew = $true }
     Check 'with no chatq-cli a command says so, names the path and why, leaves $LASTEXITCODE at 1 and does not throw' (
-        -not $tnThrew -and $LASTEXITCODE -eq 1 -and $tnOut.Count -eq 2 -and $tnOut[0] -ceq "  $tnLeaf is $tnSaid" -and
+        -not $tnThrew -and $LASTEXITCODE -eq 1 -and $tnOut.Count -eq 2 -and $tnOut[0] -ceq "  $tnGone" -and
         $tnOut[1] -ceq "  $($env:CHATQ_CLI): no such file") "$LASTEXITCODE $($tnOut -join ' | ')"
     $tnOut = @(Get-ChatCliCompletion jobs '' *>&1)
     Check 'and a Tab completion offers nothing and says nothing' ($tnOut.Count -eq 0) ($tnOut -join ' | ')
@@ -45,7 +47,7 @@ try {
     try { $tnOut = @(chatruns 6>&1 | ForEach-Object { "$_" }) } catch { $tnThrew = $true }
     if ($script:ChatqIsWindows) {
         Check 'an exe Windows will not start gives the same message with Windows'' reason, and the console''s encoding is put back' (
-            -not $tnThrew -and $LASTEXITCODE -eq 1 -and $tnOut.Count -eq 2 -and $tnOut[0] -ceq "  $tnLeaf is $tnSaid" -and
+            -not $tnThrew -and $LASTEXITCODE -eq 1 -and $tnOut.Count -eq 2 -and $tnOut[0] -ceq "  $tnGone" -and
             $tnOut[1].StartsWith("  $($env:CHATQ_CLI): ") -and $tnOut[1] -notlike '*no such file' -and
             [Console]::OutputEncoding.CodePage -eq $tnEnc) "$LASTEXITCODE $($tnOut -join ' | ')"
     }
@@ -141,6 +143,16 @@ try {
         $LASTEXITCODE -eq 1 -and ($tnOut -join ' ') -like '*request could not be written*Nothing was done.*' -and ($tnOut -join ' ') -notlike '*blocked*') "$LASTEXITCODE $($tnOut -join ' | ')"
 
     $script:ChatqIsWindows = $false
+    $script:ChatIsMac = $true
+    $tnSays = @()
+    foreach ($tnWhy in 'no such file', 'Permission denied', 'exec format error') {
+        $tnSays += @(Write-ChatCliMissing '/x/chatq-cli' $tnWhy 6>&1 | ForEach-Object { "$_" })[0]
+    }
+    Check 'a Mac is told that the program is missing, not executable or not run by macOS, never of Windows' (
+        $tnSays[0] -ceq '  chatq-cli is missing. Nothing was done. Reinstall the extension, or run install.ps1 again.' -and
+        $tnSays[1] -ceq '  /x/chatq-cli is not executable. Nothing was done. Run: chmod 755 /x/chatq-cli' -and
+        $tnSays[2] -ceq '  macOS did not run /x/chatq-cli. Nothing was done. If it was downloaded in a browser, run: xattr -d com.apple.quarantine /x/chatq-cli') ($tnSays -join ' | ')
+
     $script:ChatIsMac = $false
     $global:LASTEXITCODE = 0
     $tnOut = @(chatruns 6>&1 | ForEach-Object { "$_" })

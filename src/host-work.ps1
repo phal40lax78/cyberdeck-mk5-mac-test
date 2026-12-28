@@ -364,9 +364,9 @@ function Save-ChatHostWorkNote {
     the window, and a reload does not end it. Nothing at work - or which
     chats are the window's not known, where every VS Code chat is listed -
     removes the note: every chat of it is idle, or none can be told. The
-    extension's command calls it after every look (hostWorkCommand in
-    extension/safe-restart.js), so the notice's look writes one as it goes
-    out and the wait's looks keep it up to date. Any other host's note
+    extension's look, chatq-cli host-work, does the same after every look
+    (hostWork in extension/safe-restart.js), so the notice's look writes
+    one as it goes out and the wait's looks keep it up to date. Any other host's note
     past its 12 hours goes too: the overlay's own pass that prunes them
     runs only while it asks or shows cut-offs, and a host left after
     Later would leave its note for good. -By names a writer that is not
