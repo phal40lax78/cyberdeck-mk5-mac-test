@@ -39,7 +39,7 @@ if (-not $PSScriptRoot) {
     Write-Host '  be loaded from its file:  . "C:\path\to\Chat-Session-Agent-Mk5.ps1"' -ForegroundColor DarkGray
     return
 }
-$chatParts = 'core', 'shell', 'providers', 'agyhub', 'chatrm', 'discoverability', 'queue', 'codex-appserver', 'live-chats', 'alerts', 'phone', 'phone-extras', 'permit', 'ask', 'phone-down', 'phone-board', 'watcher', 'commands', 'phone-setup', 'overlay-data', 'overlay', 'overlay-host', 'auto-continue', 'host-work'
+$chatParts = 'core', 'shell', 'providers', 'agyhub', 'chatrm', 'discoverability', 'queue', 'codex-appserver', 'live-chats', 'alerts', 'phone', 'phone-extras', 'permit', 'ask', 'phone-down', 'phone-board', 'watcher', 'commands', 'phone-setup', 'overlay-data', 'overlay', 'overlay-host', 'auto-continue', 'host-work', 'thin'
 # .NET's own file test, not Test-Path: the cmdlet loads a module of its
 # own, a few MB a profile's load (below) would not otherwise spend
 $chatMissing = @($chatParts | Where-Object { -not [System.IO.File]::Exists([System.IO.Path]::Combine($PSScriptRoot, 'src', "$_.ps1")) })
@@ -80,7 +80,7 @@ if ($MyInvocation.InvocationName -eq '.' -and -not $env:CHATQ_WATCHER -and -not 
     }
     Remove-Variable chatLazy -EA SilentlyContinue
 }
-# All 24 are looked for above, so a broken copy still shows.
+# All 25 are looked for above, so a broken copy still shows.
 # The Rust host's start (Watch-ChatOverlayRustStart) runs without
 # CHATQ_ALLPARTS: it draws nothing of its own. Its console is the exe's own
 # --console mode, not a PowerShell process, since the WPF console went (C5,
@@ -96,7 +96,7 @@ if ($MyInvocation.InvocationName -eq '.' -and -not $env:CHATQ_WATCHER -and -not 
 # (tests/sections/find-delete.ps1). A fresh load, after a full collection,
 # median of 5, when the roles were made (its edition and date not kept):
 # 88 MB private for the bridge's 10 parts (12 now) and 94 for the hook's 16
-# (18 now), against 104 for all 23 (24 now); 317 and 387 ms to load against
+# (18 now), against 104 for all 23 (25 now); 317 and 387 ms to load against
 # 518. Those are not to be set beside the figures below, taken on another day.
 # The overlay's peek step (src/overlay-step.ps1, SPEC 3.9) is a third, its 9
 # parts measured the same way on 2026-10-28, with the bridge and all 23
@@ -135,10 +135,7 @@ if ($env:CHATQ_OVERLAY) {
 
 $script:ChatqJobCompleter = {
     param($cmd, $param, $word)
-    Set-StrictMode -Off
-    @(Get-ChatqJobs) | Where-Object { "$($_.seq)" -like "$word*" } | ForEach-Object {
-        [System.Management.Automation.CompletionResult]::new("$($_.seq)", "#$($_.seq) $($_.title) [$($_.state)]", 'ParameterValue', "$($_.title)`n$($_.state)")
-    }
+    Get-ChatCliCompletion jobs $word
 }
 Register-ArgumentCompleter -CommandName chatqrm, chatqrun, chatqlog -ParameterName Ref -ScriptBlock $script:ChatqJobCompleter
 

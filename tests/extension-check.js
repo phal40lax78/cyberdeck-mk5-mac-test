@@ -7083,6 +7083,40 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
         names(path.join(mc3, 'bin', '0.7.1', TGT)) === 'THIRD-PARTY-NOTICES.html,chatq-overlay.exe,chatqd.exe' && !fs.existsSync(path.join(mc4, 'bin')),
         names(path.join(mc3, 'bin', '0.7.1')) + ' | ' + names(path.join(mc3, 'bin', 'current')));
 
+    // chatq-cli, the console program the chat* commands run (src/thin.ps1): beside the panel's exe in the
+    // version's folder and in bin/current, on a Mac with its exec bit; and asked --version once after a copy
+    const cliPay = mkMacPayload(path.join(sbx, 'clibin'), '0.7.1');
+    fs.writeFileSync(path.join(cliPay, 'bin', '0.7.1', TGT, 'chatq-cli.exe'), 'cli 0.7.1');
+    fs.writeFileSync(path.join(macDir(cliPay, '0.7.1'), 'chatq-cli'), 'mac cli 0.7.1');
+    const cl1 = path.join(sbx, 'cl1'), cl2 = path.join(sbx, 'cl2');
+    modes.length = 0;
+    su._copyPayload(cliPay, cl1, blog, 'win32');
+    recording(() => su._copyPayload(cliPay, cl2, blog, 'darwin'));
+    const clMac = [];
+    const realExecC = su._putExec;
+    su._putExec = (a, b) => { clMac.push(path.basename(b)); realExecC(a, b); };
+    const realChmodC = su._chmod;
+    su._chmod = () => { };
+    try { su._copyPayload(cliPay, path.join(sbx, 'cl3'), blog, 'darwin'); } finally { su._putExec = realExecC; su._chmod = realChmodC; }
+    check('cli: chatq-cli is put in the version\'s folder and in bin/current on Windows and on a Mac, where it gets the exec bit',
+        ['0.7.1', 'current'].every(v => read(path.join(cl1, 'bin', v, TGT, 'chatq-cli.exe')) === 'cli 0.7.1' && read(path.join(macDir(cl2, v), 'chatq-cli')) === 'mac cli 0.7.1') &&
+        clMac.filter(n => n === 'chatq-cli').length >= 1, names(path.join(cl1, 'bin', 'current', TGT)) + ' | ' + names(macDir(cl2, 'current')) + ' | ' + clMac.join());
+    const realRunC = su._run, warnWasC = stub.window.showWarningMessage;
+    const clSaid = [], clRan = [];
+    stub.window.showWarningMessage = async (m) => { clSaid.push(m); };
+    let clBlocked, clFine, clNone;
+    try {
+        su._run = async (e, a) => { clRan.push(path.basename(e) + ' ' + a.join(' ')); return { ok: false }; };
+        binLog.length = 0;
+        clBlocked = await su._startCli(cl1, '0.7.1', blog, 'win32');
+        clNone = await su._startCli(path.join(sbx, 'bt1'), '0.7.1', blog, 'win32');
+        su._run = async () => ({ ok: true });
+        clFine = await su._startCli(cl1, '0.7.1', blog, 'win32');
+    } finally { su._run = realRunC; stub.window.showWarningMessage = warnWasC; }
+    check('cli: after a copy chatq-cli is asked --version once; one that does not start is said, warned and logged, and a package without it is not asked',
+        clBlocked === false && clFine === true && clNone === true && clRan.join() === 'chatq-cli.exe --version' && clSaid.length === 1 &&
+        /chatq-cli\.exe is missing or Windows blocked it \(it is not signed\)/.test(clSaid[0]) && binLog.some(m => /blocked it/.test(m)), clRan.join() + ' | ' + clSaid.join() + ' | ' + binLog.join());
+
     // the profile step itself, with PowerShell stood in for: hosts A and B,
     // what each answers, and every command recorded
     const ps = { A: { line: true, policy: 'RemoteSigned' }, B: { line: false, policy: 'RemoteSigned' } };
@@ -7182,7 +7216,7 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
         bj._svgImages('![a](x/demo.svg) ![b](y.png) [c](z.svg) <img alt="w" src="w.SVG">').join() === 'x/demo.svg,w.SVG');
     const realLoader = fs.readFileSync(path.join(__dirname, '..', su.LOADER), 'latin1');
     const realParts = bj._partsOf(realLoader);
-    check('build: the real loader lists 24 parts, each one in src/', realParts.length === 24 &&
+    check('build: the real loader lists 25 parts, each one in src/', realParts.length === 25 &&
         realParts.every(p => fs.existsSync(path.join(__dirname, '..', 'src', p + '.ps1'))), realParts.join());
     // the VSIX once left out src/phone-setup-ops.ps1, which the native phone
     // window starts by path (the loader does not load it): a script in src/
@@ -7255,11 +7289,13 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
     const stgExe = path.join(stg, 'chatq-overlay.exe');
     fs.writeFileSync(stgExe, peOf(0x8664));
     fs.writeFileSync(path.join(stg, 'THIRD-PARTY-NOTICES.html'), '<html>notices</html>');
+    const stgCli = path.join(stg, 'chatq-cli.exe');
+    fs.writeFileSync(stgCli, peOf(0x8664));
     const stgWarn = [];
     const stgRan = [];
     const stgArgs = [];
     // the stand-in for the exe's own answers: --version as the overlay, `version --root R` as chatqd
-    const stgO = (said, saidQd, facts) => ({ facts, warn: (m) => stgWarn.push(m), run: (e, a) => { stgRan.push(e); stgArgs.push(a.join(' ')); return a[0] === 'version' ? saidQd : said; } });
+    const stgO = (said, saidQd, facts) => ({ facts, warn: (m) => stgWarn.push(m), run: (e, a) => { stgRan.push(e); stgArgs.push(a.join(' ')); return path.basename(e) === 'chatq-cli.exe' ? 'chatq-cli 0.7.1' : a[0] === 'version' ? saidQd : said; } });
     const stage = (name, env, said, saidQd) => {
         const p = path.join(sbx, 'stage-' + name, 'payload');
         const facts = {};
@@ -7271,8 +7307,8 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
     const sb1 = stage('ok', { CHATQ_OVERLAY_EXE: stgExe, CHATQ_REQUIRE_BIN: '1' });
     check('build: the exe named is staged once, with the notices, in payload/bin/<version>/x86_64-pc-windows-msvc - asked --version, and version --root <checkout> as the watcher',
         !sb1.err && sb1.r === path.join(sb1.p, 'bin', '0.7.1', TGT) && stagedOne(sb1) && sb1.facts.watcher === true &&
-        fs.existsSync(path.join(sb1.r, 'THIRD-PARTY-NOTICES.html')) && stgRan.join() === stgExe + ',' + stgExe &&
-        stgArgs.join('|') === '--version|version --root ' + path.resolve(__dirname, '..') && stgWarn.length === 0, sb1.err || stgWarn.join(' | ') + ' | ' + stgArgs.join('|'));
+        fs.existsSync(path.join(sb1.r, 'THIRD-PARTY-NOTICES.html')) && stgRan.join() === stgExe + ',' + stgExe + ',' + stgCli &&
+        fs.existsSync(path.join(sb1.r, 'chatq-cli.exe')) && stgArgs.join('|') === '--version|version --root ' + path.resolve(__dirname, '..') + '|--version' && stgWarn.length === 0, sb1.err || stgWarn.join(' | ') + ' | ' + stgArgs.join('|'));
     // the desk device's firmware: the folder beside the overlay's, packed when it is there
     const stgBoard = path.join(sbx, 'esp32s3-175c');
     fs.mkdirSync(stgBoard, { recursive: true });
@@ -7295,7 +7331,7 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
     stgArgs.length = 0;
     const stq8 = stage('qd-off', { CHATQ_OVERLAY_EXE: stgExe, CHATQ_NO_CHATQD: '1', CHATQ_REQUIRE_BIN: '1' });
     check('build: CHATQ_NO_CHATQD=1 packs the exe without asking it as chatqd, and says it is no watcher',
-        !stq8.err && stagedOne(stq8) && stq8.facts.watcher === false && stgArgs.join('|') === '--version' && stgWarn.length === 0, stq8.err + ' / ' + stgWarn.join(' | ') + ' / ' + stgArgs.join('|'));
+        !stq8.err && stagedOne(stq8) && stq8.facts.watcher === false && stgArgs.join('|') === '--version|--version' && stgWarn.length === 0, stq8.err + ' / ' + stgWarn.join(' | ') + ' / ' + stgArgs.join('|'));
     // the real asker: a non-zero exit that said something (chatqd's 2 and 3) is its answer; one that said nothing throws
     const ev = (code, text) => bj._exeVersion(process.execPath, ['-e', (text ? 'console.log(' + JSON.stringify(text) + ');' : '') + 'process.exit(' + code + ')']);
     let evSilent = false;
@@ -7331,23 +7367,29 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
         const file = path.join(dir, 'chatq-overlay');
         fs.writeFileSync(file, buf);
         if (o.notices !== false) fs.writeFileSync(path.join(dir, 'THIRD-PARTY-NOTICES.html'), '<html>mac</html>');
-        fs.writeFileSync(path.join(dir, 'build.json'), '\uFEFF' + JSON.stringify(Object.assign({ version: '0.7.1', tree, sha256: shaOf(buf) }, o.said)));
+        const cliBuf = o.cliBuf || fat([X64, ARM]);
+        if (o.cli !== false) fs.writeFileSync(path.join(dir, 'chatq-cli'), cliBuf);
+        fs.writeFileSync(path.join(dir, 'build.json'), '\uFEFF' + JSON.stringify(Object.assign({ version: '0.7.1', tree, sha256: shaOf(buf), cliSha256: shaOf(cliBuf) }, o.said)));
         const facts = {}, warned = [];
         let r, err = null;
         try { r = bj._stageMac(p, '0.7.1', Object.assign({ CHATQ_OVERLAY_MAC_EXE: file }, o.env), { facts, warn: (m) => warned.push(m) }); } catch (e) { err = e.message; }
         return { p, r, err, facts, warned };
     };
     const ms1 = macStage('ok', {});
-    check('mac: the exe and notices are staged in payload/bin/<version>/universal-apple-darwin, and build.json\'s three go into the stamp\'s mac',
-        !ms1.err && ms1.r === path.join(ms1.p, 'bin', '0.7.1', 'universal-apple-darwin') && fs.readdirSync(ms1.r).sort().join() === 'THIRD-PARTY-NOTICES.html,chatq-overlay' &&
+    check('mac: the programs and notices are staged in payload/bin/<version>/universal-apple-darwin, and build.json\'s four go into the stamp\'s mac',
+        !ms1.err && ms1.r === path.join(ms1.p, 'bin', '0.7.1', 'universal-apple-darwin') && fs.readdirSync(ms1.r).sort().join() === 'THIRD-PARTY-NOTICES.html,chatq-cli,chatq-overlay' &&
         fs.readFileSync(path.join(ms1.r, 'chatq-overlay')).equals(fat([X64, ARM])) && ms1.facts.mac.version === '0.7.1' && ms1.facts.mac.tree === tree &&
-        ms1.facts.mac.sha256 === shaOf(fat([X64, ARM])) && ms1.warned.length === 0, ms1.err || JSON.stringify(ms1.facts));
+        ms1.facts.mac.sha256 === shaOf(fat([X64, ARM])) && ms1.facts.mac.cliSha256 === shaOf(fat([X64, ARM])) && ms1.warned.length === 0, ms1.err || JSON.stringify(ms1.facts));
     const msBad = [
         macStage('sha', { said: { sha256: 'e'.repeat(64) } }), macStage('version', { said: { version: '0.7.0' } }), macStage('slice', { buf: fat([ARM]) }),
         macStage('tree', { said: { tree: 'HEAD' } }), macStage('notices', { notices: false })];
     check('mac: a wrong sha256, another version, one slice, no tree hash or no notices fails the build, and nothing is staged',
         /sha256/.test(msBad[0].err) && /version 0\.7\.0, not 0\.7\.1/.test(msBad[1].err) && /arm64 and x86_64/.test(msBad[2].err) && /native tree/.test(msBad[3].err) &&
         /THIRD-PARTY/.test(msBad[4].err) && msBad.every(x => !fs.existsSync(path.join(x.p, 'bin')) && x.facts.mac === undefined), msBad.map(x => x.err).join(' / '));
+    const msCli = [macStage('cli-gone', { cli: false }), macStage('cli-sha', { said: { cliSha256: 'e'.repeat(64) } }), macStage('cli-slice', { cliBuf: fat([ARM]) })];
+    check('mac: no chatq-cli beside the exe, one its build.json does not describe, or one of one slice fails the build, and nothing is staged',
+        /no chatq-cli beside/.test(msCli[0].err) && /chatq-cli is not the file its build\.json describes/.test(msCli[1].err) && /chatq-cli is not a universal/.test(msCli[2].err) &&
+        msCli.every(x => !fs.existsSync(path.join(x.p, 'bin')) && x.facts.mac === undefined), msCli.map(x => x.err).join(' / '));
     const ms2 = macStage('none', { env: { CHATQ_OVERLAY_MAC_EXE: '', CHATQ_REQUIRE_BIN: '1' } });
     const ms3 = macStage('required', { env: { CHATQ_OVERLAY_MAC_EXE: '', CHATQ_REQUIRE_MAC: '1' } });
     const ms4 = macStage('manager', { env: { CHATQ_NO_CHATQD: '1', CHATQ_REQUIRE_MAC: '1' } });
@@ -7364,12 +7406,33 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
     const bare = path.join(sbx, 'stage-bare');
     fs.mkdirSync(bare, { recursive: true });
     fs.writeFileSync(path.join(bare, 'chatq-overlay.exe'), peOf(0x8664));
+    fs.writeFileSync(path.join(bare, 'chatq-cli.exe'), peOf(0x8664));
     stgWarn.length = 0;
     const sb7 = stage('bare-ci', { CHATQ_OVERLAY_EXE: path.join(bare, 'chatq-overlay.exe'), CHATQ_REQUIRE_BIN: '1' });
     const sb8 = stage('bare-local', { CHATQ_OVERLAY_EXE: path.join(bare, 'chatq-overlay.exe'), CHATQ_NO_CHATQD: '1' });
     check('build: no licence notices beside the exe fail CI\'s build; a local one warns and stages the exe alone',
         /THIRD-PARTY-NOTICES/.test(sb7.err || '') && !sb8.err && fs.existsSync(path.join(sb8.r, 'chatq-overlay.exe')) &&
         !fs.existsSync(path.join(sb8.r, 'THIRD-PARTY-NOTICES.html')) && stgWarn.length === 1 && /cargo about/.test(stgWarn[0]), sb7.err + ' / ' + stgWarn.join(' | '));
+    // chatq-cli beside the exe: asked its own version, and missed where CI needs it
+    const cliStage = (name, cliBytes, env, saidCli) => {
+        const dir = path.join(sbx, 'stage-cli-' + name), p = path.join(dir, 'payload');
+        fs.mkdirSync(dir, { recursive: true });
+        const exe = path.join(dir, 'chatq-overlay.exe');
+        fs.writeFileSync(exe, peOf(0x8664));
+        fs.writeFileSync(path.join(dir, 'THIRD-PARTY-NOTICES.html'), 'n');
+        if (cliBytes) fs.writeFileSync(path.join(dir, 'chatq-cli.exe'), cliBytes);
+        const warned = [];
+        let r, err = null;
+        const run = (e, a) => path.basename(e) === 'chatq-cli.exe' ? saidCli || 'chatq-cli 0.7.1' : a[0] === 'version' ? 'chatqd 0.7.1 ' + TGT : 'chatq-overlay 0.7.1';
+        try { r = bj._stageBin(p, '0.7.1', Object.assign({ CHATQ_OVERLAY_EXE: exe }, env), { facts: {}, warn: (m) => warned.push(m), run }); } catch (e) { err = e.message; }
+        return { p, r, err, warned };
+    };
+    const sc1 = cliStage('none-ci', null, { CHATQ_REQUIRE_BIN: '1' }), sc2 = cliStage('none-local', null, {});
+    const sc3 = cliStage('older', peOf(0x8664), {}, 'chatq-cli 0.7.0'), sc4 = cliStage('arm', peOf(0xaa64), {});
+    check('build: no chatq-cli.exe beside the exe fails CI\'s build, and a local one warns and packs without it; another version or another machine\'s fails either',
+        /no chatq-cli\.exe beside/.test(sc1.err || '') && !sc2.err && sc2.warned.length === 1 && /chatq-cli\.exe/.test(sc2.warned[0]) && !fs.existsSync(path.join(sc2.r, 'chatq-cli.exe')) &&
+        /not chatq-cli 0\.7\.1/.test(sc3.err || '') && /chatq-cli\.exe is not an x64/.test(sc4.err || '') && [sc1, sc3, sc4].every(x => !fs.existsSync(path.join(x.p, 'bin'))),
+        [sc1.err, sc2.warned.join(), sc3.err, sc4.err].join(' / '));
     check('package: .vscodeignore keeps payload/, the exe inside it', !fs.readFileSync(path.join(__dirname, '..', 'extension', '.vscodeignore'), 'utf8').split(/\r?\n/).map(s => s.trim()).some(p => /^(payload|payload\/\*\*|\*\*\/\*\.exe|\*\.exe|\*\*\/\*\.html|\*\.html)$/.test(p)));
     // the watch panel: its half in watch.js, which the package must carry -
     // vsce packs every file .vscodeignore does not name - and what VS Code

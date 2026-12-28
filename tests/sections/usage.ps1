@@ -1056,6 +1056,8 @@ Check 'chatusage: nothing under a missing root' (@(Get-ChatUsageHistory -Root (J
 Check 'chatusage: counts read compact' (
     (Format-ChatUsageCount 950) -eq '950' -and (Format-ChatUsageCount 12300) -eq '12.3k' -and (Format-ChatUsageCount 123456) -eq '123k' -and
     (Format-ChatUsageCount 4100000) -eq '4.1M' -and (Format-ChatUsageCount 999999) -eq '1.0M' -and (Format-ChatUsageCount 0) -eq '0')
+if (-not $suiteCli) { Write-Host '  skip  chatusage: what the command prints - no -Cli <exe> given' -ForegroundColor Yellow }
+else {
 $cuHomeWas = $script:ChatClaudeHome
 try {
     $script:ChatClaudeHome = $cuHome
@@ -1068,6 +1070,7 @@ Check 'chatusage: prints a line per day and a total, in compact counts' (
     $cuOut -match [regex]::Escape($cuNoon.ToString('yyyy-MM-dd')) -and $cuOut -match 'total\s+311\s+157\s+1\.0k\s+7\.0k\s+4' -and $cuOut -match 'no cost') $cuOut
 Check 'chatusage: -Provider codex says it has no figures' ($cuCodex -like '*not read*' -and $cuCodex -notlike '*total*') $cuCodex
 Check 'chatusage: -AllProjects total takes both projects' ($cuNone -match 'total\s+1\.3k') $cuNone
+}
 Remove-Item -LiteralPath $cuHome -Recurse -Force -EA SilentlyContinue
 
 # chatusage: a file last written before the window is not opened even when

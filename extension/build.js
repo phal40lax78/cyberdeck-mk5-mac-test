@@ -1,6 +1,7 @@
 // Builds what the package carries besides the extension itself: payload/ -
 // the loader and exactly the parts its list names, the native exe (the panel
-// and the watcher in one) where CHATQ_OVERLAY_EXE names it (stageBin), the
+// and the watcher in one) where CHATQ_OVERLAY_EXE names it, with the console
+// program chatq-cli.exe beside it (stageBin), the
 // Mac's where CHATQ_OVERLAY_MAC_EXE names it (stageMac), and build.json, the
 // stamp of the commit and changes it was built from (stamp), whether the
 // Windows exe is the watcher too, and which Mac exe it carries - and the two files the Marketplace
@@ -89,6 +90,7 @@ const TARGET = 'x86_64-pc-windows-msvc';
 // the desk device's board: its firmware's folder beside TARGET's
 const BOARD = 'esp32s3-175c';
 const NOTICES = 'THIRD-PARTY-NOTICES.html';
+const CLI = 'chatq-cli.exe';
 
 // An x64 Windows exe: MZ, then the PE header where e_lfanew points, its
 // machine AMD64. Pure.
@@ -125,8 +127,8 @@ function exeVersion(exe, args) {
 // the build, and nothing is written. CHATQ_NO_CHATQD=1 - Chat Manager's
 // package - says the exe is the panel alone, which is not asked as the watcher.
 // o.facts.watcher is set to which it was, for build.json. With
-// CHATQ_REQUIRE_BIN=1 - CI's package and publish - a missing exe or notices
-// fail it too; without, a local build warns and packs no exe: the panel will
+// CHATQ_REQUIRE_BIN=1 - CI's package and publish - a missing exe, chatq-cli.exe
+// or notices fail it too; without, a local build warns and packs no exe: the panel will
 // not start on Windows, and the script watcher is the only engine. Throws what
 // fails; returns the folder staged, or null when nothing was.
 // The desk device's firmware, where tools/pack.ps1 put it in the folder beside
@@ -156,6 +158,19 @@ function stageBin(payload, version, env, o) {
     says(['--version'], 'chatq-overlay ' + version);
     const watcher = env.CHATQ_NO_CHATQD !== '1';
     if (watcher) says(['version', '--root', o.root || root], 'chatqd ' + version + ' ' + TARGET);
+    // the console program the chat* commands run (src/thin.ps1), from the
+    // same build, in every package the panel's exe is in
+    const cli = path.join(path.dirname(exe), CLI);
+    const hasCli = fs.existsSync(cli);
+    if (hasCli) {
+        if (!isWinX64Exe(fs.readFileSync(cli))) throw new Error(cli + ' is not an x64 Windows exe');
+        let said;
+        try { said = run(cli, ['--version']); } catch (e) { throw new Error(cli + ' --version failed: ' + e.message); }
+        if (said !== 'chatq-cli ' + version) throw new Error(cli + ' --version says "' + said + '", not chatq-cli ' + version);
+    } else {
+        if (required) throw new Error('no ' + CLI + ' beside ' + exe + ' (CHATQ_REQUIRE_BIN=1) - native\\stage.ps1 builds it');
+        warn('no ' + CLI + ' beside ' + exe + ' - packing without it; chatqlog, chatrun, chatruns, chatconsole and chatusage will say it is missing');
+    }
     const notices = path.join(path.dirname(exe), NOTICES);
     const hasNotices = fs.existsSync(notices);
     if (!hasNotices) {
@@ -165,6 +180,7 @@ function stageBin(payload, version, env, o) {
     const to = path.join(payload, 'bin', version, TARGET);
     fs.mkdirSync(to, { recursive: true });
     fs.copyFileSync(exe, path.join(to, 'chatq-overlay.exe'));
+    if (hasCli) fs.copyFileSync(cli, path.join(to, CLI));
     if (hasNotices) fs.copyFileSync(notices, path.join(to, NOTICES));
     const board = path.join(path.dirname(path.dirname(path.resolve(exe))), BOARD);
     if (fs.existsSync(board)) fs.cpSync(board, path.join(payload, 'bin', version, BOARD), { recursive: true });
@@ -195,12 +211,12 @@ function isUniversalMac(buf) {
 // The Mac's exe, the panel and the watcher in one file for both its
 // processors, into payload/bin/<version>/universal-apple-darwin/chatq-overlay
 // from the file CHATQ_OVERLAY_MAC_EXE names - the artifact mac-exe of
-// .github/workflows/build.yml, which holds it with its
-// THIRD-PARTY-NOTICES.html and a build.json {version, tree, sha256} beside
-// it. No PC that packs can run it, so instead of --version it is checked
-// against that build.json: the version, the file's sha256, and both slices.
+// .github/workflows/build.yml, which holds it with chatq-cli, its
+// THIRD-PARTY-NOTICES.html and a build.json {version, tree, sha256,
+// cliSha256} beside it. chatq-cli goes into the same folder. No PC that packs can run it, so instead of --version it is checked
+// against that build.json: the version, each file's sha256, and both slices.
 // Anything wrong fails the build and writes nothing. o.facts.mac is set to
-// the build.json's three, for payload/build.json: tools/sync-public.ps1
+// the build.json's four, for payload/build.json: tools/sync-public.ps1
 // releases it only where tree is the native/ being released. None named: the
 // package has no Mac part, warned, and with CHATQ_REQUIRE_MAC=1 - a release's
 // build (publish.yml) - an error. Not CHATQ_REQUIRE_BIN, which every local
@@ -228,12 +244,19 @@ function stageMac(payload, version, env, o) {
     const sha = crypto.createHash('sha256').update(buf).digest('hex');
     if (said.sha256 !== sha) throw new Error(exe + ' is not the file its build.json describes: sha256 ' + sha + ', not ' + said.sha256);
     if (!/^[0-9a-f]{40}$/.test(said.tree)) throw new Error('the build.json beside ' + exe + ' names no native tree');
+    const cli = beside('chatq-cli');
+    if (!fs.existsSync(cli)) throw new Error('no chatq-cli beside ' + exe);
+    const cliBuf = fs.readFileSync(cli);
+    if (!isUniversalMac(cliBuf)) throw new Error(cli + ' is not a universal Mach-O with arm64 and x86_64 slices');
+    const cliSha = crypto.createHash('sha256').update(cliBuf).digest('hex');
+    if (said.cliSha256 !== cliSha) throw new Error(cli + ' is not the file its build.json describes: sha256 ' + cliSha + ', not ' + said.cliSha256);
     if (!fs.existsSync(beside(NOTICES))) throw new Error('no ' + NOTICES + ' beside ' + exe);
     const to = path.join(payload, 'bin', version, MAC_TARGET);
     fs.mkdirSync(to, { recursive: true });
     fs.writeFileSync(path.join(to, 'chatq-overlay'), buf);
+    fs.writeFileSync(path.join(to, 'chatq-cli'), cliBuf);
     fs.copyFileSync(beside(NOTICES), path.join(to, NOTICES));
-    if (o.facts) o.facts.mac = { version, tree: said.tree, sha256: sha };
+    if (o.facts) o.facts.mac = { version, tree: said.tree, sha256: sha, cliSha256: cliSha };
     return to;
 }
 

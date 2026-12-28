@@ -225,11 +225,12 @@ function New-PmVsix([string]$Path, $Mac, [byte[]]$Exe) {
         & $put 'extension/payload/build.json' $utf8.GetBytes(($stamp | ConvertTo-Json))
         if ($Exe) {
             & $put 'extension/payload/bin/1.0.1/universal-apple-darwin/chatq-overlay' $Exe
+            & $put 'extension/payload/bin/1.0.1/universal-apple-darwin/chatq-cli' $Exe
             & $put 'extension/payload/bin/1.0.1/universal-apple-darwin/THIRD-PARTY-NOTICES.html' $utf8.GetBytes('n')
         }
     } finally { $zf.Dispose() }
 }
-$pmMac = [ordered]@{ version = '1.0.1'; tree = $pmTree; sha256 = $pmSha }
+$pmMac = [ordered]@{ version = '1.0.1'; tree = $pmTree; sha256 = $pmSha; cliSha256 = $pmSha }
 New-PmVsix (Join-Path $prV 'mac.vsix') $pmMac $pmExe
 New-PmVsix (Join-Path $prV 'nomac.vsix') $null $null
 New-PmVsix (Join-Path $prV 'noexe.vsix') $pmMac $null
@@ -257,8 +258,13 @@ $pm = & {
     $pmOne = [byte[]]$pmExe.Clone(); $pmOne[7] = 1
     [IO.File]::WriteAllBytes((Join-Path $dir 'chatq-overlay'), $pmOne)
     $r.sha = Test-MacPart $dir '1.0.1' $pmTree
-    [IO.File]::WriteAllText((Join-Path $dir 'build.json'), ('{"version":"1.0.1","tree":"' + $pmTree + '","sha256":"' + (Get-FileHash -LiteralPath (Join-Path $dir 'chatq-overlay') -Algorithm SHA256).Hash.ToLowerInvariant() + '"}'))
+    [IO.File]::WriteAllText((Join-Path $dir 'build.json'), ('{"version":"1.0.1","tree":"' + $pmTree + '","sha256":"' + (Get-FileHash -LiteralPath (Join-Path $dir 'chatq-overlay') -Algorithm SHA256).Hash.ToLowerInvariant() + '","cliSha256":"' + $pmSha + '"}'))
     $r.slice = Test-MacPart $dir '1.0.1' $pmTree
+    # the console program changed under its own hash
+    [IO.File]::WriteAllBytes((Join-Path $dir 'chatq-overlay'), $pmExe)
+    [IO.File]::WriteAllText((Join-Path $dir 'build.json'), ('{"version":"1.0.1","tree":"' + $pmTree + '","sha256":"' + $pmSha + '","cliSha256":"' + $pmSha + '"}'))
+    [IO.File]::WriteAllBytes((Join-Path $dir 'chatq-cli'), $pmOne)
+    $r.cli = Test-MacPart $dir '1.0.1' $pmTree
     $r.needsNew = Test-NeedsMac $root 'HEAD'
     $r.needsOld = Test-NeedsMac $prFix $prC1
     $r.native = Get-NativeTree $root 'HEAD'
@@ -267,7 +273,7 @@ $pm = & {
 Check 'the Mac part comes out of the VSIX with its build.json; a VSIX with none, or a stamp naming one it does not hold, gives none' (
     -not $pm.export -and -not $pm.part -and $pm.noMac -match 'no Mac part' -and $pm.noExe -match 'holds no chatq-overlay') "export '$($pm.export)' part '$($pm.part)' / '$($pm.noMac)' / '$($pm.noExe)'"
 Check 'a Mac part of another version, another native/ (or none to compare), a changed exe or one slice alone is refused' (
-    $pm.ver -match 'version 1.0.1, not 1.0.2' -and $pm.tree -match 'was built from native/' -and $pm.noTree -match 'was built from native/' -and $pm.sha -match 'sha256' -and $pm.slice -match 'not universal') "$($pm.ver) / $($pm.tree) / $($pm.noTree) / $($pm.sha) / $($pm.slice)"
+    $pm.cli -match "chatq-cli's sha256" -and $pm.ver -match 'version 1.0.1, not 1.0.2' -and $pm.tree -match 'was built from native/' -and $pm.noTree -match 'was built from native/' -and $pm.sha -match 'sha256' -and $pm.slice -match 'not universal') "$($pm.ver) / $($pm.tree) / $($pm.noTree) / $($pm.sha) / $($pm.slice)"
 Check 'a release''s files are taken only with the Mac zip, listed in SHA256SUMS, built from the native/ released' (
     $pm.noZip -match 'has no chatq-overlay-1.0.1-universal' -and $pm.noSum -match 'SHA256SUMS' -and -not $pm.asset -and $pm.assetTree -match 'was built from native/') "$($pm.noZip) / $($pm.noSum) / '$($pm.asset)' / $($pm.assetTree)"
 Check 'a commit whose build.js knows the Mac needs the Mac part, an older one does not; Get-NativeTree says the public tree' (

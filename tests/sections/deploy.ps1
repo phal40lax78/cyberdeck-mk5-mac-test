@@ -173,6 +173,7 @@ Section 'deploy'
     Write-DpFile (Join-Path $dpPkg 'extension\payload\src\b.ps1') '# b'
     Write-DpFile (Join-Path $dpPkg 'extension\payload\src\a.ps1') '# a'
     Write-DpFile (Join-Path $dpPkg "extension\payload\bin\9.9.9\$dpTriple\chatq-overlay.exe") ([byte[]](10, 11))
+    Write-DpFile (Join-Path $dpPkg "extension\payload\bin\9.9.9\$dpTriple\chatq-cli.exe") ([byte[]](12, 13, 14))
     Write-DpFile (Join-Path $dpPkg "extension\payload\bin\9.9.9\$dpTriple\THIRD-PARTY-NOTICES.html") '<html>'
     Write-DpFile (Join-Path $dpPkg 'extension\payload\bin\9.9.9\esp32s3-175c\chatq-device.bin') ([byte[]](40, 41, 42))
     Write-DpFile (Join-Path $dpPkg 'extension\payload\build.json') '{"version":"9.9.9","commit":null,"dirty":null,"changed":null,"built":"2026-01-01T00:00:00Z","watcher":true}'
@@ -250,6 +251,8 @@ Section 'deploy'
     Check 'the VSIX''s one exe goes in as the overlay and as chatqd.exe, byte for byte, with the notices' (
         [IO.File]::ReadAllBytes((Join-Path $dpBinTo 'chatq-overlay.exe')).Length -eq 2 -and (Test-Path -LiteralPath (Join-Path $dpBinTo 'THIRD-PARTY-NOTICES.html')) -and
         (Test-Same (Join-Path $dpBinTo 'chatqd.exe') (Join-Path $dpBinTo 'chatq-overlay.exe'))) 'bin wrong'
+    Check 'chatq-cli.exe goes into the version''s folder and into bin/current' (
+        [IO.File]::ReadAllBytes((Join-Path $dpBinTo 'chatq-cli.exe')).Length -eq 3 -and (Test-Path -LiteralPath (Join-Path $dpTools "bin\current\$dpTriple\chatq-cli.exe"))) 'no chatq-cli'
     Check 'the desk device firmware goes beside them' ([IO.File]::ReadAllBytes((Join-Path $dpTools 'bin\9.9.9\esp32s3-175c\chatq-device.bin')).Length -eq 3) 'no firmware'
     $dpCur = Join-Path $dpTools "bin\current\$dpTriple\chatqd.exe"
     Check 'bin/current has the new chatqd.exe, the old one set aside' (
@@ -269,6 +272,7 @@ Section 'deploy'
     $dpBareErr = ''
     try { Install-Payload $dpBare $dpTools3 '9.9.9' $dpLoader $dpTriple 6>$null } catch { $dpBareErr = $_.Exception.Message }
     Write-DpFile (Join-Path $dpBare "bin\9.9.9\$dpTriple\chatq-overlay.exe") ([byte[]](10, 11))
+    Write-DpFile (Join-Path $dpBare "bin\9.9.9\$dpTriple\chatq-cli.exe") ([byte[]](12))
     Write-DpFile (Join-Path $dpBare 'build.json') '{"version":"9.9.9","watcher":false}'
     $dpPanelErr = ''
     try { Install-Payload $dpBare $dpTools3 '9.9.9' $dpLoader $dpTriple 6>$null } catch { $dpPanelErr = $_.Exception.Message }
@@ -340,20 +344,23 @@ Section 'deploy'
         , $b
     }
     $dpBoth = [uint32[]]@(16777223, 16777228)
-    function New-DpRelease([string]$Name, [byte[]]$Exe, [string]$BuiltVer = '1.2.3', [string]$BuiltSha, [string]$ListedSum) {
+    function New-DpRelease([string]$Name, [byte[]]$Exe, [string]$BuiltVer = '1.2.3', [string]$BuiltSha, [string]$ListedSum, [string]$CliSha) {
         $at = Join-Path $dp "rel-$Name"
         $in = Join-Path $at 'in'
         Write-DpFile (Join-Path $in 'chatq-overlay') $Exe
         Write-DpFile (Join-Path $in 'THIRD-PARTY-NOTICES.html') 'mac notices'
+        Write-DpFile (Join-Path $in 'chatq-cli') (New-DpFat $dpBoth 'cli')
+        if (-not $CliSha) { $CliSha = (Get-FileHash -LiteralPath (Join-Path $in 'chatq-cli') -Algorithm SHA256).Hash.ToLowerInvariant() }
         if (-not $BuiltSha) { $BuiltSha = (Get-FileHash -LiteralPath (Join-Path $in 'chatq-overlay') -Algorithm SHA256).Hash.ToLowerInvariant() }
-        Write-DpFile (Join-Path $in 'build.json') ('{"version":"' + $BuiltVer + '","tree":"' + ('a' * 40) + '","sha256":"' + $BuiltSha + '"}')
+        Write-DpFile (Join-Path $in 'build.json') ('{"version":"' + $BuiltVer + '","tree":"' + ('a' * 40) + '","sha256":"' + $BuiltSha + '","cliSha256":"' + $CliSha + '"}')
         $zip = Join-Path $at 'chatq-overlay-1.2.3-universal-apple-darwin.zip'
         Compress-Archive -Path (Join-Path $in '*') -DestinationPath $zip
         if (-not $ListedSum) { $ListedSum = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() }
         Write-DpFile (Join-Path $at 'SHA256SUMS') "$ListedSum  chatq-overlay-1.2.3-universal-apple-darwin.zip`n"
         $at
     }
-    function Invoke-DpMac([string]$Name, [string]$Release, [string]$Says = 'chatq-overlay 1.2.3') {
+    # $Says: what the overlay says of its version, and $CliSays the console program
+    function Invoke-DpMac([string]$Name, [string]$Release, [string]$Says = 'chatq-overlay 1.2.3', [string]$CliSays = 'chatq-cli 1.2.3') {
         $top = Join-Path $dp "mac-$Name"
         $from = Join-Path $top 'from'
         $tmp = Join-Path $top 'tmp'
@@ -364,7 +371,7 @@ Section 'deploy'
         $asked = New-Object System.Collections.Generic.List[string]
         $said = @(& {
                 function Invoke-WebRequest($Uri, [string]$OutFile, [switch]$UseBasicParsing) { Copy-Item -LiteralPath (Join-Path $Release ($Uri -replace '^.*/', '')) -Destination $OutFile -ErrorAction Stop }
-                & $dpMac $tool $from $tmp 'https://example.invalid/releases/download' { param($f) $asked.Add($f) } { param($f) $Says }
+                & $dpMac $tool $from $tmp 'https://example.invalid/releases/download' { param($f) $asked.Add($f) } { param($f) if ((Split-Path $f -Leaf) -eq 'chatq-cli') { $CliSays } else { $Says } }
             } *>&1 | ForEach-Object { "$_" }) -join "`n"
         [pscustomobject]@{ Tool = $tool; Said = $said; Chmod = $asked; Bin = (Join-Path $tool 'bin') }
     }
@@ -375,6 +382,9 @@ Section 'deploy'
     Write-DpFile (Join-Path $dp "mac-good\tool\bin\current\$dpT\chatqd") 'old'
     $dpM = Invoke-DpMac 'good' $dpRel
     $dpNames = @("1.2.3\$dpT\chatqd", "1.2.3\$dpT\chatq-overlay", "current\$dpT\chatqd", "current\$dpT\chatq-overlay")
+    $dpCliWant = [Convert]::ToBase64String((New-DpFat $dpBoth 'cli'))
+    $dpCliHave = @(foreach ($p in "1.2.3\$dpT\chatq-cli", "current\$dpT\chatq-cli") { $p = Join-Path $dpM.Bin $p; if ((Test-Path -LiteralPath $p) -and [Convert]::ToBase64String([IO.File]::ReadAllBytes($p)) -eq $dpCliWant) { $p } })
+    Check 'and chatq-cli beside them, in both folders' ($dpCliHave.Count -eq 2 -and @($dpM.Chmod | Where-Object { $_ -match '/chatq-cli\.new$' }).Count -eq 2) "have $($dpCliHave.Count); chmod $($dpM.Chmod -join ', ')"
     $dpWant = [Convert]::ToBase64String($dpExe1)
     $dpHave = @($dpNames | Where-Object { $p = Join-Path $dpM.Bin $_; (Test-Path -LiteralPath $p) -and [Convert]::ToBase64String([IO.File]::ReadAllBytes($p)) -eq $dpWant })
     Check 'install.ps1 on a Mac puts the one exe under both names, in the version''s folder and in bin/current, each chmodded before it is moved over its target, with the notices and no .new left' (
@@ -385,7 +395,8 @@ Section 'deploy'
         @('ver', (New-DpRelease 'ver' $dpExe1 -BuiltVer '1.2.2'), 'chatq-overlay 1.2.3', 'holds version 1\.2\.2'),
         @('sha', (New-DpRelease 'sha' $dpExe1 -BuiltSha ('0' * 64)), 'chatq-overlay 1.2.3', 'another chatq-overlay than its build\.json'),
         @('slice', (New-DpRelease 'slice' (New-DpFat ([uint32[]]@(16777228)) 'arm')), 'chatq-overlay 1.2.3', 'arm64 and x86_64'),
-        @('run', $dpRel, 'zsh: killed', 'macOS did not run'))
+        @('run', $dpRel, 'zsh: killed', 'macOS did not run'),
+        @('clisha', (New-DpRelease 'clisha' $dpExe1 -CliSha ('0' * 64)), 'chatq-overlay 1.2.3', 'another chatq-cli than its build\.json'))
     $dpBad = @(foreach ($c in $dpBadCases) {
             Write-DpFile (Join-Path $dp "mac-$($c[0])\tool\bin\1.2.3\$dpT\chatq-overlay") 'there before'
             $r = Invoke-DpMac $c[0] $c[1] $c[2]
@@ -420,11 +431,12 @@ Section 'deploy'
             if ($line -like 'run list*') { return '[{"databaseId":5,"headSha":"mine","event":"pull_request","headBranch":"main"},{"databaseId":6,"headSha":"mine","event":"push","headBranch":"x"},{"databaseId":7,"headSha":"other","event":"push","headBranch":"main"},{"databaseId":8,"headSha":"mine","event":"push","headBranch":"main"},{"databaseId":9,"headSha":"mine","event":"push","headBranch":"main"}]' }
             if ($line -like 'api *') { return '{"tree":[{"path":"native","sha":"' + $(if ($line -like '*/mine') { $dpTree } else { 'd' * 40 }) + '"}]}' }
             $to = $args[[Array]::IndexOf($args, '-D') + 1]
-            foreach ($f in 'chatq-overlay', 'THIRD-PARTY-NOTICES.html') { Copy-Item -LiteralPath (Join-Path $dpArt "in\$f") -Destination $to }
+            foreach ($f in 'chatq-overlay', 'chatq-cli', 'THIRD-PARTY-NOTICES.html') { Copy-Item -LiteralPath (Join-Path $dpArt "in\$f") -Destination $to }
             $sha = (Get-FileHash -LiteralPath (Join-Path $to 'chatq-overlay') -Algorithm SHA256).Hash.ToLowerInvariant()
             # run 8's artifact is of another version
             $v = if ($args[2] -eq '8') { '1.2.2' } else { '1.2.3' }
-            [IO.File]::WriteAllText((Join-Path $to 'build.json'), ('{"version":"' + $v + '","tree":"' + $dpTree + '","sha256":"' + $sha + '"}'))
+            $cliSha = (Get-FileHash -LiteralPath (Join-Path $to 'chatq-cli') -Algorithm SHA256).Hash.ToLowerInvariant()
+            [IO.File]::WriteAllText((Join-Path $to 'build.json'), ('{"version":"' + $v + '","tree":"' + $dpTree + '","sha256":"' + $sha + '","cliSha256":"' + $cliSha + '"}'))
         }
         @{
             Good = Get-MacPart '1.2.3' $dpTree (Join-Path $dp 'got')

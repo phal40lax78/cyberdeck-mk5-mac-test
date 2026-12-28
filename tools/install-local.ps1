@@ -136,6 +136,8 @@ function Install-Payload([string]$Payload, [string]$Folder, [string]$V, [string]
     # VSIX that cannot give both is refused before anything is put
     $exe = Join-Path $binFrom 'chatq-overlay.exe'
     if (-not (Test-Path -LiteralPath $exe)) { throw "the VSIX has no chatq-overlay.exe in bin\$V\$Triple - was it packed without it?" }
+    $cli = Join-Path $binFrom 'chatq-cli.exe'
+    if (-not (Test-Path -LiteralPath $cli)) { throw "the VSIX has no chatq-cli.exe in bin\$V\$Triple - was it packed without it?" }
     $built = Join-Path $Payload 'build.json'
     if (-not (Test-Path -LiteralPath $built) -or -not ([IO.File]::ReadAllText($built) | ConvertFrom-Json).watcher) {
         throw "the VSIX's build.json does not say its chatq-overlay.exe is the watcher too - Chat Manager's, or packed before it was one exe? Pack again"
@@ -151,6 +153,7 @@ function Install-Payload([string]$Payload, [string]$Folder, [string]$V, [string]
     $curTo = [IO.Path]::Combine($Folder, 'bin', 'current', $Triple)
     Remove-SetAside $curTo
     foreach ($n in 'chatq-overlay.exe', 'chatqd.exe') { Install-File $exe (Join-Path $curTo $n) }
+    Install-File $cli (Join-Path $curTo 'chatq-cli.exe')
     $srcTo = Join-Path $Folder 'src'
     foreach ($f in @(Get-ChildItem -LiteralPath (Join-Path $Payload 'src') -File | Sort-Object Name)) { Install-File $f.FullName (Join-Path $srcTo $f.Name) }
     Install-File (Join-Path $Payload $Loader) (Join-Path $Folder $Loader)
@@ -186,8 +189,8 @@ function Remove-OldBins([string]$Folder, [string]$Keep, [string[]]$Running = @()
 }
 
 function Get-RunningExes {
-    # name and path of every running chatq-overlay.exe and chatqd.exe
-    @(Get-CimInstance Win32_Process -Filter "Name='chatq-overlay.exe' OR Name='chatqd.exe'" -EA SilentlyContinue |
+    # name and path of every running chatq-overlay.exe, chatqd.exe and chatq-cli.exe
+    @(Get-CimInstance Win32_Process -Filter "Name='chatq-overlay.exe' OR Name='chatqd.exe' OR Name='chatq-cli.exe'" -EA SilentlyContinue |
         ForEach-Object { [pscustomobject]@{ Name = $_.Name; Path = $_.ExecutablePath } })
 }
 

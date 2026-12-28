@@ -2,7 +2,9 @@
 # Stages a release's Mac exe where the scripts look for it:
 # R/bin/<version>/universal-apple-darwin/ holds chatq-overlay, both
 # architectures in one file, mode 0755, ad hoc signed, and its
-# THIRD-PARTY-NOTICES.html. It is a Mac's only overlay. A file
+# THIRD-PARTY-NOTICES.html. It is a Mac's only overlay. chatq-cli, the
+# console program the chat* commands run (native/overlay/cli), is staged the
+# same way, in bin/<version>/ and bin/current/. A file
 # of its own, not a branch of stage.ps1: that one's locked-file and
 # set-aside work is Windows'. native/SPEC.md 4.7.
 #
@@ -11,12 +13,12 @@
 #
 # - The version is the loader's on disk, R/Chat-Session-Agent-Mk5.ps1.
 # - Unless --no-build, the exe is built from the checkout this script sits in
-#   (not R): native/overlay, release, --locked, both Apple targets, into D
+#   (not R): native/overlay (chatq-overlay and chatq-cli), release, --locked, both Apple targets, into D
 #   (native/target by default), with the home folder's path remapped as
 #   stage.ps1 remaps it. cargo runs inside native/, for its pinned toolchain.
 #   Built for macOS 11.0 and later (MACOSX_DEPLOYMENT_TARGET), whatever the
 #   Mac it is built on.
-# - The universal file is signed after lipo, as native/SPEC.md 4.7 asks.
+# - Each universal file is signed after lipo, as native/SPEC.md 4.7 asks.
 # - --watcher stages the same file as chatqd too, in bin/<version>/ and
 #   bin/current/. Without it no chatqd: a runnable one there takes over the
 #   queue (src/watcher.ps1 Get-ChatqWatcherEngine).
@@ -73,6 +75,7 @@ arm=aarch64-apple-darwin
 intel=x86_64-apple-darwin
 out=$target_dir/$target/release
 exe=$out/chatq-overlay
+cli=$out/chatq-cli
 notices=THIRD-PARTY-NOTICES.html
 mkdir -p -- "$out"
 
@@ -88,6 +91,7 @@ if [ "$build" = 1 ]; then
         cd -- "$repo/native"
         export MACOSX_DEPLOYMENT_TARGET=11.0
         cargo build --release --locked --manifest-path overlay/Cargo.toml \
+            -p chatq-overlay -p chatq-cli \
             --target "$arm" --target "$intel" --target-dir "$target_dir" --config "$remap"
     ) || die 'cargo build failed'
     # a part of an older build, or one that fails below, is not left to stage
@@ -106,20 +110,22 @@ if [ "$require" = 1 ] && [ ! -f "$out/$notices" ]; then
     die "no $notices in $out - they need pwsh and cargo-about"
 fi
 
-for arch in "$arm" "$intel"; do
-    [ -f "$target_dir/$arch/release/chatq-overlay" ] || die "no build at $target_dir/$arch/release/chatq-overlay"
+for name in chatq-overlay chatq-cli; do
+    for arch in "$arm" "$intel"; do
+        [ -f "$target_dir/$arch/release/$name" ] || die "no build at $target_dir/$arch/release/$name"
+    done
+    one=$out/$name
+    rm -f -- "$one"
+    lipo -create -output "$one" "$target_dir/$arm/release/$name" "$target_dir/$intel/release/$name"
+    codesign --force --sign - "$one"
+    codesign --verify --strict "$one"
+    chmod 755 "$one"
+    if [ "$build" = 1 ] && LC_ALL=C grep -qF -- "$HOME/" "$one"; then
+        die "$name holds a path under $HOME, which names the user - see $remap"
+    fi
+    said=$("$one" --version) || die "$one gave no version"
+    [ "$said" = "$name $v" ] || die "$one is not $name $v (said '$said') - build it again"
 done
-rm -f -- "$exe"
-lipo -create -output "$exe" "$target_dir/$arm/release/chatq-overlay" "$target_dir/$intel/release/chatq-overlay"
-codesign --force --sign - "$exe"
-codesign --verify --strict "$exe"
-chmod 755 "$exe"
-if [ "$build" = 1 ] && LC_ALL=C grep -qF -- "$HOME/" "$exe"; then
-    die "the exe holds a path under $HOME, which names the user - see $remap"
-fi
-
-said=$("$exe" --version) || die "$exe gave no version"
-[ "$said" = "chatq-overlay $v" ] || die "$exe is not chatq-overlay $v (said '$said') - build it again"
 if [ "$watcher" = 1 ]; then
     rm -f -- "$out/chatqd"
     cp -- "$exe" "$out/chatqd"
@@ -143,5 +149,8 @@ if [ "$watcher" = 1 ]; then
     put "$out/chatqd" "$root/bin/current/$target" 755
     put "$out/chatqd" "$bin" 755
 fi
+# the stable copy first, as the launcher takes it first
+put "$cli" "$root/bin/current/$target" 755
+put "$cli" "$bin" 755
 put "$exe" "$bin" 755
 if [ -f "$out/$notices" ]; then put "$out/$notices" "$bin" 644; fi

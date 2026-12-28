@@ -1,0 +1,27 @@
+# chatq-cli.exe, the console program the chat* commands of src/thin.ps1 run.
+# A member of the overlay's workspace; it never links the panel or Slint.
+# The version is the loader's, as the panel's is (build.rs).
+[package]
+name = "chatq-cli"
+version = "1.6.48"
+edition = "2024"
+publish = false
+
+[dependencies]
+base64 = "0.22.1"
+chatq-core = { path = "../../crates/chatq-core" }
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+
+[target.'cfg(windows)'.dependencies]
+# its launcher's detached start alone, which hands a child no handle
+chatq-overlay-collect = { path = "../collect" }
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_System_Console",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+embed-resource = "3.0.12"

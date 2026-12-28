@@ -661,6 +661,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "chatq-cli"
+version = "1.6.48"
+dependencies = [
+ "base64 0.22.1",
+ "chatq-core",
+ "chatq-overlay-collect",
+ "chrono",
+ "embed-resource",
+ "serde_json",
+ "windows",
+]
+
+[[package]]
 name = "chatq-core"
 version = "1.6.48"
 dependencies = [

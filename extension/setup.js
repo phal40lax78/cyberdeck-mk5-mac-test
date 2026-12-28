@@ -238,10 +238,10 @@ function hasWatcher(payload) {
 }
 
 // What each system's part of bin/ is: its folder under bin/<version>/ and
-// bin/current/, and the one program's two names. Linux has none, and gets no
-// exe.
-const WINDOWS_BIN = { target: 'x86_64-pc-windows-msvc', panel: 'chatq-overlay.exe', watcher: 'chatqd.exe', sep: '\\' };
-const MAC_BIN = { target: 'universal-apple-darwin', panel: 'chatq-overlay', watcher: 'chatqd', sep: '/' };
+// bin/current/, the one program's two names, and the console program the
+// chat* commands run. Linux has none, and gets no exe.
+const WINDOWS_BIN = { target: 'x86_64-pc-windows-msvc', panel: 'chatq-overlay.exe', watcher: 'chatqd.exe', cli: 'chatq-cli.exe', sep: '\\' };
+const MAC_BIN = { target: 'universal-apple-darwin', panel: 'chatq-overlay', watcher: 'chatqd', cli: 'chatq-cli', sep: '/' };
 const binOf = (platform) => platform === 'win32' ? WINDOWS_BIN : platform === 'darwin' ? MAC_BIN : null;
 
 // A Mac's program, written by read, write, chmod and rename: a VSIX keeps no
@@ -301,7 +301,7 @@ function copyBin(payload, folder, log, platform) {
                 continue;
             }
             if (mac && !ours) continue;
-            const exec = mac && e.name === os.panel;
+            const exec = mac && (e.name === os.panel || e.name === os.cli);
             copy(path.join(from, r), r, exec);
             if (watcher && e.name === os.panel) copy(path.join(from, r), path.join(rel, os.watcher), exec);
         }
@@ -355,7 +355,7 @@ function stableExe(folder, version, log, platform) {
     if (!os) return;
     const dir = path.join(folder, 'bin', 'current', os.target);
     const m = module.exports;
-    for (const name of [os.panel, os.watcher]) {
+    for (const name of [os.panel, os.watcher, os.cli]) {
         const from = path.join(folder, 'bin', version, os.target, name);
         const to = path.join(dir, name);
         const base = name.replace(/\.exe$/, '');
@@ -449,6 +449,21 @@ function pruneBin(folder, keep, log) {
             log('setup: kept bin\\' + n + ', in use: ' + (e && e.message) + back);
         }
     }
+}
+
+// The console program started once with --version, right after it was put:
+// one Windows blocks (it is not signed) is said here first, not at the first
+// command. The same sentence as the command's own (src/thin.ps1).
+async function startCli(folder, version, log, platform) {
+    const os = binOf(platform || process.platform);
+    if (!os) return true;
+    const exe = path.join(folder, 'bin', version, os.target, os.cli);
+    if (!fs.existsSync(exe)) return true;
+    const r = await module.exports._run(exe, ['--version'], '--version', 15000, log);
+    if (r.ok) return true;
+    log('setup: ' + texts.blocked(os.cli) + ' (' + exe + ')');
+    vs().window.showWarningMessage(texts.blocked(os.cli));
+    return false;
 }
 
 // The panel's exe first (copyBin), then every part, then the loader, as
@@ -592,6 +607,7 @@ const texts = {
     added: 'Added. New terminals have the chat commands; type chat for the list.',
     addFailed: 'The chat commands could not be added to your PowerShell profile. Chat Manager: Show log has the details, and Chat Manager: Install terminal commands tries again.',
     present: 'Your PowerShell profile already loads the chat commands.',
+    blocked: (name) => name + ' is missing or Windows blocked it (it is not signed). See \'Windows blocks the program\' in the guide, or run chatdoctor.',
     noPayload: 'This build of the extension carries no scripts - nothing to install.'
 };
 
@@ -799,6 +815,7 @@ async function setUp(o) {
         if (r === 'done') ready();
         if (r === 'failed') await failedWith(why.msg, !!bad);
         if (r !== 'copied') return r === 'done' ? 'none' : r;
+        await module.exports._startCli(folder, bundled, log);
     }
     ready();
     const notice = action === 'skew' || action === 'unknown';
@@ -827,7 +844,7 @@ module.exports = {
     setUp, OLD_ID, RENAMED_FROM, LOADER, OLD_LOADER, texts, psQuote, windowsPowerShell, lastSaid, readJson,
     _readVersion: readVersion, _compareVersions: compareVersions, _decide: decide, _needsProbe: needsProbe,
     _shouldAsk: shouldAsk, _takeLock: takeLock, _releaseLock: releaseLock, _readState: readState, _writeState: writeState,
-    _copyPayload: copyPayload, _copyBin: copyBin, _pruneBin: pruneBin, _stableExe: stableExe, _psArgs: psArgs, _lastBool: lastBool, _blocksProfile: blocksProfile,
+    _copyPayload: copyPayload, _copyBin: copyBin, _pruneBin: pruneBin, _stableExe: stableExe, _startCli: startCli, _run: run, _psArgs: psArgs, _lastBool: lastBool, _blocksProfile: blocksProfile,
     _inGitCheckout: inGitCheckout, _isForeign: isForeign, _findLoader: findLoader, _stubText: stubText,
     // replaced by the tests, which start no PowerShell - and stand in for
     // an exe Windows holds, which no file of node's own can be

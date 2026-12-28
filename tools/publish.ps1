@@ -44,7 +44,7 @@ $script:PubManageUrl = 'https://marketplace.visualstudio.com/manage/publishers/r
 # the public throwaway repo tools/sync-public.ps1 -Candidate pushes to
 $script:PubMacRepo = 'phal40lax78/cyberdeck-mk5-mac-test'
 $script:PubMacTarget = 'universal-apple-darwin'
-$script:PubMacFiles = 'chatq-overlay', 'THIRD-PARTY-NOTICES.html'
+$script:PubMacFiles = 'chatq-overlay', 'chatq-cli', 'THIRD-PARTY-NOTICES.html'
 
 # git's stdout as one string, or $null when it fails. Continue: Windows
 # PowerShell 5.1 turns a native command's redirected stderr into an error
@@ -248,10 +248,13 @@ function Test-MacPart([string]$Dir, [string]$Version, [string]$Tree) {
     try { $said = [IO.File]::ReadAllText((Join-Path $Dir 'build.json')).TrimStart([char]0xFEFF) | ConvertFrom-Json } catch { return "the Mac part's build.json does not read: $($_.Exception.Message)" }
     if ($said.version -ne $Version) { return "the Mac exe is version $($said.version), not $Version" }
     if (-not $Tree -or $said.tree -cne $Tree) { return "the Mac exe was built from native/ $($said.tree), not $Tree" }
-    $bytes = [IO.File]::ReadAllBytes((Join-Path $Dir 'chatq-overlay'))
-    $sha = ([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($bytes)) -replace '-').ToLowerInvariant()
-    if ($said.sha256 -cne $sha) { return "the Mac exe's sha256 is $sha, not the $($said.sha256) its build.json says" }
-    if (-not (Test-UniversalMac $bytes)) { return 'the Mac exe is not universal: it needs an arm64 and an x86_64 slice' }
+    # each of the two programs by its own hash in build.json
+    foreach ($p in @{ File = 'chatq-overlay'; Key = 'sha256'; What = 'the Mac exe' }, @{ File = 'chatq-cli'; Key = 'cliSha256'; What = "the Mac's chatq-cli" }) {
+        $bytes = [IO.File]::ReadAllBytes((Join-Path $Dir $p.File))
+        $sha = ([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($bytes)) -replace '-').ToLowerInvariant()
+        if ($said.($p.Key) -cne $sha) { return "$($p.What)'s sha256 is $sha, not the $($said.($p.Key)) its build.json says" }
+        if (-not (Test-UniversalMac $bytes)) { return "$($p.What) is not universal: it needs an arm64 and an x86_64 slice" }
+    }
     $null
 }
 

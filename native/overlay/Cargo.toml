@@ -13,7 +13,7 @@ edition = "2024"
 publish = false
 
 [workspace]
-members = [".", "collect"]
+members = [".", "cli", "collect"]
 
 # watcher: the exe is chatqd too (main.rs). Chat Manager's package carries no
 # watcher, so its builds pass --no-default-features --features panel-only.

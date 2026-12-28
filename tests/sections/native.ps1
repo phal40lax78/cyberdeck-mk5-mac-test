@@ -428,6 +428,17 @@ Check 'a native launch writes pending.json with its id and no pid before the sta
 Check 'two callers of the fuse alert on a blown fuse: one sends, the fuse says alerted' ($nvOnce -eq 1 -and $nvOnceFuse.Alerted) "alerts $nvOnce; alerted $($nvOnceFuse.Alerted)"
 Check 'a strike waits for launch.lock held by another process, then writes' ($nvWaited -ge 500 -and @($nvHeldFuse.Strikes).Count -eq 1) "waited $nvWaited ms; strikes $(@($nvHeldFuse.Strikes).Count)"
 
+# stage.ps1 builds and stages chatq-cli.exe too; these runs are -NoBuild, so a
+# stand-in that says the version stage.ps1 asks for goes where cargo would put
+# it (csc.exe is in every Windows, and builds one from either edition)
+function New-NvCliStandIn([string]$Path, [string]$Version) {
+    $src = "$Path.cs"
+    [IO.File]::WriteAllText($src, "static class S { static void Main() { System.Console.WriteLine(`"chatq-cli $Version`"); } }")
+    $null = & (Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe') -nologo -target:exe "-out:$Path" $src
+    if ($LASTEXITCODE -or -not (Test-Path -LiteralPath $Path)) { throw "no stand-in chatq-cli at $Path" }
+    Remove-Item -LiteralPath $src
+}
+
 # --- the real chatqd ---------------------------------------------------------
 # a developer's build, never staged in a checkout's bin/: where cargo puts it
 # (native/SPEC.md 3.1). With none built, or one built before Cargo.toml's
@@ -475,6 +486,8 @@ else {
         $nvStSrc = [IO.Path]::Combine($nvStT, 'x86_64-pc-windows-msvc', 'release', 'chatqd.exe')
         $null = New-Item -ItemType Directory -Path (Split-Path $nvStSrc -Parent) -Force
         Copy-Item -LiteralPath $nvExe -Destination $nvStSrc
+        $nvStCli = Join-Path (Split-Path $nvStSrc -Parent) 'chatq-cli.exe'
+        New-NvCliStandIn $nvStCli $nvVer
         $nvStPs = (Get-Process -Id $PID).Path
         $nvStScript = Join-Path $root 'native\stage.ps1'
         # its refusals are on stderr, which Stop would make this run's error
@@ -488,6 +501,18 @@ else {
         $nvStCur = [IO.Path]::Combine($r, 'bin', 'current', 'x86_64-pc-windows-msvc', 'chatqd.exe')
         $nvStOld = Join-Path (Split-Path $nvStCur -Parent) 'chatqd.old-1.exe'
         $nvStCurLen = if (Test-Path -LiteralPath $nvStCur) { (Get-Item -LiteralPath $nvStCur).Length } else { -1 }
+        $nvStCliGot = @(foreach ($d in (Split-Path $nvStTo -Parent), (Split-Path $nvStCur -Parent)) {
+                $x = Join-Path $d 'chatq-cli.exe'
+                if ((Test-Path -LiteralPath $x) -and (Get-FileHash -LiteralPath $x).Hash -eq (Get-FileHash -LiteralPath $nvStCli).Hash) { $x } }).Count
+        # one of another version, or none, stops it before anything is copied
+        Remove-Item -LiteralPath (Join-Path $r 'bin') -Recurse -Force
+        New-NvCliStandIn $nvStCli '0.0.1'
+        $nvStC1 = & $nvStRun @('-NoOverlay')
+        Remove-Item -LiteralPath $nvStCli
+        $nvStC2 = & $nvStRun @('-NoOverlay')
+        $nvStCBin = Test-Path -LiteralPath (Join-Path $r 'bin')
+        New-NvCliStandIn $nvStCli $nvVer
+        $null = & $nvStRun @('-NoOverlay')
         # a root that ends in a backslash reaches chatqd whole
         $nvStRoot = $r + '\'
         $nvSt2 = & $nvStRun @('-NoOverlay')
@@ -566,6 +591,9 @@ else {
     Check 'native/stage.ps1 -NoBuild copies the build into bin/<version>/x86_64-pc-windows-msvc/, then says already staged' ($nvSt1.Code -eq 0 -and
         $nvStLen -eq (Get-Item -LiteralPath $nvExe).Length -and $nvSt1.Out -like "*staged chatqd $nvVer at *" -and
         $nvSt2.Code -eq 0 -and $nvSt2.Out -like '*already staged:*chatqd.exe*' -and $nvSt2.Out -like "*chatqd $nvVer was already staged*") "exit $($nvSt1.Code), size ${nvStLen}:$($nvSt1.Out); again with root\ exit $($nvSt2.Code): $($nvSt2.Out)"
+    Check 'native/stage.ps1 stages chatq-cli.exe in bin/<version> and bin/current, and copies nothing with one of another version or none' (
+        $nvStCliGot -eq 2 -and $nvStC1.Code -ne 0 -and $nvStC1.Out -like "*is not chatq-cli $nvVer*" -and
+        $nvStC2.Code -ne 0 -and $nvStC2.Out -like '*no build at*chatq-cli.exe*' -and -not $nvStCBin) "$nvStCliGot of 2; other: exit $($nvStC1.Code), $($nvStC1.Out); none: exit $($nvStC2.Code), $($nvStC2.Out); bin $nvStCBin"
     Check 'native/stage.ps1 copies chatqd to the stable bin/current/x86_64-pc-windows-msvc/ too, then says it is already staged' ($nvStCurLen -eq (Get-Item -LiteralPath $nvExe).Length -and
         $nvSt1.Out -like '*staged *\bin\current\x86_64-pc-windows-msvc\chatqd.exe*' -and $nvSt2.Out -like '*already staged: *\bin\current\x86_64-pc-windows-msvc\chatqd.exe*') "size $nvStCurLen; $($nvSt1.Out); $($nvSt2.Out)"
     Check 'native/stage.ps1 renames a stale stable copy that runs aside, copies the build, and deletes the old one on the next run' ($nvSt7.Code -eq 0 -and $nvSt7Old -and
@@ -2492,6 +2520,7 @@ else {
     $null = New-Item -ItemType HardLink -Path (Join-Path $nvPnOut 'chatqd.exe') -Value $nvPnOwn
     Copy-Item -LiteralPath $nvPnOv -Destination (Join-Path $nvPnOut 'chatq-overlay.exe')
     [IO.File]::WriteAllText((Join-Path $nvPnOut 'THIRD-PARTY-NOTICES.html'), 'notices')
+    New-NvCliStandIn (Join-Path $nvPnOut 'chatq-cli.exe') $nvPnVer
     $nvPnPs = (Get-Process -Id $PID).Path
     $nvPnStage = Join-Path $root 'native\stage.ps1'
     $nvPnRun = { param([string[]]$More) $ErrorActionPreference = 'Continue'; $o = @(& $nvPnPs -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $nvPnStage -NoBuild -Root $nvPnRoot -TargetDir $nvPnT @More 2>&1 | ForEach-Object { "$_" }); [pscustomobject]@{ Code = $LASTEXITCODE; Out = $o -join ' | ' } }

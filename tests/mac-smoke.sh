@@ -338,18 +338,19 @@ echo "mac-smoke: chatq $V, $(uname -m), logs in $LOGS"
 pack=$SMOKE/pack
 copy_tree "$src" "$pack"
 mkdir -p "$SMOKE/macexe"
-cp "$src/bin/$V/$T/chatq-overlay" "$SMOKE/macexe/"
+cp "$src/bin/$V/$T/chatq-overlay" "$src/bin/$V/$T/chatq-cli" "$SMOKE/macexe/"
 cp "$src/bin/$V/$T/THIRD-PARTY-NOTICES.html" "$SMOKE/macexe/" 2>/dev/null
 tree=$(git -C "$repo" rev-parse HEAD:native 2>/dev/null || echo unknown)
 sha=$(shasum -a 256 "$SMOKE/macexe/chatq-overlay" | awk '{ print $1 }')
-printf '{"version":"%s","tree":"%s","sha256":"%s"}\n' "$V" "$tree" "$sha" > "$SMOKE/macexe/build.json"
+csha=$(shasum -a 256 "$SMOKE/macexe/chatq-cli" | awk '{ print $1 }')
+printf '{"version":"%s","tree":"%s","sha256":"%s","cliSha256":"%s"}\n' "$V" "$tree" "$sha" "$csha" > "$SMOKE/macexe/build.json"
 CHATQ_OVERLAY_MAC_EXE=$SMOKE/macexe/chatq-overlay node "$pack/extension/build.js" > "$LOGS/build.txt" 2>&1 ||
     no 'build.js failed'
 node -e "require(process.argv[1])._copyPayload(process.argv[2], process.argv[3], console.log, 'darwin')" \
     "$pack/extension/setup.js" "$pack/extension/payload" "$SMOKE/installed" > "$LOGS/install.txt" 2>&1 ||
     no 'copyPayload failed'
 for d in "$V" current; do
-    for n in chatq-overlay chatqd; do
+    for n in chatq-overlay chatqd chatq-cli; do
         f=$SMOKE/installed/bin/$d/$T/$n
         if [ ! -f "$f" ]; then no "no bin/$d/$T/$n"
         elif [ ! -x "$f" ]; then no "bin/$d/$T/$n is not executable"

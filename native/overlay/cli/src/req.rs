@@ -1,0 +1,385 @@
+//! The request [Invoke-ChatCli](src/thin.ps1) sends: UTF-8 JSON, as
+//! base64url on the command line or in a file under data/native/req. A key
+//! nothing here knows is an error, so a script and an exe that differ say so.
+//! The commands' parameters are one table, which validates and `describe`s.
+
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use serde_json::{Map, Value, json};
+use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+/// The request's format number; another one is exit code 3.
+pub const FORMAT: i64 = 1;
+
+/// The environment variable the tests set: every path of a request must be
+/// under it, and the test-only commands are there.
+pub const TEST_ROOT: &str = "CHATQ_CLI_TEST_ROOT";
+
+/// A request file older than this is swept.
+const STALE: Duration = Duration::from_secs(3600);
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Bad {
+    Format,
+    Wrong(String),
+}
+
+#[derive(Debug)]
+pub struct Request {
+    pub cmd: String,
+    pub args: Map<String, Value>,
+    /// The shell's file system location
+    pub cwd: String,
+    /// `$script:ChatVersion` of the shell that asked
+    pub loader: String,
+    /// `$script:ChatRoot`
+    pub root: String,
+    /// `$script:ChatClaudeHome`
+    pub claude: String,
+    /// `core` for pwsh 7, else Windows PowerShell
+    pub core: bool,
+}
+
+impl Request {
+    pub fn text(&self, name: &str) -> &str {
+        self.args.get(name).and_then(Value::as_str).unwrap_or("")
+    }
+
+    pub fn flag(&self, name: &str) -> bool {
+        self.args
+            .get(name)
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    }
+
+    pub fn flavour(&self) -> chatq_core::time::Flavour {
+        if self.core {
+            chatq_core::time::Flavour::Core
+        } else {
+            chatq_core::time::Flavour::Desktop
+        }
+    }
+
+    pub fn paths(&self) -> chatq_core::paths::Paths {
+        chatq_core::paths::Paths::new(&self.root)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum Kind {
+    Text,
+    Switch,
+    /// an int within both ends
+    Int(i64, i64),
+    /// strings, each one of these, in any case
+    Set(&'static [&'static str]),
+}
+
+pub struct Param {
+    pub name: &'static str,
+    pub kind: Kind,
+    pub position: Option<u32>,
+}
+
+const fn p(name: &'static str, kind: Kind) -> Param {
+    Param {
+        name,
+        kind,
+        position: None,
+    }
+}
+
+/// A parameter PowerShell also binds by its place.
+const fn at(position: u32, name: &'static str, kind: Kind) -> Param {
+    Param {
+        name,
+        kind,
+        position: Some(position),
+    }
+}
+
+const fn first(name: &'static str) -> Param {
+    Param {
+        name,
+        kind: Kind::Text,
+        position: Some(0),
+    }
+}
+
+/// Every command and its parameters, as src/thin.ps1 declares them.
+pub const COMMANDS: &[(&str, &[Param])] = &[
+    ("chatconsole", &[]),
+    ("chatqlog", &[first("Ref"), p("Raw", Kind::Switch)]),
+    (
+        "chatrun",
+        &[
+            first("Command"),
+            p("Name", Kind::Text),
+            p("Cwd", Kind::Text),
+            p("Stop", Kind::Text),
+            p("Wait", Kind::Text),
+            p("Go", Kind::Text),
+            p("Refuse", Kind::Text),
+        ],
+    ),
+    (
+        "chatruns",
+        &[p("All", Kind::Switch), p("Json", Kind::Switch)],
+    ),
+    (
+        "chatusage",
+        &[
+            at(0, "Days", Kind::Int(1, 3650)),
+            p("ByProject", Kind::Switch),
+            p("AllProjects", Kind::Switch),
+            at(1, "Provider", Kind::Set(&["claude", "codex"])),
+        ],
+    ),
+];
+
+/// The table as JSON, for the check against `Get-Command` (tests/sections/thin.ps1).
+pub fn describe() -> String {
+    let mut all = Map::new();
+    for (cmd, params) in COMMANDS {
+        let list: Vec<Value> = params
+            .iter()
+            .map(|q| {
+                let mut o = Map::new();
+                o.insert("name".into(), json!(q.name));
+                let ty = match q.kind {
+                    Kind::Text => "string",
+                    Kind::Switch => "switch",
+                    Kind::Int(..) => "int",
+                    Kind::Set(_) => "string[]",
+                };
+                o.insert("type".into(), json!(ty));
+                if let Some(n) = q.position {
+                    o.insert("position".into(), json!(n));
+                }
+                if let Kind::Int(a, b) = q.kind {
+                    o.insert("range".into(), json!([a, b]));
+                }
+                if let Kind::Set(values) = q.kind {
+                    o.insert("values".into(), json!(values));
+                }
+                Value::Object(o)
+            })
+            .collect();
+        all.insert((*cmd).to_string(), Value::Array(list));
+    }
+    Value::Object(all).to_string()
+}
+
+pub fn from_argument(text: &str) -> Result<String, Bad> {
+    let bytes = URL_SAFE_NO_PAD
+        .decode(text)
+        .map_err(|_| Bad::Wrong("the request is not base64url".into()))?;
+    String::from_utf8(bytes).map_err(|_| Bad::Wrong("the request is not UTF-8".into()))
+}
+
+/// The file is read and deleted first thing: it can hold a key. Older ones
+/// beside it go too.
+pub fn from_file(path: &str) -> Result<String, Bad> {
+    let path = Path::new(path);
+    let dir = path.parent();
+    let ours = dir.is_some_and(|d| d.ends_with(PathBuf::from("data").join("native").join("req")))
+        && path.extension().is_some_and(|e| e == "json");
+    if !ours {
+        return Err(Bad::Wrong(
+            "a request file is data/native/req/*.json".into(),
+        ));
+    }
+    let read = std::fs::read_to_string(path);
+    let _ = std::fs::remove_file(path);
+    if let Some(d) = dir {
+        sweep(d, SystemTime::now());
+    }
+    read.map_err(|e| Bad::Wrong(format!("the request file did not read: {}", e.kind())))
+}
+
+fn sweep(dir: &Path, now: SystemTime) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let old = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| now.duration_since(t).is_ok_and(|age| age > STALE));
+        if old && e.path().extension().is_some_and(|x| x == "json") {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+/// The script's version a request names, read even from one [parse] refuses.
+pub fn loader_of(text: &str) -> String {
+    serde_json::from_str::<Value>(text)
+        .ok()
+        .and_then(|v| v.get("loader")?.as_str().map(str::to_string))
+        .unwrap_or_default()
+}
+
+pub fn parse(text: &str, completing: bool) -> Result<Request, Bad> {
+    let wrong = |w: &str| Bad::Wrong(w.to_string());
+    let Ok(Value::Object(o)) = serde_json::from_str::<Value>(text) else {
+        return Err(wrong("the request is not a JSON object"));
+    };
+    if o.get("v").and_then(Value::as_i64) != Some(FORMAT) {
+        return Err(Bad::Format);
+    }
+    const KEYS: [&str; 8] = ["v", "cmd", "args", "cwd", "loader", "root", "claude", "ps"];
+    if let Some(k) = o.keys().find(|k| !KEYS.contains(&k.as_str())) {
+        return Err(Bad::Wrong(format!("unknown key {k}")));
+    }
+    let text_of = |k: &str| o.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let cmd = text_of("cmd");
+    let args = match o.get("args") {
+        Some(Value::Object(a)) => a.clone(),
+        None => Map::new(),
+        _ => return Err(wrong("args is not an object")),
+    };
+    if completing {
+        if let Some(k) = args.keys().find(|k| k.as_str() != "word") {
+            return Err(Bad::Wrong(format!("unknown argument {k}")));
+        }
+    } else if !(cmd.starts_with("probe-") && std::env::var_os(TEST_ROOT).is_some()) {
+        check(&cmd, &args)?;
+    }
+    let root = text_of("root");
+    if root.is_empty() {
+        return Err(wrong("no root"));
+    }
+    Ok(Request {
+        cmd,
+        args,
+        cwd: text_of("cwd"),
+        loader: text_of("loader"),
+        root,
+        claude: text_of("claude"),
+        core: text_of("ps") == "core",
+    })
+}
+
+fn check(cmd: &str, args: &Map<String, Value>) -> Result<(), Bad> {
+    let Some((_, params)) = COMMANDS.iter().find(|(n, _)| *n == cmd) else {
+        return Err(Bad::Wrong(format!("unknown command {cmd}")));
+    };
+    for (name, v) in args {
+        let Some(q) = params.iter().find(|q| q.name == name) else {
+            return Err(Bad::Wrong(format!("{cmd} has no argument {name}")));
+        };
+        let ok = match q.kind {
+            Kind::Text => v.is_string(),
+            Kind::Switch => v.is_boolean(),
+            Kind::Int(a, b) => v.as_i64().is_some_and(|n| (a..=b).contains(&n)),
+            Kind::Set(values) => v.as_array().is_some_and(|list| {
+                list.iter().all(|x| {
+                    x.as_str()
+                        .is_some_and(|x| values.iter().any(|v| v.eq_ignore_ascii_case(x)))
+                })
+            }),
+        };
+        if !ok {
+            return Err(Bad::Wrong(format!("{cmd}: a wrong value for {name}")));
+        }
+    }
+    Ok(())
+}
+
+/// Under [TEST_ROOT], why a path of the request lies outside it, or None.
+pub fn outside_test_root(r: &Request) -> Option<String> {
+    let base = std::env::var(TEST_ROOT).ok().filter(|s| !s.is_empty())?;
+    let claude = Some(&r.claude).filter(|c| !c.is_empty());
+    std::iter::once(&r.root)
+        .chain(claude)
+        .find(|p| !under(Path::new(p), Path::new(&base)))
+        .map(|p| format!("{p} is outside {base}"))
+}
+
+fn under(path: &Path, base: &Path) -> bool {
+    let parts = |p: &Path| -> Option<Vec<String>> {
+        let full = std::path::absolute(p).ok()?;
+        if full.components().any(|c| c == Component::ParentDir) {
+            return None;
+        }
+        Some(
+            full.components()
+                .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
+                .collect(),
+        )
+    };
+    matches!((parts(path), parts(base)), (Some(p), Some(b)) if p.starts_with(&b))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(args: &str) -> String {
+        format!(r#"{{"v":1,"cmd":"chatusage","args":{args},"root":"r"}}"#)
+    }
+
+    #[test]
+    fn a_long_korean_request_comes_back_whole() {
+        let name = format!("{}\"q\" tail\\", "\u{d55c}".repeat(40_000));
+        let text = json!({"v":1,"cmd":"chatrun","args":{"Command": name},"root":"r","ps":"core"})
+            .to_string();
+        let back = from_argument(&URL_SAFE_NO_PAD.encode(&text)).unwrap();
+        let r = parse(&back, false).unwrap();
+        assert_eq!(r.text("Command"), name);
+        assert!(r.core);
+    }
+
+    #[test]
+    fn what_is_not_known_is_refused() {
+        assert!(parse(&request(r#"{"Days":7}"#), false).is_ok());
+        for bad in [
+            r#"{"Daze":7}"#,
+            r#"{"Days":0}"#,
+            r#"{"Days":3651}"#,
+            r#"{"Days":"7"}"#,
+            r#"{"ByProject":1}"#,
+            r#"{"Provider":["gemini"]}"#,
+        ] {
+            assert!(
+                matches!(parse(&request(bad), false), Err(Bad::Wrong(_))),
+                "{bad}"
+            );
+        }
+        assert!(matches!(
+            parse(r#"{"v":2,"cmd":"chatusage","root":"r"}"#, false),
+            Err(Bad::Format)
+        ));
+        assert!(matches!(
+            parse(r#"{"v":1,"cmd":"chatusage","root":"r","extra":1}"#, false),
+            Err(Bad::Wrong(_))
+        ));
+    }
+
+    #[test]
+    fn a_request_file_is_read_once_and_only_from_its_folder() {
+        let base = std::env::temp_dir().join(format!("chatq-cli-req-{}", std::process::id()));
+        let dir = base.join("data").join("native").join("req");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.json");
+        std::fs::write(&file, "{}").unwrap();
+        assert_eq!(from_file(file.to_str().unwrap()).unwrap(), "{}");
+        assert!(!file.exists());
+        let elsewhere = base.join("b.json");
+        std::fs::write(&elsewhere, "{}").unwrap();
+        assert!(from_file(elsewhere.to_str().unwrap()).is_err());
+        assert!(elsewhere.exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_path_beside_the_test_root_is_outside_it() {
+        let base = Path::new("C:/scratch/run");
+        assert!(under(Path::new("C:/scratch/run/a"), base));
+        assert!(under(base, base));
+        assert!(!under(Path::new("C:/scratch/run2"), base));
+        assert!(!under(Path::new("C:/scratch"), base));
+    }
+}

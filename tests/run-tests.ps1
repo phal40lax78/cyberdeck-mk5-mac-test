@@ -6,6 +6,7 @@ to tests/fake-agent.ps1. The exit code is the number of failed checks.
     pwsh       -NoProfile -File tests/run-tests.ps1
     ... -Chatqd native\target\release\chatqd.exe
     ... -Overlay native\overlay\target\debug\chatq-overlay.exe
+    ... -Cli native\overlay\target\release\chatq-cli.exe
 
 It builds a sandbox in tests/.sandbox - fake Claude and Codex homes whose chats
 are generated here with timestamps relative to now, so no fixture ever goes
@@ -15,15 +16,17 @@ sandbox behind. -Chatqd stages that chatqd.exe in the sandbox's bin/, as an
 install has it, so every section runs with the native engine there to pick;
 without it the sandbox has none and every section is the PowerShell
 engine's (docs/m7-spec.md 10.5). -Overlay names a chatq-overlay.exe for
-index-sync-exe, which copies it to a folder of its own, and board-scan-exe,
-which runs it over one of its own; without it each says it skipped the real
-exe. The sandbox and the checks are in
+index-sync-exe alone, which copies it to a folder of its own, and
+board-scan-exe, which runs it over one of its own; without it each says it
+skipped the real exe. -Cli names a chatq-cli.exe, run where it is
+(CHATQ_CLI) by the commands it has; without it every check that needs it
+says it was skipped. The sandbox and the checks are in
 tests/sections/, listed below.
 
 This file is ASCII: Hangul is written as \uXXXX and decoded by U, because
 Windows PowerShell 5.1 reads a BOM-less script in the ANSI code page.
 #>
-param([switch]$Keep, [string]$Chatqd, [string]$Overlay)
+param([switch]$Keep, [string]$Chatqd, [string]$Overlay, [string]$Cli)
 
 $ErrorActionPreference = 'Stop'
 # Read once, under a name no section uses. A path with no file there ends the
@@ -35,6 +38,10 @@ $suiteChatqd = if ($PSBoundParameters.ContainsKey('Chatqd')) {
 $suiteOverlay = if ($PSBoundParameters.ContainsKey('Overlay')) {
     if (-not $Overlay -or -not (Test-Path -LiteralPath $Overlay -PathType Leaf)) { throw "-Overlay: no file at '$Overlay'" }
     (Resolve-Path -LiteralPath $Overlay).ProviderPath
+} else { $null }
+$suiteCli = if ($PSBoundParameters.ContainsKey('Cli')) {
+    if (-not $Cli -or -not (Test-Path -LiteralPath $Cli -PathType Leaf)) { throw "-Cli: no file at '$Cli'" }
+    (Resolve-Path -LiteralPath $Cli).ProviderPath
 } else { $null }
 # Every section's variables land in this one scope, and Windows PowerShell
 # 5.1 holds a scope to 4096 of them unless told otherwise - the suite passed
@@ -57,6 +64,10 @@ foreach ($old in @(Get-ChildItem -LiteralPath $sbRoot -Directory -Filter 'run*' 
     if (-not $owner -or $owner.Id -eq $PID) { Remove-Item -LiteralPath $old.FullName -Recurse -Force -EA SilentlyContinue }
 }
 $null = New-Item -ItemType Directory -Path $sb -Force
+# chatq-cli for the whole run, and its test guard: a request naming a root or
+# a Claude home outside the sandbox ends it. Both are put back at the end.
+$suiteCliEnv = $env:CHATQ_CLI, $env:CHATQ_CLI_TEST_ROOT
+if ($suiteCli) { $env:CHATQ_CLI = $suiteCli; $env:CHATQ_CLI_TEST_ROOT = $sb }
 $utf8 = New-Object System.Text.UTF8Encoding $false
 
 function U([string]$s) { [regex]::Unescape($s) }
@@ -141,7 +152,7 @@ Set-StrictMode -Off
 # The sandbox, then every section, from tests/sections/ in this order: one
 # scope, as the one file had, so a later section uses what an earlier one
 # built - the sandbox's chats, the script it loaded, helpers and seams.
-$testSections = 'sandbox', 'bigrams', 'resolver', 'metadata', 'limits', 'classifier', 'overload', 'review-regressions', 'process-runner', 'codex-appserver', 'watcher', 'native', 'native-serial', 'native-step', 'overlay-step', 'overlay-act', 'job-core', 'new-chats', 'find-delete', 'id-pick', 'no-ask', 'index-lock', 'index-sync-exe', 'board-scan-exe', 'job-exe', 'agy-hub', 'codex-sidebar', 'lazy-shell', 'retries', 'model-order', 'attachments', 'handoff', 'alert-channels', 'usage', 'archive', 'reload-safety', 'background', 'status-alerts', 'overlay', 'overlay-host', 'reset-ask', 'show-fresh', 'hover-card', 'phone', 'phone-extras', 'permit', 'phone-board', 'ask', 'phone-setup-ops', 'pair-exe', 'auto-continue', 'host-work', 'reload-ask', 'handover', 'ultracode', 'public-split', 'runs', 'copilot-cli', 'deploy', 'versions'
+$testSections = 'sandbox', 'bigrams', 'resolver', 'metadata', 'limits', 'classifier', 'overload', 'review-regressions', 'process-runner', 'codex-appserver', 'watcher', 'native', 'native-serial', 'native-step', 'overlay-step', 'overlay-act', 'job-core', 'new-chats', 'find-delete', 'id-pick', 'no-ask', 'index-lock', 'index-sync-exe', 'board-scan-exe', 'job-exe', 'agy-hub', 'codex-sidebar', 'lazy-shell', 'retries', 'model-order', 'attachments', 'handoff', 'alert-channels', 'usage', 'archive', 'reload-safety', 'background', 'status-alerts', 'overlay', 'overlay-host', 'reset-ask', 'show-fresh', 'hover-card', 'phone', 'phone-extras', 'permit', 'phone-board', 'ask', 'phone-setup-ops', 'pair-exe', 'auto-continue', 'host-work', 'reload-ask', 'handover', 'ultracode', 'public-split', 'runs', 'copilot-cli', 'deploy', 'versions', 'thin'
 # Each one's time goes out after it, so a slow or hung section shows by name.
 $suiteClock = [Diagnostics.Stopwatch]::StartNew()
 # Pairing by chatqd sends from the exe, past the seams the sections catch
@@ -177,4 +188,6 @@ Write-Host "  $($script:Pass) passed, $($script:Fail) failed" -ForegroundColor $
 # its own folder only: another run's, or extension-check.js's, may be in use
 if (-not $Keep) { Remove-Item -LiteralPath $sb -Recurse -Force -EA SilentlyContinue }
 $env:CHATQ_ENGINE_PAIR = $suitePairEngine
+$env:CHATQ_CLI = $suiteCliEnv[0]
+$env:CHATQ_CLI_TEST_ROOT = $suiteCliEnv[1]
 exit $script:Fail

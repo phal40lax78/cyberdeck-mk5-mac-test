@@ -833,7 +833,8 @@ finally { $ovLock.Dispose() }
 [System.IO.File]::AppendAllText($script:ChatOverlayCmdPath, "$((Get-Date).ToUniversalTime().AddMinutes(-10).ToString('o')) hide`n", $utf8)
 $verbs = @(Receive-ChatOverlayCommands)
 Check 'commands are taken once, and a stale one is dropped' (($verbs -join ',') -eq 'show,stop,restart,stop' -and -not (Test-Path -LiteralPath $script:ChatOverlayCmdPath)) ($verbs -join ',')
-# chatconsole: a running overlay is told; else one starts with the console
+# cyberdeck -Console (chatconsole's own checks are section thin's): a running
+# overlay is told; else one starts with the console
 # open - a command left for it would be swept away as it takes its lock
 function Get-OvToldCommands([scriptblock]$Do) {
     Remove-Item -LiteralPath $script:ChatOverlayCmdPath -Force -EA SilentlyContinue
@@ -841,11 +842,11 @@ function Get-OvToldCommands([scriptblock]$Do) {
     try { & $Do *> $null; [System.IO.File]::ReadAllText($script:ChatOverlayCmdPath) } finally { $ovLock.Dispose() }
     Remove-Item -LiteralPath $script:ChatOverlayCmdPath -Force -EA SilentlyContinue
 }
-$cmdsC = Get-OvToldCommands { chatconsole }
+$cmdsC = Get-OvToldCommands { cyberdeck -Console }
 $script:OvSpawned = 0
-chatconsole *> $null
+cyberdeck -Console *> $null
 $launchC = Get-ChatOverlayLaunch -Open console -UiExe 'C:\x\chatq-overlay.exe'
-Check 'chatconsole: a running overlay is told to open it; otherwise one starts with it open' (
+Check 'cyberdeck -Console: a running overlay is told to open it; otherwise one starts with it open' (
     $cmdsC -match ' console\n' -and $script:OvSpawned -eq 1 -and $launchC.Command -like '*--open console*' -and $launchC.Command -like "*Watch-ChatOverlayRustStart `$p *-Open 'console'*") "$cmdsC / $($script:OvSpawned)"
 Check 'and the snapshot it saves has no BOM and keeps Hangul' ((Test-Path -LiteralPath $script:ChatOverlayPath) -and
     ([System.IO.File]::ReadAllBytes($script:ChatOverlayPath)[0] -eq [byte][char]'{') -and

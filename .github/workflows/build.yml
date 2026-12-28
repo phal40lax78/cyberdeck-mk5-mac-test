@@ -78,6 +78,7 @@ jobs:
           # chatqd.exe beside it is the same file: the installers make it
           path: |
             ${{ steps.built.outputs.dir }}/chatq-overlay.exe
+            ${{ steps.built.outputs.dir }}/chatq-cli.exe
             ${{ steps.built.outputs.dir }}/THIRD-PARTY-NOTICES.html
           if-no-files-found: error
 
@@ -243,6 +244,8 @@ jobs:
           dir="$root/bin/$v/universal-apple-darwin"
           "$dir/chatq-overlay" --version
           arch -x86_64 "$dir/chatq-overlay" --version
+          "$dir/chatq-cli" --version
+          arch -x86_64 "$dir/chatq-cli" --version
 
       - name: chatqd's tests on the shipped exe
         if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
@@ -251,9 +254,9 @@ jobs:
           export CHATQD_TEST_BIN="$RUNNER_TEMP/root/bin/current/universal-apple-darwin/chatqd"
           cargo test -p chatqd --locked --no-fail-fast
 
-      # build.json: the version, the tree of native/ the exe was built from,
-      # and the exe's sha256. The sizes are what the VSIX grows by. Both
-      # slices have to say they run on macOS 11.0
+      # build.json: the version, the tree of native/ the exes were built from,
+      # and each one's sha256. The sizes are what the VSIX grows by. Both
+      # slices of each have to say they run on macOS 11.0
       - name: The exe to ship
         id: ship
         if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
@@ -262,18 +265,21 @@ jobs:
           mkdir -p "$out"
           v=$("$RUNNER_TEMP/root/bin/current/universal-apple-darwin/chatqd" version --root "$RUNNER_TEMP/root" | awk '{print $2}')
           from="$RUNNER_TEMP/root/bin/$v/universal-apple-darwin"
-          cp "$from/chatq-overlay" "$from/THIRD-PARTY-NOTICES.html" "$out/"
+          cp "$from/chatq-overlay" "$from/chatq-cli" "$from/THIRD-PARTY-NOTICES.html" "$out/"
           tree=$(git rev-parse HEAD:native)
           sha=$(shasum -a 256 "$out/chatq-overlay" | awk '{print $1}')
-          printf '{"version":"%s","tree":"%s","sha256":"%s"}\n' "$v" "$tree" "$sha" > "$out/build.json"
+          csha=$(shasum -a 256 "$out/chatq-cli" | awk '{print $1}')
+          printf '{"version":"%s","tree":"%s","sha256":"%s","cliSha256":"%s"}\n' "$v" "$tree" "$sha" "$csha" > "$out/build.json"
           cat "$out/build.json"
-          (cd "$out" && zip -q -9 "$RUNNER_TEMP/size.zip" chatq-overlay THIRD-PARTY-NOTICES.html)
+          (cd "$out" && zip -q -9 "$RUNNER_TEMP/size.zip" chatq-overlay chatq-cli THIRD-PARTY-NOTICES.html)
           ls -l "$out" "$RUNNER_TEMP/size.zip"
           bad=0
-          for arch in arm64 x86_64; do
-            said=$(vtool -arch $arch -show-build "$out/chatq-overlay")
-            echo "$said"
-            echo "$said" | grep -q 'minos 11\.0$' || { echo "FAIL: $arch is not built for macOS 11.0"; bad=1; }
+          for f in chatq-overlay chatq-cli; do
+            for arch in arm64 x86_64; do
+              said=$(vtool -arch $arch -show-build "$out/$f")
+              echo "$said"
+              echo "$said" | grep -q 'minos 11\.0$' || { echo "FAIL: $f $arch is not built for macOS 11.0"; bad=1; }
+            done
           done
           exit $bad
 

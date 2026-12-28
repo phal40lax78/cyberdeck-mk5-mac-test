@@ -3,6 +3,10 @@
 # x86_64-pc-windows-msvc/THIRD-PARTY-NOTICES.html, extension/build.js
 # stageBin). native/notices.ps1 runs it.
 #
+# chatq-cli.exe (cli/) links nothing the overlay's graph does not hold, so
+# this one file is its notices too; a dependency of its own needs
+# `--workspace` in native/notices.ps1.
+#
 # accepted is deny.toml's allow list, in the order a choice is made: Slint's
 # crates are "GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR
 # LicenseRef-Slint-Software-3.0", and only GPL-3.0 is taken (deny.toml says

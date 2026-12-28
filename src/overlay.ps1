@@ -168,10 +168,10 @@ function Get-ChatOverlayPanelExe {
 }
 
 function Get-ChatOverlayExeVersion {
-    # what -Path says to --version, `chatq-overlay <version>`
-    # (native/overlay/src/main.rs): '' where it will not start, says none or
-    # has not ended in 10 s, when it is ended
-    param([string]$Path)
+    # what -Path says to --version, `<name> <version>`
+    # (native/overlay/src/main.rs, and chatq-cli's): '' where it will not
+    # start, says none or has not ended in 10 s, when it is ended
+    param([string]$Path, [string]$Name = 'chatq-overlay')
     try {
         $si = New-Object System.Diagnostics.ProcessStartInfo
         $si.FileName = $Path
@@ -182,7 +182,7 @@ function Get-ChatOverlayExeVersion {
         $p = [System.Diagnostics.Process]::Start($si)
         $out = $p.StandardOutput.ReadToEndAsync()
         if (-not $p.WaitForExit(10000)) { $p.Kill(); return '' }
-        if ($out.Wait(1000) -and $out.Result -match '^chatq-overlay (\d+\.\d+\.\d+)') { return $Matches[1] }
+        if ($out.Wait(1000) -and $out.Result -match "^$Name (\d+\.\d+\.\d+)") { return $Matches[1] }
     }
     catch {}
     return ''
@@ -861,31 +861,6 @@ function cyberdeck {
         Write-Host "  cyberdeck -Stop closes it $($script:ChatqDot) it starts again with every $(if (-not (Test-ChatOverlayVsCodeOnly)) { 'shell and ' })VS Code window unless -AutoStart off" -ForegroundColor DarkGray
     }
     else { Write-Host "  cyberdeck -Stop closes it $($script:ChatqDot) -AutoStart on brings it back with every shell and VS Code window" -ForegroundColor DarkGray }
-}
-
-function chatconsole {
-    <#
-    .SYNOPSIS
-    The queue beside the overlay's panel: what waits, runs and was cut off, and a prompt into a new chat.
-    .DESCRIPTION
-    The console is a column beside the overlay's panel, as tall as the panel,
-    on the side with more room; the panel stays. It is the queue: a search box
-    over one list under its projects - the jobs, VS Code's tasks and the chats
-    cut off by the limit (Continue, or Continue all - ahead of the prompts
-    waiting). A search looks in every chat too; a chat picked opens its card
-    on the panel, to write to it there. A project's + queues a prompt into a
-    new chat. A job's box has its outcome, a waiting job's When (Now, Next in
-    line, In turn), Cancel and Requeue; a bin on its row removes it.
-    It closes with what opened it: the queue button on the panel's bar, the
-    tray menu, or Ctrl+Alt+Shift+Q with the column in front (behind another
-    window the key brings it forward). Alt+F4 closes it too. Esc never does:
-    it shuts the open box, else clears the search. Open or closed is
-    remembered, and folding Panel view or hiding the panel takes the column
-    with it.
-    This starts the overlay if it is not running. Windows only.
-    #>
-    Set-StrictMode -Off
-    cyberdeck -Console
 }
 
 #endregion

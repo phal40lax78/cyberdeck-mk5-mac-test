@@ -120,14 +120,16 @@ if ($env:OS -eq 'Windows_NT') {
         catch { $why = $_.Exception.Message }
         # each name on its own: one that runs and cannot be replaced does not
         # keep the other back
-        foreach ($name in 'chatqd', 'chatq-overlay') {
+        # chatq-cli, the console program the chat* commands run, is its own exe
+        foreach ($name in 'chatqd', 'chatq-overlay', 'chatq-cli') {
             try {
                 if ($why) { throw $why }
                 # a release with a chatqd zip of its own holds the panel alone
                 # in this one, which under chatqd's name is no watcher. A loader
                 # pushed before its next version is released names such a one
                 if ($name -eq 'chatqd' -and $sums.Contains("chatqd-$v-$target.zip")) { throw "release $v has a chatqd zip of its own: its chatq-overlay.exe is the panel alone" }
-                $exe = Join-Path $out 'chatq-overlay.exe'
+                $exe = Join-Path $out $(if ($name -eq 'chatq-cli') { 'chatq-cli.exe' } else { 'chatq-overlay.exe' })
+                if (-not [IO.File]::Exists($exe)) { throw "release $v has no $name.exe" }
                 & $put $exe "$Root\bin\$v\$target\$name.exe"
                 # the copy whose path no release moves, for the firewall rule and
                 # the token saver's hook; the launch does without it
@@ -135,15 +137,29 @@ if ($env:OS -eq 'Windows_NT') {
                 catch { Write-Host "  could not replace bin\current\$target\$name.exe: $($_.Exception.Message)" -ForegroundColor DarkGray }
             }
             catch {
-                Write-Host "  $(if ([IO.File]::Exists("$Root\bin\$v\$target\$name.exe")) { "$name.exe $v not downloaded again - the one already here stays" } elseif ($name -eq 'chatqd') { 'native watcher unavailable - the PowerShell watcher runs' } else { 'overlay unavailable - there is no panel until it is installed' })" -ForegroundColor Yellow
+                Write-Host "  $(if ([IO.File]::Exists("$Root\bin\$v\$target\$name.exe")) { "$name.exe $v not downloaded again - the one already here stays" } elseif ($name -eq 'chatqd') { 'native watcher unavailable - the PowerShell watcher runs' } elseif ($name -eq 'chatq-cli') { 'chatq-cli unavailable - chatqlog, chatrun, chatruns, chatconsole and chatusage will say it is missing' } else { 'overlay unavailable - there is no panel until it is installed' })" -ForegroundColor Yellow
                 Write-Host "    $($_.Exception.Message)" -ForegroundColor DarkGray
                 Write-Host '    run the installer again to try again' -ForegroundColor DarkGray
             }
         }
+        # each started once, so one Windows blocks (they are not signed) is
+        # said here and not at the first command
+        foreach ($name in 'chatq-cli', 'chatq-overlay') {
+            $exe = "$Root\bin\$v\$target\$name.exe"
+            if (-not $v -or -not [IO.File]::Exists($exe)) { continue }
+            try {
+                $null = & $exe --version
+                if ($LASTEXITCODE) { throw "it ended with $LASTEXITCODE" }
+            }
+            catch {
+                Write-Host "  $name.exe is missing or Windows blocked it (it is not signed). See 'Windows blocks the program' in the guide, or run chatdoctor." -ForegroundColor Yellow
+                Write-Host "    ${exe}: $($_.Exception.Message)" -ForegroundColor DarkGray
+            }
+        }
     } $chatManagerDir $chatManagerFrom $chatManagerTmp ($chatManagerUrl -replace '/archive/.*$', '/releases/download')
 }
-# The Mac's: one universal file in the release's own zip, checked against
-# SHA256SUMS, against the build.json inside it, for both its slices, and by
+# The Mac's: two universal files, chatq-overlay and chatq-cli, in the
+# release's own zip, checked against SHA256SUMS, against the build.json inside it, for both its slices, and by
 # asking it its version, which this machine can. It is put under both names by
 # a copy made beside the target and moved over it, so what runs keeps its old
 # file; Invoke-WebRequest and the copy set no quarantine attribute. The last
@@ -197,14 +213,22 @@ elseif ($IsMacOS) {
             if ($built.version -ne $v) { throw "$zip holds version $($built.version), not $v" }
             if ((& $hash $exe) -ne $built.sha256) { throw "$zip holds another chatq-overlay than its build.json says" }
             if (-not (& $slices $exe)) { throw "$zip holds no universal chatq-overlay: it needs arm64 and x86_64" }
-            & $Chmod $exe
-            $said = "$(& $Ask $exe)".Trim()
-            if ($said -ne "chatq-overlay $v") { throw "macOS did not run the downloaded chatq-overlay as $v (it said '$said')" }
+            $cli = Join-Path $out 'chatq-cli'
+            if (-not [IO.File]::Exists($cli) -or (& $hash $cli) -ne $built.cliSha256) { throw "$zip holds another chatq-cli than its build.json says" }
+            if (-not (& $slices $cli)) { throw "$zip holds no universal chatq-cli: it needs arm64 and x86_64" }
+            foreach ($f in $exe, $cli) {
+                & $Chmod $f
+                $leaf = [IO.Path]::GetFileName($f)
+                $said = "$(& $Ask $f)".Trim()
+                if ($said -ne "$leaf $v") { throw "macOS did not run the downloaded $leaf as $v (it said '$said')" }
+            }
             & $put (Join-Path $out 'THIRD-PARTY-NOTICES.html') "$Root/bin/$v/$target/THIRD-PARTY-NOTICES.html" $false
             foreach ($name in 'chatqd', 'chatq-overlay') {
                 & $put $exe "$Root/bin/$v/$target/$name" $true
                 & $put $exe "$Root/bin/current/$target/$name" $true
             }
+            & $put $cli "$Root/bin/$v/$target/chatq-cli" $true
+            & $put $cli "$Root/bin/current/$target/chatq-cli" $true
         }
         catch {
             Write-Host "  $(if ([IO.File]::Exists("$Root/bin/$v/$target/chatq-overlay")) { "chatq-overlay $v not downloaded again - the one already here stays" } else { 'native overlay and watcher unavailable - the PowerShell watcher runs' })" -ForegroundColor Yellow

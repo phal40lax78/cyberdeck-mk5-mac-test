@@ -48,6 +48,10 @@ fs.rmSync(stage, { recursive: true, force: true });
 fs.mkdirSync(exeDir, { recursive: true });
 fs.copyFileSync(exe, path.join(exeDir, 'chatq-overlay.exe'));
 fs.copyFileSync(notices, path.join(exeDir, NOTICES));
+// the console program the chat* commands run, built beside the panel's exe
+const cli = path.join(path.dirname(exe), 'chatq-cli.exe');
+if (!fs.existsSync(cli)) fail('no chatq-cli.exe beside ' + exe + ' - cargo build -p chatq-cli into the same target dir');
+fs.copyFileSync(cli, path.join(exeDir, 'chatq-cli.exe'));
 
 // the checkout's layout, as build.js reads it: loader, src/, LICENSE and
 // extension/ (its payload and old packages left out)

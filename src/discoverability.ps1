@@ -304,6 +304,26 @@ function Get-ChatDoctorChecks {
         else { & $add 'ok' "no chatqd for $ver here: the PowerShell watcher runs" $null }
     }
 
+    & $try 'chatq-cli' {
+        if (-not $script:ChatqIsWindows -and -not $script:ChatIsMac) { return }
+        # the program the commands of src/thin.ps1 run, with no PowerShell
+        # behind it: asked its version, so one Windows blocks shows
+        $ver = Get-ChatqLoaderVersion $script:ChatqScriptPath
+        if (-not $ver) { $ver = $script:ChatVersion }
+        $exe = Get-ChatCliPath
+        $fix = "install or update the VS Code extension, or in a checkout run $(if ($script:ChatqIsWindows) { 'native\stage.ps1' } else { 'sh native/stage-mac.sh' })"
+        if (-not [System.IO.File]::Exists($exe)) {
+            & $add 'warn' "no chatq-cli for $ver, so chatqlog, chatrun, chatruns, chatconsole and chatusage do not run" $fix
+            return
+        }
+        $said = Get-ChatOverlayExeVersion $exe 'chatq-cli'
+        if (-not $said) {
+            & $add 'fail' "chatq-cli does not start ($exe)$(if ($script:ChatqIsWindows) { " - see 'Windows blocks the program' in the guide" })" $fix
+        }
+        elseif ($said -cne $ver) { & $add 'warn' "chatq-cli is $said and the scripts $ver" $fix }
+        else { & $add 'ok' "chatq-cli for $ver is there" $null }
+    }
+
     & $try 'the overlay' {
         $exe = if ($script:ChatqIsWindows) { Get-ChatOverlayPanelExe } else { $null }
         # none where only the files were copied, or install.ps1's download
