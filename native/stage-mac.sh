@@ -8,12 +8,15 @@
 # set-aside work is Windows'. native/SPEC.md 4.7.
 #
 #   sh native/stage-mac.sh [--root R] [--target-dir D] [--no-build] [--watcher]
+#                          [--require-notices]
 #
 # - The version is the loader's on disk, R/Chat-Session-Agent-Mk5.ps1.
 # - Unless --no-build, the exe is built from the checkout this script sits in
 #   (not R): native/overlay, release, --locked, both Apple targets, into D
 #   (native/target by default), with the home folder's path remapped as
 #   stage.ps1 remaps it. cargo runs inside native/, for its pinned toolchain.
+#   Built for macOS 11.0 and later (MACOSX_DEPLOYMENT_TARGET), whatever the
+#   Mac it is built on.
 # - The universal file is signed after lipo, as native/SPEC.md 4.7 asks.
 # - --watcher stages the same file as chatqd too, in bin/<version>/ and
 #   bin/current/. Without it no chatqd: a runnable one there takes over the
@@ -22,9 +25,10 @@
 # - Each copy is made beside its target and moved over it: a running exe
 #   keeps its old file, and no half copy is ever found.
 # - The notices are native/notices.ps1's, where pwsh and cargo-about are;
-#   without them the build says so and goes on.
+#   without them the build says so and goes on, unless --require-notices,
+#   which CI passes: what ships owes them (.github/workflows/build.yml).
 #
-# No Mac has run this. It is pure ASCII, with LF line ends (.gitattributes).
+# It is pure ASCII, with LF line ends (.gitattributes).
 
 set -eu
 
@@ -39,12 +43,14 @@ root=$repo
 target_dir=$here/target
 build=1
 watcher=0
+require=0
 while [ $# -gt 0 ]; do
     case $1 in
         --root) [ $# -gt 1 ] || die '--root needs a folder'; root=$2; shift 2 ;;
         --target-dir) [ $# -gt 1 ] || die '--target-dir needs a folder'; target_dir=$2; shift 2 ;;
         --no-build) build=0; shift ;;
         --watcher) watcher=1; shift ;;
+        --require-notices) require=1; shift ;;
         *) die "unknown argument $1" ;;
     esac
 done
@@ -81,6 +87,7 @@ if [ "$build" = 1 ]; then
         "$arm" "$flags" "$intel" "$flags" > "$remap"
     (
         cd -- "$repo/native"
+        export MACOSX_DEPLOYMENT_TARGET=11.0
         cargo build --release --locked --manifest-path overlay/Cargo.toml \
             --target "$arm" --target "$intel" --target-dir "$target_dir" --config "$remap"
     ) || die 'cargo build failed'
@@ -94,6 +101,10 @@ if [ "$build" = 1 ]; then
     else
         echo 'stage-mac: no notices - they need pwsh and cargo-about'
     fi
+fi
+
+if [ "$require" = 1 ] && [ ! -f "$out/$notices" ]; then
+    die "no $notices in $out - they need pwsh and cargo-about"
 fi
 
 for arch in "$arm" "$intel"; do
