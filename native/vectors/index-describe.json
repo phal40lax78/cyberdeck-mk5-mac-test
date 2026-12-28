@@ -1450,6 +1450,436 @@
       }
     },
     {
+      "name": "copilot: no workspaceStorage, no chats",
+      "input": {
+        "kind": "chats",
+        "provider": "copilot",
+        "zone": {"id": "Korea Standard Time", "utcOffsetMinutes": 540},
+        "files": [],
+        "after": [],
+        "remove": []
+      },
+      "expect": {"found": [], "csv": null, "current": []}
+    },
+    {
+      "name": "copilot: only <hash>/chatSessions/*.json is listed",
+      "input": {
+        "kind": "chats",
+        "provider": "copilot",
+        "zone": {"id": "Korea Standard Time", "utcOffsetMinutes": 540},
+        "files": [
+          {
+            "at": "workspaceStorage/h1/chatSessions/c0c0.json",
+            "mtime": "2026-11-02T00:00:00Z",
+            "lines": [
+              "{\"version\":3,\"requests\":[{\"requestId\":\"r\",\"message\":{\"text\":\"in one\",\"parts\":[]},\"response\":[]}]}"
+            ]
+          },
+          {
+            "at": "workspaceStorage/h2/chatSessions/beef.json",
+            "mtime": "2026-11-02T00:00:00Z",
+            "lines": [
+              "{\"version\":3,\"requests\":[{\"requestId\":\"r\",\"message\":{\"text\":\"in two\",\"parts\":[]},\"response\":[]}]}"
+            ]
+          },
+          {
+            "at": "workspaceStorage/h1/chatSessions/newer.jsonl",
+            "mtime": "2026-11-02T00:00:00Z",
+            "lines": ["{\"kind\":0}"]
+          },
+          {"at": "workspaceStorage/h1/other.json", "mtime": "2026-11-02T00:00:00Z", "lines": ["{}"]},
+          {
+            "at": "workspaceStorage/h3/chatSessions/sub/deep.json",
+            "mtime": "2026-11-02T00:00:00Z",
+            "lines": ["{}"]
+          }
+        ],
+        "after": [],
+        "remove": []
+      },
+      "expectByEdition": {
+        "Desktop": {
+          "found": [
+            "workspaceStorage/h1/chatSessions/c0c0.json",
+            "workspaceStorage/h2/chatSessions/beef.json"
+          ],
+          "csv": "\ufeff\"Provider\",\"Path\",\"Size\",\"Mtime\",\"Id\",\"Title\",\"Titled\",\"Group\",\"Hidden\",\"When\",\"First\",\"Last\",\"Cwd\",\"NoCwd\"\r\n\"copilot\",\"{D}\\code-user\\workspaceStorage\\h1\\chatSessions\\c0c0.json\",\"98\",\"639291744000000000\",\"c0c0\",\"in one\",\"first message\",\"h1\",\"False\",\"2026-11-02T09:00:00.0000000+09:00\",\"in one\",\"in one\",,\"False\"\r\n\"copilot\",\"{D}\\code-user\\workspaceStorage\\h2\\chatSessions\\beef.json\",\"98\",\"639291744000000000\",\"beef\",\"in two\",\"first message\",\"h2\",\"False\",\"2026-11-02T09:00:00.0000000+09:00\",\"in two\",\"in two\",,\"False\"\r\n",
+          "current": [true, true]
+        },
+        "Core": {
+          "found": [
+            "workspaceStorage/h1/chatSessions/c0c0.json",
+            "workspaceStorage/h2/chatSessions/beef.json"
+          ],
+          "csv": "\"Provider\",\"Path\",\"Size\",\"Mtime\",\"Id\",\"Title\",\"Titled\",\"Group\",\"Hidden\",\"When\",\"First\",\"Last\",\"Cwd\",\"NoCwd\"\r\n\"copilot\",\"{D}\\code-user\\workspaceStorage\\h1\\chatSessions\\c0c0.json\",\"98\",\"639291744000000000\",\"c0c0\",\"in one\",\"first message\",\"h1\",\"False\",\"2026-11-02T09:00:00.0000000+09:00\",\"in one\",\"in one\",,\"False\"\r\n\"copilot\",\"{D}\\code-user\\workspaceStorage\\h2\\chatSessions\\beef.json\",\"98\",\"639291744000000000\",\"beef\",\"in two\",\"first message\",\"h2\",\"False\",\"2026-11-02T09:00:00.0000000+09:00\",\"in two\",\"in two\",,\"False\"\r\n",
+          "current": [true, true]
+        }
+      }
+    },
+    {
+      "name": "copilot: the first prompt is the title, three first and three last",
+      "input": {
+        "kind": "chats",
+        "provider": "copilot",
+        "zone": {"id": "Korea Standard Time", "utcOffsetMinutes": 540},
+        "files": [
+          {
+            "at": "workspaceStorage/h1/chatSessions/c0c0.json",
+            "mtime": "2026-11-02T00:00:00Z",
+            "lines": [
+              "{\"version\":3,\"requests\":[{\"requestId\":\"r\",\"message\":{\"text\":\"one\",\"parts\":[]},\"response\":[]},{\"requestId\":\"r\",\"message\":{\"text\":\"two\",\"parts\":[]},\"response\":[]},{\"requestId\":\"r\",\"message\":{\"text\":\"two\",\"parts\":[]},\"response\":[]},{\"requestId\":\"r\",\"message\":{\"text\":\"three\",\"parts\":[]},\"response\":[]},{\"requestId\":\"r\",\"message\":{\"text\":\"four\",\"parts\":[]},\"response\":[]},{\"requestId\":\"r\",\"message\":{\"text\":\"five\",\"parts\":[]},\"response\":[]}],\"creationDate\":1793500000000,\"lastMessageDate\":1793503600000}"
+            ]
+          },
+          {
+            "at": "workspaceStorage/h1/workspace.json",
+            "mtime": "2026-11-02T00:00:00Z",
+            "lines": ["{\"folder\":\"file:///d%3A/work/My%20App\"}"]
+          }
+        ],
+        "after": [],
+        "remove": []
+      },
+      "expectByEdition": {
+        "Desktop": {
+          "found": ["workspaceStorage/h1/chatSessions/c0c0.json"],
+          "csv": "\ufeff\"Provider\",\"Path\",\"Size\",\"Mtime\",\"Id\",\"Title\",\"Titled\",\"Group\",\"Hidden\",\"When\",\"First\",\"Last\",\"Cwd\",\"NoCwd\"\r\n\"copilot\",\"{D}\\code-user\\workspaceStorage\\h1\\chatSessions\\c0c0.json\",\"500\",\"639291744000000000\",\"c0c0\",\"one\",\"first message\",\"My App\",\"False\",\"2026-11-01T12:26:40.0000000+09:00\",\"one\u001ftwo\u001fthree\",\"three\u001ffour\u001ffive\",,\"False\"\r\n",
+          "current": [true]
+        },
+        "Core": {
+          "found": ["workspaceStorage/h1/chatSessions/c0c0.json"],
+          "csv": "\"Provider\",\"Path\",\"Size\",\"Mtime\",\"Id\",\"Title\",\"Titled\",\"Group\",\"Hidden\",\"When\",\"First\",\"Last\",\"Cwd\",\"NoCwd\"\r\n\"copilot\",\"{D}\\code-user\\workspaceStorage\\h1\\chatSessions\\c0c0.json\",\"500\",\"639291744000000000\",\"c0c0\",\"one\",\"first message\",\"My App\",\"False\",\"2026-11-01T12:26:40.0000000+09:00\",\"one\u001ftwo\u001fthree\",\"three\u001ffour\u001ffive\",,\"False\"\r\n",
+          "current": [true]
+        }
+      }
+    },
+    {
+      "name": "copilot: a custom title",
+      "input": {
+        "kind": "chats",
+        "provider": "copilot",
+        "zone": {"id": "Korea Standard Time", "utcOffsetMinutes": 540},
+        "files": [
+          {
+            "at": "workspaceStorage/h1/chatSessions/c0c0.json",
+            "mtime": "2026-11-02T00:00:00Z",
+            "lines": [
+              "{\"version\":3,\"requests\":[{\"requestId\":\"r\",\"message\":{\"text\":\"hello\",\"parts\":[]},\"response\":[]}],\"customTitle\":\"Named \\\"here\\\"\",\"creationDate\":1793500000000}"
+            ]
+          },
+          {
+            "at": "workspaceStorage/h1/workspace.json",
+            "mtime": "2026-11-02T00:00:00Z",
+            "lines": ["{\"folder\":\"file:///d%3A/work/My%20App\"}"]
+          }
+        ],
+        "after": [],
+        "remove": []
+      },
+      "expectByEdition": {
+        "Desktop": {
+          "found": ["workspaceStorage/h1/chatSessions/c0c0.json"],
+          "csv": "\ufeff\"Provider\",\"Path\",\"Size\",\"Mtime\",\"Id\",\"Title\",\"Titled\",\"Group\",\"Hidden\",\"When\",\"First\",\"Last\",\"Cwd\",\"NoCwd\"\r\n\"copilot\",\"{D}\\code-user\\workspaceStorage\\h1\\chatSessions\\c0c0.json\",\"157\",\"639291744000000000\",\"c0c0\",\"Named \"\"here\"\"\",\"renamed\",\"My App\",\"False\",\"2026-11-01T11:26:40.0000000+09:00\",\"hello\",\"hello\",,\"False\"\r\n",
+          "current": [true]
+        },
+        "Core": {
+          "found": ["workspaceStorage/h1/chatSessions/c0c0.json"],
+          "csv": "\"Provider\",\"Path\",\"Size\",\"Mtime\",\"Id\",\"Title\",\"Titled\",\"Group\",\"Hidden\",\"When\",\"First\",\"Last\",\"Cwd\",\"NoCwd\"\r\n\"copilot\",\"{D}\\code-user\\workspaceStorage\\h1\\chatSessions\\c0c0.json\",\"157\",\"639291744000000000\",\"c0c0\",\"Named \"\"here\"\"\",\"renamed\",\"My App\",\"False\",\"2026-11-01T11:26:40.0000000+09:00\",\"hello\",\"hello\",,\"False\"\r\n",
+          "current": [true]
+        }
+      }
+    },
+    {
+      "name": "copilot: noise and blanks are no prompts, white space runs",
+      "input": {
+        "kind": "chats",
+        "provider": "copilot",
+        "zone": {"id": "Korea Standard Time", "utcOffsetMinutes": 540},
+        "files": [
+          {
+            "at": "workspaceStorage/h1/chatSessions/c0c0.json",
+            "mtime": "2026-11-02T00:00:00Z",
+            "lines": [
+              "{\"version\":3,\"requests\":[{\"requestId\":\"r\",\"message\":{\"text\":\"<hint>\",\"parts\":[]},\"response\":[]},{\"requestId\":\"r\",\"message\":{\"text\":\"   \",\"parts\":[]},\"response\":[]},{\"requestId\":\"r\",\"message\":{\"text\":\"Caveat: below\",\"parts\":[]},\"response\":[]},{\"requestId\":\"r\",\"message\":{\"text\":\"  the \\t real\\n one  \",\"parts\":[]},\"response\":[]}]}"
+            ]
+          },
+          {
+            "at": "workspaceStorage/h1/workspace.json",
+            "mtime": "2026-11-02T00:00:00Z",
+            "lines": ["{\"folder\":\"file:///d%3A/work/My%20App\"}"]
+          }
+        ],
+        "after": [],
+        "remove": []
+      },
+      "expectByEdition": {
+        "Desktop": {
+          "found": ["workspaceStorage/h1/chatSessions/c0c0.json"],
+          "csv": "\ufeff\"Provider\",\"Path\",\"Size\",\"Mtime\",\"Id\",\"Title\",\"Titled\",\"Group\",\"Hidden\",\"When\",\"First\",\"Last\",\"Cwd\",\"NoCwd\"\r\n\"copilot\",\"{D}\\code-user\\workspaceStorage\\h1\\chatSessions\\c0c0.json\",\"330\",\"639291744000000000\",\"c0c0\",\"the real one\",\"first message\",\"My App\",\"False\",\"2026-11-02T09:00:00.0000000+09:00\",\"the real one\",\"the real one\",,\"False\"\r\n",
+          "current": [true]
+        },
+        "Core": {
+          "found": ["workspaceStorage/h1/chatSessions/c0c0.json"],
+          "csv": "\"Provider\",\"Path\",\"Size\",\"Mtime\",\"Id\",\"Title\",\"Titled\",\"Group\",\"Hidden\",\"When\",\"First\",\"Last\",\"Cwd\",\"NoCwd\"\r\n\"copilot\",\"{D}\\code-user\\workspaceStorage\\h1\\chatSessions\\c0c0.json\",\"330\",\"639291744000000000\",\"c0c0\",\"the real one\",\"first message\",\"My App\",\"False\",\"2026-11-02T09:00:00.0000000+09:00\",\"the real one\",\"the real one\",,\"False\"\r\n",
+          "current": [true]
+        }
+      }
+    },
+    {
+      "name": "copilot: no request: (empty), the file's time",
+      "input": {
+        "kind": "chats",
+        "provider": "copilot",
+        "zone": {"id": "Korea Standard Time", "utcOffsetMinutes": 540},
+        "files": [
+          {
+            "at": "workspaceStorage/h1/chatSessions/c0c0.json",
+            "mtime": "2026-11-02T00:00:00Z",
+            "lines": ["{\"version\":3,\"requests\":[]}"]
+          },
+          {
+            "at": "workspaceStorage/h1/workspace.json",
+            "mtime": "2026-11-02T00:00:00Z",
+            "lines": ["{\"folder\":\"file:///d%3A/work/My%20App\"}"]
+          }
+        ],
+        "after": [],
+        "remove": []
+      },
+      "expectByEdition": {
+        "Desktop": {
+          "found": ["workspaceStorage/h1/chatSessions/c0c0.json"],
+          "csv": "\ufeff\"Provider\",\"Path\",\"Size\",\"Mtime\",\"Id\",\"Title\",\"Titled\",\"Group\",\"Hidden\",\"When\",\"First\",\"Last\",\"Cwd\",\"NoCwd\"\r\n\"copilot\",\"{D}\\code-user\\workspaceStorage\\h1\\chatSessions\\c0c0.json\",\"28\",\"639291744000000000\",\"c0c0\",\"(empty)\",\"first message\",\"My App\",\"False\",\"2026-11-02T09:00:00.0000000+09:00\",\"\",\"\",,\"False\"\r\n",
+          "current": [true]
+        },
+        "Core": {
+          "found": ["workspaceStorage/h1/chatSessions/c0c0.json"],
+          "csv": "\"Provider\",\"Path\",\"Size\",\"Mtime\",\"Id\",\"Title\",\"Titled\",\"Group\",\"Hidden\",\"When\",\"First\",\"Last\",\"Cwd\",\"NoCwd\"\r\n\"copilot\",\"{D}\\code-user\\workspaceStorage\\h1\\chatSessions\\c0c0.json\",\"28\",\"639291744000000000\",\"c0c0\",\"(empty)\",\"first message\",\"My App\",\"False\",\"2026-11-02T09:00:00.0000000+09:00\",\"\",\"\",,\"False\"\r\n",
+          "current": [true]
+        }
+      }
+    },
+    {
+      "name": "copilot: no workspace.json: the storage folder's name",
+      "input": {
+        "kind": "chats",
+        "provider": "copilot",
+        "zone": {"id": "Korea Standard Time", "utcOffsetMinutes": 540},
+        "files": [
+          {
+            "at": "workspaceStorage/h1/chatSessions/c0c0.json",
+            "mtime": "2026-11-02T00:00:00Z",
+            "lines": [
+              "{\"version\":3,\"requests\":[{\"requestId\":\"r\",\"message\":{\"text\":\"\ud55c\uae00\",\"parts\":[]},\"response\":[]}]}"
+            ]
+          }
+        ],
+        "after": [],
+        "remove": []
+      },
+      "expectByEdition": {
+        "Desktop": {
+          "found": ["workspaceStorage/h1/chatSessions/c0c0.json"],
+          "csv": "\ufeff\"Provider\",\"Path\",\"Size\",\"Mtime\",\"Id\",\"Title\",\"Titled\",\"Group\",\"Hidden\",\"When\",\"First\",\"Last\",\"Cwd\",\"NoCwd\"\r\n\"copilot\",\"{D}\\code-user\\workspaceStorage\\h1\\chatSessions\\c0c0.json\",\"98\",\"639291744000000000\",\"c0c0\",\"\ud55c\uae00\",\"first message\",\"h1\",\"False\",\"2026-11-02T09:00:00.0000000+09:00\",\"\ud55c\uae00\",\"\ud55c\uae00\",,\"False\"\r\n",
+          "current": [true]
+        },
+        "Core": {
+          "found": ["workspaceStorage/h1/chatSessions/c0c0.json"],
+          "csv": "\"Provider\",\"Path\",\"Size\",\"Mtime\",\"Id\",\"Title\",\"Titled\",\"Group\",\"Hidden\",\"When\",\"First\",\"Last\",\"Cwd\",\"NoCwd\"\r\n\"copilot\",\"{D}\\code-user\\workspaceStorage\\h1\\chatSessions\\c0c0.json\",\"98\",\"639291744000000000\",\"c0c0\",\"\ud55c\uae00\",\"first message\",\"h1\",\"False\",\"2026-11-02T09:00:00.0000000+09:00\",\"\ud55c\uae00\",\"\ud55c\uae00\",,\"False\"\r\n",
+          "current": [true]
+        }
+      }
+    },
+    {
+      "name": "copilot: a workspace.json with no folder",
+      "input": {
+        "kind": "chats",
+        "provider": "copilot",
+        "zone": {"id": "Korea Standard Time", "utcOffsetMinutes": 540},
+        "files": [
+          {
+            "at": "workspaceStorage/h1/chatSessions/c0c0.json",
+            "mtime": "2026-11-02T00:00:00Z",
+            "lines": [
+              "{\"version\":3,\"requests\":[{\"requestId\":\"r\",\"message\":{\"text\":\"x\",\"parts\":[]},\"response\":[]}]}"
+            ]
+          },
+          {
+            "at": "workspaceStorage/h1/workspace.json",
+            "mtime": "2026-11-02T00:00:00Z",
+            "lines": ["{\"workspace\":\"file:///d%3A/a.code-workspace\"}"]
+          }
+        ],
+        "after": [],
+        "remove": []
+      },
+      "expectByEdition": {
+        "Desktop": {
+          "found": ["workspaceStorage/h1/chatSessions/c0c0.json"],
+          "csv": "\ufeff\"Provider\",\"Path\",\"Size\",\"Mtime\",\"Id\",\"Title\",\"Titled\",\"Group\",\"Hidden\",\"When\",\"First\",\"Last\",\"Cwd\",\"NoCwd\"\r\n\"copilot\",\"{D}\\code-user\\workspaceStorage\\h1\\chatSessions\\c0c0.json\",\"93\",\"639291744000000000\",\"c0c0\",\"x\",\"first message\",\"h1\",\"False\",\"2026-11-02T09:00:00.0000000+09:00\",\"x\",\"x\",,\"False\"\r\n",
+          "current": [true]
+        },
+        "Core": {
+          "found": ["workspaceStorage/h1/chatSessions/c0c0.json"],
+          "csv": "\"Provider\",\"Path\",\"Size\",\"Mtime\",\"Id\",\"Title\",\"Titled\",\"Group\",\"Hidden\",\"When\",\"First\",\"Last\",\"Cwd\",\"NoCwd\"\r\n\"copilot\",\"{D}\\code-user\\workspaceStorage\\h1\\chatSessions\\c0c0.json\",\"93\",\"639291744000000000\",\"c0c0\",\"x\",\"first message\",\"h1\",\"False\",\"2026-11-02T09:00:00.0000000+09:00\",\"x\",\"x\",,\"False\"\r\n",
+          "current": [true]
+        }
+      }
+    },
+    {
+      "name": "copilot: a workspace.json that is no JSON",
+      "input": {
+        "kind": "chats",
+        "provider": "copilot",
+        "zone": {"id": "Korea Standard Time", "utcOffsetMinutes": 540},
+        "files": [
+          {
+            "at": "workspaceStorage/h1/chatSessions/c0c0.json",
+            "mtime": "2026-11-02T00:00:00Z",
+            "lines": [
+              "{\"version\":3,\"requests\":[{\"requestId\":\"r\",\"message\":{\"text\":\"x\",\"parts\":[]},\"response\":[]}]}"
+            ]
+          },
+          {
+            "at": "workspaceStorage/h1/workspace.json",
+            "mtime": "2026-11-02T00:00:00Z",
+            "lines": ["{\"folder\":"]
+          }
+        ],
+        "after": [],
+        "remove": []
+      },
+      "expectByEdition": {
+        "Desktop": {
+          "found": ["workspaceStorage/h1/chatSessions/c0c0.json"],
+          "csv": "\ufeff\"Provider\",\"Path\",\"Size\",\"Mtime\",\"Id\",\"Title\",\"Titled\",\"Group\",\"Hidden\",\"When\",\"First\",\"Last\",\"Cwd\",\"NoCwd\"\r\n\"copilot\",\"{D}\\code-user\\workspaceStorage\\h1\\chatSessions\\c0c0.json\",\"93\",\"639291744000000000\",\"c0c0\",\"x\",\"first message\",\"h1\",\"False\",\"2026-11-02T09:00:00.0000000+09:00\",\"x\",\"x\",,\"False\"\r\n",
+          "current": [true]
+        },
+        "Core": {
+          "found": ["workspaceStorage/h1/chatSessions/c0c0.json"],
+          "csv": "\"Provider\",\"Path\",\"Size\",\"Mtime\",\"Id\",\"Title\",\"Titled\",\"Group\",\"Hidden\",\"When\",\"First\",\"Last\",\"Cwd\",\"NoCwd\"\r\n\"copilot\",\"{D}\\code-user\\workspaceStorage\\h1\\chatSessions\\c0c0.json\",\"93\",\"639291744000000000\",\"c0c0\",\"x\",\"first message\",\"h1\",\"False\",\"2026-11-02T09:00:00.0000000+09:00\",\"x\",\"x\",,\"False\"\r\n",
+          "current": [true]
+        }
+      }
+    },
+    {
+      "name": "copilot: a Hangul folder, percent encoded",
+      "input": {
+        "kind": "chats",
+        "provider": "copilot",
+        "zone": {"id": "Korea Standard Time", "utcOffsetMinutes": 540},
+        "files": [
+          {
+            "at": "workspaceStorage/h1/chatSessions/c0c0.json",
+            "mtime": "2026-11-02T00:00:00Z",
+            "lines": [
+              "{\"version\":3,\"requests\":[{\"requestId\":\"r\",\"message\":{\"text\":\"x\",\"parts\":[]},\"response\":[]}]}"
+            ]
+          },
+          {
+            "at": "workspaceStorage/h1/workspace.json",
+            "mtime": "2026-11-02T00:00:00Z",
+            "lines": ["{\"folder\":\"file:///d%3A/work/%ED%95%9C%EA%B8%80\"}"]
+          }
+        ],
+        "after": [],
+        "remove": []
+      },
+      "expectByEdition": {
+        "Desktop": {
+          "found": ["workspaceStorage/h1/chatSessions/c0c0.json"],
+          "csv": "\ufeff\"Provider\",\"Path\",\"Size\",\"Mtime\",\"Id\",\"Title\",\"Titled\",\"Group\",\"Hidden\",\"When\",\"First\",\"Last\",\"Cwd\",\"NoCwd\"\r\n\"copilot\",\"{D}\\code-user\\workspaceStorage\\h1\\chatSessions\\c0c0.json\",\"93\",\"639291744000000000\",\"c0c0\",\"x\",\"first message\",\"\ud55c\uae00\",\"False\",\"2026-11-02T09:00:00.0000000+09:00\",\"x\",\"x\",,\"False\"\r\n",
+          "current": [true]
+        },
+        "Core": {
+          "found": ["workspaceStorage/h1/chatSessions/c0c0.json"],
+          "csv": "\"Provider\",\"Path\",\"Size\",\"Mtime\",\"Id\",\"Title\",\"Titled\",\"Group\",\"Hidden\",\"When\",\"First\",\"Last\",\"Cwd\",\"NoCwd\"\r\n\"copilot\",\"{D}\\code-user\\workspaceStorage\\h1\\chatSessions\\c0c0.json\",\"93\",\"639291744000000000\",\"c0c0\",\"x\",\"first message\",\"\ud55c\uae00\",\"False\",\"2026-11-02T09:00:00.0000000+09:00\",\"x\",\"x\",,\"False\"\r\n",
+          "current": [true]
+        }
+      }
+    },
+    {
+      "name": "copilot: a split file, the first prompts in the head and the last in the tail",
+      "input": {
+        "kind": "chats",
+        "provider": "copilot",
+        "zone": {"id": "Korea Standard Time", "utcOffsetMinutes": 540},
+        "files": [
+          {
+            "at": "workspaceStorage/h1/chatSessions/big.json",
+            "mtime": "2026-11-02T00:00:00Z",
+            "lines": [
+              "{\"requests\":[{\"message\":{\"text\":\"at the start\"}},",
+              {"head": "{\"response\":\"", "repeat": "y", "count": 600000, "tail": "\","},
+              "\"x\":1},",
+              {"head": "{\"response\":\"", "repeat": "y", "count": 600000, "tail": "\","},
+              {"head": "{\"response\":\"", "repeat": "y", "count": 600000, "tail": "\","},
+              "\"y\":1},{\"message\":{\"text\":\"at the end\"}}],\"customTitle\":\"In the tail\"}"
+            ]
+          },
+          {
+            "at": "workspaceStorage/h1/workspace.json",
+            "mtime": "2026-11-02T00:00:00Z",
+            "lines": ["{\"folder\":\"file:///d%3A/work/My%20App\"}"]
+          }
+        ],
+        "after": [],
+        "remove": []
+      },
+      "expectByEdition": {
+        "Desktop": {
+          "found": ["workspaceStorage/h1/chatSessions/big.json"],
+          "csv": "\ufeff\"Provider\",\"Path\",\"Size\",\"Mtime\",\"Id\",\"Title\",\"Titled\",\"Group\",\"Hidden\",\"When\",\"First\",\"Last\",\"Cwd\",\"NoCwd\"\r\n\"copilot\",\"{D}\\code-user\\workspaceStorage\\h1\\chatSessions\\big.json\",\"1800177\",\"639291744000000000\",\"big\",\"In the tail\",\"renamed\",\"My App\",\"False\",\"2026-11-02T09:00:00.0000000+09:00\",\"at the start\",\"at the end\",,\"False\"\r\n",
+          "current": [true]
+        },
+        "Core": {
+          "found": ["workspaceStorage/h1/chatSessions/big.json"],
+          "csv": "\"Provider\",\"Path\",\"Size\",\"Mtime\",\"Id\",\"Title\",\"Titled\",\"Group\",\"Hidden\",\"When\",\"First\",\"Last\",\"Cwd\",\"NoCwd\"\r\n\"copilot\",\"{D}\\code-user\\workspaceStorage\\h1\\chatSessions\\big.json\",\"1800177\",\"639291744000000000\",\"big\",\"In the tail\",\"renamed\",\"My App\",\"False\",\"2026-11-02T09:00:00.0000000+09:00\",\"at the start\",\"at the end\",,\"False\"\r\n",
+          "current": [true]
+        }
+      }
+    },
+    {
+      "name": "copilot: a split file with no prompt in its head is read whole",
+      "input": {
+        "kind": "chats",
+        "provider": "copilot",
+        "zone": {"id": "Korea Standard Time", "utcOffsetMinutes": 540},
+        "files": [
+          {
+            "at": "workspaceStorage/h1/chatSessions/big.json",
+            "mtime": "2026-11-02T00:00:00Z",
+            "lines": [
+              "{\"requests\":[",
+              {"head": "{\"response\":\"", "repeat": "y", "count": 600000, "tail": "\","},
+              "\"x\":1},{\"message\":{\"text\":\"only after the head\"}},",
+              {"head": "{\"response\":\"", "repeat": "y", "count": 600000, "tail": "\","},
+              {"head": "{\"response\":\"", "repeat": "y", "count": 600000, "tail": "\","},
+              "\"x\":1}]}"
+            ]
+          },
+          {
+            "at": "workspaceStorage/h1/workspace.json",
+            "mtime": "2026-11-02T00:00:00Z",
+            "lines": ["{\"folder\":\"file:///d%3A/work/My%20App\"}"]
+          }
+        ],
+        "after": [],
+        "remove": []
+      },
+      "expectByEdition": {
+        "Desktop": {
+          "found": ["workspaceStorage/h1/chatSessions/big.json"],
+          "csv": "\ufeff\"Provider\",\"Path\",\"Size\",\"Mtime\",\"Id\",\"Title\",\"Titled\",\"Group\",\"Hidden\",\"When\",\"First\",\"Last\",\"Cwd\",\"NoCwd\"\r\n\"copilot\",\"{D}\\code-user\\workspaceStorage\\h1\\chatSessions\\big.json\",\"1800122\",\"639291744000000000\",\"big\",\"only after the head\",\"first message\",\"My App\",\"False\",\"2026-11-02T09:00:00.0000000+09:00\",\"only after the head\",\"only after the head\",,\"False\"\r\n",
+          "current": [true]
+        },
+        "Core": {
+          "found": ["workspaceStorage/h1/chatSessions/big.json"],
+          "csv": "\"Provider\",\"Path\",\"Size\",\"Mtime\",\"Id\",\"Title\",\"Titled\",\"Group\",\"Hidden\",\"When\",\"First\",\"Last\",\"Cwd\",\"NoCwd\"\r\n\"copilot\",\"{D}\\code-user\\workspaceStorage\\h1\\chatSessions\\big.json\",\"1800122\",\"639291744000000000\",\"big\",\"only after the head\",\"first message\",\"My App\",\"False\",\"2026-11-02T09:00:00.0000000+09:00\",\"only after the head\",\"only after the head\",,\"False\"\r\n",
+          "current": [true]
+        }
+      }
+    },
+    {
       "name": "copilotcli: no session-state folder, no chats",
       "input": {
         "kind": "chats",

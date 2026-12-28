@@ -46,6 +46,15 @@ impl Request {
         self.args.get(name).and_then(Value::as_str).unwrap_or("")
     }
 
+    /// a `string[]`'s strings; none for an argument not given
+    pub fn list(&self, name: &str) -> Vec<&str> {
+        let all = self.args.get(name).and_then(Value::as_array);
+        all.into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect()
+    }
+
     pub fn flag(&self, name: &str) -> bool {
         self.args
             .get(name)
@@ -70,12 +79,14 @@ impl Request {
 pub enum Kind {
     Text,
     Switch,
+    /// strings, any of them
+    List,
     /// an int within both ends
     Int(i64, i64),
     /// strings, each one of these, in any case
     Set(&'static [&'static str]),
-    /// strings, any
-    List,
+    /// one string of these, in any case
+    Word(&'static [&'static str]),
 }
 
 pub struct Param {
@@ -126,6 +137,7 @@ const HIDDEN: &[(&str, &[Param])] = &[(
 
 /// Every command and its parameters, as src/thin.ps1 declares them.
 pub const COMMANDS: &[(&str, &[Param])] = &[
+    ("chat", &[]),
     (
         "chatarchive",
         &[
@@ -141,10 +153,65 @@ pub const COMMANDS: &[(&str, &[Param])] = &[
         ],
     ),
     (
+        "chatcache",
+        &[
+            p("AllProjects", Kind::Switch),
+            at(0, "Provider", Kind::Set(&["claude", "codex"])),
+        ],
+    ),
+    (
+        "chatchanges",
+        &[
+            at(0, "Target", Kind::List),
+            p("Turns", Kind::Int(1, 1000)),
+            p("Since", Kind::Text),
+            p("AllProjects", Kind::Switch),
+        ],
+    ),
+    (
         "chatclean",
         &[at(0, "Provider", Kind::List), p("Force", Kind::Switch)],
     ),
     ("chatconsole", &[]),
+    (
+        "chatdigest",
+        &[
+            first("Since"),
+            p("Provider", Kind::List),
+            p("AllProjects", Kind::Switch),
+        ],
+    ),
+    (
+        "chatfind",
+        &[
+            at(0, "Text", Kind::List),
+            p("Provider", Kind::List),
+            p("Deep", Kind::Switch),
+            p("All", Kind::Switch),
+            p("AllProjects", Kind::Switch),
+        ],
+    ),
+    (
+        "chatindex",
+        &[at(0, "Provider", Kind::List), p("Force", Kind::Switch)],
+    ),
+    (
+        "chatprompts",
+        &[
+            at(0, "Name", Kind::List),
+            p("Save", Kind::Text),
+            p("Remove", Kind::Text),
+        ],
+    ),
+    ("chatproviders", &[]),
+    (
+        "chatqlist",
+        &[
+            p("Board", Kind::Switch),
+            p("All", Kind::Switch),
+            p("Worktrees", Kind::Switch),
+        ],
+    ),
     ("chatqlog", &[first("Ref"), p("Raw", Kind::Switch)]),
     ("chatrestore", &[TARGETS]),
     (
@@ -157,6 +224,41 @@ pub const COMMANDS: &[(&str, &[Param])] = &[
             p("NoWait", Kind::Switch),
             p("WaitForIdle", Kind::Switch),
             p("DropJobs", Kind::Switch),
+        ],
+    ),
+    (
+        "chatqrm",
+        &[
+            at(0, "Ref", Kind::List),
+            p("Force", Kind::Switch),
+            p("Finished", Kind::Switch),
+            p("Worktrees", Kind::Switch),
+        ],
+    ),
+    (
+        "chatqrun",
+        &[
+            first("Ref"),
+            p("Now", Kind::Switch),
+            p("Foreground", Kind::Switch),
+            p("Stop", Kind::Switch),
+            p(
+                "Mode",
+                Kind::Word(&[
+                    "default",
+                    "acceptEdits",
+                    "auto",
+                    "bypassPermissions",
+                    "manual",
+                    "dontAsk",
+                    "plan",
+                ]),
+            ),
+            p(
+                "Sandbox",
+                Kind::Word(&["read-only", "workspace-write", "danger-full-access"]),
+            ),
+            p("First", Kind::Switch),
         ],
     ),
     (
@@ -186,15 +288,19 @@ pub const COMMANDS: &[(&str, &[Param])] = &[
     ),
 ];
 
-/// What one switch of a PowerShell command hands the exe, with what only the
-/// shell knows: no command of the exe's own, so no param block to hold it to.
+/// What only the shell knows and hands the exe beside a command's own
+/// parameters, or for one switch of a PowerShell command: no param block to
+/// hold these to.
 pub const BRIDGES: &[(&str, &[Param])] = &[
+    // the console's width
+    ("chatqlist", &[p("Width", Kind::Int(0, 100_000))]),
+    // the shell's own exe, for the watcher; its culture and width
     (
         "chatqrun",
         &[
-            p("Foreground", Kind::Switch),
             p("Ps", Kind::Text),
             p("Culture", Kind::Text),
+            p("Width", Kind::Int(0, 100_000)),
         ],
     ),
     (
@@ -213,10 +319,10 @@ pub fn describe() -> String {
                 let mut o = Map::new();
                 o.insert("name".into(), json!(q.name));
                 let ty = match q.kind {
-                    Kind::Text => "string",
+                    Kind::Text | Kind::Word(_) => "string",
                     Kind::Switch => "switch",
                     Kind::Int(..) => "int",
-                    Kind::Set(_) | Kind::List => "string[]",
+                    Kind::List | Kind::Set(_) => "string[]",
                 };
                 o.insert("type".into(), json!(ty));
                 if let Some(n) = q.position {
@@ -225,7 +331,7 @@ pub fn describe() -> String {
                 if let Kind::Int(a, b) = q.kind {
                     o.insert("range".into(), json!([a, b]));
                 }
-                if let Kind::Set(values) = q.kind {
+                if let Kind::Set(values) | Kind::Word(values) = q.kind {
                     o.insert("values".into(), json!(values));
                 }
                 Value::Object(o)
@@ -328,14 +434,15 @@ pub fn parse(text: &str, completing: bool) -> Result<Request, Bad> {
 }
 
 fn check(cmd: &str, args: &Map<String, Value>) -> Result<(), Bad> {
-    let known = COMMANDS
+    let tables = COMMANDS
         .iter()
         .chain(BRIDGES)
         .chain(HIDDEN)
-        .find(|(n, _)| *n == cmd);
-    let Some((_, params)) = known else {
+        .filter(|(n, _)| *n == cmd);
+    let params: Vec<&Param> = tables.clone().flat_map(|(_, p)| p.iter()).collect();
+    if tables.count() == 0 {
         return Err(Bad::Wrong(format!("unknown command {cmd}")));
-    };
+    }
     for (name, v) in args {
         let Some(q) = params.iter().find(|q| q.name == name) else {
             return Err(Bad::Wrong(format!("{cmd} has no argument {name}")));
@@ -343,16 +450,19 @@ fn check(cmd: &str, args: &Map<String, Value>) -> Result<(), Bad> {
         let ok = match q.kind {
             Kind::Text => v.is_string(),
             Kind::Switch => v.is_boolean(),
-            Kind::Int(a, b) => v.as_i64().is_some_and(|n| (a..=b).contains(&n)),
             Kind::List => v
                 .as_array()
                 .is_some_and(|list| list.iter().all(Value::is_string)),
+            Kind::Int(a, b) => v.as_i64().is_some_and(|n| (a..=b).contains(&n)),
             Kind::Set(values) => v.as_array().is_some_and(|list| {
                 list.iter().all(|x| {
                     x.as_str()
                         .is_some_and(|x| values.iter().any(|v| v.eq_ignore_ascii_case(x)))
                 })
             }),
+            Kind::Word(values) => v
+                .as_str()
+                .is_some_and(|x| values.iter().any(|v| v.eq_ignore_ascii_case(x))),
         };
         if !ok {
             return Err(Bad::Wrong(format!("{cmd}: a wrong value for {name}")));

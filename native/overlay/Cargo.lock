@@ -667,10 +667,13 @@ dependencies = [
  "base64 0.22.1",
  "chatq-core",
  "chatq-overlay-collect",
+ "chatq-send",
  "chatqd",
  "chrono",
  "embed-resource",
+ "icu_normalizer",
  "libc",
+ "regex",
  "serde_json",
  "windows",
 ]

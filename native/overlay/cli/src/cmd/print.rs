@@ -3,7 +3,7 @@
 //! lock, sends nothing, queues nothing and saves nothing. A live usage
 //! figure is asked, and waited for, as that pass's `-Sync` does.
 
-use crate::out::{self, Colour, cell, cells};
+use crate::out::{self, Colour, cell, cells, clipped};
 use crate::req::{self, Request};
 use chatq_core::board::clock_time;
 use chatq_core::json::{get, to_ps_string, truthy};
@@ -211,19 +211,6 @@ fn status_colour(status: &str) -> Colour {
         "idle" => Colour::DarkGray,
         "queued" => Colour::Magenta,
         _ => Colour::Plain,
-    }
-}
-
-/// [cell] -NoPad.
-fn clipped(s: &str, width: i64) -> String {
-    if width <= 0 {
-        String::new()
-    } else if cells(s) <= width as usize {
-        s.to_string()
-    } else {
-        // cell() pads a wide character's odd cell out
-        let c = cell(s, width as usize);
-        c.trim_end_matches(' ').to_string()
     }
 }
 

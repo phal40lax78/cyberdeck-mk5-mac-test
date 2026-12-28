@@ -9,14 +9,14 @@
 //! file has no mark, as 5.1 reads it), and what is kept goes back exactly as
 //! it lay, with the file's own byte-order mark or none.
 //!
-//! Only the roots of the providers this writer reads are known here (claude,
-//! codex, gemini, copilotcli, Antigravity's two stores): a line under any
-//! other root (VS Code Copilot's) is kept for the shell's own sync to decide,
+//! Only the roots a sync names are known here (claude, codex, gemini,
+//! copilotcli, Antigravity's two stores, and VS Code Copilot's where that is
+//! asked): a line under any other root is kept for a sync that reads it,
 //! where PowerShell would look into the chat.
 //! The ghost watch ([Start-ChatGhostWatch](src/shell.ps1)) is a shell's state
 //! and is no business of a sync in the console.
 
-use super::{claude, codex};
+use super::{claude, codex, copilot};
 use chatq_core::time::{Flavour, Instant, Zone, parse_text};
 use chrono::Duration;
 use std::fs;
@@ -87,6 +87,8 @@ enum Prov {
     /// gemini and copilotcli: no `IsEmpty`, so a file that is there ends its
     /// line
     NoStub,
+    /// VS Code's Copilot Chat
+    Copilot,
 }
 
 /// The text of `kept` as the file holds it: the mark if it had one, every
@@ -122,11 +124,13 @@ fn remove(path: &Path) {
 /// gemini, copilotcli and Antigravity roots, under which no chat is a stub.
 /// Returns how many chats were taken back. The file is rewritten only when its lines
 /// changed, and deleted when none is left.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn clear(
     tomb: &Path,
     claude_root: &Path,
     codex_root: &Path,
     no_stub: &[&Path],
+    copilot_root: Option<&Path>,
     now: Instant,
     zone: Zone,
     fl: Flavour,
@@ -141,6 +145,7 @@ pub(super) fn clear(
     let body = if bom { &bytes[BOM.len()..] } else { &bytes[..] };
     let (claude_root, codex_root) = (claude_root.to_string_lossy(), codex_root.to_string_lossy());
     let no_stub: Vec<_> = no_stub.iter().map(|r| r.to_string_lossy()).collect();
+    let copilot_root = copilot_root.map(|r| r.to_string_lossy());
     let cutoff = zone.wall(now) - Duration::days(DAYS);
     let mut kept: Vec<&[u8]> = Vec::new();
     let mut took = 0;
@@ -168,6 +173,8 @@ pub(super) fn clear(
                 Some(Prov::Codex)
             } else if no_stub.iter().any(|r| under(path, r)) {
                 Some(Prov::NoStub)
+            } else if copilot_root.as_deref().is_some_and(|r| under(path, r)) {
+                Some(Prov::Copilot)
             } else {
                 None
             };
@@ -180,6 +187,7 @@ pub(super) fn clear(
                     Prov::Claude => claude::is_empty(p, len, fl),
                     Prov::Codex => codex::is_empty(p, len, fl),
                     Prov::NoStub => false,
+                    Prov::Copilot => copilot::is_empty(p, len, fl),
                 };
                 if stub {
                     remove(p);
@@ -307,6 +315,7 @@ mod tests {
                 &sb.homes().gemini.join("antigravity-cli").join("brain"),
                 &sb.homes().gemini.join("antigravity").join("brain"),
             ],
+            None,
             now(),
             zone(),
             Flavour::Desktop,

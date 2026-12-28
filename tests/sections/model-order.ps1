@@ -84,7 +84,7 @@ if (-not $jro) {
     # requeued wider: chatqrun -Sandbox, with the warning that it sticks;
     # -Mode on it, and a Claude mode handed to Reset-ChatqJob, refused
     Complete-ChatqJob (Find-ChatqJob $jro.id -Exact) 'failed' ([pscustomobject]@{ kind = 'failed'; reason = 'test' }) 'test'
-    $rqNo = Lock-Queue { chatqrun $jro.seq -Mode auto 6>&1 | Out-String -Width 400 }
+    $rqNo = Lock-Queue { chatqrun $jro.seq -Mode auto *>&1 | ForEach-Object { "$_" } | Out-String -Width 400 }
     $rqReset = Reset-ChatqJob (Find-ChatqJob $jro.id -Exact) 'plan'
     $rqSaid = Lock-Queue { chatqrun $jro.seq -Sandbox danger-full-access 6>&1 | Out-String -Width 400 }
     $jrq = Find-ChatqJob $jro.id -Exact

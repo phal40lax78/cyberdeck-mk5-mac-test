@@ -550,7 +550,7 @@ Check 'chatqrm of a job in a worktree says the worktree stays, with its branch a
 # no commits, clean -> removed, branch deleted. wn: queued again -> kept, then
 # its job removed and its folder deleted by hand -> pruned, branch deleted.
 $null = Reset-ChatqJob (Find-ChatqJob $wn.id)
-$wtKeepSay = (chatqrm -Worktrees 6>&1 | Out-String -Width 400)
+$wtKeepSay = (chatqrm -Worktrees *>&1 | ForEach-Object { "$_" } | Out-String -Width 400)
 Check 'chatqrm -Worktrees keeps a worktree with an uncommitted change, saying how many and where, and one whose job is queued; removes the clean one and deletes its branch, which had no commits' (
     $wtKeepSay -like "*kept #$($wj.seq) chatq/${wtName}: 1 uncommitted change - commit or discard them in $wtPath*" -and
     $wtKeepSay -like "*kept #$($wn.seq) $($wn.worktree.branch): its job is still queued*" -and (Test-Path -LiteralPath $wn.worktree.path) -and
@@ -561,12 +561,12 @@ Remove-Item -LiteralPath (Join-Path $wtPath 'c.txt') -Force
 $null = Remove-ChatqJob (Find-ChatqJob $wn.id) 'test'
 # the folder deleted by hand: pruned, the branch (no commits) deleted
 Remove-Item -LiteralPath $wn.worktree.path -Recurse -Force
-$wtDoneSay = (chatqrm -Worktrees 6>&1 | Out-String -Width 400)
+$wtDoneSay = (chatqrm -Worktrees *>&1 | ForEach-Object { "$_" } | Out-String -Width 400)
 Check 'chatqrm -Worktrees removes a clean one whose branch has a commit and keeps that branch; prunes one whose folder was deleted' (
     $wtDoneSay -like "*removed worktree #$($wj.seq) chatq/$wtName - branch chatq/$wtName kept: 1 commit*" -and -not (Test-Path -LiteralPath $wtPath) -and
     (& git -C $wtRepo branch --list "chatq/$wtName") -and $wtDoneSay -like "*#$($wn.seq) $($wn.worktree.branch): its folder was gone - pruned, dropped from chatqlist -Worktrees; branch deleted, it had no commits*" -and
     @(Get-ChatqWorktreeEntries).Count -eq 0 -and -not (Test-Path -LiteralPath $wtHomeDir)) "$wtDoneSay | $(@(Get-ChatqWorktreeEntries).Count) $(Test-Path -LiteralPath $wtHomeDir)"
-$wtNone = (chatqrm -Worktrees 6>&1 | Out-String -Width 400)
+$wtNone = (chatqrm -Worktrees *>&1 | ForEach-Object { "$_" } | Out-String -Width 400)
 $wtNoneList = (chatqlist -Worktrees 6>&1 | Out-String -Width 400)
 Check 'with none left both say so' ($wtNone -like "*no worktrees of chatq's*" -and $wtNoneList -like "*no worktrees of chatq's - chatq -New <folder> -Worktree makes one*") "$wtNone | $wtNoneList"
 foreach ($x in $wj, $wtFollow, $wk, $wn, $wtConfJob) { $f = Find-ChatqJob $x.id -Exact; if ($f) { $null = Remove-ChatqJob $f 'test' } }
@@ -662,7 +662,7 @@ foreach ($s in 'queued', 'running', 'needs-input') {
     $f = Find-ChatqJob $wlF.id
     Set-ChatqProp $f 'state' $s
     $null = Save-ChatqJob $f -Existing
-    $wlHeld[$s] = (chatqrm -Worktrees 6>&1 | Out-String -Width 400)
+    $wlHeld[$s] = (chatqrm -Worktrees *>&1 | ForEach-Object { "$_" } | Out-String -Width 400)
 }
 $wlTag = "#$($wlJ.seq) $wlBranch"
 Check 'chatqrm -Worktrees keeps a worktree for a later job of its chat that is queued, running or needs input, though the job that made it is gone' (
@@ -672,16 +672,23 @@ Check 'chatqrm -Worktrees keeps a worktree for a later job of its chat that is q
 $f = Find-ChatqJob $wlF.id
 Set-ChatqProp $f 'state' 'done'
 $null = Save-ChatqJob $f -Existing
-$script:WlSid = [string]$wl2.sessionId
-$wlLiveFn = ${function:Get-ChatqLiveSessions}
-${function:Get-ChatqLiveSessions} = { param($h, [switch]$RegistryOnly) @([pscustomobject]@{ SessionId = $script:WlSid }) }
-try { $wlLive = (chatqrm -Worktrees 6>&1 | Out-String -Width 400) } finally { ${function:Get-ChatqLiveSessions} = $wlLiveFn }
+# chatq-cli reads the registry itself: an entry of the chat's, held by a node
+# that idles, stopped here by its own id
+$wlNode = Start-Process -FilePath (Get-Command node).Source -ArgumentList '-e', 'setInterval(function(){},1000)' -PassThru -WindowStyle Hidden
+New-ChatqDir (Join-Path $script:ChatClaudeHome 'sessions')
+$wlReg = Join-Path (Join-Path $script:ChatClaudeHome 'sessions') "$($wlNode.Id).json"
+try {
+    Save-ChatqJson $wlReg ([ordered]@{ pid = $wlNode.Id; sessionId = [string]$wl2.sessionId; cwd = $wl2.cwd; startedAt = [DateTimeOffset]::new($wlNode.StartTime).ToUnixTimeMilliseconds()
+            procStart = [string]$wlNode.StartTime.ToFileTimeUtc(); kind = 'interactive'; status = 'idle' })
+    $wlLive = (chatqrm -Worktrees *>&1 | ForEach-Object { "$_" } | Out-String -Width 400)
+}
+finally { Remove-Item -LiteralPath $wlReg -Force -EA SilentlyContinue; Stop-Process -Id $wlNode.Id -Force -EA SilentlyContinue }
 Check 'chatqrm -Worktrees keeps a worktree whose chat is open' ($wlLive -like "*kept ${wlTag}: its chat is open*" -and (Test-Path -LiteralPath $wl2.worktree.path)) $wlLive
 # a failed later job of a chat that exists is no reason; the ignored file is said
 $f = Find-ChatqJob $wlF.id
 Set-ChatqProp $f 'state' 'failed'
 $null = Save-ChatqJob $f -Existing
-$wlGone = (chatqrm -Worktrees 6>&1 | Out-String -Width 400)
+$wlGone = (chatqrm -Worktrees *>&1 | ForEach-Object { "$_" } | Out-String -Width 400)
 Check 'chatqrm -Worktrees removes it once that job is over, and says the ignored file went with the folder' (
     $wlGone -like "*removed worktree ${wlTag} - branch deleted, it had no commits; 1 ignored path went with it*" -and -not (Test-Path -LiteralPath $wl2.worktree.path)) $wlGone
 $null = Remove-ChatqJob (Find-ChatqJob $wlF.id) 'test'
@@ -693,7 +700,7 @@ $env:FAKE_SCENARIO = $wtErrScn
 Invoke-ChatqJob $W (Find-ChatqJob $wlL.id)
 Remove-Item env:FAKE_SCENARIO
 $wl3 = Find-ChatqJob $wlL.id
-$wlKeep = (chatqrm -Worktrees 6>&1 | Out-String -Width 400)
+$wlKeep = (chatqrm -Worktrees *>&1 | ForEach-Object { "$_" } | Out-String -Width 400)
 Check 'chatqrm -Worktrees keeps the worktree of a job that failed before its chat was made, saying chatqrun sends it again there' (
     $wl3.state -eq 'failed' -and $wlKeep -like "*kept #$($wlL.seq) $($wl3.worktree.branch): its job failed before its chat was made - chatqrun $($wlL.seq) sends it again there*" -and (Test-Path -LiteralPath $wl3.worktree.path)) $wlKeep
 Remove-Item -LiteralPath $wl3.worktree.path -Recurse -Force
@@ -716,14 +723,14 @@ Check 'a later prompt for a chat whose worktree folder was deleted fails with th
 Remove-Item env:FAKE_NEW_CHAT, env:FAKE_RECORD -EA SilentlyContinue
 
 # what chatqrm -Worktrees takes in one go: the linked one's, the detached one's, the lost one's (pruned)
-$wlAll = (chatqrm -Worktrees 6>&1 | Out-String -Width 400)
+$wlAll = (chatqrm -Worktrees *>&1 | ForEach-Object { "$_" } | Out-String -Width 400)
 Check 'chatqrm -Worktrees clears the rest: the folder-gone one pruned, the others removed, nothing left in data/worktrees.json or beside the repo' (
     $wlAll -like "*#$($wlL.seq) $($wl4.worktree.branch): its folder was gone - pruned*" -and @(Get-ChatqWorktreeEntries).Count -eq 0 -and -not (Test-Path -LiteralPath $wtHomeDir)) $wlAll
 # the options it refuses next to it, and none for it alone
-$wlOpt1 = (chatqrm -Worktrees 6>&1 | Out-String -Width 400)
-$wlOpt2 = (chatqrm 3 -Worktrees 6>&1 | Out-String -Width 400)
-$wlOpt3 = (chatqrm -Worktrees -Force 6>&1 | Out-String -Width 400)
-$wlOpt4 = (chatqrm -Worktrees -Finished 6>&1 | Out-String -Width 400)
+$wlOpt1 = (chatqrm -Worktrees *>&1 | ForEach-Object { "$_" } | Out-String -Width 400)
+$wlOpt2 = (chatqrm 3 -Worktrees *>&1 | ForEach-Object { "$_" } | Out-String -Width 400)
+$wlOpt3 = (chatqrm -Worktrees -Force *>&1 | ForEach-Object { "$_" } | Out-String -Width 400)
+$wlOpt4 = (chatqrm -Worktrees -Finished *>&1 | ForEach-Object { "$_" } | Out-String -Width 400)
 $wlOn = '*-Worktrees removes worktrees and nothing else - run it on its own*'
 Check 'chatqrm -Worktrees on its own runs; with a job number, -Force or -Finished it is refused' (
     $wlOpt1 -notlike $wlOn -and $wlOpt2 -like $wlOn -and $wlOpt3 -like $wlOn -and $wlOpt4 -like $wlOn) "$wlOpt1 | $wlOpt2 | $wlOpt3 | $wlOpt4"
@@ -781,13 +788,13 @@ Check 'the copies are recorded with the worktree and are not uncommitted changes
     @($wiEntry[0].copied).Count -eq 5 -and $wiSt.Changes -eq 0 -and $wiSt.Ignored -gt 0) "$($wiEntry | ConvertTo-Json -Compress -Depth 4) $($wiSt | ConvertTo-Json -Compress)"
 $null = Remove-ChatqJob (Find-ChatqJob $wiJob.id) 'test'
 [System.IO.File]::WriteAllText((Join-Path $wiAt "$wiKo\$wiKo .env"), "edited in the worktree`n", $utf8)
-$wiSay = (chatqrm -Worktrees 6>&1 | Out-String -Width 400)
+$wiSay = (chatqrm -Worktrees *>&1 | ForEach-Object { "$_" } | Out-String -Width 400)
 Check 'chatqrm -Worktrees keeps a worktree whose copied file was changed there, naming it' (
     $wiSay -like "*kept #$($wiJob.seq) *: 1 file .worktreeinclude copied in has changed ($wiKo\$wiKo .env) - *$wiAt*" -and
     (& $wiRead "$wiKo\$wiKo .env") -ceq "edited in the worktree`n" -and (Test-Path -LiteralPath (Join-Path $wiAt '.env'))) $wiSay
 [System.IO.File]::WriteAllText((Join-Path $wiAt "$wiKo\$wiKo .env"), "secret $wiKo\$wiKo .env`n", $utf8)
 Remove-Item -LiteralPath (Join-Path $wiAt 'sub\.env') -Force
-$wiSay2 = (chatqrm -Worktrees 6>&1 | Out-String -Width 400)
+$wiSay2 = (chatqrm -Worktrees *>&1 | ForEach-Object { "$_" } | Out-String -Width 400)
 Check 'with the copies unchanged, or deleted there, it is removed; the files in the repo and past the junction stay' (
     $wiSay2 -like "*removed worktree #$($wiJob.seq) *" -and -not (Test-Path -LiteralPath $wiAt) -and
     [System.IO.File]::ReadAllText((Join-Path $wiRepo '.env'), $utf8) -ceq "secret .env`n" -and (Test-Path -LiteralPath (Join-Path $wiOut 'out.txt'))) $wiSay2

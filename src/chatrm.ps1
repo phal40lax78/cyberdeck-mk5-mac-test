@@ -95,61 +95,6 @@ function Find-ChatSessions {
     }
 }
 
-function chatfind {
-    <#
-    .SYNOPSIS
-    Find local AI chat transcripts by title or message text.
-    .DESCRIPTION
-    Searches Claude Code, Copilot Chat, Codex, Gemini CLI and Antigravity CLI transcripts on this machine and
-    returns one object per match, so results can be piped. Also refreshes the
-    index that makes chatrm's tab completion instant.
-    .PARAMETER Text
-    Text to look for in the chat title and the first/last user messages.
-    .PARAMETER Provider
-    Limit the search: claude, copilot, codex, gemini, antigravity, copilotcli. Defaults to all of them.
-    .PARAMETER Deep
-    Match anywhere in the transcript rather than title and previews. Slower.
-    .PARAMETER All
-    Include subagent / workflow transcripts, which are hidden by default.
-    .PARAMETER AllProjects
-    Search every project rather than the one this directory belongs to.
-    .EXAMPLE
-    chatfind "brownout"
-    .EXAMPLE
-    chatfind gitignore -Provider copilot | Select-Object Title, Id, Age
-    .LINK
-    chatrm
-    #>
-    param(
-        [Parameter(Position = 0, ValueFromRemainingArguments)][string[]]$Text,
-        [string[]]$Provider,
-        [switch]$Deep,
-        [switch]$All,
-        [switch]$AllProjects
-    )
-    Set-StrictMode -Off
-
-    $needle = $Text -join ' '
-    if (-not $needle) { Write-Error 'usage: chatfind "text" [-Provider claude,copilot,codex,gemini,antigravity,copilotcli] [-Deep] [-All] [-AllProjects]'; return }
-    # emits objects, not formatted text, so results stay pipeable
-    Find-ChatSessions -Needle $needle -Provider $Provider -Deep:$Deep -All:$All -AllProjects:$AllProjects | ForEach-Object {
-        $r = $_.Record
-        [pscustomobject]@{
-            Title    = $r.Title
-            Titled   = $r.TitleSource
-            Provider = $_.Provider
-            Id       = $r.Id
-            Group    = $r.Group
-            Age      = Get-ChatAge $r.When
-            LastAt   = $r.When.ToString('yyyy-MM-dd HH:mm')
-            Touched  = Get-ChatAge $_.File.LastWriteTime   # mtime, as the GUIs show it
-            MB       = [math]::Round($_.File.Length / 1MB, 2)
-            First    = Format-ChatMessages $r.First
-            Recent   = if (($r.First -join "`n") -eq ($r.Last -join "`n")) { '(same)' } else { Format-ChatMessages $r.Last }
-        }
-    }
-}
-
 function ConvertTo-ChatDigestSince {
     # -Since as a time: 12h, 1d, 90m (a bare number is minutes), or a clock
     # time like 09:00 - today's, or yesterday's while it is still ahead.
@@ -289,60 +234,6 @@ function Get-ChatDigest {
         }
     }
     return [pscustomobject]@{ Total = $hits.Count; Items = @($items) }
-}
-
-function chatdigest {
-    <#
-    .SYNOPSIS
-    What each chat did since a time, in one screen.
-    .DESCRIPTION
-    Lists the chats that did anything since then, newest first: how long ago,
-    the project, the title and whether it is working, waits on you or is
-    idle; under it the last prompt typed, and - for a chat the queue sent
-    to - what data/logs/jobs.log says its jobs did. Reads each transcript's
-    tail only, through the index.
-    .PARAMETER Since
-    How far back: 12h, 1d (the default), 90m, or a time of day like 09:00 -
-    today's, or yesterday's while it is still ahead.
-    .PARAMETER Provider
-    Limit it: claude, copilot, codex, gemini, antigravity, copilotcli. Defaults to all of them.
-    .PARAMETER AllProjects
-    Every project rather than the one this directory belongs to.
-    .EXAMPLE
-    chatdigest
-    .EXAMPLE
-    chatdigest -Since 12h -AllProjects
-    .LINK
-    chatfind
-    #>
-    param(
-        [Parameter(Position = 0)][string]$Since = '1d',
-        [string[]]$Provider,
-        [switch]$AllProjects
-    )
-    Set-StrictMode -Off
-
-    $from = ConvertTo-ChatDigestSince $Since
-    if (-not $from) { Write-Host "  -Since '$Since': use 1d, 12h, 90m or a time like 09:00" -ForegroundColor Yellow; return }
-    $max = 8   # one screen: three lines each
-    $d = Get-ChatDigest -Since $from -Provider $Provider -AllProjects:$AllProjects -Max $max
-    $at = if ($from.Date -eq (Get-Date).Date) { $from.ToString('HH:mm') } else { $from.ToString('MM-dd HH:mm') }
-    Write-Host ''
-    Write-Host "  since $at  $($script:ChatqDot)  $($d.Total) chat$(if ($d.Total -ne 1) { 's' })" -ForegroundColor Cyan
-    $width = try { [Math]::Max(40, $Host.UI.RawUI.WindowSize.Width - 1) } catch { 100 }
-    $pad = '        '
-    foreach ($c in $d.Items) {
-        # 2 + age 4 + 2 + folder 16 + 2 + title + 2 + state 12
-        $title = Format-ChatCell $c.Title ($width - 40)
-        Write-Host ('  {0,-4}  ' -f (Get-ChatAge $c.When)) -NoNewline -ForegroundColor DarkGray
-        Write-Host "$(Format-ChatCell $c.Leaf 16)  $title  " -NoNewline
-        $tone = switch ($c.State) { 'working' { 'Green' } 'waits on you' { 'Yellow' } default { 'DarkGray' } }
-        Write-Host $c.State -ForegroundColor $tone
-        if ($c.Prompt) { Write-Host "$($pad)last prompt: $(Format-ChatCell $c.Prompt ($width - $pad.Length - 13) -NoPad)" -ForegroundColor DarkGray }
-        if ($c.Queue.Count) { Write-Host "$($pad)queue: $(Format-ChatCell ($c.Queue -join ', ') ($width - $pad.Length - 7) -NoPad)" -ForegroundColor DarkGray }
-    }
-    if ($d.Total -gt $d.Items.Count) { Write-Host "  + $($d.Total - $d.Items.Count) older - a shorter -Since shows fewer" -ForegroundColor DarkGray }
-    Write-Host ''
 }
 
 function Get-ChatUsageHistory {
@@ -612,77 +503,6 @@ function Get-ChatCacheState {
         @($all | Where-Object { $_.State -eq 'cold' } | Sort-Object @{ Expression = 'LastAt'; Descending = $true }, 'Title', 'Id'))
 }
 
-function chatcache {
-    <#
-    .SYNOPSIS
-    Which chats' prompt cache is still warm, and for how long.
-    .DESCRIPTION
-    Claude keeps a chat's prompt cached for 5 minutes from the request that
-    brought its last reply, or 1 hour when that chat writes the longer
-    cache; each request that reads it starts the time again. Resume a chat while it is warm and the prompt
-    comes back cheap; once it is cold the whole prompt is paid for again.
-    Lists the chats of the last 24 hours whose cache is warm, soonest to
-    expire first: the time left, which cache it is, and how many tokens sit
-    in it - what a cold resume would send again - then how many are cold.
-    A chat at work right now is shown as that, with no countdown: it keeps
-    its cache warm itself. Read only. Claude only; Codex is not covered.
-    .PARAMETER AllProjects
-    Every project rather than the one this directory belongs to.
-    .PARAMETER Provider
-    claude (the default) or codex; codex is not covered and says so.
-    .EXAMPLE
-    chatcache
-    .EXAMPLE
-    chatcache -AllProjects
-    .LINK
-    chatusage
-    #>
-    param(
-        [switch]$AllProjects,
-        [ValidateSet('claude', 'codex')][string[]]$Provider
-    )
-    Set-StrictMode -Off
-
-    Write-Host ''
-    if ($Provider -and $Provider -notcontains 'claude') {
-        Write-Host '  Codex is not covered by the prompt cache check; only Claude is' -ForegroundColor Yellow
-        Write-Host ''
-        return
-    }
-    $chats = @(Get-ChatCacheState -AllProjects:$AllProjects)
-    $live = @($chats | Where-Object { $_.State -ne 'cold' })
-    $cold = @($chats | Where-Object { $_.State -eq 'cold' })
-    Write-Host "  prompt cache  $($script:ChatqDot)  Claude only, Codex is not covered  $($script:ChatqDot)  last 24 hours" -ForegroundColor Cyan
-    if (-not $chats) {
-        Write-Host '  no Claude chats in that time' -ForegroundColor DarkGray
-        Write-Host ''
-        return
-    }
-    $width = try { [Math]::Max(40, $Host.UI.RawUI.WindowSize.Width - 1) } catch { 100 }
-    $leaf = if ($AllProjects) { 16 } else { 0 }
-    if ($live) {
-        # 2 + status 26 + 2 + tokens 7 + 2 + leaf + title
-        $titleWidth = $width - 39 - $(if ($leaf) { $leaf + 2 } else { 0 })
-        Write-Host ('  {0,-26}  {1,7}  {2}' -f 'status', 'cached', 'chat') -ForegroundColor DarkGray
-        foreach ($c in $live) {
-            $secs = [int][Math]::Floor($c.Remaining.TotalSeconds)
-            $left = if ($secs -lt 60) { "$($secs)s" } else { "$([int][Math]::Floor($secs / 60))m" }
-            $kind = if ($c.CacheKind) { " ($($c.CacheKind) cache)" } else { '' }
-            $status = if ($c.State -eq 'busy') { "at work now$kind" } else { "warm $left left$kind" }
-            $tone = if ($c.State -eq 'busy') { 'Green' } elseif ($secs -lt 120) { 'Yellow' } else { 'Gray' }
-            $tok = if ($null -ne $c.CachedTokens) { Format-ChatUsageCount $c.CachedTokens } else { '?' }
-            $where = if ($leaf) { (Format-ChatCell (Get-ChatDigestLeaf $c) $leaf) + '  ' } else { '' }
-            Write-Host ('  {0,-26}  {1,7}  ' -f $status, $tok) -NoNewline -ForegroundColor $tone
-            Write-Host "$where$(Format-ChatCell $c.Title $titleWidth -NoPad)"
-        }
-    }
-    else {
-        Write-Host '  no chat has a warm cache' -ForegroundColor DarkGray
-    }
-    if ($cold) { Write-Host "  $($cold.Count) cold - a resume sends the whole prompt again" -ForegroundColor DarkGray }
-    Write-Host ''
-}
-
 function Get-ChatTurnRoot {
     # The folder a Claude chat belongs to: the cwd in its first 64 KB whose
     # slug is the folder the transcript is filed in (d:\ and D:\ both turn up,
@@ -907,108 +727,6 @@ function Get-ChatTurnChanges {
     return $kept
 }
 
-function chatchanges {
-    <#
-    .SYNOPSIS
-    The files each turn of a chat changed.
-    .DESCRIPTION
-    For a chat, lists its last turns that changed files, newest last: the
-    time and the first line of the prompt, then each file the turn edited,
-    with how many edits it took and whether a Write created it. Paths are
-    relative to the chat's project folder. Read-only; it reads the
-    transcript's Edit, MultiEdit, Write and NotebookEdit calls, so a file
-    changed by a command (a Bash sed, a formatter, git) is not on it.
-
-    The chat is picked as chatq picks one: an id, a title or part of one;
-    with none given, the newest Claude chat of this project. Tab fills in
-    the title.
-
-    Subagents' edits are counted, in the turn that was current when the
-    subagent made them - a background agent that outlives its turn lands in
-    a later one. Claude chats only: Codex chats are not read yet, and the
-    command says so.
-    .PARAMETER Target
-    A chat id (a prefix is fine) or title. Left out: this project's newest
-    Claude chat.
-    .PARAMETER Turns
-    How many turns, counting the ones that changed files: 5 by default. The
-    turns that only talked are not listed.
-    .PARAMETER Since
-    Only edits made from then on: 12h, 1d, 90m, or a time of day like 09:00.
-    A turn prompted earlier that was still editing then is listed, with just
-    those edits. With it and no -Turns, every turn since then is listed.
-    .PARAMETER AllProjects
-    Look for the title in every project, not only this one's first.
-    .EXAMPLE
-    chatchanges
-    .EXAMPLE
-    chatchanges "Parser rewrite" -Turns 10
-    .EXAMPLE
-    chatchanges -Since 09:00
-    .LINK
-    chatdigest
-    #>
-    param(
-        [Parameter(Position = 0, ValueFromRemainingArguments)][string[]]$Target,
-        [ValidateRange(1, 1000)][int]$Turns = 5,
-        [string]$Since,
-        [switch]$AllProjects
-    )
-    Set-StrictMode -Off
-
-    $from = [datetime]::MinValue
-    if ($Since) {
-        $from = ConvertTo-ChatDigestSince $Since
-        if (-not $from) { Write-Host "  -Since '$Since': use 1d, 12h, 90m or a time like 09:00" -ForegroundColor Yellow; return }
-    }
-    $typed = (@($Target) -join ' ').Trim()
-    if ($typed) {
-        $res = Resolve-ChatqTarget -Target $typed -AllProjects:$AllProjects
-        if ($res.Error) { Write-Host "  $($res.Error)" -ForegroundColor Yellow; return }
-        $row = $res.Row
-    }
-    else {
-        # a Claude chat only: it is the one this can read
-        $scope = Get-ChatProjectScope
-        $row = @(Sync-ChatIndex -Provider claude | Where-Object { -not $_.Hidden -and $_.Title -ne '(empty)' -and (Test-ChatInProject $_ $scope) } |
-                Sort-Object { ConvertTo-ChatqDate $_.When } -Descending) | Select-Object -First 1
-        if (-not $row) { Write-Host '  no Claude chat in this project - name one: chatchanges "title"' -ForegroundColor Yellow; return }
-    }
-    if ($row.Provider -ne 'claude') {
-        Write-Host "  '$($row.Title)' is a $($row.Provider) chat - Codex chats not yet; chatchanges reads Claude transcripts only" -ForegroundColor Yellow
-        return
-    }
-    # -Since alone asks for everything since then; -Turns, or neither, a count
-    $cap = if ($Since -and -not $PSBoundParameters.ContainsKey('Turns')) { 0 } else { $Turns }
-    $all = @(Get-ChatTurnChanges -Path $row.Path -Since $from)
-    $shown = @(if ($cap -gt 0 -and $all.Count -gt $cap) { $all | Select-Object -Last $cap } else { $all })
-    $width = try { [Math]::Max(40, $Host.UI.RawUI.WindowSize.Width - 1) } catch { 100 }
-    Write-Host ''
-    Write-Host "  $(Format-ChatCell $row.Title ($width - 30) -NoPad)  $($script:ChatqDot)  $($shown.Count) turn$(if ($shown.Count -ne 1) { 's' }) with file changes" -ForegroundColor Cyan
-    if (-not $shown.Count) {
-        Write-Host '  no file changes recorded in that time' -ForegroundColor DarkGray
-        Write-Host ''
-        return
-    }
-    foreach ($t in $shown) {
-        Write-Host ('  {0}  {1}' -f $t.At.ToString('MM-dd HH:mm'), (Format-ChatCell $t.Prompt ($width - 15) -NoPad))
-        $pw = [Math]::Min(($t.Files | ForEach-Object { $_.Path.Length } | Measure-Object -Maximum).Maximum, [Math]::Max(20, $width - 40))
-        foreach ($f in $t.Files) {
-            $what = @()
-            if ($f.Created) { $what += 'created' }
-            $more = if ($f.Created) { $f.Edits - 1 } else { $f.Edits }
-            if ($more -gt 0) { $what += "$more edit$(if ($more -ne 1) { 's' })" }
-            $line = $what -join ', '
-            if ($f.ByAgent) { $line += " ($($f.ByAgent) by subagent)" }
-            Write-Host "      $(Format-ChatCell $f.Path $pw)  $line" -ForegroundColor DarkGray
-        }
-    }
-    if ($all.Count -gt $shown.Count) {
-        Write-Host "  + $($all.Count - $shown.Count) earlier turn$(if ($all.Count - $shown.Count -ne 1) { 's' }) changed files - a larger -Turns shows them" -ForegroundColor DarkGray
-    }
-    Write-Host ''
-}
-
 function Get-ChatProviderForPath {
     param([string]$Path)
     foreach ($e in $script:ChatProviders.GetEnumerator()) {
@@ -1081,6 +799,18 @@ function Clear-ChatTombstones {
     }
 }
 
+function Remove-ChatHeldJob {
+    # One job of a chat being deleted or archived: a run is told to stop, any
+    # other goes. Not chatqrm, which is chatq-cli's: the overlay's acting
+    # step deletes chats too, and loads no thin command.
+    param($Job)
+    if ($Job.state -eq 'running') {
+        if ((Stop-ChatqJobRun $Job) -eq 'cancelling') { Write-Host "  #$($Job.seq) cancelling - stopped within a few seconds" -ForegroundColor DarkGray }
+    }
+    elseif (Remove-ChatqJob $Job) { Write-Host "  removed #$($Job.seq) '$($Job.title)'" -ForegroundColor DarkGray }
+    Write-ChatqBoard
+}
+
 function Test-ChatJobsHold {
     # $true when a prompt queued by chatq holds this chat and it must stay.
     # Deleting it would leave a job that resumes a transcript no longer there -
@@ -1101,7 +831,7 @@ function Test-ChatJobsHold {
         Write-Host "           $nums queued for it - -DropJobs drops them first" -ForegroundColor DarkGray
         return $true
     }
-    foreach ($j in $held) { chatqrm $j.seq -Force }
+    foreach ($j in $held) { Remove-ChatHeldJob $j }
     # a cancel is only read by the watcher, every few seconds
     $until = (Get-Date).AddSeconds(20)
     while ((Get-Date) -lt $until -and @(& $mine | Where-Object { $_.state -eq 'running' })) {
@@ -1113,7 +843,7 @@ function Test-ChatJobsHold {
         return $true
     }
     # a cancelled run ends as a failed job; nothing is left to send, so it goes
-    foreach ($j in @(& $mine)) { chatqrm $j.seq -Force }
+    foreach ($j in @(& $mine)) { Remove-ChatHeldJob $j }
     return $false
 }
 

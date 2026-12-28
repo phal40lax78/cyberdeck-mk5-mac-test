@@ -463,6 +463,30 @@ fn link_below(root: &str, rel: &str) -> bool {
     false
 }
 
+/// [Get-ChatqWorktreeEditedCopies](src/queue.ps1): the .worktreeinclude
+/// copies in a registry entry's worktree that are no longer what was copied
+/// in. A copy deleted there is none; one that cannot be read is one.
+pub fn edited_copies(entry: &Value) -> Vec<String> {
+    let root = text(Some(entry), "path");
+    let copied = match get(Some(entry), "copied") {
+        Some(Value::Array(a)) => a.iter().collect(),
+        Some(v) if !v.is_null() => vec![v],
+        _ => Vec::new(),
+    };
+    copied
+        .into_iter()
+        .filter_map(|c| {
+            let file = text(Some(c), "file");
+            let path = Path::new(&root).join(&file);
+            if file.is_empty() || !path.exists() {
+                return None;
+            }
+            let now = file_digest(&path.to_string_lossy()).ok();
+            (now.as_deref() != Some(text(Some(c), "sha256").as_str())).then_some(file)
+        })
+        .collect()
+}
+
 /// [Get-ChatqFileDigest](src/queue.ps1): a file's SHA-256, base64.
 fn file_digest(path: &str) -> std::io::Result<String> {
     let mut f = std::fs::File::open(path)?;

@@ -1,9 +1,21 @@
 //! The commands, one module each.
 
+mod cache;
+mod changes;
 pub mod chats;
 mod console;
+mod digest;
+mod find;
+mod menu;
 mod print;
+mod prompts;
+mod qlist;
 mod qlog;
+mod qrm;
+mod qrun;
+mod queue;
+mod resolve;
+mod rows;
 pub mod runs;
 mod usage;
 mod watch;
@@ -19,9 +31,19 @@ pub fn run(r: &Request) -> i32 {
         "chatrestore" => chats::restore(r),
         "chatrm" => chats::remove(r),
         "forget-chat" => chats::forget(r),
+        "chat" => menu::run(r),
+        "chatcache" => cache::run(r),
+        "chatchanges" => changes::run(r),
         "chatconsole" => console::run(r),
+        "chatdigest" => digest::run(r),
+        "chatfind" => find::run_find(r),
+        "chatindex" => find::run_index(r),
+        "chatprompts" => prompts::run(r),
+        "chatproviders" => find::run_providers(r),
+        "chatqlist" => qlist::run(r),
         "chatqlog" => qlog::run(r),
-        "chatqrun" if r.flag("Foreground") => watch::run(r),
+        "chatqrm" => qrm::run(r),
+        "chatqrun" => qrun::run(r),
         "chatrun" => runs::run(r),
         "chatruns" => runs::list(r),
         "chatusage" => usage::run(r),

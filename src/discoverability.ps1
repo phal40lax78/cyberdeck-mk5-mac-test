@@ -811,66 +811,6 @@ function chatuninstall {
     Write-Host '  these commands stay in this shell until you close it' -ForegroundColor DarkGray
 }
 
-function chat {
-    <#
-    .SYNOPSIS
-    Cheat sheet for the chat commands. Type chat<Tab> to cycle through them.
-    #>
-    Set-StrictMode -Off
-    Write-Host ''
-    Write-Host '  find and delete' -ForegroundColor DarkGray
-    Write-Host '  chatfind "text"        find chats by title or message' -ForegroundColor Cyan
-    Write-Host '  chatdigest [-Since 12h]  what each chat did since then, in one screen' -ForegroundColor Cyan
-    Write-Host '  chatchanges ["title"] [-Turns 5]  the files each turn of a chat changed' -ForegroundColor Cyan
-    Write-Host '  chatusage [-Days 7] [-ByProject]  tokens and turns per day, from the transcripts' -ForegroundColor Cyan
-    Write-Host '  chatcache [-AllProjects]  which chats'' prompt cache is still warm, and for how long' -ForegroundColor Cyan
-    Write-Host '  chatrm <id> | "title"  delete a chat' -ForegroundColor Cyan
-    Write-Host '  chatarchive ...        put it away instead; chatrestore brings it back' -ForegroundColor Cyan
-    Write-Host '  chatarchive -OlderThan 25   archive chats before Claude Code''s 30-day cleanup' -ForegroundColor Cyan
-    Write-Host '  chatclean              delete ghost chats, list hidden ones again' -ForegroundColor Cyan
-    Write-Host '  chatproviders          which tools were found, and where' -ForegroundColor Cyan
-    Write-Host '  chatindex              rebuild the tab-completion index' -ForegroundColor Cyan
-    Write-Host ''
-    Write-Host '  queue prompts for when the usage limit resets' -ForegroundColor DarkGray
-    Write-Host '  chatq "title" [-Prompt s]  queue a prompt for that chat' -ForegroundColor Cyan
-    Write-Host '  chatq "title" -Prompt s -Every 2h|daily 09:00|weekdays 09:00  repeat it on a schedule' -ForegroundColor Cyan
-    Write-Host '  chatq "title" -Prompt s -WhenSpare [30]  run it only in the 5h window''s last minutes, if quota is left' -ForegroundColor Cyan
-    Write-Host '  chatq -Checkpoint 90|off  near the usage limit, chats at work write a handoff note the continue quotes' -ForegroundColor Cyan
-    Write-Host '  chatprompts [-Save n t]  saved prompts; chatq "title" -Use n sends one' -ForegroundColor Cyan
-    Write-Host '  chatqlist [-Board]     what is queued, when it sends, what ran' -ForegroundColor Cyan
-    Write-Host '  chatq -New "folder" -Worktree [-Prompt s]  a new chat on a branch of its own, in a worktree beside the repo' -ForegroundColor Cyan
-    Write-Host '  chatqrm / chatqrun     drop a job / requeue one, or -Now' -ForegroundColor Cyan
-    Write-Host '  chatqrm -Worktrees     remove the clean worktrees of finished jobs' -ForegroundColor Cyan
-    Write-Host '  chatqlog / chatnotify  what a run did / phone alerts' -ForegroundColor Cyan
-    Write-Host '  chatnotify -Setup      phone alerts and replies from the phone, in a window' -ForegroundColor Cyan
-    Write-Host '  chatnotify -Pair -Qr   pair the phone by its camera: a QR code in this console' -ForegroundColor Cyan
-    Write-Host ''
-    Write-Host '  see what is running' -ForegroundColor DarkGray
-    Write-Host '  chatrun "cmd" [-Name n]  a long command that outlives the chat; chatruns lists, -Wait n / -Stop n (not chatqrun, which starts the queue)' -ForegroundColor Cyan
-    Write-Host '  cyberdeck                  every open chat and live usage, always on top' -ForegroundColor Cyan
-    Write-Host '  cyberdeck -Print           the same, once, in this console' -ForegroundColor Cyan
-    Write-Host '  cyberdeck -Theme           dark, light, system or vscode; -Opacity 85' -ForegroundColor Cyan
-    Write-Host '  cyberdeck -Rows            1 to 30 chats shown' -ForegroundColor Cyan
-    Write-Host '  cyberdeck -UsageView       lines, or bars with reset countdowns (-Print)' -ForegroundColor Cyan
-    Write-Host '  cyberdeck -Compact         on: no prompt lines (-Print); -ChipDelay 400 ms' -ForegroundColor Cyan
-    Write-Host '  cyberdeck -Recent          0 to 20 chats not open listed under them' -ForegroundColor Cyan
-    Write-Host '  cyberdeck -ServiceStatus on|off  a badge when Claude Code or Codex is down on its status page' -ForegroundColor Cyan
-    Write-Host '  chatconsole            write, queue and continue chats in a window' -ForegroundColor Cyan
-    Write-Host ''
-    Write-Host '  chatinstall            load these in every new shell (once)' -ForegroundColor DarkGray
-    Write-Host '  chatuninstall [-All]   undo that; -All removes the folder too' -ForegroundColor DarkGray
-    Write-Host '  chatdoctor             check the install: what is wrong and how to fix it' -ForegroundColor DarkGray
-    Write-Host ''
-    Write-Host '  Tab fills in the argument: type any part of a title, no quotes needed'
-    Write-Host '  -Provider claude|copilot|codex|gemini|antigravity|copilotcli   -Deep   -All   -AllProjects   -Force'
-    Write-Host '  Get-Help chatfind -Full           full help, examples and notes'
-    Write-Host ''
-    $stamp = Get-ChatBuildStamp
-    Write-Host "  Cyberdeck Mk.5 $script:ChatVersion$(if ($stamp) { " ($stamp)" })" -ForegroundColor DarkGray
-    Write-Host "  $script:ChatScriptPath" -ForegroundColor DarkGray
-    Write-Host ''
-}
-
 # the aliases, in shell.ps1: a lazy shell sets them before the tool loads
 Set-ChatShellAliases
 

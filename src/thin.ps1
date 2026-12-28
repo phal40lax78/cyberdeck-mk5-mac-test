@@ -145,6 +145,82 @@ function chatqlog {
     Invoke-ChatCli chatqlog $PSBoundParameters
 }
 
+function chatqlist {
+    <#
+    .SYNOPSIS
+    What is queued, when it sends, and what already ran.
+    .PARAMETER Board
+    Open the live board (data/queue.md) in VS Code - Ctrl+Shift+V there for the
+    preview, which follows every change. Long prompts fold away.
+    .PARAMETER All
+    Include every finished job, not just the last day's.
+    .PARAMETER Worktrees
+    The worktrees chatq made for chatq -New -Worktree jobs: the branch, what
+    it holds now (commits, uncommitted changes), its job's state and its
+    folder. chatqrm -Worktrees removes the clean ones of finished jobs.
+    #>
+    param([switch]$Board, [switch]$All, [switch]$Worktrees)
+    # only the shell knows how wide its console is
+    $PSBoundParameters['Width'] = Get-ChatqWidth
+    Invoke-ChatCli chatqlist $PSBoundParameters
+}
+
+function chatqrm {
+    <#
+    .SYNOPSIS
+    Drop queued jobs by number or id. -Force cancels one that is running.
+    .PARAMETER Finished
+    Drop every job that is done, skipped, failed or needs input.
+    .PARAMETER Worktrees
+    Remove the worktrees chatq made (chatq -New -Worktree) whose job is over,
+    whose chat is not open, that hold no uncommitted change and no changed
+    copy of a .worktreeinclude file. A branch is deleted only if it has no
+    commits of its own; one with commits stays. Nothing else is touched. On
+    its own.
+    #>
+    param([Parameter(Position = 0, ValueFromRemainingArguments)][string[]]$Ref, [switch]$Force, [switch]$Finished, [switch]$Worktrees)
+    Invoke-ChatCli chatqrm $PSBoundParameters
+}
+
+function chatqrun {
+    <#
+    .SYNOPSIS
+    Start the watcher, requeue a job, skip the wait, or stop.
+    .PARAMETER Ref
+    A failed or needs-input job to queue again. One whose prompt already reached
+    the chat is sent as "continue" rather than twice.
+    .PARAMETER Now
+    Stop waiting for the reset: probe now, and send if the limit is over.
+    .PARAMETER Foreground
+    Run the watcher in this console and watch what it does.
+    .PARAMETER Stop
+    Stop the watcher. A running job is cut off and marked failed.
+    .PARAMETER Mode
+    With a job number: requeue it in this permission mode. A Claude job's,
+    an Antigravity job's (default, plan or acceptEdits), or a Copilot CLI
+    job's (default, plan or bypassPermissions).
+    .PARAMETER Sandbox
+    With a Codex job's number: requeue it in this sandbox - read-only,
+    workspace-write or danger-full-access.
+    .PARAMETER First
+    With a job number: put it at the front of the queue - a queued one moves
+    up, a finished one is requeued there.
+    #>
+    param(
+        [Parameter(Position = 0)][string]$Ref,
+        [switch]$Now, [switch]$Foreground, [switch]$Stop,
+        [ValidateSet('default', 'acceptEdits', 'auto', 'bypassPermissions', 'manual', 'dontAsk', 'plan')][string]$Mode,
+        [ValidateSet('read-only', 'workspace-write', 'danger-full-access')][string]$Sandbox,
+        [switch]$First
+    )
+    # what only the shell knows: its own exe for the watcher, its culture,
+    # its console's width
+    $PSBoundParameters['Ps'] = (Get-Process -Id $PID).Path
+    $PSBoundParameters['Culture'] = Get-ChatqCultureArg
+    $PSBoundParameters['Width'] = Get-ChatqWidth
+    Invoke-ChatCli chatqrun $PSBoundParameters
+}
+
 function chatrun {
     <#
     .SYNOPSIS
@@ -445,6 +521,266 @@ function chatclean {
     param([Parameter(Position = 0)][string[]]$Provider, [switch]$Force)
     Invoke-ChatCli chatclean $PSBoundParameters
     if (Test-Path -LiteralPath $script:ChatTombPath) { Start-ChatGhostWatch }
+}
+
+function Start-ChatCliGhostWatch {
+    # the exe takes a rewritten chat back but watches nothing: the watch for
+    # one not yet written back is the shell's (Start-ChatGhostWatch)
+    if ([System.IO.File]::Exists($script:ChatTombPath)) { Start-ChatGhostWatch }
+}
+
+function ConvertTo-ChatFound {
+    # one line of chatfind's JSON as its object. The casts are the types
+    # scripts read: the editions' ConvertFrom-Json differ
+    param([string]$Line)
+    Set-StrictMode -Off
+    $o = $Line | ConvertFrom-Json
+    [pscustomobject][ordered]@{
+        Title = [string]$o.Title; Titled = [string]$o.Titled; Provider = [string]$o.Provider; Id = [string]$o.Id; Group = [string]$o.Group
+        Age = [string]$o.Age; LastAt = [string]$o.LastAt; Touched = [string]$o.Touched; MB = [double]$o.MB
+        First = [string]$o.First; Recent = [string]$o.Recent
+    }
+}
+
+function ConvertTo-ChatProviderRow {
+    # one line of chatproviders' JSON as its object; a CLI field there is
+    # none of stays $null
+    param([string]$Line)
+    Set-StrictMode -Off
+    $o = $Line | ConvertFrom-Json
+    [pscustomobject][ordered]@{
+        Provider = [string]$o.Provider; Present = [bool]$o.Present; Chats = [int]$o.Chats; MB = [double]$o.MB; Root = [string]$o.Root
+        Cli = $o.Cli; CliVersion = $o.CliVersion; CliFrom = $o.CliFrom; Warning = $o.Warning
+    }
+}
+
+function chatfind {
+    <#
+    .SYNOPSIS
+    Find local AI chat transcripts by title or message text.
+    .DESCRIPTION
+    Searches Claude Code, Copilot Chat, Codex, Gemini CLI and Antigravity CLI transcripts on this machine and
+    returns one object per match, so results can be piped. Also refreshes the
+    index that makes chatrm's tab completion instant.
+    .PARAMETER Text
+    Text to look for in the chat title and the first/last user messages.
+    .PARAMETER Provider
+    Limit the search: claude, copilot, codex, gemini, antigravity, copilotcli. Defaults to all of them.
+    .PARAMETER Deep
+    Match anywhere in the transcript rather than title and previews. Slower.
+    .PARAMETER All
+    Include subagent / workflow transcripts, which are hidden by default.
+    .PARAMETER AllProjects
+    Search every project rather than the one this directory belongs to.
+    .EXAMPLE
+    chatfind "brownout"
+    .EXAMPLE
+    chatfind gitignore -Provider copilot | Select-Object Title, Id, Age
+    .LINK
+    chatrm
+    #>
+    param(
+        [Parameter(Position = 0, ValueFromRemainingArguments)][string[]]$Text,
+        [string[]]$Provider,
+        [switch]$Deep,
+        [switch]$All,
+        [switch]$AllProjects
+    )
+    Invoke-ChatCli chatfind $PSBoundParameters | ForEach-Object { ConvertTo-ChatFound $_ }
+    Start-ChatCliGhostWatch
+}
+
+function chatproviders {
+    <#
+    .SYNOPSIS
+    Show which chat tools were found on this machine, and where they store chats.
+    .DESCRIPTION
+    For Claude Code, Codex, Antigravity and Copilot CLI, also the CLI chatq
+    runs their queued prompts with: its path, version, and where it was found -
+    on PATH, the VS Code extension's copy, agy's own install, or CHATQ_CLAUDE /
+    CHATQ_CODEX / CHATQ_ANTIGRAVITY / CHATQ_COPILOTCLI. Warning says when the
+    one on PATH is older than the extension's, which chatq would then not use.
+    #>
+    Invoke-ChatCli chatproviders | ForEach-Object { ConvertTo-ChatProviderRow $_ }
+}
+
+function chatindex {
+    <#
+    .SYNOPSIS
+    Rebuild the chat index that searches and tab completion run off.
+    .DESCRIPTION
+    Normally unnecessary: every chatfind refreshes the index incrementally,
+    re-reading only transcripts whose size or mtime changed. Use -Force to
+    discard what is cached and read every transcript again.
+    #>
+    param([string[]]$Provider, [switch]$Force)
+    Invoke-ChatCli chatindex $PSBoundParameters
+    Start-ChatCliGhostWatch
+}
+
+function chat {
+    <#
+    .SYNOPSIS
+    Cheat sheet for the chat commands. Type chat<Tab> to cycle through them.
+    #>
+    Invoke-ChatCli chat
+}
+
+function chatdigest {
+    <#
+    .SYNOPSIS
+    What each chat did since a time, in one screen.
+    .DESCRIPTION
+    Lists the chats that did anything since then, newest first: how long ago,
+    the project, the title and whether it is working, waits on you or is
+    idle; under it the last prompt typed, and - for a chat the queue sent
+    to - what data/logs/jobs.log says its jobs did. Reads each transcript's
+    tail only, through the index.
+    .PARAMETER Since
+    How far back: 12h, 1d (the default), 90m, or a time of day like 09:00 -
+    today's, or yesterday's while it is still ahead.
+    .PARAMETER Provider
+    Limit it: claude, copilot, codex, gemini, antigravity, copilotcli. Defaults to all of them.
+    .PARAMETER AllProjects
+    Every project rather than the one this directory belongs to.
+    .EXAMPLE
+    chatdigest
+    .EXAMPLE
+    chatdigest -Since 12h -AllProjects
+    .LINK
+    chatfind
+    #>
+    param(
+        [Parameter(Position = 0)][string]$Since = '1d',
+        [string[]]$Provider,
+        [switch]$AllProjects
+    )
+    Invoke-ChatCli chatdigest $PSBoundParameters
+    Start-ChatCliGhostWatch
+}
+
+function chatcache {
+    <#
+    .SYNOPSIS
+    Which chats' prompt cache is still warm, and for how long.
+    .DESCRIPTION
+    Claude keeps a chat's prompt cached for 5 minutes from the request that
+    brought its last reply, or 1 hour when that chat writes the longer
+    cache; each request that reads it starts the time again. Resume a chat while it is warm and the prompt
+    comes back cheap; once it is cold the whole prompt is paid for again.
+    Lists the chats of the last 24 hours whose cache is warm, soonest to
+    expire first: the time left, which cache it is, and how many tokens sit
+    in it - what a cold resume would send again - then how many are cold.
+    A chat at work right now is shown as that, with no countdown: it keeps
+    its cache warm itself. Read only. Claude only; Codex is not covered.
+    .PARAMETER AllProjects
+    Every project rather than the one this directory belongs to.
+    .PARAMETER Provider
+    claude (the default) or codex; codex is not covered and says so.
+    .EXAMPLE
+    chatcache
+    .EXAMPLE
+    chatcache -AllProjects
+    .LINK
+    chatusage
+    #>
+    param(
+        [switch]$AllProjects,
+        [ValidateSet('claude', 'codex')][string[]]$Provider
+    )
+    Invoke-ChatCli chatcache $PSBoundParameters
+    Start-ChatCliGhostWatch
+}
+
+function chatchanges {
+    <#
+    .SYNOPSIS
+    The files each turn of a chat changed.
+    .DESCRIPTION
+    For a chat, lists its last turns that changed files, newest last: the
+    time and the first line of the prompt, then each file the turn edited,
+    with how many edits it took and whether a Write created it. Paths are
+    relative to the chat's project folder. Read-only; it reads the
+    transcript's Edit, MultiEdit, Write and NotebookEdit calls, so a file
+    changed by a command (a Bash sed, a formatter, git) is not on it.
+
+    The chat is picked as chatq picks one: an id, a title or part of one;
+    with none given, the newest Claude chat of this project. Tab fills in
+    the title.
+
+    Subagents' edits are counted, in the turn that was current when the
+    subagent made them - a background agent that outlives its turn lands in
+    a later one. Claude chats only: Codex chats are not read yet, and the
+    command says so.
+    .PARAMETER Target
+    A chat id (a prefix is fine) or title. Left out: this project's newest
+    Claude chat.
+    .PARAMETER Turns
+    How many turns, counting the ones that changed files: 5 by default. The
+    turns that only talked are not listed.
+    .PARAMETER Since
+    Only edits made from then on: 12h, 1d, 90m, or a time of day like 09:00.
+    A turn prompted earlier that was still editing then is listed, with just
+    those edits. With it and no -Turns, every turn since then is listed.
+    .PARAMETER AllProjects
+    Look for the title in every project, not only this one's first.
+    .EXAMPLE
+    chatchanges
+    .EXAMPLE
+    chatchanges "Parser rewrite" -Turns 10
+    .EXAMPLE
+    chatchanges -Since 09:00
+    .LINK
+    chatdigest
+    #>
+    param(
+        [Parameter(Position = 0, ValueFromRemainingArguments)][string[]]$Target,
+        [ValidateRange(1, 1000)][int]$Turns = 5,
+        [string]$Since,
+        [switch]$AllProjects
+    )
+    Invoke-ChatCli chatchanges $PSBoundParameters
+    Start-ChatCliGhostWatch
+}
+
+function chatprompts {
+    <#
+    .SYNOPSIS
+    Saved prompts: keep a prompt under a name, queue or send it by name.
+    .DESCRIPTION
+    Without arguments lists the saved prompts - name, first line, the day
+    saved. chatprompts <name> prints one whole. chatq -Use <name> sends one
+    wherever -Prompt would (an existing chat, -New, -Every, -In, -At). The
+    text is copied into the job as any prompt is, so saving it again later
+    changes no job already queued - except a -Every series, which each time
+    takes the saved prompt as it is then (its own text if that is removed).
+    They live in data/prompts.json.
+    .PARAMETER Save
+    Save the prompt under this name (letters, digits . _ -, up to 40; case
+    does not matter, a name saved again is overwritten). The text follows
+    (blank space around it is trimmed); without it the editor opens, as
+    chatq's does with no -Prompt.
+    .PARAMETER Remove
+    Delete the saved prompt of this name.
+    .PARAMETER Name
+    With no switch: the prompt to print. With -Save: the text to save.
+    .EXAMPLE
+    chatprompts -Save review 'Review the diff since the last commit and list what is wrong'
+    .EXAMPLE
+    chatprompts -Save standup
+    .EXAMPLE
+    chatprompts review
+    .EXAMPLE
+    chatprompts -Remove review
+    .LINK
+    chatq
+    #>
+    param(
+        [Parameter(Position = 0, ValueFromRemainingArguments)][string[]]$Name,
+        [string]$Save,
+        [string]$Remove
+    )
+    Invoke-ChatCli chatprompts $PSBoundParameters
 }
 
 $script:ChatRunCompleter = {

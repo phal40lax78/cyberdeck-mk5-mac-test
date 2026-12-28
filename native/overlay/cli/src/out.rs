@@ -109,6 +109,10 @@ mod console {
 
 #[cfg(windows)]
 fn write(to: To, text: &str, colour: Colour, newline: bool) {
+    #[cfg(test)]
+    if capture::push(to == To::Err, text, newline) {
+        return;
+    }
     if !console::write(to, text, colour.sgr(), newline) {
         plain(to, text, newline);
     }
@@ -117,6 +121,10 @@ fn write(to: To, text: &str, colour: Colour, newline: bool) {
 #[cfg(not(windows))]
 fn write(to: To, text: &str, colour: Colour, newline: bool) {
     use std::io::IsTerminal as _;
+    #[cfg(test)]
+    if capture::push(to == To::Err, text, newline) {
+        return;
+    }
     let tty = match to {
         To::Out => std::io::stdout().is_terminal(),
         To::Err => std::io::stderr().is_terminal(),
@@ -133,6 +141,42 @@ fn plain(to: To, text: &str, newline: bool) {
         To::Out => write!(std::io::stdout(), "{text}{end}"),
         To::Err => write!(std::io::stderr(), "{text}{end}"),
     };
+}
+
+/// What a test's thread wrote, in place of the console: stderr's lines
+/// with `! ` before them.
+#[cfg(test)]
+pub mod capture {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static SAID: RefCell<Option<String>> = const { RefCell::new(None) };
+    }
+
+    pub fn start() {
+        SAID.with(|s| *s.borrow_mut() = Some(String::new()));
+    }
+
+    pub fn take() -> String {
+        SAID.with(|s| s.borrow_mut().take()).unwrap_or_default()
+    }
+
+    pub fn push(err: bool, text: &str, newline: bool) -> bool {
+        SAID.with(|s| {
+            let mut s = s.borrow_mut();
+            let Some(all) = s.as_mut() else {
+                return false;
+            };
+            if err {
+                all.push_str("! ");
+            }
+            all.push_str(text);
+            if newline {
+                all.push('\n');
+            }
+            true
+        })
+    }
 }
 
 /// A result's line.
@@ -159,6 +203,11 @@ pub fn error(text: &str) {
     write(To::Err, text, Colour::Yellow, true);
 }
 
+/// A line that is no result: stderr, in its colour.
+pub fn note(text: &str, colour: Colour) {
+    write(To::Err, text, colour, true);
+}
+
 /// A question, no newline after it.
 pub fn prompt(text: &str) {
     write(To::Err, text, Colour::Plain, false);
@@ -171,8 +220,8 @@ pub fn screen(text: &str) {
     let _ = std::io::stderr().flush();
 }
 
-/// The console's width in cells, 80 where it cannot be told.
-pub fn width() -> usize {
+/// The width a picker has on stderr's console, 80 where it cannot be told.
+pub fn screen_width() -> usize {
     #[cfg(windows)]
     {
         use windows::Win32::System::Console::{
@@ -194,6 +243,36 @@ pub fn width() -> usize {
 
 pub fn flush() {
     let _ = std::io::stdout().flush();
+}
+
+/// The cells a line may take: the console's width less one and 40 at least,
+/// 100 where there is no console, as the PowerShell's lists count it.
+pub fn width() -> usize {
+    columns().map_or(100, |c| c.saturating_sub(1).max(40))
+}
+
+#[cfg(windows)]
+fn columns() -> Option<usize> {
+    use windows::Win32::System::Console::{
+        CONSOLE_SCREEN_BUFFER_INFO, GetConsoleScreenBufferInfo, GetStdHandle, STD_OUTPUT_HANDLE,
+    };
+    let mut info = CONSOLE_SCREEN_BUFFER_INFO::default();
+    // SAFETY: a standard handle, and an answer written into a local
+    unsafe {
+        let h = GetStdHandle(STD_OUTPUT_HANDLE).ok()?;
+        GetConsoleScreenBufferInfo(h, &mut info).ok()?;
+    }
+    usize::try_from(info.srWindow.Right - info.srWindow.Left + 1).ok()
+}
+
+#[cfg(unix)]
+fn columns() -> Option<usize> {
+    // SAFETY: an ioctl that fills the struct it is given
+    let size = unsafe {
+        let mut size: libc::winsize = std::mem::zeroed();
+        (libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &mut size) == 0).then_some(size)
+    }?;
+    (size.ws_col > 0).then_some(usize::from(size.ws_col))
 }
 
 /// [Get-ChatCells](src/discoverability.ps1): console cells, Hangul and CJK
@@ -241,6 +320,19 @@ pub fn cell(text: &str, width: usize) -> String {
     used += 3;
     kept.push_str(&" ".repeat(width.saturating_sub(used)));
     kept
+}
+
+/// [cell] -NoPad: cut as it cuts, never padded; nothing for no room.
+pub fn clipped(s: &str, width: i64) -> String {
+    if width <= 0 {
+        String::new()
+    } else if cells(s) <= width as usize {
+        s.to_string()
+    } else {
+        // cell() pads a wide character's odd cell out
+        let c = cell(s, width as usize);
+        c.trim_end_matches(' ').to_string()
+    }
 }
 
 #[cfg(test)]

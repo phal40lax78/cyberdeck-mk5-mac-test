@@ -13,8 +13,8 @@
 //! range), and drops that one entry.
 //!
 //! What only a person reads, so unit tests written from the PowerShell pin
-//! it (spec D11). Left out as nothing here reads them: Get-ChatqUsage's
-//! `Windows` and `AsOf`, which chatqlist, the phone's Status and its board use.
+//! it (spec D11). chatqlist's usage line ([Footer::list_usage]) is made here
+//! too, over the same windows.
 
 use crate::look::DOT;
 use chatq_core::blockscan::{
@@ -26,6 +26,7 @@ use chatq_core::culture::Culture;
 use chatq_core::fsx::read_json;
 use chatq_core::jobs::get_jobs;
 use chatq_core::json::{eq_str, get, ps_return, to_ps_string, truthy};
+use chatq_core::pace;
 use chatq_core::paths::{Paths, folder_key, join};
 use chatq_core::phoneboard::overlay_fresh;
 use chatq_core::time::{Flavour, Instant, Zone};
@@ -37,8 +38,15 @@ use std::path::{Path, PathBuf};
 /// Read-ChatqTail's size for a rollout: the last 256 KiB.
 const TAIL: u64 = 262_144;
 
-/// A window's `Label` and `ResetsAt`.
-type WindowRef = (String, Option<Instant>);
+/// One of Get-ChatqUsage's `Windows`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UsageWindow {
+    pub label: String,
+    pub resets_at: Option<Instant>,
+    /// 0 once the reset has passed
+    pub percent: f64,
+    pub limited: bool,
+}
 
 /// One provider's line of Get-ChatqUsage: its parts (`5h 42%`) and when the
 /// figure was read, which decides whether a live one replaces an older one.
@@ -47,8 +55,8 @@ pub struct UsageEntry {
     /// `Claude`, `Codex`, `Copilot` or `Antigravity`
     pub provider: &'static str,
     pub parts: Vec<String>,
-    /// each part's `Label` and `ResetsAt`, in the order of `parts`
-    pub windows: Vec<WindowRef>,
+    /// the numbers behind each part, in the order of `parts`
+    pub windows: Vec<UsageWindow>,
     /// `AsOfAt`
     pub at: Option<Instant>,
 }
@@ -91,6 +99,9 @@ fn limited_labels(blocks: &[(String, Block)], provider: &str) -> Vec<&'static st
     }
     out
 }
+
+/// A part and the numbers behind it.
+type Shaped = (String, UsageWindow);
 
 /// A rollout's snapshot: its windows and the time of the record they are in.
 type Snapshot = (Vec<Window>, Option<Instant>);
@@ -196,6 +207,27 @@ impl Footer<'_> {
         Ok(format!("{label} {}%", round_int(percent)?))
     }
 
+    /// [Footer::part] with the numbers behind it. `held` is the source's own
+    /// `Limited`.
+    fn window(
+        &self,
+        label: &str,
+        percent: f64,
+        resets_at: Option<Instant>,
+        held: bool,
+    ) -> Result<Shaped, String> {
+        let text = self.part(label, percent, resets_at)?;
+        let passed = resets_at.is_some_and(|r| r <= self.now);
+        let percent = if passed { 0.0 } else { percent };
+        let window = UsageWindow {
+            label: label.to_string(),
+            resets_at,
+            percent,
+            limited: percent >= 100.0 || (!passed && held),
+        };
+        Ok((text, window))
+    }
+
     /// `Get-ChatqHomeDir 'codex' $CodexHome`: the set home, else `~/.codex`.
     fn codex_home_dir(&self) -> String {
         match self.codex_home.filter(|h| !h.is_empty()) {
@@ -221,10 +253,7 @@ impl Footer<'_> {
         };
         let (parts, windows) = from_utilization(get(Some(&u), "utilization"), self.fl, self.zone)?
             .iter()
-            .map(|w| {
-                let p = self.part(&w.label, w.percent, w.resets_at)?;
-                Ok((p, (w.label.to_string(), w.resets_at)))
-            })
+            .map(|w| self.window(&w.label, w.percent, w.resets_at, false))
             .collect::<Result<(Vec<_>, Vec<_>), String>>()?;
         if parts.is_empty() {
             return Ok(None);
@@ -240,7 +269,7 @@ impl Footer<'_> {
 
     /// The parts of a live entry, either provider's: each of its windows
     /// that has a label, and each one's label and reset.
-    fn live_parts(&self, lu: &Value) -> Result<(Vec<String>, Vec<WindowRef>), String> {
+    fn live_parts(&self, lu: &Value) -> Result<(Vec<String>, Vec<UsageWindow>), String> {
         let mut parts = Vec::new();
         let mut windows = Vec::new();
         for w in items(get(Some(lu), "windows")) {
@@ -255,8 +284,9 @@ impl Footer<'_> {
                 ps_double(get(Some(w), "percent"))?
             };
             let label = to_ps_string(get(Some(w), "label"));
-            parts.push(self.part(&label, pc, rs)?);
-            windows.push((label, rs));
+            let (part, window) = self.window(&label, pc, rs, truthy(get(Some(w), "limited")))?;
+            parts.push(part);
+            windows.push(window);
         }
         Ok((parts, windows))
     }
@@ -315,10 +345,7 @@ impl Footer<'_> {
         };
         let (parts, windows) = windows
             .iter()
-            .map(|w| {
-                let p = self.part(w.label, w.percent, w.resets_at)?;
-                Ok((p, (w.label.to_string(), w.resets_at)))
-            })
+            .map(|w| self.window(w.label, w.percent, w.resets_at, false))
             .collect::<Result<(Vec<_>, Vec<_>), String>>()?;
         if parts.is_empty() {
             return Ok(None);
@@ -434,13 +461,13 @@ impl Footer<'_> {
             .parts
             .iter()
             .zip(&u.windows)
-            .map(|(p, (label, resets_at))| {
-                let p = if held.contains(&label.as_str()) {
-                    format!("{label} limited")
+            .map(|(p, w)| {
+                let p = if held.contains(&w.label.as_str()) {
+                    format!("{} limited", w.label)
                 } else {
                     p.clone()
                 };
-                match resets_at.and_then(|r| time_left(r, self.now)) {
+                match w.resets_at.and_then(|r| time_left(r, self.now)) {
                     Some(left) => format!("{p} ({left})"),
                     None => p,
                 }
@@ -453,6 +480,64 @@ impl Footer<'_> {
             _ => String::new(),
         };
         format!("{} {}{old}", u.provider, windows.join(", "))
+    }
+
+    /// chatqlist's usage line ([Write-ChatqList](src/alerts.ps1)) after its
+    /// `usage`: each provider's windows, a full one with when it resets,
+    /// `limited` for one `blocks` hold, the time left, when it runs out at
+    /// the pace so far (not from a figure 10 minutes old), and when the
+    /// figure was read. None where there is no figure.
+    pub fn list_usage(&self, blocks: &[(String, Block)]) -> Option<String> {
+        let all: Vec<String> = self
+            .usage()
+            .iter()
+            .map(|u| self.list_entry(u, &limited_labels(blocks, u.provider)))
+            .collect();
+        (!all.is_empty()).then(|| all.join("  \u{00B7}  "))
+    }
+
+    fn list_entry(&self, u: &UsageEntry, held: &[&str]) -> String {
+        let old =
+            u.at.is_some_and(|at| self.now - at >= Duration::minutes(10));
+        let ms = |t: Instant| t.timestamp_millis();
+        let windows: Vec<String> = u
+            .parts
+            .iter()
+            .zip(&u.windows)
+            .map(|(text, w)| {
+                let held = held.contains(&w.label.as_str());
+                let full = w.resets_at.filter(|_| w.percent >= 100.0);
+                let mut p = match full {
+                    _ if held => format!("{} limited", w.label),
+                    Some(r) => format!("{text}, resets {}", self.clock_label(r)),
+                    None => text.clone(),
+                };
+                // the pace is the unchanged part's alone
+                let plain = p == *text;
+                if let Some(left) = w.resets_at.and_then(|r| time_left(r, self.now)) {
+                    p = format!("{p} ({left})");
+                }
+                let out = match (w.resets_at, u.at) {
+                    (Some(r), Some(at)) if plain && !old => {
+                        pace::pace(&w.label, w.percent, w.limited, ms(r), ms(at), ms(self.now))
+                            .and_then(|x| x.out)
+                            .and_then(chrono::DateTime::from_timestamp_millis)
+                    }
+                    _ => None,
+                };
+                if let Some(out) = out {
+                    let when = board::clock_time(out, self.now, self.zone);
+                    p = format!("{p} - runs out ~{when}");
+                }
+                p
+            })
+            .collect();
+        let as_of = u.at.map_or_else(String::new, |at| {
+            let stale = if old { " - stale" } else { "" };
+            format!(" (as of {}{stale})", self.clock_label(at))
+        });
+        let windows = windows.join(" \u{00B7} ");
+        format!("{} {windows}{as_of}", u.provider)
     }
 
     /// The usage line of [Get-ChatqPhoneStatusReport](src/phone.ps1): every
@@ -478,7 +563,7 @@ impl Footer<'_> {
         for u in self.usage() {
             let held = limited_labels(&blocks, u.provider);
             if u.parts.iter().all(|p| p.ends_with(" 0%"))
-                && !u.windows.iter().any(|(l, _)| held.contains(&l.as_str()))
+                && !u.windows.iter().any(|w| held.contains(&w.label.as_str()))
             {
                 continue;
             }

@@ -12,10 +12,15 @@ base64 = "0.22.1"
 chatq-core = { path = "../../crates/chatq-core" }
 # the watch loop `chatqrun -Foreground` runs in its own process
 chatqd = { path = "../../crates/chatqd" }
+# chatqlist's usage line, over the alert footer's readers
+chatq-send = { path = "../../crates/chatq-send" }
 # the one delete of a chat, the launcher's detached start, which hands a child
 # no handle, and what the extension's words reuse of the panel's collector
 chatq-overlay-collect = { path = "../collect" }
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+# NFC, as a title typed on a Mac arrives decomposed
+icu_normalizer = { version = "2.3.0", default-features = false, features = ["compiled_data"] }
+regex = "1.13.1"
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 
 [target.'cfg(windows)'.dependencies]

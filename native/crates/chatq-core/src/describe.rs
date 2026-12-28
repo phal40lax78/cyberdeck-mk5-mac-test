@@ -188,7 +188,7 @@ fn lower_invariant(c: char) -> char {
 /// Select-ChatDistinctRun: a text that is the one before it, by its first 80
 /// UTF-16 units less everything that is no word character, lower-cased, is
 /// dropped. The first is always kept.
-fn distinct_run(texts: Vec<String>) -> Vec<String> {
+pub fn distinct_run(texts: Vec<String>) -> Vec<String> {
     let mut out = Vec::new();
     let mut prev: Option<Vec<u16>> = None;
     for t in texts {

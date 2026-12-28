@@ -9,7 +9,7 @@ use chatq_core::time::Zone;
 use serde_json::{Value, json};
 
 /// JSON with every character past ASCII as `\uXXXX`.
-fn ascii(v: &Value) -> String {
+pub fn ascii(v: &Value) -> String {
     let mut s = String::new();
     for c in v.to_string().chars() {
         if c.is_ascii() {

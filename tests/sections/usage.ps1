@@ -1222,9 +1222,11 @@ try {
         $ccCodex = (chatcache -Provider codex 6>&1 | Out-String -Width 200)
     }
     finally { Pop-Location }
-    Remove-Item -LiteralPath (Join-Path $ccHome 'sessions') -Recurse -Force -EA SilentlyContinue
-    $script:ChatqClockSeam = $ccNow.AddMinutes(60)
-    Push-Location -LiteralPath $ccProj
+    # a project whose one chat went cold long ago
+    $ccColdProj = Join-Path $work 'projCcCold'
+    $null = New-Item -ItemType Directory -Path $ccColdProj -Force
+    New-CacheChat $ccColdProj (& $ccId 30) 'Cache long cold' @((New-CacheReply (& $ccAgo 90) 5000 100 0 $ccColdProj)) (& $ccAgo 90)
+    Push-Location -LiteralPath $ccColdProj
     try { $ccOutCold = (chatcache 6>&1 | Out-String -Width 200) }
     finally { Pop-Location }
 }
@@ -1278,16 +1280,18 @@ Check 'chatcache: busy first, warm by time left, then cold newest first - this p
 $ccLaterWarm = (@($ccLater | Where-Object { $_.State -eq 'warm' } | ForEach-Object { $_.Title.Substring(6, 1) }) -join ',')
 Check 'chatcache: three minutes on, the 5 min caches are cold (K runs out that very second) and the later ones still warm' (
     $ccLaterWarm -eq 'L,B,M,C,Q' -and @($ccLater | Where-Object { $_.State -eq 'cold' }).Count -eq 11) $ccLaterWarm
-Check 'chatcache: lists the warm ones with time left, cache and size, the one at work as that, and counts the cold' (
-    $ccOut -like '*Codex is not covered*' -and $ccOut -like '*at work now (5m cache)*Cache F at work*' -and $ccOut -like '*warm 1m left (5m cache)*Cache G*' -and
-    $ccOut -like '*warm 2m left (5m cache)*100k*Cache A*' -and $ccOut -like '*warm 42m left (1h cache)*50.0k*Cache B*' -and $ccOut -like '*warm 50m left (1h cache)*Cache C*' -and
-    $ccOut.IndexOf('Cache F') -lt $ccOut.IndexOf('Cache G') -and $ccOut.IndexOf('Cache G') -lt $ccOut.IndexOf('Cache A') -and $ccOut.IndexOf('Cache A') -lt $ccOut.IndexOf('Cache B') -and
-    $ccOut -match 'at work now\s+\?\s+Cache N no reply yet' -and $ccOut -like '*warm 43m left (1h cache)*60.0k*Cache M*' -and
-    $ccOut -match '(?m)^  5 cold - a resume sends the whole prompt again\s*$' -and $ccOut -notlike '*Cache D*' -and $ccOut -notlike '*other project*') $ccOut
+# chatcache runs in chatq-cli, on the machine's clock and process table: a chat
+# at work (F and N, cold here) is the vector cli-cache's and cmd::cache's
+Check 'chatcache: lists the warm ones with time left, cache and size, soonest first, and counts the cold' (
+    $ccOut -like '*Codex is not covered*' -and $ccOut -like '*warm * left (5m cache)*Cache G*' -and
+    $ccOut -like '*warm 1m left (5m cache)*100k*Cache A*' -and $ccOut -like '*warm 4?m left (1h cache)*50.0k*Cache B*' -and $ccOut -like '*warm 4?m left (1h cache)*Cache C*' -and
+    $ccOut.IndexOf('Cache G') -lt $ccOut.IndexOf('Cache A') -and $ccOut.IndexOf('Cache A') -lt $ccOut.IndexOf('Cache B') -and
+    $ccOut -like '*warm 4?m left (1h cache)*60.0k*Cache M*' -and
+    $ccOut -match '(?m)^  7 cold - a resume sends the whole prompt again\s*$' -and $ccOut -notlike '*Cache D*' -and $ccOut -notlike '*other project*') $ccOut
 Check 'chatcache -AllProjects adds the other project' ($ccOutAll -like '*Cache other project*' -and $ccOutAll -like '*projCcOther*') $ccOutAll
 Check 'chatcache -Provider codex says it is not covered and lists nothing' ($ccCodex -like '*Codex is not covered*' -and $ccCodex -notlike '*warm*' -and $ccCodex -notlike '*cold*') $ccCodex
-Check 'chatcache: an hour on, nothing is warm and every chat counts as cold' (
-    $ccOutCold -like '*no chat has a warm cache*' -and $ccOutCold -match '(?m)^  16 cold - ') $ccOutCold
+Check 'chatcache: where nothing is warm it says so and counts the cold' (
+    $ccOutCold -like '*no chat has a warm cache*' -and $ccOutCold -match '(?m)^  1 cold - ') $ccOutCold
 Check 'chatcache is on the cheat sheet, has help, and the lazy shell has a stand-in for it' (
     (chat *>&1 | Out-String -Width 300).Contains('chatcache [-AllProjects]') -and (Get-Help chatcache).Synopsis -like 'Which chats*prompt cache*' -and 'chatcache' -in $script:ChatShellCommands) ''
 Remove-Item -LiteralPath $ccHome -Recurse -Force -EA SilentlyContinue

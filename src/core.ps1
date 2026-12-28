@@ -508,22 +508,6 @@ function Sync-ChatIndexPs {
     return $mine
 }
 
-function chatindex {
-    <#
-    .SYNOPSIS
-    Rebuild the chat index that searches and tab completion run off.
-    .DESCRIPTION
-    Normally unnecessary: every chatfind refreshes the index incrementally,
-    re-reading only transcripts whose size or mtime changed. Use -Force to
-    discard what is cached and read every transcript again.
-    #>
-    param([string[]]$Provider, [switch]$Force)
-    Set-StrictMode -Off
-    $rows = Sync-ChatIndex -Provider $Provider -Force:$Force
-    $names = if ($Provider) { $Provider } else { @($script:ChatProviders.Keys) }
-    Write-Host "indexed $($rows.Count) chats from: $($names -join ', ')"
-}
-
 #endregion
 
 #region generic helpers -------------------------------------------------------

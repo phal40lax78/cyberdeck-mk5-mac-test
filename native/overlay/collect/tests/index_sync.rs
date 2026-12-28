@@ -335,6 +335,7 @@ fn step(
         codex: w.data.join("codex"),
         gemini: w.data.join("gemini"),
         copilot: w.data.join("copilot"),
+        code_user: w.data.join("code-user"),
     };
     let out = sync_ask(&w.data, &homes, env, now, &ask_of(st));
     if let Some(e) = &out.save_error {

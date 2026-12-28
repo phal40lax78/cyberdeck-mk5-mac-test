@@ -14,7 +14,7 @@ Section 'thin: the commands chatq-cli runs'
 $tnBase = Join-Path $sb 'thin'
 $tnRoot = Join-Path $tnBase 'root'
 $null = New-Item -ItemType Directory -Path (Join-Path $tnRoot 'data\queue'), (Join-Path $tnRoot 'data\logs') -Force
-$tnNames = 'chatarchive', 'chatclean', 'chatconsole', 'chatqlog', 'chatrestore', 'chatrm', 'chatrun', 'chatruns', 'chatusage'
+$tnNames = 'chat', 'chatarchive', 'chatcache', 'chatchanges', 'chatclean', 'chatconsole', 'chatdigest', 'chatfind', 'chatindex', 'chatprompts', 'chatproviders', 'chatqlist', 'chatqlog', 'chatqrm', 'chatqrun', 'chatrestore', 'chatrm', 'chatrun', 'chatruns', 'chatusage'
 $tnCliWas = $env:CHATQ_CLI
 
 Check 'the thin commands keep their help' (
@@ -224,7 +224,7 @@ foreach ($tnN in $tnNames) {
     }
 }
 $tnHave = @($tnDesc.PSObject.Properties.Name | Sort-Object) -join ','
-Check 'chatq-cli describe has the five commands and every parameter of their param blocks: name, type, position, range and set' (
+Check 'chatq-cli describe has the thin commands and every parameter of their param blocks: name, type, position, range and set' (
     -not $tnBad -and $tnHave -ceq ($tnNames -join ',')) "$tnHave; $($tnBad -join '; ')"
 
 # --- the request --------------------------------------------------------------

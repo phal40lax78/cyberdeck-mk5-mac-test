@@ -400,6 +400,7 @@ impl Shell {
             codex: codex_home(),
             gemini: gemini_home(),
             copilot: copilot_home(),
+            code_user: std::path::PathBuf::new(),
         };
         st.sync_began = Some(now);
         st.syncs = gen_no;

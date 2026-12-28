@@ -761,34 +761,4 @@ function Get-ChatProviderHeld {
     return $null
 }
 
-function chatproviders {
-    <#
-    .SYNOPSIS
-    Show which chat tools were found on this machine, and where they store chats.
-    .DESCRIPTION
-    For Claude Code, Codex, Antigravity and Copilot CLI, also the CLI chatq
-    runs their queued prompts with: its path, version, and where it was found -
-    on PATH, the VS Code extension's copy, agy's own install, or CHATQ_CLAUDE /
-    CHATQ_CODEX / CHATQ_ANTIGRAVITY / CHATQ_COPILOTCLI. Warning says when the
-    one on PATH is older than the extension's, which chatq would then not use.
-    #>
-    Set-StrictMode -Off
-    $script:ChatProviders.GetEnumerator() | ForEach-Object {
-        $files = @(& $_.Value.Discover)
-        # VS Code's Copilot Chat has no CLI chatq can resume a chat with
-        $cli = if ($_.Key -in 'claude', 'codex', 'antigravity', 'copilotcli') { Get-ChatqCliReport $_.Key } else { $null }
-        [pscustomobject]@{
-            Provider   = $_.Key
-            Present    = Test-Path -LiteralPath $_.Value.Root
-            Chats      = $files.Count
-            MB         = [math]::Round((($files | Measure-Object Length -Sum).Sum) / 1MB, 1)
-            Root       = $_.Value.Root
-            Cli        = $cli.Path
-            CliVersion = $cli.Version
-            CliFrom    = $cli.Where
-            Warning    = $cli.Warn
-        }
-    }
-}
-
 #endregion

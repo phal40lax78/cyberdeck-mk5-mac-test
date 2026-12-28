@@ -108,6 +108,8 @@ fn parse(argv: &[OsString]) -> Result<Args, Stop> {
             codex: codex.ok_or(Stop::Usage)?,
             gemini: gemini.ok_or(Stop::Usage)?,
             copilot: copilot.ok_or(Stop::Usage)?,
+            // [Provider::parse] takes no copilot
+            code_user: PathBuf::new(),
         },
         ask,
     })

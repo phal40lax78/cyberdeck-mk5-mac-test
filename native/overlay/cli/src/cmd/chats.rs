@@ -54,6 +54,7 @@ fn world(r: &Request) -> World {
         codex: env.env.codex_home.clone(),
         gemini: places.gemini.clone(),
         copilot: env.env.copilot_home.clone(),
+        code_user: places.code_user.clone(),
     };
     let mut seams = RemoveSeams::real();
     // under the test root alone: a folder there stands for the bin, the
@@ -419,7 +420,7 @@ fn walk_line(cmd: &str, x: &Row, at: usize, of: usize, twin: bool, fl: Flavour) 
     if twin {
         head += &format!("  {} {:.2}MB", x.group, x.size as f64 / 1_048_576.0);
     }
-    let room = out::width().saturating_sub(1 + out::cells(&tail));
+    let room = out::screen_width().saturating_sub(1 + out::cells(&tail));
     clipped(&head, room) + &tail
 }
 
@@ -433,7 +434,7 @@ fn list_line(x: &Row, fl: Flavour) -> String {
         age(&x.when, fl),
         x.size as f64 / 1_048_576.0
     );
-    clipped(&text, out::width().saturating_sub(7))
+    clipped(&text, out::screen_width().saturating_sub(7))
 }
 
 /// One of several, or None. With no console the matches are listed and none
@@ -945,7 +946,7 @@ fn old_chats(w: &World, r: &Request, needle: &str, days: i64) -> Result<Vec<Row>
         let stamp = chatq_core::time::stamp_utc((*t).into());
         out::line(&clipped(
             &format!("  {:>4}  {}  {}", age(&stamp, w.fl), x.title, x.id8()),
-            out::width().saturating_sub(1),
+            out::screen_width().saturating_sub(1),
         ));
     }
     if r.flag("WhatIf") {
@@ -1312,6 +1313,7 @@ mod tests {
                 codex: dir.join("codex"),
                 gemini: dir.join("gemini"),
                 copilot: dir.join("copilot"),
+                code_user: dir.join("code"),
             },
             data: dir.join("data"),
             fl: Flavour::Core,

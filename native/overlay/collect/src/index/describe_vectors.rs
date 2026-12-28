@@ -1,5 +1,6 @@
 //! native/vectors/index-describe.json (tests/vectors/index-describe.ps1):
-//! [super::gemini], [super::copilotcli] and [super::antigravity] against their
+//! [super::gemini], [super::copilotcli], [super::antigravity] and
+//! [super::copilot] against their
 //! providers' Discover, Describe and Test-ChatIndexRowCurrent, and
 //! [chatq_core::copilot::workspace] against Read-CopilotCliWorkspace, under
 //! both flavours. A unit test and no tests/*_vectors.rs: the two modules are
@@ -18,7 +19,7 @@ mod common;
 #[allow(unsafe_code)]
 mod agydb;
 
-use super::{antigravity, copilotcli, csv, gemini};
+use super::{antigravity, copilot, copilotcli, csv, gemini};
 use crate::types::Env;
 use chatq_core::copilot::workspace;
 use chatq_core::live::index::read_index;
@@ -136,10 +137,10 @@ fn no_copy_left(data: &Path) {
 
 fn chats(input: &Value, data: &Path, fl: Flavour) -> Value {
     let provider = s(&input["provider"]);
-    let home = data.join(if provider == "copilotcli" {
-        ".copilot"
-    } else {
-        ".gemini"
+    let home = data.join(match provider {
+        "copilotcli" => ".copilot",
+        "copilot" => "code-user",
+        _ => ".gemini",
     });
     fs::create_dir_all(&home).expect("a home");
     for f in list(&input["files"]) {
@@ -157,6 +158,7 @@ fn chats(input: &Value, data: &Path, fl: Flavour) -> Value {
     let found = match provider {
         "gemini" => gemini::discover(&home),
         "copilotcli" => copilotcli::discover(&home),
+        "copilot" => copilot::discover(&home),
         _ => antigravity::discover(&home),
     };
     let listed: Vec<String> = found
@@ -174,6 +176,7 @@ fn chats(input: &Value, data: &Path, fl: Flavour) -> Value {
             let rec = match provider {
                 "gemini" => gemini::describe(f, &env, &roots),
                 "copilotcli" => copilotcli::describe(f, &env),
+                "copilot" => copilot::describe(f, &env),
                 _ => antigravity::describe(f, &env, &mut sums),
             };
             rec.map(|r| super::row_of(provider, f, r, zone))
@@ -200,6 +203,8 @@ fn chats(input: &Value, data: &Path, fl: Flavour) -> Value {
         .map(|row| match provider {
             "gemini" => gemini::row_current(row, &home),
             "copilotcli" => copilotcli::row_current(row, fl),
+            // an unchanged file is all there is to it
+            "copilot" => true,
             _ => antigravity::row_current(row, &mut sums, fl),
         })
         .collect();

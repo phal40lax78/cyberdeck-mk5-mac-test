@@ -1,11 +1,12 @@
 # tests/vectors/index-describe.ps1: native/vectors/index-describe.json, the
-# gemini, copilotcli and antigravity providers of the index
-# (native/overlay/collect/src/index/gemini.rs, copilotcli.rs and antigravity.rs,
+# gemini, copilotcli, antigravity and (VS Code) copilot providers of the index
+# (native/overlay/collect/src/index/gemini.rs, copilotcli.rs, antigravity.rs
+# and copilot.rs,
 # their runner describe_vectors.rs beside them): Discover, Describe and
 # Test-ChatIndexRowCurrent. Two kinds:
 #
 # - chats: input {provider, zone, files, after, remove}. The files are written
-#   under a home of the case's own (.copilot, else .gemini); found is what the
+#   under a home of the case's own (.copilot, code-user, else .gemini); found is what the
 #   provider's Discover lists, as paths under that home; csv is what
 #   Sync-ChatIndexPs -Provider <it> leaves in data/chat-index.csv, so Describe's
 #   whole row is pinned, an empty Cwd apart from a missing one (null where
@@ -93,6 +94,13 @@ function New-NvIddDb($Rows, $Wal = $null, [string]$Store = 'antigravity-cli', [s
     return $d
 }
 
+# --- VS Code Copilot's session ------------------------------------------------
+function New-NvIddSession([string[]]$Said, [string]$Extra = '', [string]$Hash = 'h1', [string]$Id = 'c0c0', [string]$Mtime = '2026-11-02T00:00:00Z') {
+    $requests = (@(foreach ($s in $Said) { '{"requestId":"r","message":{"text":"' + $s + '","parts":[]},"response":[]}' }) -join ',')
+    New-NvIddFile "workspaceStorage/$Hash/chatSessions/$Id.json" @('{"version":3,"requests":[' + $requests + ']' + $Extra + '}') $Mtime
+}
+function New-NvIddFolder([string]$Json, [string]$Hash = 'h1') { New-NvIddFile "workspaceStorage/$Hash/workspace.json" @($Json) }
+
 # --- expansion and answers ----------------------------------------------------
 function Write-NvIddFile([string]$Root, $F) {
     $p = $Root
@@ -159,15 +167,18 @@ function Write-NvIddDb([string]$Home_, $D, [string]$Data) {
 
 function Invoke-NvIddChats($In, [string]$Data) {
     $provider = [string]$In.provider
-    $at = Join-Path $Data $(if ($provider -eq 'copilotcli') { '.copilot' } else { '.gemini' })
+    $at = Join-Path $Data $(if ($provider -eq 'copilotcli') { '.copilot' } elseif ($provider -eq 'copilot') { 'code-user' } else { '.gemini' })
     $null = New-Item -ItemType Directory -Path $at -Force
     $wasGemini = $script:ChatGeminiHome
     $wasCopilot = $script:ChatCopilotCliHome
+    $wasCode = $script:ChatCodeUser
     $wasAgy = @($script:ChatAgyHome, $script:ChatAgyStores)
     $out = @{}
     try {
         $script:ChatGeminiHome = $at
         $script:ChatCopilotCliHome = $at
+        $script:ChatCodeUser = $at
+        $script:ChatWorkspaceNames = @{}
         $script:ChatAgyHome = Join-Path $at 'antigravity-cli'
         $script:ChatAgyStores = [ordered]@{ 'antigravity-cli' = $script:ChatAgyHome; antigravity = (Join-Path $at 'antigravity') }
         $script:ChatAgySums = @{}
@@ -200,6 +211,8 @@ function Invoke-NvIddChats($In, [string]$Data) {
     finally {
         $script:ChatGeminiHome = $wasGemini
         $script:ChatCopilotCliHome = $wasCopilot
+        $script:ChatCodeUser = $wasCode
+        $script:ChatWorkspaceNames = @{}
         $script:ChatAgyHome, $script:ChatAgyStores = $wasAgy
         $script:ChatAgySums = @{}
         $script:ChatAgySumsAt = @{}
@@ -292,6 +305,30 @@ Register-NvVector 'index-describe' 'Discover, Describe and Test-ChatIndexRowCurr
     New-NvIddChats 'gemini: current, no Cwd and no projects.json' 'gemini' @($bare)
     New-NvIddChats 'gemini: current, a Cwd whatever projects.json says' 'gemini' @($bare, $work) @(Get-NvIddProjects '{"projects":{}}' '2026-11-03T00:00:00Z')
     New-NvIddChats 'gemini: current, an empty Cwd and a newer projects.json' 'gemini' @($bare, (New-NvIddFile 'tmp/proj/.project_root' @(''))) @(Get-NvIddProjects '{}' '2026-11-03T00:00:00Z')
+
+    # --- copilot (VS Code) ------------------------------------------------------
+    $folder = New-NvIddFolder '{"folder":"file:///d%3A/work/My%20App"}'
+    $chatOf = { param($name, $session, $more = @()) New-NvIddChats "copilot: $name" 'copilot' (@($session) + @($more)) }
+    New-NvIddChats 'copilot: no workspaceStorage, no chats' 'copilot' @()
+    New-NvIddChats 'copilot: only <hash>/chatSessions/*.json is listed' 'copilot' @(
+        (New-NvIddSession @('in one')),
+        (New-NvIddSession @('in two') '' 'h2' 'beef'),
+        (New-NvIddFile 'workspaceStorage/h1/chatSessions/newer.jsonl' @('{"kind":0}')),
+        (New-NvIddFile 'workspaceStorage/h1/other.json' @('{}')),
+        (New-NvIddFile 'workspaceStorage/h3/chatSessions/sub/deep.json' @('{}')))
+    & $chatOf 'the first prompt is the title, three first and three last' (New-NvIddSession @('one', 'two', 'two', 'three', 'four', 'five') ',"creationDate":1793500000000,"lastMessageDate":1793503600000') @($folder)
+    & $chatOf 'a custom title' (New-NvIddSession @('hello') ',"customTitle":"Named \"here\"","creationDate":1793500000000') @($folder)
+    & $chatOf 'noise and blanks are no prompts, white space runs' (New-NvIddSession @('<hint>', '   ', 'Caveat: below', '  the \t real\n one  ')) @($folder)
+    & $chatOf 'no request: (empty), the file''s time' (New-NvIddSession @()) @($folder)
+    & $chatOf 'no workspace.json: the storage folder''s name' (New-NvIddSession @((U '\uD55C\uAE00')))
+    & $chatOf 'a workspace.json with no folder' (New-NvIddSession @('x')) @(New-NvIddFolder '{"workspace":"file:///d%3A/a.code-workspace"}')
+    & $chatOf 'a workspace.json that is no JSON' (New-NvIddSession @('x')) @(New-NvIddFolder '{"folder":')
+    & $chatOf 'a Hangul folder, percent encoded' (New-NvIddSession @('x')) @(New-NvIddFolder '{"folder":"file:///d%3A/work/%ED%95%9C%EA%B8%80"}')
+    $fill = [ordered]@{ head = '{"response":"'; repeat = 'y'; count = 600000; tail = '",' }
+    & $chatOf 'a split file, the first prompts in the head and the last in the tail' (New-NvIddFile 'workspaceStorage/h1/chatSessions/big.json' @(
+            '{"requests":[{"message":{"text":"at the start"}},', $fill, '"x":1},', $fill, $fill, '"y":1},{"message":{"text":"at the end"}}],"customTitle":"In the tail"}')) @($folder)
+    & $chatOf 'a split file with no prompt in its head is read whole' (New-NvIddFile 'workspaceStorage/h1/chatSessions/big.json' @(
+            '{"requests":[', $fill, '"x":1},{"message":{"text":"only after the head"}},', $fill, $fill, '"x":1}]}')) @($folder)
 
     # --- copilotcli -------------------------------------------------------------
     $events = Get-NvIddEvents
