@@ -116,7 +116,7 @@ pub fn run(
     let Ok(live) = cx.live() else {
         return doubt(ask.archive, "the open chats cannot be told");
     };
-    if working_in_background(&cx, ask, &live) {
+    if working_in_background(&cx, ask.sid, ask.transcript, &live) {
         return kept(format!(
             "that chat still has work running in the background - {act} it once that ends"
         ));
@@ -151,7 +151,7 @@ pub fn run(
 
 /// Every entry of the registry there to be read: one that is not would be a
 /// chat at work taken for a closed one.
-fn registry_reads(env: &RemoveEnv) -> bool {
+pub(super) fn registry_reads(env: &RemoveEnv) -> bool {
     let dir = env.env.claude_home.join("sessions");
     let files = match std::fs::read_dir(&dir) {
         Ok(rd) => rd,
@@ -170,12 +170,10 @@ fn registry_reads(env: &RemoveEnv) -> bool {
 
 /// An idle chat's workflow, agent or shell dies with it, and the registry
 /// says nothing of them: the overlay's own reading, whole.
-fn working_in_background(cx: &Cx, ask: &Ask, live: &[Entry]) -> bool {
+pub(super) fn working_in_background(cx: &Cx, sid: &str, transcript: &Path, live: &[Entry]) -> bool {
     let own: Vec<Entry> = live
         .iter()
-        .filter(|e| {
-            ieq(&e.session_id, ask.sid) && (e.kind.is_empty() || ieq(&e.kind, "interactive"))
-        })
+        .filter(|e| ieq(&e.session_id, sid) && (e.kind.is_empty() || ieq(&e.kind, "interactive")))
         .cloned()
         .collect();
     if own.is_empty() {
@@ -183,10 +181,10 @@ fn working_in_background(cx: &Cx, ask: &Ask, live: &[Entry]) -> bool {
     }
     let mut texts = TextState::default();
     let entry = TextEntry {
-        path: Some(ask.transcript.to_path_buf()),
+        path: Some(transcript.to_path_buf()),
         ..TextEntry::default()
     };
-    texts.text.insert(ask.sid.to_string(), entry);
+    texts.text.insert(sid.to_string(), entry);
     let e = &cx.env.env;
     let seams = cx.seams.seams();
     let mut pass = Pass::start(cx.now(), e.zone);
@@ -201,7 +199,7 @@ fn working_in_background(cx: &Cx, ask: &Ask, live: &[Entry]) -> bool {
         &seams,
         e,
     );
-    out.contains_key(ask.sid)
+    out.contains_key(sid)
 }
 
 /// The job holds ([Test-ChatJobsHold](src/chatrm.ps1)) of one chat: the
@@ -212,8 +210,19 @@ pub(super) struct Jobs<'a> {
     pub(super) paths: chatq_core::paths::Paths,
     pub(super) sid: &'a str,
     pub(super) archive: bool,
-    /// the auto-continue's jobs set aside while the chat goes, by id
+    /// the thread a Codex chat's row is a rollout of: its jobs too
+    also: Option<String>,
+    /// `-DropJobs`: every job of the chat goes with it
+    drop_all: bool,
+    /// the jobs set aside while the chat goes, by id; given back where
+    /// nothing has taken them when this is dropped
     aside: RefCell<Vec<String>>,
+}
+
+impl Drop for Jobs<'_> {
+    fn drop(&mut self) {
+        self.give_back();
+    }
 }
 
 /// What a job set aside says, and who set it, on the job.
@@ -234,14 +243,26 @@ impl<'a> Jobs<'a> {
             paths,
             sid,
             archive,
+            also: None,
+            drop_all: false,
             aside: RefCell::default(),
         }
+    }
+
+    pub(super) fn of_thread(mut self, thread: Option<String>) -> Jobs<'a> {
+        self.also = thread;
+        self
+    }
+
+    pub(super) fn dropping(mut self, all: bool) -> Jobs<'a> {
+        self.drop_all = all;
+        self
     }
 }
 
 impl Jobs<'_> {
     /// The chat's jobs, or None where the queue will not all read.
-    fn all(&self) -> Option<Vec<Value>> {
+    pub(super) fn all(&self) -> Option<Vec<Value>> {
         let e = &self.env.env;
         match std::fs::read_dir(&self.env.queue_dir) {
             Ok(rd) => {
@@ -261,7 +282,10 @@ impl Jobs<'_> {
         let all = chatq_core::jobs::get_jobs(&self.env.queue_dir, e.fl, e.zone);
         Some(
             all.into_iter()
-                .filter(|j| ieq(&text(get(Some(j), "sessionId")), self.sid))
+                .filter(|j| {
+                    let of = text(get(Some(j), "sessionId"));
+                    ieq(&of, self.sid) || self.also.as_deref().is_some_and(|a| ieq(&of, a))
+                })
                 .collect(),
         )
     }
@@ -279,19 +303,23 @@ impl Jobs<'_> {
         } else {
             "chatrm"
         };
+        if self.drop_all {
+            return Some(format!("{t} is kept - a job queued for it would not go."));
+        }
         Some(format!(
             "{t} has {} queued for it - kept. {drop} -DropJobs drops them first.",
             nums.join(" ")
         ))
     }
 
-    /// The auto-continue's queued job set aside: `failed`, which nothing
-    /// runs, so that no watcher starts it while the chat goes, and whole, so
-    /// that a chat kept after all has it back.
+    /// A queued job that goes with the chat, the auto-continue's or under
+    /// `-DropJobs` any, set aside: `failed`, which nothing runs, so that no
+    /// watcher starts it while the chat goes, and whole, so that a chat kept
+    /// after all has it back.
     fn set_aside(&self, job: &Value) {
         let id = text(get(Some(job), "id"));
         let done = update_job(&self.paths, &id, self.env.env.fl, |j| {
-            if !parked_continue(j) {
+            if !self.goes(j) {
                 return false;
             }
             let why = get(Some(j), "why").cloned().unwrap_or(Value::Null);
@@ -305,6 +333,10 @@ impl Jobs<'_> {
         if matches!(done, Ok(Updated::Saved(_))) {
             self.aside.borrow_mut().push(id);
         }
+    }
+
+    fn goes(&self, j: &Value) -> bool {
+        parked_continue(j) || (self.drop_all && state(j, "queued"))
     }
 
     /// A job set aside as it was, where nothing has changed it since.
@@ -329,32 +361,72 @@ impl Jobs<'_> {
         }
     }
 
-    /// The jobs set aside go for good, each as it was queued.
+    /// The chat is gone: the jobs set aside go for good, each as it was
+    /// queued, and under `-DropJobs` every other job of the chat.
     fn let_go(&self) {
         let e = &self.env.env;
+        let remove = |j: &Value| {
+            chatq_core::jobstore::remove_job(&self.paths, j, BY, e.fl, e.zone, (self.seams.now)());
+        };
         for id in self.aside.take() {
             self.put_back(&id);
             let jobs = chatq_core::jobs::read_jobs(&self.env.queue_dir, e.fl);
             if let Some(j) = jobs.iter().find(|j| text(get(Some(j), "id")) == id) {
-                chatq_core::jobstore::remove_job(
-                    &self.paths,
-                    j,
-                    BY,
-                    e.fl,
-                    e.zone,
-                    (self.seams.now)(),
-                );
+                remove(j);
+            }
+        }
+        if self.drop_all {
+            for j in self.all().unwrap_or_default() {
+                remove(&j);
             }
         }
     }
 
-    /// The auto-continue's queued jobs are set aside, then what else is
-    /// queued or running keeps the chat: what to say then, and those jobs go.
-    /// Err where the queue will not all read; nothing is left set aside.
+    /// `-DropJobs`: a running job of the chat is stopped and waited for.
+    /// False where its run does not end; Err where the queue will not read.
+    fn stop_runs(&self) -> Result<bool, ()> {
+        let e = &self.env.env;
+        let alive = chatq_core::fsx::lock_held(&self.paths.lock());
+        for j in self.all().ok_or(())? {
+            if state(&j, "running") {
+                let at = (e.fl, e.zone, (self.seams.now)());
+                let _ = chatq_core::jobedit::stop_run(&self.paths, &j, at, alive);
+            }
+        }
+        let start = std::time::Instant::now();
+        while self.all().ok_or(())?.iter().any(|j| state(j, "running")) {
+            if start.elapsed() > std::time::Duration::from_secs(20) {
+                return Ok(false);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        Ok(true)
+    }
+
+    /// The queued jobs that go with the chat are set aside, then what else
+    /// is queued or running keeps it: what to say then. Err where the queue
+    /// will not all read; nothing is left set aside.
     fn drop_and_check(&self, t: &str) -> Result<Option<String>, ()> {
-        let jobs = self.all().ok_or(())?;
-        for j in jobs.iter().filter(|j| parked_continue(j)) {
-            self.set_aside(j);
+        let aside = |jobs: &[Value]| {
+            for j in jobs.iter().filter(|j| self.goes(j)) {
+                self.set_aside(j);
+            }
+        };
+        aside(&self.all().ok_or(())?);
+        if self.drop_all {
+            match self.stop_runs() {
+                Ok(true) => aside(&self.all().ok_or(())?),
+                Ok(false) => {
+                    self.give_back();
+                    return Ok(Some(format!(
+                        "{t}: its run has not stopped yet - try again in a moment."
+                    )));
+                }
+                Err(()) => {
+                    self.give_back();
+                    return Err(());
+                }
+            }
         }
         let Some(jobs) = self.all() else {
             self.give_back();

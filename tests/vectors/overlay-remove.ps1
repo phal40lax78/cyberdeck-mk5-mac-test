@@ -244,6 +244,24 @@ function Invoke-NvOverlayRemoveRun($In, [string]$Dir, [scriptblock]$Do) {
             [IO.File]::WriteAllBytes((Join-Path $script:NvOverlayRemoveAcksDir "$([int]$a.pid).json"), $script:NvUtf8.GetBytes((ConvertTo-NvJson $o -Compress)))
         }
     }
+    # the delete itself is chatq-cli's (Remove-ChatSession runs forget-chat), and
+    # the Rust runner tests it. Here, in the case's own folder, a stand-in that
+    # leaves what it leaves: the files gone, the tombstone, the index row
+    function Remove-ChatSession {
+        param($Hit, [string]$ConfigDir)
+        $script:ChatForgetWhy = $null
+        $path = $Hit.File.FullName
+        $extras = @(Get-ClaudeLeftovers $Hit.File)
+        Remove-Item -LiteralPath $path -Force -EA SilentlyContinue
+        if (Test-Path -LiteralPath $path) {
+            $script:ChatForgetWhy = '"' + (Format-ChatTitle $Hit.Record.Title 40) + '" is held open by another process - nothing deleted.'
+            return $false
+        }
+        foreach ($p in $extras) { if ($p -and (Test-Path -LiteralPath $p)) { Remove-Item -LiteralPath $p -Recurse -Force -EA SilentlyContinue } }
+        Add-ChatTombstone $path
+        Remove-ChatIndexRow $path
+        return $true
+    }
     function Get-Process {
         [CmdletBinding()] param([int]$Id, [string[]]$Name)
         if ($Name) {

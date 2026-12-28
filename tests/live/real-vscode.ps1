@@ -541,41 +541,6 @@ $S['ext.5'] = @{ What = 'S30.13: editor.open pinned to a tab, primaryEditor.open
         Out-VsHand $id 'a real Claude Code 2.1.282 or later: that primaryEditor.open still exists and takes a session id'
     } }
 
-# --- S30.14  a Codex chat in the same window ------------------------------------------------
-
-$S['ext.6'] = @{ What = 'S30.14: Get-ChatCodexBusy reads a Codex rollout - writing, an open turn held, a dead one'; Run = {
-        $id = 'ext.6'
-        $sb = New-VsSandbox 'ext6'
-        $cmd = @"
-`$p = '$($sb.Out.Replace("'", "''"))\rollout-test.jsonl'
-`$utf8 = New-Object System.Text.UTF8Encoding `$false
-`$ev = { param([datetime]`$At, `$Pl) ([ordered]@{ timestamp = `$At.ToUniversalTime().ToString('o'); type = 'event_msg'; payload = `$Pl } | ConvertTo-Json -Compress -Depth 6) + "`n" }
-`$head = ([ordered]@{ timestamp = (Get-Date).AddHours(-1).ToUniversalTime().ToString('o'); type = 'session_meta'; payload = [ordered]@{ id = '01900000-0000-7000-8000-0000000000e1'; cwd = 'C:\work\projA' } } | ConvertTo-Json -Compress -Depth 6) + "`n"
-`$held = { param([string]`$P, [scriptblock]`$Do) `$h = [System.IO.FileStream]::new(`$P, 'Open', 'ReadWrite', ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete)); try { & `$Do } finally { `$h.Dispose() } }
-`$ten = (Get-Date).AddMinutes(-10)
-`$o = [ordered]@{}
-[System.IO.File]::WriteAllText(`$p, `$head + (& `$ev (Get-Date) ([ordered]@{ type = 'agent_message'; message = 'working' })), `$utf8)
-`$o.writing = (Get-ChatCodexBusy `$p).Why
-[System.IO.File]::WriteAllText(`$p, `$head, `$utf8)
-`$o.touched = [bool](Get-ChatCodexBusy `$p)
-[System.IO.File]::WriteAllText(`$p, `$head + (& `$ev `$ten ([ordered]@{ type = 'task_started'; turn_id = 't1' })), `$utf8)
-`$b = & `$held `$p { Get-ChatCodexBusy `$p }
-`$o.turn = `$b.Why
-`$o.turnAt = [Math]::Abs((`$b.At - `$ten).TotalSeconds) -lt 2
-`$o.dead = [bool](Get-ChatCodexBusy `$p)
-[System.IO.File]::WriteAllText(`$p, `$head + (& `$ev `$ten ([ordered]@{ type = 'task_started'; turn_id = 't1' })) + (& `$ev `$ten.AddMinutes(1) ([ordered]@{ type = 'task_complete'; turn_id = 't1' })), `$utf8)
-`$o.done = [bool](& `$held `$p { Get-ChatCodexBusy `$p })
-'RESULT ' + (`$o | ConvertTo-Json -Compress)
-"@
-        $r = Invoke-RealPs $sb 'codex' $cmd
-        $o = Get-VsResult $r
-        if (-not $o) { [void](Assert-RealCheck $id $false "no result (child exit $($r.Exit)): $($r.Err)"); return }
-        [void](Assert-RealCheck $id ($o.writing -eq 'writing' -and $o.touched -eq $false) "a record written just now is busy (writing); a file only touched is not")
-        [void](Assert-RealCheck $id ($o.turn -eq 'turn' -and $o.turnAt -eq $true) "an open task_started with a codex holding the rollout is busy, from its start: $($o.turn)")
-        [void](Assert-RealCheck $id ($o.dead -eq $false -and $o.done -eq $false) 'the same turn with no holder is dead; a turn ended by its task_complete is not busy')
-        Out-VsHand $id 'a real Codex chat working in the same window: that the busy judgement of a turn quiet on disk longer than it looks back may read idle'
-    } }
-
 # --- S30.20  the chip after a Show it not taken ----------------------------------------------
 
 $S['ext.7'] = @{ What = 'S30.20: the chip after a Show it not taken - closed and opened again, said in the log'; Run = {

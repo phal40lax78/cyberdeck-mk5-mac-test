@@ -143,8 +143,12 @@ pub fn start(s: &Sender, carry: &mut Carry, qr: bool, quick: bool) -> Result<Don
             _ => false,
         };
         if bad && path.exists() {
-            match fs::rename(&path, path.with_file_name("replies.json.bad")) {
-                Ok(()) => moved = true,
+            let aside = path.with_file_name("replies.json.bad");
+            match fs::rename(&path, &aside) {
+                Ok(()) => {
+                    fsx::make_private(&aside);
+                    moved = true;
+                }
                 Err(e) => why = e.to_string(),
             }
         }

@@ -1864,11 +1864,12 @@ fn parse(bytes: &[u8], fl: Flavour) -> Result<Option<Value>, String> {
 }
 
 /// [Save-ChatqReplyState](src/phone.ps1): [ReplyState::to_json] saved as
-/// [Save-ChatqJson](src/queue.ps1) saves, by [fsx::save_text].
+/// [Save-ChatqJson](src/queue.ps1) saves, by [fsx::save_private]: a pair
+/// candidate's key is in it.
 pub fn save(path: &Path, state: &ReplyState, hours: f64, now: Instant) -> Result<(), Error> {
     let v = state.to_json(hours, now)?;
     let text = serde_json::to_string_pretty(&v).map_err(|e| Error::Io(io::Error::other(e)))?;
-    fsx::save_text(path, &text).map_err(Error::Io)
+    fsx::save_private(path, &text).map_err(Error::Io)
 }
 
 /// [Use-ChatqReplyState](src/phone.ps1): replies.lock held from the read

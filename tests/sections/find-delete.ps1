@@ -190,15 +190,16 @@ $agNew = ((chatq -New $projA 'x' -Prompt 'hello' -Provider antigravity -Worktree
 Check 'antigravity: a new chat in a worktree is refused, nothing queued (a worktree is a Claude chat''s)' ($agNew -like '*-Worktree is for a Claude chat - nothing queued*') $agNew
 Check 'antigravity: a deferred job waits for another session, in words' (
     (Format-ChatqDeferWhy ([pscustomobject]@{ deferWhy = 'antigravity-held' })) -eq 'open in another Antigravity session - close it there')
-# chatrm deletes an Antigravity chat through agy (1.6.8, Remove-ChatAgySession): agy
-# conversations clean --yes <id> (the fake answers it, tests/fake-agent.ps1), then the
-# brain folder agy leaves. Every case that deletes uses a throwaway chat under the CLI
-# home - agA, agB and agC are what the sections after this one still read - and the
-# fake records each run in a fresh FAKE_RECORD folder: no argv.txt there means agy
-# was never run. The console wraps a long line at the host's width: read it as one.
+# chatrm puts an Antigravity chat's database and brain folder into the bin
+# (collect::remove::take), and only then has agy drop its own entry: agy
+# conversations clean --yes <id> (the fake answers it, tests/fake-agent.ps1; with
+# the .db in the bin it says "not found"). Every case that deletes uses a
+# throwaway chat under the CLI home - agA, agB and agC are what the sections after
+# this one still read - and the fake records each run in a fresh FAKE_RECORD
+# folder: no argv.txt there means agy was never run. The console wraps a long line
+# at the host's width: read it as one.
 $agRec = Join-Path $sb 'agy-clean-rec'
 $agMade = [System.Collections.Generic.List[object]]::new()
-$agSeconds = $script:ChatAgyCleanSeconds
 $agLast = Get-Content -LiteralPath (Join-Path $agRoot 'cache\last_conversations.json') -Raw
 function New-AgThrow([string]$Tag, [switch]$NoDb) {
     $id = [guid]::NewGuid().ToString()
@@ -214,14 +215,15 @@ function New-AgThrow([string]$Tag, [switch]$NoDb) {
     return $o
 }
 function Set-AgRec([string]$Name) { $env:FAKE_RECORD = Join-Path $agRec $Name; return $env:FAKE_RECORD }
+function Test-InBin([string]$Name) { @(Get-ChildItem -LiteralPath (Join-Path $sb 'bin') -Filter "*-$Name" -EA SilentlyContinue).Count -gt 0 }
 function Get-AgTake([string]$Target) { ((chatrm $Target -NoWait *>&1 | Out-String) -replace '\r?\n', '') }
 function New-AgHit([string]$Path, [string]$Id) {
     $file = if (Test-Path -LiteralPath $Path) { Get-Item -LiteralPath $Path } else { [pscustomobject]@{ FullName = $Path } }
     [pscustomobject]@{ Provider = 'antigravity'; File = $file; Record = [pscustomobject]@{ Id = $Id; Title = 'strict probe' } }
 }
-$homeL = $null
 $idE = ''
 try {
+    Set-CliCode @($PID)
     # a queued job keeps the chat before anything of agy is asked (Test-ChatJobsHold)
     $r = Set-AgRec 'jobs'
     $agHold = New-ChatqJob -Row $agBy[$agB] -Prompt 'hold it'
@@ -244,10 +246,10 @@ try {
     $r = Set-AgRec 't3'
     $agOut = Get-AgTake $t3.Id
     $tomb = if (Test-Path -LiteralPath $script:ChatTombPath) { [System.IO.File]::ReadAllText($script:ChatTombPath, $utf8) } else { '' }
-    Check 'antigravity: chatrm runs agy conversations clean --yes <id>, takes the brain folder, drops the row and says deleted' (
+    Check 'antigravity: chatrm puts the .db and the brain folder into the bin, then runs agy conversations clean --yes <id>, drops the row and says deleted' (
         $inBefore -eq 1 -and (Read-TestFile (Join-Path $r 'argv.txt')) -eq "conversations`nclean`n--yes`n$($t3.Id)" -and
-        $agOut -like '*deleted*agy throwaway T3*' -and $agOut -notlike '*KEPT*' -and
-        -not (Test-Path -LiteralPath $t3.Brain) -and -not (Test-Path -LiteralPath $t3.Db) -and -not (Test-Path -LiteralPath $t3.Lock) -and
+        $agOut -like '*deleted*agy throwaway T3*' -and $agOut -notlike '*KEPT*' -and $agOut -notlike '*may still list*' -and
+        -not (Test-Path -LiteralPath $t3.Brain) -and -not (Test-Path -LiteralPath $t3.Db) -and (Test-InBin $t3.Id) -and (Test-InBin "$($t3.Id).db") -and
         -not @(Get-ChatIndex | Where-Object { $_.Id -eq $t3.Id }).Count -and $tomb.Contains($t3.Path)) $agOut
     # an agy chat is in no VS Code list, so a delete of it alone advises no reload
     Check 'antigravity: a delete of only an agy chat prints no VS Code reload advice' (
@@ -272,7 +274,7 @@ try {
     $null = New-Item -ItemType Directory -Path $t5.Lock
     $agOut = Get-AgTake $t5.Id
     Check 'antigravity: a presence lock chatq cannot look at keeps the chat, in fixed words, and agy is not run' (
-        $agOut -like '*KEPT*agy throwaway T5*' -and $agOut -like '*could not tell whether agy has it open - nothing deleted*' -and -not (Test-Path -LiteralPath (Join-Path $r 'argv.txt')) -and
+        $agOut -like '*KEPT*agy throwaway T5*' -and $agOut -like '*could not tell whether agy has*open - nothing deleted*' -and -not (Test-Path -LiteralPath (Join-Path $r 'argv.txt')) -and
         (Test-Path -LiteralPath $t5.Brain) -and (Test-Path -LiteralPath $t5.Db)) $agOut
     Remove-Item -LiteralPath $t5.Lock -Force
 
@@ -283,15 +285,7 @@ try {
     Check 'antigravity: a chat agy no longer has ("not found") goes on to its folder, found by title too' (
         (Test-Path -LiteralPath (Join-Path $r 'argv.txt')) -and $agOut -like '*deleted*agy throwaway T6*' -and $agOut -notlike '*KEPT*' -and -not (Test-Path -LiteralPath $t6.Brain)) $agOut
 
-    # agy says it cleaned but the .db is still there
-    $t7 = New-AgThrow 'T7'
-    $r = Set-AgRec 't7'
-    $env:FAKE_AGY_CLEAN_KEEP = '1'
-    try { $agOut = Get-AgTake $t7.Id } finally { Remove-Item env:FAKE_AGY_CLEAN_KEEP -EA SilentlyContinue }
-    Check 'antigravity: a clean that left the .db is not believed, the chat is kept' (
-        $agOut -like '*KEPT*agy throwaway T7*' -and $agOut -like '*agy still keeps it - nothing deleted*' -and (Test-Path -LiteralPath $t7.Brain) -and (Test-Path -LiteralPath $t7.Db)) $agOut
-
-    # a failure says its exit code and never agy's words
+    # agy's drop fails after the files are in the bin: said, without its words
     $t8 = New-AgThrow 'T8'
     $r = Set-AgRec 't8'
     $mark = 'someone@agy-marker.example C:\Users\agy-marker-name\secret'
@@ -299,43 +293,28 @@ try {
     $env:FAKE_AGY_CLEAN_ERR = "error: $mark"
     try { $agOut = Get-AgTake $t8.Id } finally { Remove-Item env:FAKE_AGY_CLEAN_EXIT, env:FAKE_AGY_CLEAN_ERR -EA SilentlyContinue }
     $leak = @(Get-ChildItem -LiteralPath (Join-Path $script:ChatRoot 'data') -Recurse -File -EA SilentlyContinue | Select-String -Pattern 'agy-marker' -SimpleMatch -List -EA SilentlyContinue)
-    Check 'antigravity: a failed clean keeps the chat and says agy''s exit code only - its text is nowhere' (
-        $agOut -like '*KEPT*agy throwaway T8*' -and $agOut -like '*agy exited 2 - nothing deleted*' -and $agOut -notlike '*agy-marker*' -and -not $leak.Count -and
-        (Test-Path -LiteralPath $t8.Brain) -and (Test-Path -LiteralPath $t8.Db)) "$agOut / $($leak.Path -join ',')"
+    Check 'antigravity: a failed clean leaves the chat deleted and says agy may still list it - agy''s text is nowhere' (
+        $agOut -like '*deleted*agy throwaway T8*' -and $agOut -like '*agy may still list it*' -and $agOut -notlike '*agy-marker*' -and -not $leak.Count -and
+        -not (Test-Path -LiteralPath $t8.Brain) -and (Test-InBin $t8.Id)) "$agOut / $($leak.Path -join ',')"
 
-    # a hung agy is stopped with everything it started
-    $t9 = New-AgThrow 'T9'
-    $r = Set-AgRec 't9'
-    $env:FAKE_AGY_CLEAN_HANG = '120'
-    $script:ChatAgyCleanSeconds = 2
-    $sw = [Diagnostics.Stopwatch]::StartNew()
-    try { $agOut = Get-AgTake $t9.Id } finally { Remove-Item env:FAKE_AGY_CLEAN_HANG -EA SilentlyContinue; $script:ChatAgyCleanSeconds = $agSeconds }
-    $took = $sw.Elapsed.TotalSeconds
-    $fakePid = try { [int](Read-TestFile (Join-Path $r 'pid.txt')) } catch { 0 }
-    $until = (Get-Date).AddSeconds(8)
-    while ($fakePid -and (Get-Process -Id $fakePid -EA SilentlyContinue) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 200 }
-    Check 'antigravity: an agy that gives no answer in time is killed and the chat kept' (
-        $fakePid -gt 0 -and -not (Get-Process -Id $fakePid -EA SilentlyContinue) -and $took -lt 30 -and
-        $agOut -like '*KEPT*agy throwaway T9*' -and $agOut -like '*agy gave no answer in 2 s - nothing deleted*' -and (Test-Path -LiteralPath $t9.Brain) -and (Test-Path -LiteralPath $t9.Db)) "$agOut / pid $fakePid / $took s"
-
-    # the folder will not go (a process holds the transcript): LOCKED once agy is done, and
-    # run again the chat is "not found" in agy and only the folder is left
+    # the folder will not go (a process holds the transcript): the database is in
+    # the bin, the chat kept and agy not asked; run again, the folder follows
     $t10 = New-AgThrow 'T10'
     $null = Sync-ChatIndex -Provider antigravity
     $r = Set-AgRec 't10a'
     $hold = [System.IO.File]::Open($t10.Path, 'Open', 'Read', 'Read')
     try { $agOut = Get-AgTake $t10.Id } finally { $hold.Dispose() }
-    Check 'antigravity: a folder a process holds is LOCKED, after agy cleaned its .db, and the row stays' (
-        $agOut -like '*LOCKED*agy throwaway T10*' -and $agOut -like '*still on disk - another process has it open*' -and $agOut -notlike '*deleted*' -and
-        -not (Test-Path -LiteralPath $t10.Db) -and (Test-Path -LiteralPath $t10.Path) -and @(Get-ChatIndex | Where-Object { $_.Id -eq $t10.Id }).Count -eq 1) $agOut
+    Check 'antigravity: a folder a process holds keeps the chat, its database already in the bin, the row stays and agy is not run' (
+        $agOut -like '*KEPT*agy throwaway T10*' -and $agOut -like '*folder stays*' -and $agOut -like '*database is in the bin*' -and $agOut -notlike '*deleted  *' -and
+        -not (Test-Path -LiteralPath $t10.Db) -and (Test-Path -LiteralPath $t10.Path) -and -not (Test-Path -LiteralPath (Join-Path $r 'argv.txt')) -and
+        @(Get-ChatIndex | Where-Object { $_.Id -eq $t10.Id }).Count -eq 1) $agOut
     $r = Set-AgRec 't10b'
     $agOut = Get-AgTake $t10.Id
-    Check 'antigravity: once the hold is gone, chatrm again goes through "not found" to deleted' (
+    Check 'antigravity: once the hold is gone, chatrm again deletes it' (
         $agOut -like '*deleted*agy throwaway T10*' -and (Test-Path -LiteralPath (Join-Path $r 'argv.txt')) -and -not (Test-Path -LiteralPath $t10.Brain) -and
         -not @(Get-ChatIndex | Where-Object { $_.Id -eq $t10.Id }).Count) $agOut
 
-    # a read-only file in the folder is no process holding it: .NET Framework's
-    # Directory.Delete throws on one, so the flag is cleared first
+    # a read-only file in the folder is no process holding it
     $t12 = New-AgThrow 'T12'
     $null = Sync-ChatIndex -Provider antigravity
     $r = Set-AgRec 't12'
@@ -347,8 +326,8 @@ try {
         $agOut -like '*deleted*agy throwaway T12*' -and $agOut -notlike '*LOCKED*' -and $agOut -notlike '*another process*' -and
         -not (Test-Path -LiteralPath $t12.Brain) -and -not @(Get-ChatIndex | Where-Object { $_.Id -eq $t12.Id }).Count) $agOut
 
-    # strictness: the folder is deleted recursively, so only exactly agy's layout is taken
-    $t11 =New-AgThrow 'T11'
+    # strictness: a folder goes whole, so only exactly agy's layout is taken
+    $t11 = New-AgThrow 'T11'
     $r = Set-AgRec 't11'
     $idA = [guid]::NewGuid().ToString()
     $rootA = Join-Path $sb 'agy-strict-a'
@@ -356,10 +335,9 @@ try {
     $idE = [guid]::NewGuid().ToString()
     $rootE = Join-Path $sb 'agy-strict-target'
     $pathE = New-FakeAgy $idE @((Get-AgUser 0 'agy strict e' 0)) 4 -Root $rootE
-    $homeL = Join-Path $sb 'agy-strict-link'
-    $null = New-Item -ItemType Directory -Path (Join-Path $homeL 'brain'), (Join-Path $homeL 'conversations') -Force
-    $null = New-Item -ItemType Junction -Path (Join-Path $homeL "brain\$idE") -Target (Join-Path $rootE "brain\$idE")
-    $pathL = Join-Path $homeL "brain\$idE\.system_generated\logs\transcript.jsonl"
+    # a brain folder of the right name that is a link to another
+    $null = New-Item -ItemType Junction -Path (Join-Path $agRoot "brain\$idE") -Target (Join-Path $rootE "brain\$idE")
+    $pathL = Join-Path $agRoot "brain\$idE\.system_generated\logs\transcript.jsonl"
     $shallow = Join-Path $t11.Brain '.system_generated\transcript.jsonl'
     [System.IO.File]::WriteAllText($shallow, "{}`n", $utf8)
     $strict = [ordered]@{
@@ -369,20 +347,21 @@ try {
         'an id that is no GUID'                 = New-AgHit $t11.Path '*'
         'a path too short for the layout'       = New-AgHit 'C:\transcript.jsonl' $t11.Id
         'a transcript that is not in logs'      = New-AgHit $shallow $t11.Id
-        'a brain folder that is a link'         = New-AgHit $pathL $idE
     }
     foreach ($k in $strict.Keys) {
         $agOut = ((Remove-ChatSession $strict[$k] *>&1 | Out-String) -replace '\r?\n', '')
         Check "antigravity: $k is kept, agy is not run" ($agOut -like '*KEPT*strict probe*' -and $agOut -like '*not in a folder agy keeps its chats in - nothing deleted*' -and $agOut -notlike '*deleted  *') $agOut
     }
+    $agOut = ((Remove-ChatSession (New-AgHit $pathL $idE) *>&1 | Out-String) -replace '\r?\n', '')
+    Check 'antigravity: a brain folder that is a link is kept' ($agOut -like '*KEPT*strict probe*' -and $agOut -like '*reached through a link*' -and $agOut -notlike '*deleted  *') $agOut
     Check 'antigravity: and not one of them touched a file, or ran agy' (
         (Test-Path -LiteralPath $pathA) -and (Test-Path -LiteralPath $pathE) -and (Test-Path -LiteralPath $pathL) -and (Test-Path -LiteralPath $t11.Path) -and (Test-Path -LiteralPath $t11.Db) -and
         -not (Test-Path -LiteralPath (Join-Path $r 'argv.txt')))
 }
 finally {
-    foreach ($n in 'FAKE_RECORD', 'FAKE_AGY_CLEAN_HANG', 'FAKE_AGY_CLEAN_EXIT', 'FAKE_AGY_CLEAN_ERR', 'FAKE_AGY_CLEAN_KEEP') { Remove-Item "env:$n" -EA SilentlyContinue }
-    $script:ChatAgyCleanSeconds = $agSeconds
-    if ($homeL -and (Test-Path -LiteralPath (Join-Path $homeL "brain\$idE"))) { [System.IO.Directory]::Delete((Join-Path $homeL "brain\$idE")) }
+    foreach ($n in 'FAKE_RECORD', 'FAKE_AGY_CLEAN_EXIT', 'FAKE_AGY_CLEAN_ERR') { Remove-Item "env:$n" -EA SilentlyContinue }
+    Set-CliCode @()
+    if ($idE -and (Test-Path -LiteralPath (Join-Path $agRoot "brain\$idE"))) { [System.IO.Directory]::Delete((Join-Path $agRoot "brain\$idE")) }
     foreach ($m in $agMade) {
         Remove-ChatTombstone $m.Path
         foreach ($f in $m.Brain, $m.Db, $m.Lock) { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Recurse -Force -EA SilentlyContinue } }
@@ -472,45 +451,18 @@ $fh = [System.IO.File]::Open($pLock, 'Open', 'Read', 'Read')
 try { chatrm 'Locked open chat' -Force -NoWait *> $null } finally { $fh.Dispose() }
 Check 'a locked transcript keeps its leftovers' ((Test-Path -LiteralPath $pLock) -and (Test-Path -LiteralPath $lockHist))
 
-# into the Recycle Bin, by the overlay's exe: a stand-in, so nothing is put in
-# the real one. The transcript is asked for first and alone, then what it
-# leaves; 1 is a file still held, any other failure deletes as without an exe
-$rbWas = @{ Exe = ${function:Get-ChatRecycleExe}; Run = ${function:Invoke-ChatqProcess} }
-$script:RbAsked = @()
-$script:RbCode = 0
-try {
-    Set-Item function:Get-ChatRecycleExe { 'C:\x\chatq-overlay.exe' }
-    Set-Item function:Invoke-ChatqProcess {
-        param([string]$Exe, [string[]]$ArgList, [int]$TimeoutSec, [scriptblock]$OnLine)
-        # chatrm asks claude for its agents by this function too: no part of this
-        if ($ArgList[0] -ne '--recycle') { return [pscustomobject]@{ ExitCode = 1; Stopped = $null } }
-        $script:RbAsked += , $ArgList
-        if ($script:RbCode -eq 0) { $ArgList | Select-Object -Skip 1 | ForEach-Object { Remove-Item -LiteralPath $_ -Recurse -Force } }
-        [pscustomobject]@{ ExitCode = $script:RbCode; Stopped = $null }
-    }
-    $rbBad = @()
-    foreach ($c in @(0, $false, 2), @(1, $true, 1), @(101, $false, 1)) {
-        $script:RbCode = $c[0]
-        $script:RbAsked = @()
-        $rbId = [guid]::NewGuid().ToString()
-        $rbPath = New-FakeChat $projA $rbId "Recycle probe $($c[0])" 1 @('bin me')
-        $rbHist = Join-Path $claudeHome "file-history\$rbId"
-        $null = New-Item -ItemType Directory -Path $rbHist -Force
-        $rbOut = (chatrm $rbId -Force -NoWait *>&1 | Out-String)
-        $rbFirst = @($script:RbAsked[0])
-        if ((Test-Path -LiteralPath $rbPath) -ne $c[1] -or (Test-Path -LiteralPath $rbHist) -ne $c[1] -or ($rbOut -like '*LOCKED*') -ne $c[1] -or
-            $script:RbAsked.Count -ne $c[2] -or $rbFirst.Count -ne 2 -or $rbFirst[0] -ne '--recycle' -or $rbFirst[1] -ne $rbPath -or
-            ($c[2] -eq 2 -and @($script:RbAsked[1]) -notcontains $rbHist)) {
-            $rbBad += "exit $($c[0]): asked $(@($script:RbAsked | ForEach-Object { $_ -join ' ' }) -join ' | ') / $rbOut"
-        }
-        Remove-Item -LiteralPath $rbPath, $rbHist -Recurse -Force -EA SilentlyContinue
-    }
-    Check 'chatrm asks the exe for the Recycle Bin, transcript first, then the leftovers; 1 is LOCKED and keeps all, an exe that fails deletes as before' (-not $rbBad) ($rbBad -join ' || ')
-}
-finally {
-    Set-Item function:Get-ChatRecycleExe $rbWas.Exe
-    Set-Item function:Invoke-ChatqProcess $rbWas.Run
-}
+# into the bin, the transcript and what it leaves alike: under the test root a
+# folder stands for it, so nothing is put in the real one
+$rbId = [guid]::NewGuid().ToString()
+$rbPath = New-FakeChat $projA $rbId 'Recycle probe' 1 @('bin me')
+$rbHist = Join-Path $claudeHome "file-history\$rbId"
+$null = New-Item -ItemType Directory -Path $rbHist -Force
+$rbOut = (chatrm $rbId -Force -NoWait *>&1 | Out-String)
+$rbBin = Join-Path $sb 'bin'
+Check 'chatrm moves the transcript and its leftovers to the bin, and removes neither for good' (
+    -not (Test-Path -LiteralPath $rbPath) -and -not (Test-Path -LiteralPath $rbHist) -and
+    @(Get-ChildItem -LiteralPath $rbBin -Filter "*-$rbId.jsonl").Count -eq 1 -and
+    @(Get-ChildItem -LiteralPath $rbBin -Filter "*-$rbId" -Directory).Count -eq 1) $rbOut
 
 # the overlay's delete chip: one chat by its id, kept while it works or a
 # terminal has it, and said in one sentence either way
@@ -569,6 +521,8 @@ function Get-Process {
 }
 $ctReloadWas = Read-TestFile $script:ChatReloadPath
 try {
+    # the windows the exe sees running: these two, and not the gone one
+    Set-CliCode @($PID, $ctPing.Id)
     Write-CtFile $PID @((& $ctTab $idT1 'Tab close one'), (& $ctTab $idT2 'Tab close two'), (& $ctTab $cxId 'Codex gitignore thread')) $ctStart
     Write-CtFile $ctPing.Id @((& $ctTab $idT1 'Tab close one, in two'), (& $ctTab $idT4 'Tab close chip'))
     Write-CtFile $ctGone @((& $ctTab $idT1 'Tab close one'))
@@ -604,29 +558,65 @@ try {
         $ctChip.Done -and -not (Test-Path -LiteralPath $pT4) -and $ctRq4.cwd -eq $projA -and $ct4Arr -and $ct4.Count -eq 1 -and $ct4[0].hostPid -eq $ctPing.Id -and
         $ct4[0].sessionId -eq $idT4 -and $ct4[0].label -eq 'Tab close chip' -and $ct4[0].title -eq 'Tab close chip' -and $ct4[0].home -eq $claudeHome -and
         -not ($ctRq4.PSObject.Properties.Name -contains 'sessionId')) ($ctRq4 | ConvertTo-Json -Compress -Depth 5)
-    # chatclean asks too, for a ghost it removed. The picker takes only this
-    # ghost and the relist pass is stubbed, so nothing else of the sandbox goes
+    # chatclean asks too, for a ghost it removed. -Force takes every ghost the
+    # sandbox has, so the others are put back after
+    function Invoke-CtClean {
+        $keep = @{}
+        foreach ($g in @(Get-ChatIndex | Where-Object { $_.Provider -eq 'claude' -and -not @($_.First | Where-Object { $_ }).Count -and $_.Id -notin $idT5, $idT9 })) {
+            if (Test-Path -LiteralPath $g.Path) { $keep[[string]$g.Path] = [System.IO.File]::ReadAllBytes($g.Path) }
+        }
+        $out = (chatclean -Provider claude -Force 6>&1 | Out-String)
+        foreach ($p in $keep.Keys) {
+            if (-not (Test-Path -LiteralPath $p)) { [System.IO.File]::WriteAllBytes($p, $keep[$p]); Remove-ChatTombstone $p }
+        }
+        return $out
+    }
     $idT5 = 'f1f1f1f1-0000-4000-8000-0000000000f5'
+    $idT9 = 'f1f1f1f1-0000-4000-8000-0000000000f9'
     $pT5 = New-FakeChat $projA $idT5 'Tab close ghost' 1 @()
     Write-CtFile $ctPing.Id @((& $ctTab $idT5 'Tab close ghost'))
+    $null = Sync-ChatIndex -Provider claude
     Remove-Item -LiteralPath $script:ChatReloadPath -Force -EA SilentlyContinue
-    $ctPick = ${function:Select-ChatItems}
-    $ctRelist = ${function:Repair-ChatListedAll}
-    ${function:Select-ChatItems} = { param($Items, $Title) @($Items | Where-Object { $_.Record.Id -eq $idT5 }) }
-    ${function:Repair-ChatListedAll} = { [pscustomobject]@{ Relisted = @(); Held = @() } }
-    try { chatclean -Provider claude *> $null }
-    finally { ${function:Select-ChatItems} = $ctPick; ${function:Repair-ChatListedAll} = $ctRelist }
+    $null = Invoke-CtClean
     $ctRq5 = if (Test-Path -LiteralPath $script:ChatReloadPath) { [System.IO.File]::ReadAllText($script:ChatReloadPath, $utf8) | ConvertFrom-Json }
-    $ct5 = @($ctRq5.closeTabs)
+    $ct5 = @($ctRq5.closeTabs | Where-Object { $_.sessionId -eq $idT5 })
     Check 'chatclean asks the same for a ghost it removed: the window that had it as a tab' (
         -not (Test-Path -LiteralPath $pT5) -and $ctRq5.kind -eq 'deleted' -and $ct5.Count -eq 1 -and $ct5[0].hostPid -eq $ctPing.Id -and
-        $ct5[0].sessionId -eq $idT5 -and $ct5[0].label -eq 'Tab close ghost' -and (& $ctHome $ct5[0])) ($ctRq5 | ConvertTo-Json -Compress -Depth 5)
+        $ct5[0].label -eq 'Tab close ghost' -and (& $ctHome $ct5[0])) ($ctRq5 | ConvertTo-Json -Compress -Depth 5)
 
     # A chat no window lists, whose tab label another chat shares (Claude
     # Code cuts a long title to 24 characters and an ellipsis): the windows
-    # whose open-tabs file lists the label are asked to close it
-    # (Request-ChatTabClose) before the chat goes; the ones that do not
-    # say so are named, and the delete goes ahead.
+    # whose open-tabs file lists the label are asked to close it before the
+    # chat goes; the ones that do not say so are named, and the delete goes
+    # ahead. The request and a window's answer are collect::remove's own tests'
+    $idT6 = 'f1f1f1f1-0000-4000-8000-0000000000f6'
+    $idT8 = 'f1f1f1f1-0000-4000-8000-0000000000f8'
+    $ctForkTitle = 'Fork label demo chat (fork copy) text'
+    $ctLabel = Get-ChatClaudeTabLabel $ctForkTitle
+    $pT6 = New-FakeChat $projA $idT6 $ctForkTitle 1 @('six')
+    $pT8 = New-FakeChat $projA $idT8 $ctForkTitle 1 @('eight')
+    $ctNames = (Get-ChatClaudeTabLabel 'Tab close one'), (Get-ChatClaudeTabLabel ('a' * 25)), (Get-ChatClaudeTabLabel ('a' * 26)), (Get-ChatClaudeTabLabel '')
+    $ctLeftLine = "           its tab in win$($ctPing.Id) may still be open (its label is shared with another chat) - close it there"
+    Write-CtFile $ctPing.Id @() $null @($ctLabel)
+    Remove-Item -LiteralPath $script:ChatReloadPath -Force -EA SilentlyContinue
+    $ctOut1 = (chatrm $idT6 -Force -NoWait 6>&1 | Out-String)
+    Check 'chatrm of a chat whose label a window shows: none answers, the yellow line names the window; the request is gone' (
+        -not (Test-Path -LiteralPath $pT6) -and $ctOut1 -like "*$ctLeftLine*" -and -not (Test-Path -LiteralPath $script:ChatCloseRequestPath)) $ctOut1
+    # a window that lists the chat is told with the reload request: no ask
+    Write-CtFile $ctPing.Id @((& $ctTab $idT8 $ctLabel)) $null @($ctLabel)
+    Remove-Item -LiteralPath $script:ChatReloadPath -Force -EA SilentlyContinue
+    $ctOut8 = (chatrm $idT8 -Force -NoWait 6>&1 | Out-String)
+    $ctRq8 = [System.IO.File]::ReadAllText($script:ChatReloadPath, $utf8) | ConvertFrom-Json
+    Check 'a window that lists the chat as a tab: closeTabs is enough, no yellow line' (
+        -not (Test-Path -LiteralPath $pT8) -and @($ctRq8.closeTabs).Count -eq 1 -and $ctOut8 -notlike '*may still be open*') $ctOut8
+    # chatclean: a ghost
+    $null = New-FakeChat $projA $idT9 'Ghost with a long title for a label' 1 @()
+    Write-CtFile $ctPing.Id @() $null @((Get-ChatClaudeTabLabel 'Ghost with a long title for a label'))
+    $null = Sync-ChatIndex -Provider claude
+    $ctOut9 = Invoke-CtClean
+    Check 'chatclean of a ghost whose label a window shows: the yellow line' ($ctOut9 -like "*$ctLeftLine*") $ctOut9
+
+    # the delete chip asks from here (Request-ChatTabClose): Warn, and the sentence
     $ctAckSecWas = $script:ChatCloseAckSeconds
     $ctPollWas = $script:ChatCloseAckPollMs
     $ctSeamWas = $script:ChatCloseRequestSeam
@@ -643,59 +633,23 @@ try {
         }
     }
     try {
-        $idT6 = 'f1f1f1f1-0000-4000-8000-0000000000f6'
-        $idT7 = 'f1f1f1f1-0000-4000-8000-0000000000f7'
-        $idT8 = 'f1f1f1f1-0000-4000-8000-0000000000f8'
-        $idT9 = 'f1f1f1f1-0000-4000-8000-0000000000f9'
-        $ctForkTitle = 'Fork label demo chat (fork copy) text'
-        $ctLabel = Get-ChatClaudeTabLabel $ctForkTitle
-        $pT6 = New-FakeChat $projA $idT6 $ctForkTitle 1 @('six')
-        $null = New-FakeChat $projA $idT7 $ctForkTitle 1 @('seven')
-        $pT8 = New-FakeChat $projA $idT8 $ctForkTitle 1 @('eight')
-        $null = New-FakeChat $projA $idT9 'Ghost with a long title for a label' 1 @()
-        $ctNames = (Get-ChatClaudeTabLabel 'Tab close one'), (Get-ChatClaudeTabLabel ('a' * 25)), (Get-ChatClaudeTabLabel ('a' * 26)), (Get-ChatClaudeTabLabel '')
-        $ctLeftLine = "           its tab in win$($ctPing.Id) may still be open (its label is shared with another chat) - close it there"
-        Write-CtFile $ctPing.Id @() $null @($ctLabel)
-        Remove-Item -LiteralPath $script:ChatReloadPath -Force -EA SilentlyContinue
-        $ctOut1 = (chatrm $idT6 -Force -NoWait 6>&1 | Out-String)
-        $ctAsk1 = @($script:CtAsked)
-        Check 'chatrm of a chat whose label a window shows: the window is asked, none answers, the yellow line names it; the request and the acks are gone' (
-            -not (Test-Path -LiteralPath $pT6) -and $ctAsk1.Count -eq 1 -and $ctOut1 -like "*$ctLeftLine*" -and
-            $ctAsk1[0].sessionId -eq $idT6 -and $ctAsk1[0].kind -eq 'deleted' -and $ctAsk1[0].label -ceq $ctLabel -and $ctAsk1[0].title -eq $ctForkTitle -and
-            @($ctAsk1[0].hostPids) -contains $ctPing.Id -and $ctAsk1[0].v -eq 1 -and
-            -not (Test-Path -LiteralPath $script:ChatCloseRequestPath) -and -not (Test-Path -LiteralPath (Join-Path $script:ChatCloseAckDir "$($ctPing.Id).json"))) "$ctOut1 | $($ctAsk1 | ConvertTo-Json -Compress)"
-        $script:CtAsked = @()
-        $script:CtAnswer = 'closed'
-        $ctOut2 = (chatrm $idT7 -Force -NoWait 6>&1 | Out-String)
-        Check 'the window closes the tab: no yellow line, and the ack is tidied away' (
-            $script:CtAsked.Count -eq 1 -and $ctOut2 -notlike '*may still be open*' -and -not (Test-Path -LiteralPath (Join-Path $script:ChatCloseAckDir "$($ctPing.Id).json"))) $ctOut2
-        # a window that lists the chat is told with the reload request: no ask
-        $script:CtAsked = @()
-        $script:CtAnswer = $null
-        Write-CtFile $ctPing.Id @((& $ctTab $idT8 $ctLabel)) $null @($ctLabel)
-        Remove-Item -LiteralPath $script:ChatReloadPath -Force -EA SilentlyContinue
-        $null = chatrm $idT8 -Force -NoWait 6>&1
-        $ctRq8 = [System.IO.File]::ReadAllText($script:ChatReloadPath, $utf8) | ConvertFrom-Json
-        Check 'a window that lists the chat as a tab: closeTabs is enough, the seam is not called' (
-            -not (Test-Path -LiteralPath $pT8) -and @($ctRq8.closeTabs).Count -eq 1 -and $script:CtAsked.Count -eq 0)
-        # the delete chip: Warn, and the sentence
         $idT10 = 'f1f1f1f1-0000-4000-8000-0000000000fa'
         $null = New-FakeChat $projA $idT10 $ctForkTitle 1 @('ten')
         Write-CtFile $ctPing.Id @() $null @($ctLabel)
         $ctById = Remove-ChatSessionById $idT10 $projA $ctForkTitle $claudeHome @()
         $ctSayWant = 'Deleted "' + (Format-ChatTitle $ctForkTitle 40) + '" - its tab in win' + $ctPing.Id + ' may still be open (its label is shared with another chat). Close it there.'
-        Check 'the delete chip: done, Warn, and the exact sentence naming the window' ($ctById.Done -and $ctById.Warn -eq $true -and $ctById.Say -ceq $ctSayWant) "$($ctById.Say)"
+        Check 'the delete chip: done, Warn, the exact sentence naming the window, asked once' (
+            $ctById.Done -and $ctById.Warn -eq $true -and $ctById.Say -ceq $ctSayWant -and $script:CtAsked.Count -eq 1 -and
+            $script:CtAsked[0].sessionId -eq $idT10 -and $script:CtAsked[0].label -ceq $ctLabel -and @($script:CtAsked[0].hostPids) -contains $ctPing.Id) "$($ctById.Say)"
         $ctById2 = Remove-ChatSessionById $idRm $projA 'x' $claudeHome @()
         Check 'a delete that is refused says no Warn' (-not $ctById2.Done -and $ctById2.Warn -eq $false)
-        # chatclean: a ghost
         $script:CtAsked = @()
-        Write-CtFile $ctPing.Id @() $null @((Get-ChatClaudeTabLabel 'Ghost with a long title for a label'))
-        ${function:Select-ChatItems} = { param($Items, $Title) @($Items | Where-Object { $_.Record.Id -eq $idT9 }) }
-        ${function:Repair-ChatListedAll} = { [pscustomobject]@{ Relisted = @(); Held = @() } }
-        try { $ctOut9 = (chatclean -Provider claude 6>&1 | Out-String) }
-        finally { ${function:Select-ChatItems} = $ctPick; ${function:Repair-ChatListedAll} = $ctRelist }
-        Check 'chatclean of a ghost whose label a window shows: asked, and the yellow line' (
-            $script:CtAsked.Count -eq 1 -and $script:CtAsked[0].sessionId -eq $idT9 -and $ctOut9 -like "*$ctLeftLine*") $ctOut9
+        $script:CtAnswer = 'closed'
+        $idT7 = 'f1f1f1f1-0000-4000-8000-0000000000f7'
+        $null = New-FakeChat $projA $idT7 $ctForkTitle 1 @('seven')
+        $ctById7 = Remove-ChatSessionById $idT7 $projA $ctForkTitle $claudeHome @()
+        Check 'the window closes the tab: no Warn, and the ack is tidied away' (
+            $ctById7.Done -and -not $ctById7.Warn -and $script:CtAsked.Count -eq 1 -and -not (Test-Path -LiteralPath (Join-Path $script:ChatCloseAckDir "$($ctPing.Id).json"))) "$($ctById7.Say)"
         # a Codex hit, a chat with no title, a label only another case holds: none asked
         $script:CtAsked = @()
         $ctCxHit = [pscustomobject]@{ Provider = 'codex'; File = (Get-Item -LiteralPath $cxPath); Record = [pscustomobject]@{ Id = $cxId; Title = 'Codex gitignore thread that is long' } }
@@ -712,6 +666,7 @@ try {
     }
 }
 finally {
+    Set-CliCode @()
     Remove-Item function:Get-Process
     try { $ctPing.Kill() } catch {}
     foreach ($p in $PID, $ctPing.Id, $ctGone) { Remove-Item -LiteralPath (Join-Path $ctDir "$p.json") -Force -EA SilentlyContinue }

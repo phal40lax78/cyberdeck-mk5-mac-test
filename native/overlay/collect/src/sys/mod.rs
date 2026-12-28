@@ -19,6 +19,55 @@ pub mod spawn;
 #[cfg(any(windows, target_os = "macos"))]
 pub mod trash;
 
+/// `from` renamed to `to`, where nothing is at `to`: what is there is never
+/// written over.
+#[cfg(windows)]
+pub fn rename_new(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    use windows::Win32::Storage::FileSystem::{MOVE_FILE_FLAGS, MoveFileExW};
+    use windows::core::PCWSTR;
+    // past MAX_PATH only a verbatim path is taken
+    let wide = |p: &std::path::Path| -> std::io::Result<Vec<u16>> {
+        use std::os::windows::ffi::OsStrExt;
+        let full = std::path::absolute(p)?;
+        let s = full.to_string_lossy();
+        let long = if s.starts_with(r"\\?\") {
+            None
+        } else if let Some(share) = s.strip_prefix(r"\\") {
+            Some(format!(r"\\?\UNC\{share}"))
+        } else {
+            Some(format!(r"\\?\{s}"))
+        };
+        let os = long.map_or_else(|| full.clone().into_os_string(), Into::into);
+        Ok(os.encode_wide().chain([0]).collect())
+    };
+    let (a, b) = (wide(from)?, wide(to)?);
+    // SAFETY: both are NUL-ended and live past the call. No flag: a `to`
+    // that is there fails it.
+    unsafe { MoveFileExW(PCWSTR(a.as_ptr()), PCWSTR(b.as_ptr()), MOVE_FILE_FLAGS(0)) }
+        .map_err(|_| std::io::Error::last_os_error())
+}
+
+#[cfg(target_os = "macos")]
+pub fn rename_new(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = |p: &std::path::Path| std::ffi::CString::new(p.as_os_str().as_bytes());
+    let (a, b) = (c(from)?, c(to)?);
+    // SAFETY: both are NUL-ended and live past the call.
+    match unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_EXCL) } {
+        0 => Ok(()),
+        _ => Err(std::io::Error::last_os_error()),
+    }
+}
+
+/// Elsewhere a look, then the rename: there is no chat app there to race.
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn rename_new(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    if std::fs::symlink_metadata(to).is_ok() {
+        return Err(std::io::ErrorKind::AlreadyExists.into());
+    }
+    std::fs::rename(from, to)
+}
+
 /// `[Environment]::MachineName`: the NetBIOS name ([Test-ChatqSessionAlive](src/live-chats.ps1)'s
 /// pidDomain test).
 #[cfg(windows)]

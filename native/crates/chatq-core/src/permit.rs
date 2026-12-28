@@ -150,17 +150,66 @@ pub fn command_names_dir_in(command: &str, dir: &str, w: &Where) -> bool {
     if under(&w.cwd, &forms, true, w) {
         return true;
     }
-    command
-        .split(|ch: char| {
-            ch.is_whitespace()
-                || matches!(
-                    ch,
-                    '\'' | '"' | '`' | '|' | ';' | '&' | '<' | '>' | '(' | ')' | '=' | ','
-                )
-        })
-        .filter(|s| !s.is_empty() && (s.contains(['\\', '/']) || s.starts_with('~')))
+    let path_like = |s: &&str| !s.is_empty() && (s.contains(['\\', '/']) || s.starts_with('~'));
+    let plain = command
+        .split(|ch: char| matches!(ch, '\'' | '"') || ends_word(ch))
+        .filter(path_like)
         .take(200)
-        .any(|word| under(word, &forms, true, w))
+        .any(|word| under(word, &forms, true, w));
+    // a Mac's shell takes quotes and backslashes off before it opens a word
+    plain
+        || (!cfg!(windows)
+            && shell_words(command)
+                .iter()
+                .map(String::as_str)
+                .filter(path_like)
+                .take(200)
+                .any(|word| under(word, &forms, true, w)))
+}
+
+/// What ends a word outside quotes.
+fn ends_word(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '`' | '|' | ';' | '&' | '<' | '>' | '(' | ')' | '=' | ',')
+}
+
+/// [Get-ChatqPermitShellWords](src/permit.ps1): a command's words as a shell
+/// reads them off Windows: quotes taken off and joined to what they touch, a
+/// backslash giving the next character (in double quotes only before `"`,
+/// `\`, `$` and a backtick).
+fn shell_words(command: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut quote = None;
+    let mut chars = command.chars().peekable();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (Some(q), _) if c == q => quote = None,
+            (Some('\''), _) => word.push(c),
+            (_, '\\') => match chars.peek().copied() {
+                // a line continued
+                Some('\n') => {
+                    chars.next();
+                }
+                Some(n) if quote.is_none() || matches!(n, '"' | '\\' | '$' | '`') => {
+                    chars.next();
+                    word.push(n);
+                }
+                _ => word.push(c),
+            },
+            (Some(_), _) => word.push(c),
+            (None, '\'' | '"') => quote = Some(c),
+            (None, _) if ends_word(c) => {
+                if !word.is_empty() {
+                    words.push(std::mem::take(&mut word));
+                }
+            }
+            (None, _) => word.push(c),
+        }
+    }
+    if !word.is_empty() {
+        words.push(word);
+    }
+    words
 }
 
 /// [Test-ChatqPermitUnder](src/permit.ps1) without `-Lenient`: is `path` in
@@ -200,7 +249,8 @@ fn under(path: &str, forms: &[String], lenient: bool, w: &Where) -> bool {
 
 /// [Get-ChatqPermitPathForms](src/permit.ps1): each way a tool could read the
 /// path: as written; Git Bash's `/c/Users/...` (Cygwin's `/cygdrive/c/...`,
-/// WSL's `/mnt/c/...`) as `c:\Users\...`; `~` as the home folder.
+/// WSL's `/mnt/c/...`) as `c:\Users\...`; `~` as the home folder. Off Windows
+/// `~`, `$HOME` and `${HOME}` at the start are the home folder.
 pub fn path_forms(path: &str, w: &Where) -> Vec<String> {
     let p = path.trim().trim_matches(['"', '\'']);
     if p.is_empty() {
@@ -208,6 +258,15 @@ pub fn path_forms(path: &str, w: &Where) -> Vec<String> {
     }
     let mut out = vec![p.to_string()];
     if !cfg!(windows) {
+        let rest = ["~", "$HOME", "${HOME}"]
+            .iter()
+            .find_map(|pre| p.strip_prefix(pre))
+            .filter(|r| r.is_empty() || r.starts_with('/'));
+        if let Some(r) = rest
+            && !w.home.is_empty()
+        {
+            out.push(format!("{}{r}", w.home));
+        }
         return out;
     }
     let s = p.replace('\\', "/");
@@ -472,6 +531,24 @@ mod tests {
             os.machine
         );
         assert_eq!(os.cwd, env.cwd);
+    }
+
+    /// The Mac spellings of the home folder change nothing on Windows.
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_path_is_read_as_before() {
+        let w = w("C:\\x");
+        for p in ["$HOME/x", "${HOME}/x", "a\\ b"] {
+            assert_eq!(super::path_forms(p, &w), [p]);
+        }
+    }
+
+    #[test]
+    fn a_shells_words_lose_their_quotes_and_backslashes() {
+        assert_eq!(
+            super::shell_words("cat \"$HOME\"/a\\ b 'c d'\\\ne|f \"g\\h\\\"i\""),
+            ["cat", "$HOME/a b", "c de", "f", "g\\h\"i"]
+        );
     }
 
     #[cfg(target_os = "macos")]

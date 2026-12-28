@@ -30,9 +30,13 @@ mod archive;
 pub mod binok;
 pub mod chatact;
 pub mod guard;
+pub mod history;
 pub mod leftovers;
+pub mod putaway;
 pub mod recycle;
+pub mod shell;
 pub mod store;
+pub mod take;
 
 use crate::cutoff::describe_title;
 use crate::host::act::Acted;
@@ -611,6 +615,7 @@ fn go(
     let tabs = close_tabs(cx.env, cx.seams, &id, &rec_title)?;
     let left;
     let mut stayed = None;
+    let mut notes = Vec::new();
     if archive {
         // an open chat in a window that names no tab: its tab cannot be asked
         // to close, and the window would write the chat back
@@ -643,7 +648,7 @@ fn go(
         }
         left = ask_when_none(cx, &tabs, &id, &rec_title, false)?;
         match remove_session(cx, &file) {
-            Gone::Yes(why) => stayed = why,
+            Gone::Yes(why, said) => (stayed, notes) = (why, said),
             Gone::Held => {
                 release();
                 return kept(format!(
@@ -694,7 +699,11 @@ fn go(
     if let Some(why) = stayed {
         say.push_str(&format!(" Some of its files stayed on disk: {why}."));
     }
-    Ok((true, say, !left.is_empty() || stayed.is_some()))
+    for n in &notes {
+        say.push_str(&format!(" Left behind: {n}."));
+    }
+    let warn = !left.is_empty() || stayed.is_some() || !notes.is_empty();
+    Ok((true, say, warn))
 }
 
 /// Whether the bin takes what the act would send there: of a delete the
@@ -908,8 +917,9 @@ pub fn close_tabs(
 
 /// What [remove_session] did with the transcript.
 enum Gone {
-    /// gone, and why some of what it left beside it stayed
-    Yes(Option<&'static str>),
+    /// gone; why some of what it left beside it stayed, and what of its
+    /// history did
+    Yes(Option<&'static str>, Vec<String>),
     /// still there: another process holds it
     Held,
     /// still there: the Recycle Bin will not keep it
@@ -939,7 +949,8 @@ fn remove_session(cx: &mut Cx, file: &Path) -> Gone {
     cx.step("tombstone");
     let bin = &cx.seams.bin;
     let binned = bin(file, &[&home]);
-    if there(file) {
+    // a bin that answered took it: a file there now was written since
+    if binned.is_err() && there(file) {
         store::drop_tombstone(&e.tomb_path, &line);
         return match binned {
             Err(err) if err.kind() == io::ErrorKind::Unsupported => Gone::NoBin,
@@ -952,7 +963,7 @@ fn remove_session(cx: &mut Cx, file: &Path) -> Gone {
         // one the bin will not take stays: nothing is removed another way
         if there(p) {
             let binned = bin(p, &[&home]);
-            if there(p) {
+            if binned.is_err() && there(p) {
                 stayed = Some(match binned {
                     Err(err) if err.kind() == io::ErrorKind::Unsupported => {
                         if cfg!(target_os = "macos") {
@@ -968,7 +979,8 @@ fn remove_session(cx: &mut Cx, file: &Path) -> Gone {
         cx.step("removed");
     }
     store::drop_index_row(&e.index_path, file);
-    Gone::Yes(stayed)
+    let notes = take::claude_history(cx, file);
+    Gone::Yes(stayed, notes)
 }
 
 /// [Save-ChatArchive](src/chatrm.ps1) of a Claude chat: not saved where it is

@@ -149,9 +149,10 @@ try {
     $r = Set-HbRec 'rm-keep'
     $null = Get-HbRow $hbKeep
     $hbOut2 = ((chatrm $hbKeep.Id -NoWait *>&1 | Out-String) -replace '\r?\n', '')
-    Check 'and a hub that answers 500 keeps the chat whole, with the sidebar''s fixed words and nothing else' (
-        $hbOut2 -like '*KEPT*' -and $hbOut2 -like '*the Antigravity sidebar did not delete it*nothing deleted*' -and (Test-Path -LiteralPath $hbKeep.Path) -and (Test-Path -LiteralPath $hbKeep.Db) -and
-        @(Get-ChatIndex | Where-Object { $_.Id -eq $hbKeep.Id }).Count -eq 1 -and -not (Test-Path -LiteralPath (Join-Path $r 'argv.txt'))) $hbOut2
+    # the files are in the bin before the hub is asked, so its failure is only said
+    Check 'and a hub that answers 500: the chat is deleted, the sidebar''s entry said to be left, agy not run' (
+        $hbOut2 -like "*deleted*$($hbKeep.Title)*" -and $hbOut2 -like '*the Antigravity sidebar may still list it*' -and -not (Test-Path -LiteralPath $hbKeep.Path) -and -not (Test-Path -LiteralPath $hbKeep.Db) -and
+        -not @(Get-ChatIndex | Where-Object { $_.Id -eq $hbKeep.Id }).Count -and -not (Test-Path -LiteralPath (Join-Path $r 'argv.txt'))) $hbOut2
 
     # --- the bridge itself: agy's stream-json lines, whole, in order ---------------
     $hbWasPoll = $script:ChatAgyHubPollSec; $hbWasStart = $script:ChatAgyHubStartSec
@@ -321,10 +322,10 @@ try {
     $hbJd = Invoke-HbJob $hbDead 'into a closed port'
     Check 'a hub file whose port has no listener: the run fails "did not answer", agy is not run' (
         $hbJd.state -eq 'failed' -and $hbJd.result.reason -like '*the Antigravity sidebar did not answer*' -and -not (Test-Path -LiteralPath (Join-Path $r 'argv.txt'))) "$($hbJd.state) $($hbJd.result.reason)"
-    # chatrm with that dead hub: kept, and the words say so
+    # chatrm with that dead hub: deleted, and the words say what is left
     $hbDeadOut = ((chatrm $hbDead.Id -NoWait *>&1 | Out-String) -replace '\r?\n', '')
-    Check 'and chatrm of a chat then keeps it whole - the hub is the one that can delete it - with the fixed words' (
-        $hbDeadOut -like '*KEPT*' -and $hbDeadOut -like '*the Antigravity sidebar did not delete it*' -and (Test-Path -LiteralPath $hbDead.Path)) $hbDeadOut
+    Check 'and chatrm of a chat then deletes it, saying the sidebar may still list it' (
+        $hbDeadOut -like '*deleted*' -and $hbDeadOut -like '*the Antigravity sidebar may still list it*' -and -not (Test-Path -LiteralPath $hbDead.Path)) $hbDeadOut
 }
 finally { Remove-Item -LiteralPath (Join-Path $agSide 'daemon') -Recurse -Force -EA SilentlyContinue }
 

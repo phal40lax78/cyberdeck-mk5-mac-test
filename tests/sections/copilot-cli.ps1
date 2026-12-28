@@ -135,8 +135,7 @@ Check 'its first run is --session-id with -n, never --resume' (
 Check 'a mode Copilot CLI has no flag for, and a Codex sandbox, are refused' (
     (Get-ChatqModeRefusal 'copilotcli' 'acceptEdits') -like '*default, plan or bypassPermissions*' -and (Get-ChatqModeRefusal 'copilotcli' 'read-only') -like '*Codex sandbox*' -and
     -not (Get-ChatqModeRefusal 'copilotcli' 'plan') -and -not (Get-ChatqModeRefusal 'copilotcli' 'bypassPermissions')) ''
-$cpHit = [pscustomobject]@{ Provider = 'copilotcli'; File = (Get-Item -LiteralPath $cpPath); Record = [pscustomobject]@{ Id = $cpId; Title = 'Copilot gamma title' } }
-$cpSaid = (& { $null = Remove-ChatSession $cpHit; $null = Save-ChatArchive $cpHit } 6>&1 | Out-String -Width 400)
+$cpSaid = (& { chatrm $cpId -Force -NoWait; chatarchive $cpId -Force -NoWait } *>&1 | Out-String -Width 400)
 Check 'chatrm and archive keep a Copilot CLI chat and say where it is deleted' (
     (Test-Path -LiteralPath $cpPath) -and ([regex]::Matches($cpSaid, '/session delete')).Count -eq 2) $cpSaid
 

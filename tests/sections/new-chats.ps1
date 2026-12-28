@@ -975,25 +975,20 @@ $ccSide = $ccPaths[2]
 [System.IO.File]::WriteAllText($ccSide, ([System.IO.File]::ReadAllText($ccSide, $utf8) -replace '"isSidechain":false', '"isSidechain":true'), $utf8)
 $ccBusyBytes = [System.IO.File]::ReadAllBytes($ccPaths[1])
 $ccSideBytes = [System.IO.File]::ReadAllBytes($ccSide)
-$ccLive = @([pscustomobject]@{ SessionId = $ccBusyId; Status = 'busy'; Kind = 'interactive' })
-$ccCodex = [pscustomobject]@{ Provider = 'codex'; Id = $ccHidId; Path = $ccPaths[0]; Hidden = $false }
-$cc1 = Repair-ChatListedAll -Rows (@(Sync-ChatIndex -Provider claude) + $ccCodex) -Live $ccLive
-$cc2 = Repair-ChatListedAll -Rows @(Sync-ChatIndex -Provider claude) -Live $ccLive
-$ccMine = { param($rows) @($rows | Where-Object { $_.Id -in $ccHidId, $ccBusyId, $ccSideId } | ForEach-Object { $_.Id }) -join ',' }
-Check 'a chat hidden by its tail, never run into or opened since: listed again from the index; one in use held, untouched; a side transcript passed over; a second pass adds none' (
-    (& $ccMine $cc1.Relisted) -eq $ccHidId -and (& $ccMine $cc1.Held) -eq $ccBusyId -and -not $cc2.Relisted.Count -and (& $ccMine $cc2.Held) -eq $ccBusyId -and
+$ccLines = { param($out, $head) @($out -split "`r?`n" | Where-Object { $_ -like "*$head*" }) -join "`n" }
+Set-CliChat 4401 $ccBusyId 'busy'
+try { $cc1 = (chatclean -Provider claude *>&1 | Out-String) }
+finally { Clear-CliChat }
+Check 'chatclean: a chat hidden by its tail, never run into or opened since, is listed again; one in use held, untouched, and said; a side transcript passed over' (
+    $cc1 -like '*listed again in Claude Code: hidden before 0.8.1*' -and $cc1 -notlike '*listed again in Claude Code: hidden and in use*' -and
+    (& $ccLines $cc1 'in use now') -like '*hidden and in use*' -and $cc1 -notlike '*a side transcript*' -and
     @([System.IO.File]::ReadAllLines($ccPaths[0], $utf8))[-1] -ceq (Get-ChatListedLine $ccHidId) -and
     [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($ccPaths[1])) -eq [Convert]::ToBase64String($ccBusyBytes) -and
-    [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($ccSide)) -eq [Convert]::ToBase64String($ccSideBytes)) "relisted $(& $ccMine $cc1.Relisted) / held $(& $ccMine $cc1.Held) / again $($cc2.Relisted.Count)"
-# chatclean itself, once the chat is no longer in use: it says which it
-# listed again. The ghost picker declines, so nothing of the sandbox goes
-$ccPick = ${function:Select-ChatItems}
-${function:Select-ChatItems} = { param($Items, $Title) @() }
-try { $ccOut = (chatclean -Provider claude *>&1 | Out-String) }
-finally { ${function:Select-ChatItems} = $ccPick }
-Check 'chatclean lists it again once idle, and says so by its title' (
-    $ccOut -like '*listed again in Claude Code: hidden and in use*' -and $ccOut -notlike '*a side transcript*' -and
-    @([System.IO.File]::ReadAllLines($ccPaths[1], $utf8))[-1] -ceq (Get-ChatListedLine $ccBusyId)) $ccOut
+    [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($ccSide)) -eq [Convert]::ToBase64String($ccSideBytes)) $cc1
+$cc2 = (chatclean -Provider claude *>&1 | Out-String)
+Check 'chatclean lists it again once idle, and says so by its title; the one already listed gains no second line' (
+    $cc2 -like '*listed again in Claude Code: hidden and in use*' -and $cc2 -notlike '*listed again in Claude Code: hidden before*' -and
+    @([System.IO.File]::ReadAllLines($ccPaths[1], $utf8))[-1] -ceq (Get-ChatListedLine $ccBusyId)) $cc2
 Remove-Item -LiteralPath $ccPaths -Force -EA SilentlyContinue
 
 # A job of a provider chatq has no run for must fail as "no <p> CLI found",

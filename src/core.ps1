@@ -119,7 +119,6 @@ $script:ChatGeminiRootsAt = 0
 # by home: one per store
 $script:ChatAgySums = @{}
 $script:ChatAgySumsAt = @{}
-$script:ChatColors = $null
 $script:ChatGhostWatcher = $null
 $script:ChatNoIndex = $false
 # kept across a second load: Get-ChatArrowWas needs what the first recorded

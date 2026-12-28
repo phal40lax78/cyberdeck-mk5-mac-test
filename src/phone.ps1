@@ -1061,6 +1061,8 @@ function Start-ChatqReplyPairing {
         $moved = $false
         if ((Test-Path -LiteralPath $script:ChatqReplyPath) -and $why -like '*could not be read*') {
             try { Move-Item -LiteralPath $script:ChatqReplyPath -Destination $bad -Force; $moved = $true } catch { $why = $_.Exception.Message }
+            # it may hold a key: the owner's alone, as it was saved
+            if ($moved -and -not $script:ChatqIsWindows) { try { & chmod 600 $bad } catch {} }
         }
         if (-not $moved) { return (& $fail "data/replies.json could not be reset - $why" 'replies-reset') }
         Write-ChatqReplyLog "pairing: data/replies.json could not be read - put aside as replies.json.bad"
@@ -2072,7 +2074,7 @@ function Save-ChatqReplyState {
         })
     # the PC -> phone channel's own, pruned (src/phone-down.ps1)
     $bs = Get-ChatqBoardState $State $now
-    Save-ChatqJson $script:ChatqReplyPath ([ordered]@{
+    Save-ChatqJson -Private $script:ChatqReplyPath ([ordered]@{
             openUntil = $State.openUntil; since = $State.since; lastId = $State.lastId
             lastPolledAt = $State.lastPolledAt; lastReplyAt = $State.lastReplyAt; alerts = $alerts; seen = $seen; refused = $refused
             pairCandidates = $cands

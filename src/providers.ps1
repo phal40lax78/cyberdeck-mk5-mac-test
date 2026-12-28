@@ -483,10 +483,6 @@ $script:ChatProviders = [ordered]@{
             $t = Read-ChatAllText $File.FullName
             (-not ($t -like '*"type":"user"*')) -and (-not ($t -like '*"type":"assistant"*'))
         }
-        Extras   = {
-            param($File, $Record)
-            Get-ClaudeLeftovers $File
-        }
     }
 
     copilot = [pscustomobject]@{
@@ -549,10 +545,6 @@ $script:ChatProviders = [ordered]@{
             $t = Read-ChatAllText $File.FullName
             [bool]($t -match '"requests":\s*\[\s*\]')   # panel opened, never used
         }
-        Extras   = {
-            param($File, $Record)
-            @(Join-Path (Join-Path (Split-Path $File.DirectoryName -Parent) 'chatEditingSessions') $File.BaseName)
-        }
     }
 
     codex   = [pscustomobject]@{
@@ -599,7 +591,6 @@ $script:ChatProviders = [ordered]@{
             $t = Read-ChatAllText $File.FullName
             -not ($t -match '"role":\s*"user"')
         }
-        Extras   = { param($File, $Record) @() }
     }
 
     # Read-only: found, listed, searched and deleted, never archived or queued.
@@ -655,15 +646,12 @@ $script:ChatProviders = [ordered]@{
             }
         }
         # no IsEmpty: no chat of Gemini's is a ghost chatclean may delete.
-        # Extras stay too - logs.json, checkpoints and shell_history belong to
-        # the whole project, not to one chat.
-        Extras   = { param($File, $Record) @() }
     }
 
     # Found, listed, searched, since 1.6.2 queued into (an agy -p run,
-    # New-ChatqRunLaunch) and, since 1.6.8, deleted by chatrm through agy
-    # (Remove-ChatAgySession: agy conversations clean --yes <id>, then the
-    # brain folder agy leaves); never archived. Its files are agy's.
+    # New-ChatqRunLaunch) and, since 1.6.8, deleted by chatrm
+    # (collect::remove::take: its .db and brain folder to the Recycle Bin, then
+    # agy conversations clean); never archived. Its files are agy's.
     # Both stores, $script:ChatAgyStores: the CLI's antigravity-cli\brain and the
     # VS Code sidebar's, ~/.gemini/antigravity\brain. Root is the CLI's alone.
     # Deferred: DEFERRED.md "OpenCode chats: no SQLite reader"
@@ -714,8 +702,6 @@ $script:ChatProviders = [ordered]@{
             }
         }
         # no IsEmpty: no chat of agy's is a ghost chatclean may delete.
-        # No Extras: nothing of chatq's is deleted.
-        Extras   = { param($File, $Record) @() }
     }
 
     copilotcli = [pscustomobject]@{
@@ -760,8 +746,7 @@ $script:ChatProviders = [ordered]@{
                 Last        = $p.Last
             }
         }
-        # no IsEmpty and nothing in Extras: chatq deletes nothing of Copilot's
-        Extras   = { param($File, $Record) @() }
+        # no IsEmpty: chatq deletes nothing of Copilot CLI's
     }
 }
 
@@ -774,79 +759,6 @@ function Get-ChatProviderHeld {
         if ($h -and $h.Why -eq $Why) { return $h }
     }
     return $null
-}
-
-function chatclean {
-    <#
-    .SYNOPSIS
-    Delete ghost chats - transcripts that hold no messages at all - and list
-    again the Claude chats Claude Code left out of its lists.
-    .DESCRIPTION
-    Clicking a chat in the VS Code list after its transcript was deleted makes
-    the extension write the session back as a stub: a title line, a mode line,
-    nothing else. Those stubs then show up as ghost rows, and clicking them
-    again makes more. This finds and removes them.
-
-    A file counts as empty only if it is under 64 KB AND contains no user or
-    assistant message at all, so a real chat can never match.
-
-    First, every Claude chat a claude -p run hid from Claude Code's lists by
-    its tail is listed again, with the one line a run into it adds as it ends
-    - for chats hidden before 0.8.1, or by a watcher that died mid-run. A chat
-    in use is left, and said; run chatclean again once it is idle.
-    .PARAMETER Force
-    Delete every ghost found without asking.
-    .EXAMPLE
-    chatclean
-    #>
-    param([string[]]$Provider, [switch]$Force)
-    Set-StrictMode -Off
-
-    $rows = @(Sync-ChatIndex -Provider $Provider)
-    if (-not $Provider -or $Provider -contains 'claude') {
-        $m = Repair-ChatListedAll -Rows $rows -Live @(Get-ChatqLiveSessions $script:ChatClaudeHome -RegistryOnly)
-        foreach ($r in $m.Relisted) { Write-Host "  listed again in Claude Code: $($r.Title)" -ForegroundColor Green }
-        if ($m.Held.Count) {
-            Write-Host "  $($m.Held.Count) more left out of Claude Code's lists, in use now - chatclean again once idle: $(@($m.Held | ForEach-Object { $_.Title }) -join ', ')" -ForegroundColor DarkGray
-        }
-    }
-    $candidates = @($rows | Where-Object { -not $_.First })
-    $ghosts = foreach ($row in $candidates) {
-        $p = $script:ChatProviders[$row.Provider]
-        if (-not $p.IsEmpty) { continue }
-        $file = try { Get-Item -LiteralPath $row.Path -EA Stop } catch { continue }
-        if (-not (& $p.IsEmpty $file)) { continue }
-        [pscustomobject]@{
-            Provider = $row.Provider
-            File     = $file
-            Record   = [pscustomobject]@{
-                Id = $row.Id; Title = $row.Title; TitleSource = $row.Titled
-                Group = $row.Group; Hidden = $row.Hidden
-                When = [datetime]::Parse($row.When, [System.Globalization.CultureInfo]::InvariantCulture,
-                    [System.Globalization.DateTimeStyles]::RoundtripKind)
-                First = @(); Last = @()
-            }
-        }
-    }
-    $ghosts = @($ghosts)
-    if (-not $ghosts) { Write-Host 'no ghost chats found'; return }
-
-    $chosen = if ($Force) { $ghosts } else { Select-ChatItems $ghosts "$($ghosts.Count) ghost chats (no messages at all)" }
-    if (-not $chosen) { Write-Host 'nothing deleted'; return }
-    # a ghost's tab is closed as chatrm's is: read before it goes
-    $tabs = [System.Collections.Generic.List[object]]::new()
-    foreach ($g in $chosen) {
-        $t = @(Get-ChatCloseTabs $g)
-        $left = if (-not $t.Count) { @(Request-ChatTabClose $g) } else { @() }
-        if (Remove-ChatSession $g) {
-            foreach ($e in $t) { $tabs.Add($e) }
-            if ($left.Count) {
-                Write-Host "           its tab in $($left -join ' and ') may still be open (its label is shared with another chat) - close it there" -ForegroundColor Yellow
-            }
-        }
-    }
-    Write-Host ''
-    Write-ChatGhostAdvice -CloseTabs $tabs.ToArray()
 }
 
 function chatproviders {

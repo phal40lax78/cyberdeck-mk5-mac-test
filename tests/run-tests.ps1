@@ -85,6 +85,32 @@ function Section([string]$Name) { Write-Host ''; Write-Host "  $Name" -Foregroun
 function Read-TestFile([string]$Path) { if (Test-Path -LiteralPath $Path) { [System.IO.File]::ReadAllText($Path, $utf8) } else { $null } }
 function Restore-TestFile([string]$Path, $Text) { if ($null -ne $Text) { [System.IO.File]::WriteAllText($Path, $Text, $utf8) } else { Remove-Item -LiteralPath $Path -Force -EA SilentlyContinue } }
 
+# What chatq-cli sees of this machine under CHATQ_CLI_TEST_ROOT: the
+# processes procs.json lists, a Claude chat's being its registry file and a
+# "claude" of that pid. Set-CliProcs takes VS Code's: the pids of its windows
+$script:CliClaude = @{}
+$script:CliCode = @()
+function Save-CliProcs {
+    $all = @($script:CliCode | ForEach-Object { @{ pid = $_; name = 'Code' } }) +
+    @($script:CliClaude.Keys | ForEach-Object { @{ pid = $_; name = 'claude' } })
+    [System.IO.File]::WriteAllText((Join-Path $sb 'procs.json'), (ConvertTo-Json @($all) -Compress), $utf8)
+}
+function Set-CliCode([int[]]$Pids) { $script:CliCode = @($Pids); Save-CliProcs }
+function Set-CliChat([int]$ProcessId, [string]$Sid, [string]$Status = 'idle', [string]$Entrypoint = 'claude-vscode', [string]$Kind = 'interactive') {
+    $dir = Join-Path $claudeHome 'sessions'
+    $null = New-Item -ItemType Directory -Path $dir -Force
+    $o = [ordered]@{ pid = $ProcessId; sessionId = $Sid; status = $Status; kind = $Kind }
+    if ($Entrypoint) { $o.entrypoint = $Entrypoint }
+    [System.IO.File]::WriteAllText((Join-Path $dir "$ProcessId.json"), ($o | ConvertTo-Json -Compress), $utf8)
+    $script:CliClaude[$ProcessId] = $true
+    Save-CliProcs
+}
+function Clear-CliChat {
+    foreach ($p in @($script:CliClaude.Keys)) { Remove-Item -LiteralPath (Join-Path $claudeHome "sessions\$p.json") -Force -EA SilentlyContinue }
+    $script:CliClaude = @{}
+    Save-CliProcs
+}
+
 # The real chatqd the sections that run one use: a developer's build, where
 # cargo puts it for the host (native\target\release) or, built with
 # --target x86_64-pc-windows-msvc as native/stage.ps1's Try build does,

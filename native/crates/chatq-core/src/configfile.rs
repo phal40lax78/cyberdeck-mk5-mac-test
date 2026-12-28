@@ -87,14 +87,8 @@ pub fn change(
     if !change(&mut cfg).map_err(ChangeError::Edit)? {
         return Ok(());
     }
-    fsx::save_text(&path, &to_pretty(&Value::Object(cfg)))
-        .map_err(|e| ChangeError::Save(e.to_string()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-    }
-    Ok(())
+    fsx::save_private(&path, &to_pretty(&Value::Object(cfg)))
+        .map_err(|e| ChangeError::Save(e.to_string()))
 }
 
 #[cfg(test)]

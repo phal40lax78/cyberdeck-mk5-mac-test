@@ -443,10 +443,117 @@ pub fn confirm(question: &str, force: bool) -> bool {
     yes
 }
 
+/// The keys of a picker: None where there is no console to pick on, which
+/// is never an answer.
+pub fn picker() -> Option<Keys> {
+    std::io::stderr().is_terminal().then(Keys::open).flatten()
+}
+
+/// One of `n` lines, walked on one line: up and down, Enter takes the one
+/// shown, Esc none.
+pub fn one_of(keys: &mut Keys, n: usize, line: &dyn Fn(usize) -> String) -> Option<usize> {
+    let mut i = 0;
+    loop {
+        out::screen(&format!("\r\x1b[2K{}", line(i)));
+        let picked = match keys.next() {
+            Some(Key::Up | Key::Char('k')) => {
+                i = i.saturating_sub(1);
+                continue;
+            }
+            Some(Key::Down | Key::Char('j')) => {
+                i = (i + 1).min(n - 1);
+                continue;
+            }
+            Some(Key::Enter) => Some(i),
+            Some(Key::Esc | Key::CtrlC | Key::Char('q')) | None => None,
+            _ => continue,
+        };
+        out::screen("\r\n");
+        return picked;
+    }
+}
+
+/// What a tick list holds.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Ticks {
+    pub at: usize,
+    pub on: Vec<bool>,
+}
+
+impl Ticks {
+    pub fn new(n: usize) -> Ticks {
+        Ticks {
+            at: 0,
+            on: vec![false; n],
+        }
+    }
+
+    /// Some at the end: the ticked ones on Enter, none of them otherwise.
+    pub fn key(&mut self, key: Option<Key>) -> Option<Vec<usize>> {
+        let n = self.on.len();
+        match key {
+            Some(Key::Up | Key::Char('k')) => self.at = self.at.saturating_sub(1),
+            Some(Key::Down | Key::Char('j')) => self.at = (self.at + 1).min(n - 1),
+            Some(Key::Char(' ')) => self.on[self.at] = !self.on[self.at],
+            Some(Key::Char('a')) => {
+                let all = !self.on.iter().all(|x| *x);
+                self.on.fill(all);
+            }
+            Some(Key::Enter) => return Some((0..n).filter(|i| self.on[*i]).collect()),
+            Some(Key::Esc | Key::CtrlC | Key::Char('q')) | None => return Some(Vec::new()),
+            _ => {}
+        }
+        None
+    }
+}
+
+/// Several of `n`: a ticked list, at most 15 lines of it shown.
+pub fn many_of(keys: &mut Keys, n: usize, line: &dyn Fn(usize) -> String) -> Vec<usize> {
+    let window = n.min(15);
+    let mut t = Ticks::new(n);
+    let mut top = 0;
+    let mut drawn = false;
+    out::screen("  up/down move   space toggle   a all   enter delete   esc cancel\r\n");
+    loop {
+        top = top.min(t.at).max((t.at + 1).saturating_sub(window));
+        let mut all = String::new();
+        if drawn {
+            all.push_str(&format!("\x1b[{}A", window + 1));
+        }
+        for i in top..top + window {
+            let mark = if t.on[i] { "[x]" } else { "[ ]" };
+            let here = if i == t.at { ">" } else { " " };
+            all.push_str(&format!("\r\x1b[2K{here} {mark} {}\r\n", line(i)));
+        }
+        let count = t.on.iter().filter(|x| **x).count();
+        all.push_str(&format!("\r\x1b[2K  {count} of {n} selected\r\n"));
+        out::screen(&all);
+        drawn = true;
+        if let Some(done) = t.key(keys.next()) {
+            return done;
+        }
+    }
+}
+
+/// The delete's own y/N where part of a title was typed: Enter is yes too,
+/// as the PowerShell's line has it.
+pub fn yes_or_enter(keys: &mut Keys, question: &str) -> bool {
+    out::prompt(&format!("  {question}  y / Enter = yes,  n / Esc = no "));
+    let yes = loop {
+        match keys.next() {
+            Some(Key::Char('y' | 'Y') | Key::Enter) => break true,
+            Some(Key::Char('n' | 'N' | 'q') | Key::Esc | Key::CtrlC) | None => break false,
+            _ => {}
+        }
+    };
+    out::error(if yes { "y" } else { "n" });
+    yes
+}
+
 #[cfg(test)]
 mod tests {
-    use super::Key;
     use super::decode::{Step, cut, step};
+    use super::{Key, Ticks};
 
     /// The keys of a whole input, an unfinished end read as after the wait.
     fn keys(mut b: &[u8]) -> Vec<Key> {
@@ -535,5 +642,20 @@ mod tests {
         assert_eq!(keys(b"\xed\x95y"), chars("y"));
         // a surrogate, well formed and still no character
         assert_eq!(keys(b"\xed\xa0\x80y"), chars("y"));
+    }
+
+    #[test]
+    fn a_tick_list_takes_what_was_ticked_and_nothing_on_esc() {
+        let mut t = Ticks::new(3);
+        assert_eq!(t.key(Some(Key::Char(' '))), None);
+        t.key(Some(Key::Down));
+        t.key(Some(Key::Down));
+        t.key(Some(Key::Down));
+        t.key(Some(Key::Char(' ')));
+        assert_eq!(t.key(Some(Key::Enter)), Some(vec![0, 2]));
+        assert_eq!(t.key(Some(Key::Esc)), Some(vec![]));
+        assert_eq!(t.key(None), Some(vec![]));
+        t.key(Some(Key::Char('a')));
+        assert_eq!(t.key(Some(Key::Enter)), Some(vec![0, 1, 2]));
     }
 }

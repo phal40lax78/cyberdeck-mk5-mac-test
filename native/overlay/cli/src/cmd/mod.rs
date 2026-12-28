@@ -1,5 +1,6 @@
 //! The commands, one module each.
 
+pub mod chats;
 mod console;
 mod print;
 mod qlog;
@@ -13,6 +14,11 @@ use crate::req::Request;
 
 pub fn run(r: &Request) -> i32 {
     match r.cmd.as_str() {
+        "chatarchive" => chats::archive(r),
+        "chatclean" => chats::clean(r),
+        "chatrestore" => chats::restore(r),
+        "chatrm" => chats::remove(r),
+        "forget-chat" => chats::forget(r),
         "chatconsole" => console::run(r),
         "chatqlog" => qlog::run(r),
         "chatqrun" if r.flag("Foreground") => watch::run(r),

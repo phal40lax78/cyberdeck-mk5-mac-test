@@ -72,9 +72,11 @@ try {
         Check "chatrm with several to pick from $($k.As): none taken, and ends" (
             $r.Ended -and $left -eq 2 -and $r.Said -like '*nothing deleted*') "ended=$($r.Ended) left=$($left): $($r.Seen)"
         # chatclean's ticking list is a third key loop
-        $r = Invoke-NaChild "na-tick-$($k.Key)" '"took=" + @(Select-ChatItems @(Find-ChatSessions -Needle ''Noask pair'' -Provider ''claude'' -AllProjects)).Count' $k.Switches -EmptyInput:$k.EmptyInput
+        $ghost = New-FakeChat $projA $naOld 'Noask ghost probe' 1 @()
+        $r = Invoke-NaChild "na-tick-$($k.Key)" 'chatclean -Provider claude' $k.Switches -EmptyInput:$k.EmptyInput
         Check "chatclean's list $($k.As): nothing ticked, and ends" (
-            $r.Ended -and $r.Said -like '*Noask pair*' -and $r.Said -like '*took=0*') "ended=$($r.Ended): $($r.Seen)"
+            $r.Ended -and (Test-Path -LiteralPath $ghost) -and $r.Said -like '*ghost chats*' -and $r.Said -like '*nothing deleted*') "ended=$($r.Ended): $($r.Seen)"
+        Remove-Item -LiteralPath $ghost -Force -EA SilentlyContinue
         Remove-Item -LiteralPath $paths -Force -EA SilentlyContinue
     }
 }

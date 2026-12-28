@@ -1740,13 +1740,20 @@ function Invoke-ChatCompile {
 
 function Save-ChatqText {
     # UTF-8 without a BOM, written aside and swapped in, so a reader - the
-    # watcher, the board preview - never sees half a file
-    param([string]$Path, [string]$Text)
+    # watcher, the board preview - never sees half a file. -Private, for a
+    # file that holds a key or a topic: off Windows the copy aside is made the
+    # owner's alone before a byte goes in (fsx::save_private, chatq-core)
+    param([string]$Path, [string]$Text, [switch]$Private)
     New-ChatqDir (Split-Path $Path -Parent)
     $tmp = "$Path.tmp"
     $enc = New-Object System.Text.UTF8Encoding $false
     for ($try = 1; $try -le 5; $try++) {
         try {
+            if ($Private -and -not $script:ChatqIsWindows) {
+                if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force }
+                [System.IO.File]::Create($tmp).Dispose()
+                try { & chmod 600 $tmp } catch {}
+            }
             [System.IO.File]::WriteAllText($tmp, $Text, $enc)
             # [NullString]::Value, not $null: PowerShell hands $null to a .NET
             # string parameter as "", and "" is not a legal backup path
@@ -1867,8 +1874,8 @@ function Save-ChatqJob {
 }
 
 function Save-ChatqJson {
-    param([string]$Path, $Object)
-    Save-ChatqText $Path ($Object | ConvertTo-Json -Depth 8)
+    param([string]$Path, $Object, [switch]$Private)
+    Save-ChatqText $Path ($Object | ConvertTo-Json -Depth 8) -Private:$Private
 }
 
 function Add-ChatqLogLine {

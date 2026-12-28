@@ -98,5 +98,24 @@ mod whole {
         );
     }
 
+    /// Read as a folder `~` under where claude runs, this passed.
+    #[test]
+    fn the_phone_is_never_asked_to_edit_the_data_folder_by_a_tilde_path() {
+        let st = State::new(
+            "job",
+            "run",
+            60,
+            &chatq_core::permitrun::config(&json!({}), FL),
+        );
+        let input = json!({"file_path": "~/chatq/data/config.json"});
+        let data = format!("{HOME}/chatq/data");
+        let said = rule("Write", Some(&input), &st, &data, &here("/usr")).unwrap();
+        assert!(
+            said.as_deref()
+                .is_some_and(|s| s.contains("chatq's own files")),
+            "{said:?}"
+        );
+    }
+
     const FL: chatq_core::time::Flavour = chatq_core::time::Flavour::Core;
 }

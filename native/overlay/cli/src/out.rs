@@ -18,6 +18,8 @@ pub enum Colour {
     Green,
     Blue,
     Magenta,
+    /// no colour, but VT on for the sequences in the text ([screen])
+    Screen,
 }
 
 impl Colour {
@@ -34,6 +36,7 @@ impl Colour {
             Colour::Green => Some("92"),
             Colour::Blue => Some("94"),
             Colour::Magenta => Some("95"),
+            Colour::Screen => Some("0"),
         }
     }
 }
@@ -160,6 +163,33 @@ pub fn error(text: &str) {
 pub fn prompt(text: &str) {
     write(To::Err, text, Colour::Plain, false);
     let _ = std::io::stderr().flush();
+}
+
+/// A picker's lines, redrawn in place by the VT sequences in `text`.
+pub fn screen(text: &str) {
+    write(To::Err, text, Colour::Screen, false);
+    let _ = std::io::stderr().flush();
+}
+
+/// The console's width in cells, 80 where it cannot be told.
+pub fn width() -> usize {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Console::{
+            CONSOLE_SCREEN_BUFFER_INFO, GetConsoleScreenBufferInfo, GetStdHandle, STD_ERROR_HANDLE,
+        };
+        // SAFETY: a standard handle, and the info written into a local
+        unsafe {
+            let mut info = CONSOLE_SCREEN_BUFFER_INFO::default();
+            if GetStdHandle(STD_ERROR_HANDLE)
+                .is_ok_and(|h| GetConsoleScreenBufferInfo(h, &mut info).is_ok())
+            {
+                let w = i32::from(info.srWindow.Right) - i32::from(info.srWindow.Left) + 1;
+                return usize::try_from(w).unwrap_or(80).max(20);
+            }
+        }
+    }
+    80
 }
 
 pub fn flush() {

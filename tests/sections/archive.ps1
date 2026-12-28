@@ -46,9 +46,9 @@ chatrestore 'Archive me please' *> $null
 Check 'restore never moves over a chat with messages in it' ((Test-Path -LiteralPath $man) -and ([System.IO.File]::ReadAllText($pArch, $utf8) -like '*written since*'))
 Remove-Item -LiteralPath $pArch -Force
 chatrestore 'Archive me please' *> $null
-$env:FAKE_AGENTS = '[{"pid":1,"sessionId":"' + $idArch + '","kind":"interactive","status":"idle"}]'
+Set-CliChat 4101 $idArch 'idle' ''
 chatarchive 'Archive me please' -Force -NoWait *> $null
-Remove-Item env:FAKE_AGENTS
+Clear-CliChat
 Check 'a chat still open in a window, which names no tab of it, is not archived' ((Test-Path -LiteralPath $pArch) -and -not (Test-Path -LiteralPath $man))
 
 # An archive cut off part way leaves a chat's files in both places.
@@ -128,6 +128,7 @@ function Get-Process {
     Microsoft.PowerShell.Management\Get-Process @PSBoundParameters
 }
 $aoReloadWas = Read-TestFile $script:ChatReloadPath
+Set-CliCode @($PID)
 try {
     & $aoWrite @()
     $aoBusy = Remove-ChatSessionById $idA1 $projA 'Row archive one' $claudeHome (& $aoLive $idA1 'busy' 'claude-vscode') -Archive
@@ -196,8 +197,8 @@ try {
     # chatarchive: a window names the tab of an idle chat it has open, so it goes, and its request closes the tab
     & $aoWrite @((& $aoTab $idA2 'Row archive cli'))
     Remove-Item -LiteralPath $script:ChatReloadPath -Force -EA SilentlyContinue
-    $env:FAKE_AGENTS = '[{"pid":1,"sessionId":"' + $idA2 + '","kind":"interactive","status":"idle","entrypoint":"claude-vscode"}]'
-    try { chatarchive $idA2 -Force -NoWait *> $null } finally { Remove-Item env:FAKE_AGENTS }
+    Set-CliChat 4102 $idA2 'idle'
+    try { chatarchive $idA2 -Force -NoWait *> $null } finally { Clear-CliChat }
     $aoRq3 = [System.IO.File]::ReadAllText($script:ChatReloadPath, $utf8) | ConvertFrom-Json
     $aoTabs3 = @($aoRq3.closeTabs)
     Check 'chatarchive of an idle chat open in a window that names its tab: archived, the request of kind archived asks that window to close the tab' (
@@ -206,15 +207,14 @@ try {
     # the same, working: kept all the same, tab and all
     chatrestore 'Row archive cli' *> $null
     Remove-Item -LiteralPath $script:ChatReloadPath -Force -EA SilentlyContinue
-    $env:FAKE_AGENTS = '[{"pid":1,"sessionId":"' + $idA2 + '","kind":"interactive","status":"busy","entrypoint":"claude-vscode"}]'
-    try { chatarchive $idA2 -Force -NoWait *> $null } finally { Remove-Item env:FAKE_AGENTS }
+    Set-CliChat 4102 $idA2 'busy'
+    try { chatarchive $idA2 -Force -NoWait *> $null } finally { Clear-CliChat }
     Check 'chatarchive of a chat open in a window but working: kept, tab or none' (
         (Test-Path -LiteralPath $pA2) -and -not (Test-Path -LiteralPath (Join-Path $script:ChatArchiveDir "claude\$idA2")) -and -not (Test-Path -LiteralPath $script:ChatReloadPath)) ''
     # a print-mode run of the chat (someone's own claude -p, a phone reply),
     # idle and naming no entrypoint: kept all the same, a tab named or not
-    $printEntry = '"kind":"print","status":"idle"'
-    $env:FAKE_AGENTS = '[{"pid":1,"sessionId":"' + $idA2 + '",' + $printEntry + '}]'
-    try { chatarchive $idA2 -Force -NoWait *> $null } finally { Remove-Item env:FAKE_AGENTS }
+    Set-CliChat 4102 $idA2 'idle' '' 'print'
+    try { chatarchive $idA2 -Force -NoWait *> $null } finally { Clear-CliChat }
     Check 'chatarchive of a chat a print-mode run has open, a window naming its tab: kept, nothing moved' (
         (Test-Path -LiteralPath $pA2) -and -not (Test-Path -LiteralPath (Join-Path $script:ChatArchiveDir "claude\$idA2"))) ''
     # Save-ChatArchive -Live: the registry the caller passes, not one it asks for
@@ -236,6 +236,7 @@ try {
 }
 finally {
     Remove-Item function:Get-Process
+    Set-CliCode @()
     Remove-Item -LiteralPath (Join-Path $aoDir "$PID.json") -Force -EA SilentlyContinue
     Restore-TestFile $script:ChatReloadPath $aoReloadWas
     foreach ($i in $idA1, $idA2, $idA3) { Remove-Item -LiteralPath (Join-Path $script:ChatArchiveDir "claude\$i") -Recurse -Force -EA SilentlyContinue }
@@ -257,8 +258,8 @@ $cxEnvWas = $env:CODEX_HOME
 $cxElse = Join-Path $sb 'codex-elsewhere'
 $cxMan = $null; $cxRow = $null; $cxGone = $false; $cxBack = $false
 try {
-    $env:CODEX_HOME = $cxElse
     chatarchive 'Codex gitignore thread' -Force -NoWait *> $null
+    $env:CODEX_HOME = $cxElse
     $cxGone = -not (Test-Path -LiteralPath $cxPath)
     $cxMan = Read-ChatqJson (Join-Path $script:ChatArchiveDir "codex\$cxId\manifest.json")
     $cxRow = @(Get-ChatArchive | Where-Object { $_.Id -eq $cxId })[0]
@@ -281,16 +282,12 @@ Remove-Item -LiteralPath $cxSecond -Recurse -Force -EA SilentlyContinue
 Check 'Get-ChatArchive -CodexHome lists that home''s archived threads, each carrying the home; the default does not' (
     $secRow -and $secRow.Provider -eq 'codex' -and $secRow.CodexHome -eq $cxSecond -and $secDefault.Count -eq 0) "$(if ($secRow) { $secRow.CodexHome }) / $($secDefault.Count)"
 
-# A Codex thread at work is kept out of the archive (Get-ChatCodexBusy): read
-# from the rollout alone, as Codex keeps no registry another process can read
+# A Codex thread at work is kept out of the archive: its cases are
+# collect::remove::putaway's own tests, chatarchive's two here
 $cxEvent = {
     param([datetime]$At, $Payload)
     ([ordered]@{ timestamp = $At.ToUniversalTime().ToString('o'); type = 'event_msg'; payload = $Payload } | ConvertTo-Json -Compress -Depth 6) + "`n"
 }
-$cxBusyDir = Join-Path $sb 'codex-busy'
-$null = New-Item -ItemType Directory -Path $cxBusyDir -Force
-$cxBusy = Join-Path $cxBusyDir 'rollout-2026-09-20T11-00-00-01900000-0000-7000-8000-0000000000b1.jsonl'
-$cxHead = [System.IO.File]::ReadAllText($cxPath, $utf8)
 # a turn reads open only while a codex holds the rollout open to write, as a
 # live one does: held here as codex holds it, every share allowed
 $cxHeld = {
@@ -298,51 +295,6 @@ $cxHeld = {
     $h = [System.IO.FileStream]::new($P, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete))
     try { & $Do } finally { $h.Dispose() }
 }
-$tNow = Get-Date
-$tTen = $tNow.AddMinutes(-10)
-# a record written just now: Codex is writing
-[System.IO.File]::WriteAllText($cxBusy, $cxHead + (& $cxEvent $tNow ([ordered]@{ type = 'agent_message'; message = 'working on it' })), $utf8)
-$b = Get-ChatCodexBusy $cxBusy
-Check 'a Codex rollout with a record written just now is busy, writing' ($b -and $b.Why -eq 'writing')
-# only touched, its records an hour old: nothing wrote a turn
-[System.IO.File]::WriteAllText($cxBusy, $cxHead, $utf8)
-Check 'one only touched, its records old, is not' ($null -eq (Get-ChatCodexBusy $cxBusy))
-# a turn that started ten minutes ago and has not ended: waiting on an
-# approval, or inside a long command, writes nothing
-[System.IO.File]::WriteAllText($cxBusy, $cxHead + (& $cxEvent $tTen ([ordered]@{ type = 'task_started'; turn_id = 't1'; model_context_window = 258400 })), $utf8)
-$b = & $cxHeld $cxBusy { Get-ChatCodexBusy $cxBusy }
-Check 'a task_started with no end is a turn going, and says when it started' ($b -and $b.Why -eq 'turn' -and $b.At -and [Math]::Abs(($b.At - $tTen).TotalSeconds) -lt 2)
-# the same start in a rollout no codex holds: its codex was killed (a job
-# stopped with taskkill writes no end), so nothing is left to wait for
-Check 'an open turn in a rollout no process holds is a dead one' ($null -eq (Get-ChatCodexBusy $cxBusy)) "$((Get-ChatCodexBusy $cxBusy) | ConvertTo-Json -Compress)"
-# a killed turn t0 with no end, then a later turn t1 that finished: one turn
-# at a time, so t1's start ended t0 - held open by the panel, still not busy
-[System.IO.File]::WriteAllText($cxBusy, $cxHead + (& $cxEvent $tTen.AddMinutes(-5) ([ordered]@{ type = 'task_started'; turn_id = 't0' })) +
-    (& $cxEvent $tTen ([ordered]@{ type = 'task_started'; turn_id = 't1' })) + (& $cxEvent $tTen.AddMinutes(1) ([ordered]@{ type = 'task_complete'; turn_id = 't1'; last_agent_message = 'done' })), $utf8)
-$b = & $cxHeld $cxBusy { Get-ChatCodexBusy $cxBusy }
-Check 'a turn left open by a killed codex, then a later one finished: not busy' ($null -eq $b) "$($b | ConvertTo-Json -Compress)"
-$cxDone = $cxHead + (& $cxEvent $tTen.AddMinutes(-5) ([ordered]@{ type = 'task_started'; turn_id = 't0' })) + (& $cxEvent $tTen.AddMinutes(-4) ([ordered]@{ type = 'task_complete'; turn_id = 't0'; last_agent_message = 'done' }))
-[System.IO.File]::WriteAllText($cxBusy, $cxDone + (& $cxEvent $tTen ([ordered]@{ type = 'task_started'; turn_id = 't1' })) + (& $cxEvent $tTen.AddMinutes(1) ([ordered]@{ type = 'task_complete'; turn_id = 't1'; last_agent_message = 'done' })), $utf8)
-Check 'every turn ended by its task_complete: not busy' ($null -eq (Get-ChatCodexBusy $cxBusy))
-[System.IO.File]::WriteAllText($cxBusy, $cxDone + (& $cxEvent $tTen ([ordered]@{ type = 'task_started'; turn_id = 't1' })) + (& $cxEvent $tTen.AddMinutes(1) ([ordered]@{ type = 'turn_aborted'; turn_id = 't1'; reason = 'interrupted' })), $utf8)
-Check 'a turn you stopped (turn_aborted) is not busy either' ($null -eq (Get-ChatCodexBusy $cxBusy))
-# an older turn ended, the newest one not: busy, from the newest one's start
-[System.IO.File]::WriteAllText($cxBusy, $cxDone + (& $cxEvent $tTen ([ordered]@{ type = 'task_started'; turn_id = 't1' })), $utf8)
-$b = & $cxHeld $cxBusy { Get-ChatCodexBusy $cxBusy }
-Check 'an ended turn before an open one leaves it open' ($b -and $b.Why -eq 'turn' -and [Math]::Abs(($b.At - $tTen).TotalSeconds) -lt 2)
-# a start only quoted in a reply's text is escaped there, never an event
-$cxQuote = [ordered]@{ type = 'agent_message'; message = 'the rollout reads {"type":"task_started","turn_id":"t9"}' }
-[System.IO.File]::WriteAllText($cxBusy, $cxDone + (& $cxEvent $tTen $cxQuote), $utf8)
-Check 'a task_started quoted in a reply is not a turn' ($null -eq (Get-ChatCodexBusy $cxBusy))
-# an open turn in a rollout not written for half a day: its codex was killed
-[System.IO.File]::WriteAllText($cxBusy, $cxDone + (& $cxEvent $tTen ([ordered]@{ type = 'task_started'; turn_id = 't1' })), $utf8)
-(Get-Item -LiteralPath $cxBusy).LastWriteTime = $tNow.AddHours(-($script:ChatCodexTurnStaleHours + 1))
-Check 'an open turn in a rollout untouched for ChatCodexTurnStaleHours is a dead one' ($null -eq (Get-ChatCodexBusy $cxBusy -Now $tNow))
-# a start further back than the tail read: missed, and only the written check is left
-[System.IO.File]::WriteAllText($cxBusy, $cxHead + (& $cxEvent $tTen ([ordered]@{ type = 'task_started'; turn_id = 't1' })) + (& $cxEvent $tTen ([ordered]@{ type = 'agent_message'; message = ('x' * 4096) })), $utf8)
-Check 'a start further back than -Size is missed, as its comment says' ($null -eq (Get-ChatCodexBusy $cxBusy -Size 2048))
-Remove-Item -LiteralPath $cxBusyDir -Recurse -Force -EA SilentlyContinue
-
 # end to end on the sandbox's own thread, put back as it was after each
 $cxBytes = [System.IO.File]::ReadAllBytes($cxPath)
 $cxWrote = (Get-Item -LiteralPath $cxPath).LastWriteTime
@@ -391,17 +343,13 @@ try {
         $otCx -like '*-OlderThan archives Claude chats only: Codex and Copilot keep their own*' -and $otCx -notlike '*Idle probe*' -and (Test-Path -LiteralPath $pOtOld)) $otCx
 
     # cleanupPeriodDays: read from the claude home's settings.json, a positive whole number or 30
-    $otDays = foreach ($v in '7', '0', '-3', '2.5', '"9"', 'true', 'null') {
-        [System.IO.File]::WriteAllText($otSettings, '{"cleanupPeriodDays": ' + $v + '}', $utf8)
-        Get-ChatClaudeCleanupDays
+    $otDays = foreach ($v in '{"cleanupPeriodDays": 7}', '{"cleanupPeriodDays": 0}', '{"cleanupPeriodDays": -3}', '{"cleanupPeriodDays": 2.5}', '{"cleanupPeriodDays": "9"}', '{"cleanupPeriodDays": true}', '{"cleanupPeriodDays": null}', 'not json') {
+        [System.IO.File]::WriteAllText($otSettings, $v, $utf8)
+        $otSet = (chatarchive 'Idle probe' -OlderThan 25 -WhatIf *>&1 | Out-String -Width 300)
+        if ($otSet -match 'Claude Code deletes chats idle over (\d+) days \(cleanupPeriodDays in settings\.json\)\.') { $Matches[1] }
     }
-    [System.IO.File]::WriteAllText($otSettings, '{"cleanupPeriodDays": 7}', $utf8)
-    $otSet = (chatarchive 'Idle probe' -OlderThan 25 -WhatIf *>&1 | Out-String -Width 300)
-    [System.IO.File]::WriteAllText($otSettings, 'not json', $utf8)
-    $otBad = Get-ChatClaudeCleanupDays
     Check 'cleanupPeriodDays: a positive whole number is taken and printed, anything else is 30' (
-        ($otDays -join ',') -eq '7,30,30,30,30,30,30' -and $otBad -eq 30 -and
-        $otSet -like '*Claude Code deletes chats idle over 7 days (cleanupPeriodDays in settings.json).*') ($otDays -join ',')
+        ($otDays -join ',') -eq '7,30,30,30,30,30,30,30') ($otDays -join ',')
 }
 finally {
     Remove-Item -LiteralPath $otSettings -Force -EA SilentlyContinue

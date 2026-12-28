@@ -122,22 +122,25 @@ $rqW = [System.IO.File]::ReadAllText($script:ChatReloadPath, $utf8) | ConvertFro
 Check 'a run into a quiet folder asks for the reload it may take by itself' ($rqW.kind -eq 'ran' -and $rqW.away -eq $true -and $rqW.busy -eq $false) "$($rqW.kind) away=$($rqW.away) busy=$($rqW.busy)"
 Set-Quiet
 
-# the request the window reads carries the verdict. Write-ChatGhostAdvice
-# speaks only while a VS Code window is up, so one is made to look up.
-function Get-Process {
-    [CmdletBinding()] param([string[]]$Name, [int[]]$Id)
-    if ($Name) { return [pscustomobject]@{ Name = 'Code' } }
-    Microsoft.PowerShell.Management\Get-Process @PSBoundParameters
-}
+# the request the window reads carries the verdict. chatrm writes it only
+# while a VS Code window is up, so one is listed for the exe
 Push-Location -LiteralPath $projW
+$rqGone = 'd4d4d4d4-0000-4000-8000-0000000000d4'
+$rqTake = {
+    param([string]$Status)
+    Set-CliChat 4301 $idW1 $Status ''
+    $null = New-FakeChat $projW $rqGone 'Gone chat' 1 @('gone')
+    chatrm $rqGone -Force -NoWait *> $null
+    Clear-CliChat
+    [System.IO.File]::ReadAllText($script:ChatReloadPath, $utf8) | ConvertFrom-Json
+}
+Set-CliCode @(4300)
 Set-Live 'busy'
-Write-ChatGhostAdvice -Title 'Gone chat' *> $null
-$rqBusy = [System.IO.File]::ReadAllText($script:ChatReloadPath, $utf8) | ConvertFrom-Json
+$rqBusy = & $rqTake 'busy'
 Set-Live 'idle'
-Write-ChatGhostAdvice -Title 'Gone chat' *> $null
-$rqIdle = [System.IO.File]::ReadAllText($script:ChatReloadPath, $utf8) | ConvertFrom-Json
+$rqIdle = & $rqTake 'idle'
+Set-CliCode @()
 Pop-Location
-Remove-Item function:Get-Process
 Remove-Item env:FAKE_AGENTS
 Check 'the reload request says whether a chat was working' ($rqBusy.busy -eq $true -and $rqIdle.busy -eq $false -and $rqBusy.kind -eq 'deleted') "$($rqBusy.busy) $($rqIdle.busy)"
 

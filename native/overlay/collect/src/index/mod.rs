@@ -182,6 +182,43 @@ pub fn forget_tomb(data: &Path, path: &Path) -> usize {
     tomb::forget(&data.join(TOMB), path)
 }
 
+/// A stub the window wrote back: no message in it.
+pub(crate) fn claude_is_stub(path: &Path, len: i64, fl: Flavour) -> bool {
+    claude::is_empty(path, len, fl)
+}
+
+/// Whether a chat of `provider` holds no message at all, as chatclean asks
+/// it: Claude's and Codex's alone are ever judged so.
+pub fn is_ghost(provider: &str, path: &Path, fl: Flavour) -> bool {
+    let Ok(len) = std::fs::metadata(path).map(|m| m.len()) else {
+        return false;
+    };
+    let len = i64::try_from(len).unwrap_or(i64::MAX);
+    match provider {
+        "claude" => claude::is_empty(path, len, fl),
+        "codex" => codex::is_empty(path, len, fl),
+        _ => false,
+    }
+}
+
+/// The files of a provider that cannot be opened now: a part of an id must
+/// not skip them.
+pub fn unreadable(homes: &Homes, provider: &str) -> Vec<PathBuf> {
+    let files = match Provider::parse(provider) {
+        Some(Provider::Antigravity) => antigravity::discover(&full(&homes.gemini)),
+        Some(Provider::Claude) => claude::discover(&full(&homes.claude)),
+        Some(Provider::Codex) => codex::discover(&full(&homes.codex)),
+        Some(Provider::CopilotCli) => copilotcli::discover(&full(&homes.copilot)),
+        Some(Provider::Gemini) => gemini::discover(&full(&homes.gemini)),
+        None => Vec::new(),
+    };
+    files
+        .into_iter()
+        .map(|f| f.path)
+        .filter(|p| std::fs::File::open(p).is_err() && p.exists())
+        .collect()
+}
+
 /// `FullName`'s home: made absolute and normalised (`/` to `\`, `.` and `..`
 /// resolved), its case as given, so that a row's `Path` is the string
 /// PowerShell's `Get-ChildItem` gives.

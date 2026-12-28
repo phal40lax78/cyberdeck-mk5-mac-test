@@ -429,6 +429,7 @@ mod tests {
             Colour::Green => "Green",
             Colour::Blue => "Blue",
             Colour::Magenta => "Magenta",
+            Colour::Screen => "Screen",
         }
     }
 

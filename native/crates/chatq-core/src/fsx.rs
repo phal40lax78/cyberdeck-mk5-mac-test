@@ -78,6 +78,59 @@ pub fn save_text(path: &Path, text: &str) -> io::Result<()> {
 
 /// [save_text] of bytes, for a file whose encoding is another writer's.
 pub fn save_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    swap_in(path, |tmp| fs::write(tmp, bytes))
+}
+
+/// [save_text] for a file that holds a key or a topic (config.json,
+/// replies.json): off Windows, where nothing seals them, the copy aside is
+/// made 0600 before a byte goes in, so no other account reads it at any time.
+pub fn save_private(path: &Path, text: &str) -> io::Result<()> {
+    save_private_bytes(path, text.as_bytes())
+}
+
+/// [save_private] of bytes.
+pub fn save_private_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    swap_in(path, |tmp| write_private(tmp, bytes))
+}
+
+/// A file that already holds a key, made the owner's alone off Windows: the
+/// unreadable replies.json, once put aside.
+pub fn make_private(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+#[cfg(unix)]
+fn write_private(tmp: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    // a copy aside left over keeps its own mode: never written into
+    match fs::remove_file(tmp) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(tmp)?;
+    // a umask may have taken the owner's own bits
+    file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    file.write_all(bytes)
+}
+
+/// Windows: the folder's ACL stands, and the secrets are sealed (DPAPI).
+#[cfg(not(unix))]
+fn write_private(tmp: &Path, bytes: &[u8]) -> io::Result<()> {
+    fs::write(tmp, bytes)
+}
+
+fn swap_in(path: &Path, write: impl Fn(&Path) -> io::Result<()>) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
@@ -86,7 +139,7 @@ pub fn save_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let tmp = Path::new(&tmp);
     let mut tries = 1;
     loop {
-        let r = fs::write(tmp, bytes).and_then(|()| {
+        let r = write(tmp).and_then(|()| {
             if path.exists() {
                 replace(tmp, path)
             } else {
@@ -527,6 +580,48 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_private_save_replaces_the_file_and_leaves_no_copy_aside() {
+        let dir = std::env::temp_dir().join(format!("fsx-private-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("data").join("config.json");
+        super::save_private(&path, "one").unwrap();
+        std::fs::write(dir.join("data").join("config.json.tmp"), "left over").unwrap();
+        super::save_private(&path, "two").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "two");
+        assert!(!dir.join("data").join("config.json.tmp").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Off Windows nothing seals a key: a new file, one that replaces a
+    /// readable one and one over a left-over copy aside are all the owner's.
+    #[cfg(unix)]
+    #[test]
+    fn a_private_save_is_the_owners_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("fsx-mode-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        let tmp = dir.join("config.json.tmp");
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let open = |p: &std::path::Path, m: u32| {
+            std::fs::write(p, "x").unwrap();
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
+        };
+        super::save_private(&path, "new").unwrap();
+        assert_eq!(mode(&path), 0o600);
+        open(&path, 0o644);
+        super::save_private(&path, "replaced").unwrap();
+        assert_eq!(mode(&path), 0o600);
+        open(&tmp, 0o666);
+        super::save_private(&path, "over a leftover").unwrap();
+        assert_eq!(mode(&path), 0o600);
+        assert!(!tmp.exists());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "over a leftover");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn a_listing_sorts_as_ntfs_names_do() {
         // by upper case, so '_' is after every letter and case is nothing;

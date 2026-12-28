@@ -214,7 +214,7 @@ $nsAuVars = @{
     # no call is inside Invoke-ChatqNativeLocked; ChatqLastPairVia, reset by
     # each Send-ChatqAlert; ChatqReplyKept*, the relay's cursor and rests: one
     # begun afresh fetches its messages again, and their nonces drop the repeats
-    recomputed = 'ChatIndexCache', 'ChatIndexStamp', 'ChatqSendingSummary', 'ChatqLastAlertError', 'ChatqAlertReport', 'ChatqLastAlertAid', 'ChatqLastPairVia', 'ChatqConfigLockDepth', 'ChatqConfigLockHandle', 'ChatqNativeLockHeld', 'ChatqJobFile', 'ChatqReplyTextWhy', 'ChatqReplyKeptId', 'ChatqReplyKeptRest', 'ChatqReplyKeptErrAt', 'ChatqAskDateKind', 'ChatSayRx',
+    recomputed = 'ChatIndexCache', 'ChatIndexStamp', 'ChatqSendingSummary', 'ChatqLastAlertError', 'ChatqAlertReport', 'ChatqLastAlertAid', 'ChatqLastPairVia', 'ChatqConfigLockDepth', 'ChatqConfigLockHandle', 'ChatqNativeLockHeld', 'ChatqJobFile', 'ChatForgetWhy', 'ChatqReplyTextWhy', 'ChatqReplyKeptId', 'ChatqReplyKeptRest', 'ChatqReplyKeptErrAt', 'ChatqAskDateKind', 'ChatSayRx',
     'ChatSessionRx', 'ChatGhostWatcher', 'ChatOverlayBytesRead', 'ChatOverlayRecentReads', 'ChatOverlayRecentLists', 'ChatqCutOffReads',
     # an index exe that refused: a fresh step asks it once again
     'ChatIndexExeRefused'
@@ -371,7 +371,7 @@ $nsPnWant = [ordered]@{
     # the question hook is a PowerShell of its own, not the watcher
     hook    = 'ask.ps1: Test-ChatqAskHookAlive .ProcessName', 'ask.ps1: Test-ChatqAskHookAlive a process name'
     # the Code processes themselves, by name, with no parent in it
-    window  = 'chatrm.ps1: Remove-ChatSessionById Get-Process -Name', 'chatrm.ps1: Write-ChatGhostAdvice Get-Process -Name', 'live-chats.ps1: Get-ChatCodePids Get-Process -Name',
+    window  = 'chatrm.ps1: Remove-ChatSessionById Get-Process -Name', 'live-chats.ps1: Get-ChatCodePids Get-Process -Name',
     'live-chats.ps1: Get-ChatRunningCodeExes Get-Process -Name', 'live-chats.ps1: Test-ChatWindowTitleOn a process name', 'overlay-data.ps1: Invoke-ChatOverlayCycle Get-Process -Name'
     # the watcher's or the overlay's own image, from the pid in its pid file: never an ancestor,
     # so a chatqd above a CLI changes nothing for them

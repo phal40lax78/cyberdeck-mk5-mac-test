@@ -454,12 +454,16 @@ function Invoke-ChatqMcpRequest {
 function Get-ChatqPermitPathForms {
     # Each way a tool could read $Path, all of them checked: as written,
     # and on Windows Git Bash's /c/Users/... (Cygwin's /cygdrive/c/..., WSL's
-    # /mnt/c/...) as c:\Users\..., and ~ as the home folder
+    # /mnt/c/...) as c:\Users\..., and ~ as the home folder. Off Windows ~,
+    # $HOME and ${HOME} at the start are the home folder
     param([string]$Path)
     $p = ([string]$Path).Trim().Trim('"', "'")
     if (-not $p) { return @() }
     $out = @($p)
-    if (-not $script:ChatqIsWindows) { return $out }
+    if (-not $script:ChatqIsWindows) {
+        if ($HOME -and $p -cmatch '^(?:~|\$HOME|\$\{HOME\})(/.*)?$') { $out += ([string]$HOME + [string]$Matches[1]) }
+        return $out
+    }
     $s = $p.Replace('\', '/')
     if ($s -match '^/(?:cygdrive/|mnt/)?([A-Za-z])(/.*)?$') { $out += ($Matches[1] + ':' + $(if ($Matches[2]) { $Matches[2] } else { '/' })) }
     if ($s -match '^~(/.*)?$') { $out += ([string]$HOME + [string]$Matches[1]) }
@@ -541,6 +545,32 @@ function Test-ChatqPermitUnder {
     return $false
 }
 
+function Get-ChatqPermitShellWords {
+    # a command's words as a shell reads them off Windows: quotes taken off
+    # and joined to what they touch, a backslash giving the next character
+    # (in double quotes only before " \ $ and a backtick)
+    param([string]$Command)
+    $words = [System.Collections.Generic.List[string]]::new()
+    $w = [System.Text.StringBuilder]::new()
+    $q = $null
+    for ($i = 0; $i -lt $Command.Length; $i++) {
+        $c = [string]$Command[$i]
+        if ($q -and $c -eq $q) { $q = $null; continue }
+        if ($c -eq '\' -and $q -ne "'") {
+            $n = if ($i + 1 -lt $Command.Length) { [string]$Command[$i + 1] } else { '' }
+            if ($n -eq "`n") { $i++ }
+            elseif ($n -and (-not $q -or '"\$`'.Contains($n))) { $null = $w.Append($n); $i++ }
+            else { $null = $w.Append($c) }
+        }
+        elseif ($q) { $null = $w.Append($c) }
+        elseif ($c -eq "'" -or $c -eq '"') { $q = $c }
+        elseif ([char]::IsWhiteSpace($c, 0) -or '`|;&<>()=,'.Contains($c)) { if ($w.Length) { $words.Add($w.ToString()); $null = $w.Clear() } }
+        else { $null = $w.Append($c) }
+    }
+    if ($w.Length) { $words.Add($w.ToString()) }
+    return $words.ToArray()
+}
+
 # Deferred: DEFERRED.md "chatq's data folder named in a command, every way"
 function Test-ChatqPermitCommandDir {
     <#
@@ -569,7 +599,10 @@ function Test-ChatqPermitCommandDir {
     }
     foreach ($n in $needles) { if ($c.Contains($n)) { return $true } }
     try { if (Test-ChatqPermitUnder ([Environment]::CurrentDirectory) $Dir -Lenient) { return $true } } catch {}
-    $words = @([regex]::Split($Command, '[\s''"`|;&<>()=,]+') | Where-Object { $_ -and ($_.Contains('\') -or $_.Contains('/') -or $_.StartsWith('~')) } | Select-Object -First 200)
+    $pathLike = { $_ -and ($_.Contains('\') -or $_.Contains('/') -or $_.StartsWith('~')) }
+    $words = @([regex]::Split($Command, '[\s''"`|;&<>()=,]+') | Where-Object $pathLike | Select-Object -First 200)
+    # a Mac's shell takes quotes and backslashes off before it opens a word
+    if (-not $script:ChatqIsWindows) { $words += @(Get-ChatqPermitShellWords $Command | Where-Object $pathLike | Select-Object -First 200) }
     foreach ($w in $words) { if (Test-ChatqPermitUnder $w $Dir -Lenient) { return $true } }
     return $false
 }

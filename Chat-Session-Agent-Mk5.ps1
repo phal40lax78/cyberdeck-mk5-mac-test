@@ -114,7 +114,7 @@ $chatRoles = @{
     permit      = 'core', 'shell', 'providers', 'agyhub', 'queue', 'live-chats', 'alerts', 'phone', 'phone-extras', 'permit', 'phone-down', 'overlay-data'
     ask         = 'core', 'shell', 'providers', 'agyhub', 'chatrm', 'discoverability', 'queue', 'live-chats', 'alerts', 'phone', 'phone-extras', 'permit', 'ask', 'phone-down', 'phone-board', 'watcher', 'commands', 'overlay-data'
     ostep       = 'core', 'providers', 'agyhub', 'chatrm', 'queue', 'live-chats', 'alerts', 'phone', 'phone-extras', 'watcher', 'overlay-data', 'host-work'
-    'ostep-act' = 'core', 'shell', 'providers', 'agyhub', 'chatrm', 'discoverability', 'queue', 'codex-appserver', 'live-chats', 'alerts', 'phone', 'phone-extras', 'permit', 'ask', 'phone-down', 'phone-board', 'watcher', 'commands', 'overlay-data', 'overlay-host', 'auto-continue', 'host-work'
+    'ostep-act' = 'core', 'shell', 'providers', 'agyhub', 'chatrm', 'discoverability', 'queue', 'codex-appserver', 'live-chats', 'alerts', 'phone', 'phone-extras', 'permit', 'ask', 'phone-down', 'phone-board', 'watcher', 'commands', 'overlay-data', 'overlay-host', 'auto-continue', 'host-work', 'thin'
 }
 $chatRole = [string]$env:CHATQ_ROLE
 Remove-Item -LiteralPath 'env:CHATQ_ROLE' -EA SilentlyContinue

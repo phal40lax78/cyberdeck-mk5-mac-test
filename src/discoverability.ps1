@@ -926,27 +926,6 @@ function Format-ChatCell {
     return $out + (' ' * [Math]::Max(0, $Cells - $used - 3))
 }
 
-function Get-ChatSyntaxColor {
-    # PSReadLine's own colours, read from the live options rather than guessed,
-    # so the walked line is painted exactly like the line Tab writes into the
-    # buffer - and follows the user's theme if they changed it
-    if ($script:ChatColors) { return $script:ChatColors }
-    $esc = [char]27
-    $c = @{
-        Command = "$esc[93m"; String = "$esc[36m"
-        Param   = "$esc[90m"; Comment = "$esc[32m"; Reset = "$esc[0m"
-    }
-    $o = try { Get-PSReadLineOption -EA Stop } catch { $null }
-    if ($o) {
-        if ($o.CommandColor) { $c.Command = $o.CommandColor }
-        if ($o.StringColor) { $c.String = $o.StringColor }
-        if ($o.ParameterColor) { $c.Param = $o.ParameterColor }
-        if ($o.CommentColor) { $c.Comment = $o.CommentColor }
-    }
-    $script:ChatColors = $c
-    return $c
-}
-
 function Format-ChatMenuRow {
     # One menu row: title, owner, age, opening prompt. PSReadLine 2.0 draws no
     # tooltip, so this line is the whole preview. Fixed columns rather than

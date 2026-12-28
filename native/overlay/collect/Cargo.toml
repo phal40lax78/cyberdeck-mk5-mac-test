@@ -21,7 +21,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 # here, not left to chatq-core's feature merge. float_roundtrip: a number
 # is read to the nearest double as .NET reads it - agy's remaining_fraction
 # x 100 is pinned to the last digit (usage_fetch/antigravity.rs)
-serde_json = { version = "1.0.157", features = ["preserve_order", "float_roundtrip"] }
+serde_json = { version = "1.0.157", features = ["preserve_order", "float_roundtrip", "raw_value"] }
 # the dying pages' channel secrets, zeroed on drop (src/pager.rs); chatq-core's own
 zeroize = "1.9.1"
 

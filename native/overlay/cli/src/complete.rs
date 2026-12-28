@@ -56,6 +56,10 @@ pub fn run(r: &Request, what: &str) -> i32 {
             .iter()
             .map(|l| row(l, l, l))
             .collect(),
+        "chats" | "archived" => crate::cmd::chats::titles(r, what == "archived", word)
+            .iter()
+            .map(|(value, text, tip)| row(value, text, tip))
+            .collect(),
         _ => return 64,
     };
     out::line(&ascii(&Value::Array(rows)));

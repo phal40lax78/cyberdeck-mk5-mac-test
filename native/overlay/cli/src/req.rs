@@ -74,6 +74,8 @@ pub enum Kind {
     Int(i64, i64),
     /// strings, each one of these, in any case
     Set(&'static [&'static str]),
+    /// strings, any
+    List,
 }
 
 pub struct Param {
@@ -107,10 +109,56 @@ const fn first(name: &'static str) -> Param {
     }
 }
 
+const TARGETS: Param = at(0, "Target", Kind::List);
+const PROVIDERS: Param = p("Provider", Kind::List);
+
+/// What no user types: [Remove-ChatSession](src/chatrm.ps1)'s callers. Not
+/// described, as no param block declares it.
+const HIDDEN: &[(&str, &[Param])] = &[(
+    "forget-chat",
+    &[
+        p("Provider", Kind::Text),
+        p("Id", Kind::Text),
+        p("Path", Kind::Text),
+        p("Title", Kind::Text),
+    ],
+)];
+
 /// Every command and its parameters, as src/thin.ps1 declares them.
 pub const COMMANDS: &[(&str, &[Param])] = &[
+    (
+        "chatarchive",
+        &[
+            TARGETS,
+            PROVIDERS,
+            p("Force", Kind::Switch),
+            p("AllProjects", Kind::Switch),
+            p("NoWait", Kind::Switch),
+            p("WaitForIdle", Kind::Switch),
+            p("DropJobs", Kind::Switch),
+            p("OlderThan", Kind::Int(1, 3650)),
+            p("WhatIf", Kind::Switch),
+        ],
+    ),
+    (
+        "chatclean",
+        &[at(0, "Provider", Kind::List), p("Force", Kind::Switch)],
+    ),
     ("chatconsole", &[]),
     ("chatqlog", &[first("Ref"), p("Raw", Kind::Switch)]),
+    ("chatrestore", &[TARGETS]),
+    (
+        "chatrm",
+        &[
+            TARGETS,
+            PROVIDERS,
+            p("Force", Kind::Switch),
+            p("AllProjects", Kind::Switch),
+            p("NoWait", Kind::Switch),
+            p("WaitForIdle", Kind::Switch),
+            p("DropJobs", Kind::Switch),
+        ],
+    ),
     (
         "chatrun",
         &[
@@ -168,7 +216,7 @@ pub fn describe() -> String {
                     Kind::Text => "string",
                     Kind::Switch => "switch",
                     Kind::Int(..) => "int",
-                    Kind::Set(_) => "string[]",
+                    Kind::Set(_) | Kind::List => "string[]",
                 };
                 o.insert("type".into(), json!(ty));
                 if let Some(n) = q.position {
@@ -280,7 +328,12 @@ pub fn parse(text: &str, completing: bool) -> Result<Request, Bad> {
 }
 
 fn check(cmd: &str, args: &Map<String, Value>) -> Result<(), Bad> {
-    let Some((_, params)) = COMMANDS.iter().chain(BRIDGES).find(|(n, _)| *n == cmd) else {
+    let known = COMMANDS
+        .iter()
+        .chain(BRIDGES)
+        .chain(HIDDEN)
+        .find(|(n, _)| *n == cmd);
+    let Some((_, params)) = known else {
         return Err(Bad::Wrong(format!("unknown command {cmd}")));
     };
     for (name, v) in args {
@@ -291,6 +344,9 @@ fn check(cmd: &str, args: &Map<String, Value>) -> Result<(), Bad> {
             Kind::Text => v.is_string(),
             Kind::Switch => v.is_boolean(),
             Kind::Int(a, b) => v.as_i64().is_some_and(|n| (a..=b).contains(&n)),
+            Kind::List => v
+                .as_array()
+                .is_some_and(|list| list.iter().all(Value::is_string)),
             Kind::Set(values) => v.as_array().is_some_and(|list| {
                 list.iter().all(|x| {
                     x.as_str()
@@ -305,6 +361,15 @@ fn check(cmd: &str, args: &Map<String, Value>) -> Result<(), Bad> {
     Ok(())
 }
 
+/// The commands whose reads and writes reach every AI's folders.
+const TAKES: [&str; 5] = [
+    "chatarchive",
+    "chatclean",
+    "chatrestore",
+    "chatrm",
+    "forget-chat",
+];
+
 /// [TEST_ROOT]'s folder, under a test.
 pub fn test_root() -> Option<String> {
     std::env::var(TEST_ROOT).ok().filter(|s| !s.is_empty())
@@ -312,6 +377,22 @@ pub fn test_root() -> Option<String> {
 
 /// Under [TEST_ROOT], why a path of the request lies outside it, or None.
 pub fn outside_test_root(r: &Request) -> Option<String> {
+    let base = test_root()?;
+    // a command that can take a chat reads every AI's folder: one that is
+    // not known is refused too
+    if TAKES.contains(&r.cmd.as_str()) {
+        use chatq_overlay_collect::paths;
+        let homes = [
+            paths::codex_home(),
+            paths::copilot_home(),
+            paths::gemini_home(),
+            paths::code_user(),
+            paths::claude_home(),
+        ];
+        if let Some(p) = homes.iter().find(|p| !under(p, Path::new(&base))) {
+            return Some(format!("{} is outside {base}", p.display()));
+        }
+    }
     outside(&[&r.root, &r.claude])
 }
 

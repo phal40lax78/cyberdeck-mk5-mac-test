@@ -168,7 +168,8 @@ pub fn with_config(
     let _held = lock(env, "config.lock")?;
     let mut cfg = read_cfg(env)?;
     change(&mut cfg)?;
-    fsx::save_text(&env.paths.config(), &to_pretty(&Value::Object(cfg))).map_err(|e| e.to_string())
+    fsx::save_private(&env.paths.config(), &to_pretty(&Value::Object(cfg)))
+        .map_err(|e| e.to_string())
 }
 
 /// Update-ChatqAutoState: data/auto-continue.json read again under its lock,

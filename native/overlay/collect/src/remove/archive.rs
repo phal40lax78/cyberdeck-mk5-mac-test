@@ -4,7 +4,7 @@
 //! deleted, and a late append goes along. On another volume they are copied,
 //! compared and flushed, and the originals go to the Recycle Bin. A kill at
 //! any step leaves every byte in the home or the archive, for the next
-//! archive or `chatrestore` ([Restore-ChatArchive](src/chatrm.ps1)) to put
+//! archive or `chatrestore` to put
 //! right. PowerShell writes the manifest last.
 
 use super::{Cx, guard, leftovers, store};
@@ -105,7 +105,7 @@ fn stored_of(dest: &Path, item: &Value) -> Option<PathBuf> {
 
 /// Everything at `src` is in `copy`, byte for byte, and none of it a link. A
 /// folder partly there is still held.
-fn held(src: &Path, copy: &Path) -> bool {
+pub(super) fn held(src: &Path, copy: &Path) -> bool {
     let (Ok(a), Ok(b)) = (fs::symlink_metadata(src), fs::symlink_metadata(copy)) else {
         return false;
     };
@@ -147,25 +147,56 @@ fn linked(p: &Path) -> bool {
         && !fs::read_dir(p).is_ok_and(|mut list| list.all(|e| e.is_ok_and(|e| !linked(&e.path()))))
 }
 
+/// One thing out of an archive: what is not at home moves there, in a folder
+/// that is, its files one by one, and nothing is written over. True when none
+/// of it is left that home does not have.
+pub(super) fn restore_item(from: &Path, to: &Path) -> bool {
+    if !store::there(to) {
+        return put_back(from, to).is_ok();
+    }
+    let (Ok(a), Ok(b)) = (fs::symlink_metadata(from), fs::symlink_metadata(to)) else {
+        return false;
+    };
+    if a.file_type().is_symlink() || b.file_type().is_symlink() {
+        return false;
+    }
+    if a.is_dir() && b.is_dir() {
+        let Ok(list) = fs::read_dir(from) else {
+            return false;
+        };
+        // every one is tried, whatever an earlier one did
+        let mut all = true;
+        for e in list {
+            all &= e.is_ok_and(|e| restore_item(&e.path(), &to.join(e.file_name())));
+        }
+        return all && fs::remove_dir(from).is_ok();
+    }
+    // the same bytes are at home already: the archive's copy is not needed
+    held(from, to) && fs::remove_file(from).is_ok()
+}
+
 /// A file, or a folder and what is in it, copied and on the disk, each file
-/// with its time.
-fn copy(from: &Path, to: &Path) -> io::Result<()> {
+/// with its time. `to` must not be there; `made` gets every path created,
+/// the outer before the inner.
+fn copy(from: &Path, to: &Path, made: &mut Vec<PathBuf>) -> io::Result<()> {
     let m = fs::symlink_metadata(from)?;
     if m.file_type().is_symlink() {
         return Err(io::Error::other("a link"));
     }
-    if m.is_dir() {
-        fs::create_dir_all(to)?;
-        for e in fs::read_dir(from)? {
-            let e = e?;
-            copy(&e.path(), &to.join(e.file_name()))?;
-        }
-        return Ok(());
-    }
     if let Some(d) = to.parent() {
         fs::create_dir_all(d)?;
     }
+    if m.is_dir() {
+        fs::create_dir(to)?;
+        made.push(to.to_path_buf());
+        for e in fs::read_dir(from)? {
+            let e = e?;
+            copy(&e.path(), &to.join(e.file_name()), made)?;
+        }
+        return Ok(());
+    }
     let mut out = fs::File::create_new(to)?;
+    made.push(to.to_path_buf());
     io::copy(&mut fs::File::open(from)?, &mut out)?;
     out.set_modified(m.modified()?)?;
     out.sync_all()
@@ -211,6 +242,43 @@ impl Source {
 
     fn at(&self, dir: &Path) -> PathBuf {
         dir.join("files").join(&self.leaf)
+    }
+}
+
+/// One thing out of the archive again. Nothing is written over: Err where
+/// `to` is there, or the move fails. Across volumes the copy is compared
+/// before the archive's goes.
+pub(super) fn put_back(from: &Path, to: &Path) -> io::Result<()> {
+    if store::there(to) {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    if let Some(d) = to.parent() {
+        fs::create_dir_all(d)?;
+    }
+    move_new(from, to, to.parent().is_some_and(|d| one_volume(from, d)))
+}
+
+/// [put_back]'s move. Something at `to`, come since it was looked for, is
+/// neither written over nor removed: only what this call created goes.
+pub(super) fn move_new(from: &Path, to: &Path, same_volume: bool) -> io::Result<()> {
+    if same_volume {
+        return crate::sys::rename_new(from, to);
+    }
+    let mut made = Vec::new();
+    let copied = copy(from, to, &mut made);
+    if !(copied.is_ok() && held(from, to)) {
+        for p in made.iter().rev() {
+            // a folder that holds something else by now stays
+            let _ = fs::remove_file(p).or_else(|_| fs::remove_dir(p));
+        }
+        return Err(copied
+            .err()
+            .unwrap_or_else(|| io::Error::other("the copy does not match")));
+    }
+    if from.is_dir() {
+        fs::remove_dir_all(from)
+    } else {
+        fs::remove_file(from)
     }
 }
 
@@ -303,7 +371,7 @@ pub(super) fn save(cx: &Cx, file: &Path, id: &str, title: &str, group: &str) -> 
     let mut listed = vec![true; sources.len()];
     for (i, s) in sources.iter().enumerate().filter(|(_, s)| s.across) {
         let to = s.at(build);
-        if copy(&s.from, &to).is_ok() && held(&s.from, &to) {
+        if copy(&s.from, &to, &mut Vec::new()).is_ok() && held(&s.from, &to) {
             cx.step("copied");
         } else if i == 0 {
             undo(build);
@@ -353,14 +421,20 @@ pub(super) fn save(cx: &Cx, file: &Path, id: &str, title: &str, group: &str) -> 
     let line = store::add_tombstone(tomb, file, cx.now(), cx.env.env.zone);
     cx.step("tombstone");
     let take = |s: &Source| -> io::Result<()> {
-        if s.across {
+        let done = if s.across {
             (cx.seams.keep)(&s.from, &[&home])
         } else {
             fs::rename(&s.from, s.at(&dest))
-        }
+        };
+        cx.step("taken");
+        done
     };
     let moved = take(&sources[0]);
-    if store::there(file) {
+    // the move's own answer says what happened: something at the old path
+    // after a move that went is a stub written back, and the archive holds
+    // the only transcript. Across volumes a bin that errs with the file gone
+    // leaves the copy as all there is.
+    if moved.is_err() && (!sources[0].across || store::there(file)) {
         store::drop_tombstone(tomb, &line);
         undo(&dest);
         return match moved {
@@ -374,7 +448,7 @@ pub(super) fn save(cx: &Cx, file: &Path, id: &str, title: &str, group: &str) -> 
         if !listed[i] {
             continue;
         }
-        let gone = take(s).is_ok() && !store::there(&s.from);
+        let gone = take(s).is_ok();
         if gone {
             cx.step("moved");
         } else if !s.across || held(&s.at(&dest), &s.from) {

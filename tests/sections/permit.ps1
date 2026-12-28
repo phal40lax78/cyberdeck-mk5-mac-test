@@ -130,6 +130,10 @@ if ($homeShort -and $homeShort -ne $HOME.TrimEnd('\') -and (Test-Path -LiteralPa
         -not (Test-ChatqPermitUnder (Join-Path $homeShort 'AppDataX\x.json') $homeGuard)) "$viaShort / $homeGuard"
 }
 else { Write-Host '    (the home has no 8.3 short name here - the short-name check skipped)' -ForegroundColor DarkGray }
+# a Mac's spellings of the home folder change nothing on Windows; a command's words as a Mac's shell reads them
+$shellWords = @(Get-ChatqPermitShellWords ('cat "$HOME"/a\ b ''c d''\' + "`n" + 'e|f "g\h\"i"')) -join '|'
+Check 'a Windows path with $HOME stays as written, and a shell''s words lose their quotes and backslashes' (
+    @(Get-ChatqPermitPathForms '$HOME/x').Count -eq 1 -and @(Get-ChatqPermitPathForms 'a\ b').Count -eq 1 -and $shellWords -ceq 'cat|$HOME/a b|c de|f|g\h"i') $shellWords
 $rs.Tools = @($rs.Tools) + 'mcp__x__*'
 $ruleCases['an MCP tool listed as mcp__x__*'] = @((& $rule 'mcp__x__y' @{}), $null)
 $rs.Asked = 10

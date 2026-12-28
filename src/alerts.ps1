@@ -48,8 +48,7 @@ function Save-ChatqConfig {
     # the owner's alone, as every save of it keeps it. The caller holds
     # Lock-ChatqConfig and read what it changes under it.
     param($Cfg)
-    Save-ChatqJson $script:ChatqConfigPath $Cfg
-    if (-not $script:ChatqIsWindows) { try { & chmod 600 $script:ChatqConfigPath } catch {} }
+    Save-ChatqJson $script:ChatqConfigPath $Cfg -Private
 }
 
 function Set-ChatqProp {
