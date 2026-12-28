@@ -45,7 +45,7 @@ const OTHER: u8 = 3;
 const WATCHER_WAIT: Duration = Duration::from_secs(3);
 /// The one text for that: the window puts it after "the watcher did not
 /// start: ".
-const NO_WATCHER: &str = "data/logs/watcher.log may say why";
+pub(crate) const NO_WATCHER: &str = "data/logs/watcher.log may say why";
 
 #[derive(Clone, Copy, PartialEq)]
 enum Verb {
@@ -379,7 +379,7 @@ fn step(verb: Verb, req: &Request, paths: &Paths, sender: &Sender, env: &ChatqdE
 }
 
 /// Is a watcher there to read the phone's answer, given a moment to start.
-fn watcher_there(env: &ChatqdEnv) -> bool {
+pub(crate) fn watcher_there(env: &ChatqdEnv) -> bool {
     let from = std::time::Instant::now();
     loop {
         if env.watcher_alive() {
@@ -394,16 +394,7 @@ fn watcher_there(env: &ChatqdEnv) -> bool {
 
 /// The window's `test` op ([Invoke-ChatqPhoneSetupOp](src/phone-setup.ps1)).
 fn test(sender: &Sender, carry: &mut Carry, out: &mut Answer) {
-    let machine = Where::from_os().machine;
-    let alert = Alert {
-        loud: true,
-        ..Alert::new(
-            "test",
-            &format!("chatq reaches this device \u{b7} {machine}"),
-            1,
-        )
-    };
-    let got = sender.send(carry, &alert);
+    let got = send_test(sender, carry);
     out.sent = got.sent;
     out.lines = got.report.iter().map(|l| scrub(l)).collect();
     if !got.sent {
@@ -415,6 +406,20 @@ fn test(sender: &Sender, carry: &mut Carry, out: &mut Answer) {
         };
         out.refuse(code, &error);
     }
+}
+
+/// The test alert, to every channel, loud.
+pub(crate) fn send_test(sender: &Sender, carry: &mut Carry) -> chatq_send::Outcome {
+    let machine = Where::from_os().machine;
+    let alert = Alert {
+        loud: true,
+        ..Alert::new(
+            "test",
+            &format!("chatq reaches this device \u{b7} {machine}"),
+            1,
+        )
+    };
+    sender.send(carry, &alert)
 }
 
 #[cfg(test)]

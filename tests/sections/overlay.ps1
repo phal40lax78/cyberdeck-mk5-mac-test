@@ -820,93 +820,26 @@ $script:ChatOverlaySpawn = { $script:OvSpawned++; $true }
 Remove-Item -LiteralPath $script:ChatOverlayCmdPath -Force -EA SilentlyContinue
 $ovLock = [System.IO.File]::Open($script:ChatOverlayLockPath, 'OpenOrCreate', 'ReadWrite', 'None')
 try {
-    cyberdeck *> $null
-    $cmds = [System.IO.File]::ReadAllText($script:ChatOverlayCmdPath)
-    Check 'a running overlay is shown, never started twice' ($script:OvSpawned -eq 0 -and $cmds -match ' show\n') $cmds
-    cyberdeck -Stop *> $null
     chatinstall *> $null
     chatuninstall *> $null
     $cmds = [System.IO.File]::ReadAllText($script:ChatOverlayCmdPath)
-    Check '-Stop, chatinstall and chatuninstall each tell it' ($cmds -match ' stop\n' -and $cmds -match ' restart\n' -and ([regex]::Matches($cmds, ' stop\n')).Count -eq 2) ($cmds -replace "`n", ' | ')
+    Check 'chatinstall and chatuninstall each tell it' ($cmds -match ' restart\n' -and $cmds -match ' stop\n') ($cmds -replace "`n", ' | ')
 }
 finally { $ovLock.Dispose() }
 [System.IO.File]::AppendAllText($script:ChatOverlayCmdPath, "$((Get-Date).ToUniversalTime().AddMinutes(-10).ToString('o')) hide`n", $utf8)
 $verbs = @(Receive-ChatOverlayCommands)
-Check 'commands are taken once, and a stale one is dropped' (($verbs -join ',') -eq 'show,stop,restart,stop' -and -not (Test-Path -LiteralPath $script:ChatOverlayCmdPath)) ($verbs -join ',')
-# cyberdeck -Console (chatconsole's own checks are section thin's): a running
-# overlay is told; else one starts with the console
-# open - a command left for it would be swept away as it takes its lock
-function Get-OvToldCommands([scriptblock]$Do) {
-    Remove-Item -LiteralPath $script:ChatOverlayCmdPath -Force -EA SilentlyContinue
-    $ovLock = [System.IO.File]::Open($script:ChatOverlayLockPath, 'OpenOrCreate', 'ReadWrite', 'None')
-    try { & $Do *> $null; [System.IO.File]::ReadAllText($script:ChatOverlayCmdPath) } finally { $ovLock.Dispose() }
-    Remove-Item -LiteralPath $script:ChatOverlayCmdPath -Force -EA SilentlyContinue
-}
-$cmdsC = Get-OvToldCommands { cyberdeck -Console }
-$script:OvSpawned = 0
-cyberdeck -Console *> $null
+Check 'commands are taken once, and a stale one is dropped' (($verbs -join ',') -eq 'restart,stop' -and -not (Test-Path -LiteralPath $script:ChatOverlayCmdPath)) ($verbs -join ',')
 $launchC = Get-ChatOverlayLaunch -Open console -UiExe 'C:\x\chatq-overlay.exe'
-Check 'cyberdeck -Console: a running overlay is told to open it; otherwise one starts with it open' (
-    $cmdsC -match ' console\n' -and $script:OvSpawned -eq 1 -and $launchC.Command -like '*--open console*' -and $launchC.Command -like "*Watch-ChatOverlayRustStart `$p *-Open 'console'*") "$cmdsC / $($script:OvSpawned)"
+Check 'a start with the console open passes it on, to the exe and to the watch of the start' (
+    $launchC.Command -like '*--open console*' -and $launchC.Command -like "*Watch-ChatOverlayRustStart `$p *-Open 'console'*") "$($launchC.Command)"
 Check 'and the snapshot it saves has no BOM and keeps Hangul' ((Test-Path -LiteralPath $script:ChatOverlayPath) -and
     ([System.IO.File]::ReadAllBytes($script:ChatOverlayPath)[0] -eq [byte][char]'{') -and
     ([System.IO.File]::ReadAllText($script:ChatOverlayPath, $utf8).Contains($tCustom)))
 $saved = [System.IO.File]::ReadAllText($script:ChatOverlayPath, $utf8) | ConvertFrom-Json
 Check 'schema 1, times as epoch milliseconds' ($saved.schema -eq 1 -and [double]$saved.at -gt 1.7e12 -and @($saved.rows | Where-Object { $_.since -and [double]$_.since -gt 1.7e12 }).Count)
-cyberdeck -Unlock *> $null
-cyberdeck -Reset *> $null
-cyberdeck -Collapse *> $null
-$ost = Read-ChatOverlayState
-cyberdeck -Expand *> $null
-Check 'not running: -Unlock, -Reset and -Collapse wait in overlay-state.json' ((-not $ost.locked) -and $null -eq $ost.x -and $ost.collapsed -and -not (Read-ChatOverlayState).collapsed)
-cyberdeck -Lock *> $null
-# the native panel's Skin menu pick (App::skin_verb) outlives a save made
-# here; none picked is no key at all
-$noSkin = -not (Read-ChatOverlayState).PSObject.Properties['skin']
-$ostS = Read-ChatOverlayState
-Set-ChatqProp $ostS 'skin' 'mini'
-Save-ChatOverlayState $ostS
-cyberdeck -Unlock *> $null
-$ostS = Read-ChatOverlayState
-cyberdeck -Lock *> $null
-Check 'not running: the Skin menu''s pick is kept through -Unlock and -Lock' (
-    $noSkin -and -not $ostS.locked -and $ostS.skin -eq 'mini' -and (Read-ChatOverlayState).skin -eq 'mini' -and (Read-ChatOverlayState).locked)
-# its Panel view (App::disguise) too, and since when; and the earlier
-# 0.11.11 build's unmask keys, for the native panel to migrate
-$noDisguise = -not (Read-ChatOverlayState).PSObject.Properties['disguise']
-$ostS = Read-ChatOverlayState
-Set-ChatqProp $ostS 'disguise' $true
-Set-ChatqProp $ostS 'disguiseAt' ([int64]1800000000000)
-Set-ChatqProp $ostS 'unmask' 'zed'
-Set-ChatqProp $ostS 'unmaskAt' ([int64]1700000000000)
-Save-ChatOverlayState $ostS
-cyberdeck -Unlock *> $null
-$ostD = Read-ChatOverlayState
-cyberdeck -Lock *> $null
-Check 'not running: Panel view is kept through -Unlock and -Lock' (
-    $noDisguise -and -not $ostD.locked -and $ostD.skin -eq 'mini' -and $ostD.disguise -eq $true -and $ostD.disguiseAt -eq 1800000000000 -and
-    $ostD.unmask -eq 'zed' -and $ostD.unmaskAt -eq 1700000000000 -and (Read-ChatOverlayState).disguise -eq $true)
-# the native panel has no lock: a stageLocked an older one wrote is not
-# carried through a save made here, and -Unlock and -Lock set the WPF
-# panel's lock alone
-$ostS = Read-ChatOverlayState
-Save-ChatOverlayState $ostS
-cyberdeck -Unlock *> $null
-$ostU = Read-ChatOverlayState
-cyberdeck -Lock *> $null
-Check 'not running: -Unlock and -Lock set the WPF panel''s lock alone, no stageLocked key' (
-    -not $ostU.locked -and -not $ostU.PSObject.Properties['stageLocked'] -and
-    (Read-ChatOverlayState).locked -and -not (Read-ChatOverlayState).PSObject.Properties['stageLocked'])
-$ostS = Read-ChatOverlayState
-$ostS.disguise = $false
-$ostS.PSObject.Properties.Remove('disguiseAt')
-Save-ChatOverlayState $ostS
-$ostS = Read-ChatOverlayState
-foreach ($k in 'skin', 'disguise', 'disguiseAt', 'unmask', 'unmaskAt') { $ostS.PSObject.Properties.Remove($k) }
-Save-ChatOverlayState $ostS
-cyberdeck -AutoStart on *> $null
-Check '-AutoStart on is kept in config.json, and read at shell start' ((Get-ChatqConfig).overlay.autoStart -eq $true -and (Test-ChatOverlayAutoStart))
-cyberdeck -AutoStart off *> $null
+Set-ChatOverlayConfig @{ autoStart = $true }
+Check 'autoStart true in config.json is read at shell start' ((Get-ChatqConfig).overlay.autoStart -eq $true -and (Test-ChatOverlayAutoStart))
+Set-ChatOverlayConfig @{ autoStart = $false }
 $offKept = (Get-ChatqConfig).overlay.autoStart -eq $false -and -not (Test-ChatOverlayAutoStart)
 # Start-ChatOverlayAuto, what a shell and each VS Code window run: one line,
 # and the launch's own words kept off it
@@ -914,22 +847,22 @@ $script:ChatOverlaySpawn = { $script:OvSpawned++; Write-Host 'launch noise'; $tr
 $script:OvSpawned = 0
 $auOff = @(Start-ChatOverlayAuto *>&1 | ForEach-Object { "$_" })
 $auOffN = $script:OvSpawned
-Check '-AutoStart off is kept, and honoured: off, nothing started' ($offKept -and ($auOff -join '|') -eq 'off' -and $auOffN -eq 0) "$offKept $($auOff -join '|') $auOffN"
-# -AutoStart vscode: kept as the word, on to every reader - a VS Code
+Check 'autoStart false is honoured: off, nothing started' ($offKept -and ($auOff -join '|') -eq 'off' -and $auOffN -eq 0) "$offKept $($auOff -join '|') $auOffN"
+# autoStart vscode: kept as the word, on to every reader - a VS Code
 # window's Start-ChatOverlayAuto starts it - but a shell's start, which asks
 # Test-ChatOverlayVsCodeOnly first (the duty gate's cases are in
 # tests/sections/lazy-shell.ps1)
-$vsSaid = (cyberdeck -AutoStart vscode *>&1 | Out-String -Width 300).Trim()
+Set-ChatOverlayConfig @{ autoStart = 'vscode' }
 $vsKept = (Get-ChatqConfig).overlay.autoStart
 $vsOnly = Test-ChatOverlayVsCodeOnly
 $vsOn = (Get-ChatOverlayConfig).autoStart -eq $true -and (Test-ChatOverlayAutoStart)
 $vsGo = @(Start-ChatOverlayAuto *>&1 | ForEach-Object { "$_" })
 $vsGoN = $script:OvSpawned
-cyberdeck -AutoStart on *> $null
+Set-ChatOverlayConfig @{ autoStart = $true }
 $vsOnAgain = Test-ChatOverlayVsCodeOnly
-Check '-AutoStart vscode is kept as the word, says so, reads as on, and a VS Code window starts it; -AutoStart on lifts it' (
-    $vsSaid -eq 'start with every VS Code window, not a shell: vscode' -and $vsKept -eq 'vscode' -and $vsOnly -and $vsOn -and
-    ($vsGo -join '|') -eq 'started' -and $vsGoN -eq 1 -and -not $vsOnAgain) "$vsSaid / $vsKept $vsOnly $vsOn / $($vsGo -join '|') $vsGoN / $vsOnAgain"
+Check 'autoStart vscode reads as on, and a VS Code window starts it; true lifts it' (
+    $vsKept -eq 'vscode' -and $vsOnly -and $vsOn -and
+    ($vsGo -join '|') -eq 'started' -and $vsGoN -eq 1 -and -not $vsOnAgain) "$vsKept $vsOnly $vsOn / $($vsGo -join '|') $vsGoN / $vsOnAgain"
 $script:OvSpawned = 0
 # a shell started to run a command: none of the duties
 $scr = [ordered]@{
@@ -944,7 +877,7 @@ $scr = [ordered]@{
 $scrWant = 'none=False,-NoLogo=False,-Command=True,-command lower=True,-c=True,/Command=True,-com=True,-File=True,-f=True,-EncodedCommand=True,-ec=True,-e=True,-enc=True,--command=True,-NoProfile -Command=True,-NoExit -Command=False,-noe -c=False,-Command then -NoExit=True,-ExecutionPolicy=False,-ex=False,-config=False,-no=False,-fi=True,-en=True,-co=False,-NonInteractive=False'
 $scrGot = @($scr.Keys | ForEach-Object { "$_=$(Test-ChatShellScripted -Arguments $scr[$_])" }) -join ','
 Check 'Test-ChatShellScripted: -Command, -File, -EncodedCommand and their short forms are a script, -NoExit before them a shell' ($scrGot -eq $scrWant) $scrGot
-cyberdeck -AutoStart on *> $null
+Set-ChatOverlayConfig @{ autoStart = $true }
 $ovLock = [System.IO.File]::Open($script:ChatOverlayLockPath, 'OpenOrCreate', 'ReadWrite', 'None')
 try { $auRun = @(Start-ChatOverlayAuto *>&1 | ForEach-Object { "$_" }) } finally { $ovLock.Dispose() }
 $auRunN = $script:OvSpawned
@@ -996,36 +929,25 @@ Check 'a config.json that does not read: off, not the default - nothing started'
 # the auto start - off, as -AutoStart off is - but not by the next sign-in
 $script:ChatqSignInSeam = { 1700000000000 }
 $script:OvSpawned = 0
-$chStop = (cyberdeck -Stop *>&1 | Out-String -Width 300).Trim()
+[void](Set-ChatOverlayClosed)
 $chMark = (Read-ChatOverlayState).closedSignIn
 $chAuto = @(Start-ChatOverlayAuto *>&1 | ForEach-Object { "$_" })
 $chAutoN = $script:OvSpawned
 $script:ChatqSignInSeam = { 1700000900000 }
 $chNext = @(Start-ChatOverlayAuto *>&1 | ForEach-Object { "$_" })
 $chNextN = $script:OvSpawned
-Check 'closed by hand: -Stop keeps it against this sign-in and says so; the auto start says off and starts nothing - the next sign-in starts it' (
-    $chStop -eq 'the overlay is not running - it stays closed until you next sign in, or cyberdeck starts it' -and [int64]$chMark -eq 1700000000000 -and
-    ($chAuto -join '|') -eq 'off' -and $chAutoN -eq 0 -and ($chNext -join '|') -eq 'started' -and $chNextN -eq 1) "$chStop / $chMark / $($chAuto -join '|') $chAutoN / $($chNext -join '|') $chNextN"
-# cyberdeck itself, and -AutoStart on, lift it; where no sign-in can be
-# told, nothing is kept and nothing is promised
-$script:ChatqSignInSeam = { 1700000000000 }
-[void](Set-ChatOverlayClosed)
-$chHeld = Test-ChatOverlayClosedByHand
-# a launch that fails: lifted all the same, and no wait for one to come up
-$script:ChatOverlaySpawn = { $false }
-cyberdeck *> $null
-$script:ChatOverlaySpawn = { $script:OvSpawned++; $true }
-$chBare = (Read-ChatOverlayState).closedSignIn
-[void](Set-ChatOverlayClosed)
-cyberdeck -AutoStart on *> $null
-$chOn = (Read-ChatOverlayState).closedSignIn
+Check 'closed by hand: kept against this sign-in; the auto start says off and starts nothing - the next sign-in starts it' (
+    [int64]$chMark -eq 1700000000000 -and
+    ($chAuto -join '|') -eq 'off' -and $chAutoN -eq 0 -and ($chNext -join '|') -eq 'started' -and $chNextN -eq 1) "$chMark / $($chAuto -join '|') $chAutoN / $($chNext -join '|') $chNextN"
+# where no sign-in can be told, nothing is kept (what lifts a close is the
+# Rust command's: native/overlay/cli/tests/deck.rs)
+[void](Clear-ChatOverlayClosed)
 $script:ChatqSignInSeam = { $null }
-$chNone = (cyberdeck -Stop *>&1 | Out-String -Width 300).Trim()
+[void](Set-ChatOverlayClosed)
 $chNoneMark = (Read-ChatOverlayState).closedSignIn
 $chNoneHeld = Test-ChatOverlayClosedByHand
 $script:ChatqSignInSeam = $null
-Check 'cyberdeck and -AutoStart on lift a close by hand; no sign-in known: nothing kept, the -Stop says only that it is not running' (
-    $chHeld -and $null -eq $chBare -and $null -eq $chOn -and $chNone -eq 'the overlay is not running' -and $null -eq $chNoneMark -and -not $chNoneHeld) "$chHeld / $chBare / $chOn / $chNone / $chNoneMark $chNoneHeld"
+Check 'no sign-in known: a close by hand keeps nothing' ($null -eq $chNoneMark -and -not $chNoneHeld) "$chNoneMark $chNoneHeld"
 # chatuninstall's stop is no close: a chatinstall after it in the same
 # sign-in starts the overlay again
 $script:ChatqSignInSeam = { 1700000000000 }
@@ -1077,7 +999,7 @@ if ($script:ChatqIsWindows) {
     }
     else { Check 'Get-ChatqSignInAt in a session with no desktop: no sign-in, both times' ($null -eq $siA -and $null -eq $siB) "$siA $siB" }
 }
-cyberdeck -AutoStart off *> $null
+Set-ChatOverlayConfig @{ autoStart = $false }
 # the overlay log: a line once in 5 minutes, unless it is something clicked
 $olTag = "open: t$([guid]::NewGuid().ToString('N').Substring(0, 8))"
 Write-ChatOverlayLog $olTag
@@ -1106,53 +1028,23 @@ $olLines = @([System.IO.File]::ReadAllLines((Join-Path $script:ChatqLogDir 'over
 $olNew = @($olLines | Where-Object { $_.EndsWith("  $olTag new 3") }).Count
 $olAgain = @($olLines | Where-Object { $_.EndsWith("  $olTag old 7") }).Count
 Check 'overlay.log: past 500 lines held back, those 5 minutes old let go - a newer one still held back' ($olKept -eq 11 -and $olNew -eq 0 -and $olAgain -eq 1) "$olKept $olNew $olAgain"
-cyberdeck -Hotkey 'Ctrl+Hyper+Q' *> $null
-Check 'a hotkey it cannot read is refused, not saved' ((Get-ChatOverlayConfig).hotkey -eq 'Ctrl+Alt+Shift+O')
-$chkDefault = (Get-ChatOverlayConfig).consoleHotkey
-cyberdeck -ConsoleHotkey none *> $null
-$chkNone = (Get-ChatOverlayConfig).consoleHotkey
-cyberdeck -ConsoleHotkey 'Ctrl+Hyper+Q' *> $null
-Check 'the console''s hotkey: Ctrl+Alt+Shift+Q unless set, none for no key, nonsense refused' (
-    $chkDefault -eq 'Ctrl+Alt+Shift+Q' -and $chkNone -eq 'none' -and (Get-ChatOverlayConfig).consoleHotkey -eq 'none') "$chkDefault $chkNone"
-Set-ChatOverlayConfig @{ consoleHotkey = 'Ctrl+Alt+Shift+Q' }
-$chkDefault = (Get-ChatOverlayConfig).nextHotkey
-cyberdeck -NextHotkey none *> $null
-$chkNone = (Get-ChatOverlayConfig).nextHotkey
-cyberdeck -NextHotkey 'Ctrl+Hyper+U' *> $null
-Check 'the next chat''s hotkey: Ctrl+Alt+Shift+U unless set, none for no key, nonsense refused' (
-    $chkDefault -eq 'Ctrl+Alt+Shift+U' -and $chkNone -eq 'none' -and (Get-ChatOverlayConfig).nextHotkey -eq 'none') "$chkDefault $chkNone"
-Set-ChatOverlayConfig @{ nextHotkey = 'Ctrl+Alt+Shift+U' }
-cyberdeck -Theme light -Opacity 85 *> $null
-$oc = Get-ChatOverlayConfig
-cyberdeck -Opacity 5 *> $null
-Check '-Theme and -Opacity are kept, a percent read as one, nonsense refused' ($oc.theme -eq 'light' -and $oc.opacity -eq 0.85 -and (Get-ChatOverlayConfig).opacity -eq 0.85) "$($oc.theme) $($oc.opacity)"
+$chkKeys = Get-ChatOverlayConfig
+Check 'the hotkeys unless set: Ctrl+Alt+Shift+O, +Q for the console, +U for the next chat' (
+    $chkKeys.hotkey -eq 'Ctrl+Alt+Shift+O' -and $chkKeys.consoleHotkey -eq 'Ctrl+Alt+Shift+Q' -and $chkKeys.nextHotkey -eq 'Ctrl+Alt+Shift+U') "$($chkKeys.hotkey) $($chkKeys.consoleHotkey) $($chkKeys.nextHotkey)"
 Set-ChatOverlayConfig @{ theme = 'purple' }
 Check 'a theme it does not know draws dark' ((Get-ChatOverlayConfig).theme -eq 'dark')
-cyberdeck -Theme VSCode *> $null
-Check '-Theme vscode is taken, and kept in its own word' ((Get-ChatOverlayConfig).theme -ceq 'vscode') (Get-ChatOverlayConfig).theme
+Set-ChatOverlayConfig @{ theme = 'vscode' }
+Check 'theme vscode is read in its own word' ((Get-ChatOverlayConfig).theme -ceq 'vscode') (Get-ChatOverlayConfig).theme
 Set-ChatOverlayConfig @{ theme = 'dark'; opacity = 0.94 }
-# the panel's size: -Width and -Rows, kept, and a running panel told
-$wrSaid = @(cyberdeck -Width 460 -Rows 12 6>&1 | ForEach-Object { "$_" })
-$wr1 = Get-ChatOverlayConfig
-cyberdeck -Width 200 *> $null
-cyberdeck -Width 801 *> $null
-cyberdeck -Rows 0 *> $null
-cyberdeck -Rows 31 -Width 500 *> $null
-$wr2 = Get-ChatOverlayConfig
-Check '-Width and -Rows are kept and said - the width for macOS, the Windows panel as wide as a tile; out of range refused, and nothing else on that line saved either' (
-    $wr1.width -eq 460 -and $wr1.maxRows -eq 12 -and ($wrSaid -join '|') -like '*width: 460 - kept; the panel is as wide as a tile*' -and ($wrSaid -join '|') -like '*rows: 12 at most*' -and
-    $wr2.width -eq 460 -and $wr2.maxRows -eq 12) "$($wr1.width) $($wr1.maxRows) / $($wr2.width) $($wr2.maxRows) / $($wrSaid -join '|')"
 # charlie is cyberdeck's name from 0.10.11 to 0.11.10, and a profile, a
 # habit or a script may still type it: an alias, the same command
-$alSaid = @(charlie -Width 100 *>&1 | ForEach-Object { "$_" })
-$chSaid = @(cyberdeck -Width 100 *>&1 | ForEach-Object { "$_" })
 $alCmd = Get-Command charlie -EA SilentlyContinue
 $alGlobal = Get-Alias -Name charlie -Scope Global -EA SilentlyContinue
 $alHelp = Get-Help charlie -EA SilentlyContinue
-Check 'charlie still works: -Width 100 says what cyberdeck -Width 100 says; Get-Command finds the alias of cyberdeck, set Global, and Get-Help cyberdeck''s help' (
-    $chSaid.Count -and ($alSaid -join '|') -eq ($chSaid -join '|') -and $alCmd -and $alCmd.CommandType -eq 'Alias' -and $alCmd.ResolvedCommand.Name -eq 'cyberdeck' -and
+Check 'charlie still works: Get-Command finds the alias of cyberdeck, set Global, and Get-Help cyberdeck''s help' (
+    $alCmd -and $alCmd.CommandType -eq 'Alias' -and $alCmd.ResolvedCommand.Name -eq 'cyberdeck' -and
     $alGlobal -and $alGlobal.Definition -eq 'cyberdeck' -and
-    $alHelp -and $alHelp.Name -eq 'cyberdeck' -and "$($alHelp.Synopsis)" -like 'A small always-on-top panel*') "$($alSaid -join '|') / $($chSaid -join '|') / $($alCmd.CommandType) $($alCmd.Definition) / global $($alGlobal.Definition) / $($alHelp.Name)"
+    $alHelp -and $alHelp.Name -eq 'cyberdeck' -and "$($alHelp.Synopsis)" -like 'A small always-on-top panel*') "$($alCmd.CommandType) $($alCmd.Definition) / global $($alGlobal.Definition) / $($alHelp.Name)"
 # the name it had before cyberdeck was swapped, not aliased
 Check 'chatoverlay, the name before cyberdeck, is no command' (-not (Get-Command chatoverlay -EA SilentlyContinue)) "$((Get-Command chatoverlay -EA SilentlyContinue).CommandType)"
 # and nothing else in the code says it: the alias and the help's note of it
@@ -1176,31 +1068,16 @@ Set-ChatOverlayConfig @{ width = -3; maxRows = 99 }
 $wrHeld2 = Get-ChatOverlayConfig
 Check 'a width or row count out of range in config.json is held to it: 260 to 800, 1 to 30' (
     $wrHeld.width -eq 800 -and $wrHeld.maxRows -eq 1 -and $wrHeld2.width -eq 260 -and $wrHeld2.maxRows -eq 30) "$($wrHeld.width) $($wrHeld.maxRows) $($wrHeld2.width) $($wrHeld2.maxRows)"
-$cmdsW = Get-OvToldCommands { cyberdeck -Width 420 -Rows 6 }
-Check 'a running panel is told to reload them' ($cmdsW -match ' reload\n' -and (Get-ChatOverlayConfig).width -eq 420 -and (Get-ChatOverlayConfig).maxRows -eq 6) ($cmdsW -replace "`n", ' | ')
 Set-ChatOverlayConfig @{ width = 380; maxRows = 8 }
 $uvDefault = (Get-ChatOverlayConfig).usageView
 $cxuDefault = (Get-ChatOverlayConfig).codexUsage
-cyberdeck -UsageView bars -CopilotUsage off -CodexUsage off *> $null
+Set-ChatOverlayConfig @{ usageView = 'bars'; copilotUsage = $false; codexUsage = $false }
 $uvSet = Get-ChatOverlayConfig
 Set-ChatOverlayConfig @{ usageView = 'sideways' }
-Check 'usage as lines unless -UsageView bars; -CopilotUsage and -CodexUsage off kept; a view it does not know draws lines' (
+Check 'usage as lines unless usageView is bars; copilotUsage and codexUsage false read; a view it does not know draws lines' (
     $uvDefault -eq 'lines' -and $uvSet.usageView -eq 'bars' -and -not $uvSet.copilotUsage -and $cxuDefault -and -not $uvSet.codexUsage -and
     (Get-ChatOverlayConfig).usageView -eq 'lines') "$uvDefault $($uvSet.usageView) $($uvSet.copilotUsage) $cxuDefault $($uvSet.codexUsage)"
 Set-ChatOverlayConfig @{ usageView = 'lines'; copilotUsage = $true; codexUsage = $true }
-# compact rows and the chip's rest: kept, said, a running panel told
-$cmDefault = (Get-ChatOverlayConfig).prompts
-$cmSaid = @(cyberdeck -Compact on -ChipDelay 250 6>&1 | ForEach-Object { "$_" })
-$cm1 = Get-ChatOverlayConfig
-cyberdeck -ChipDelay 50 *> $null
-cyberdeck -ChipDelay 3001 -Compact off *> $null
-$cm2 = Get-ChatOverlayConfig
-$cmdsC = Get-OvToldCommands { cyberdeck -Compact off -ChipDelay 600 }
-$cm3 = Get-ChatOverlayConfig
-Check '-Compact on is compact rows, -ChipDelay kept, both said; out of range refused with the rest of its line; a running panel told' (
-    $cmDefault -and -not $cm1.prompts -and $cm1.chipDelayMs -eq 250 -and ($cmSaid -join '|') -like '*compact rows: on*' -and ($cmSaid -join '|') -like '*open chip: after a 250 ms rest*' -and
-    -not $cm2.prompts -and $cm2.chipDelayMs -eq 250 -and $cmdsC -match ' reload\n' -and $cm3.prompts -and $cm3.chipDelayMs -eq 600) "$($cm1.prompts) $($cm1.chipDelayMs) / $($cm2.prompts) $($cm2.chipDelayMs) / $($cm3.prompts) $($cm3.chipDelayMs) / $($cmSaid -join '|')"
-Set-ChatOverlayConfig @{ prompts = $true; chipDelayMs = 400 }
 # 0.12.0: Windows has one host and one panel, the Rust ones - cyberdeck has
 # no -Panel and no -Host, and what config.json and the shell's environment say
 # of PowerShell's host or the WPF panel is read and ignored there (said once a
@@ -1212,66 +1089,13 @@ $gnHost = try { cyberdeck -Host rust *> $null; 'took' } catch { 'refused' }
 $gnParams = (Get-Command cyberdeck).Parameters
 Check 'cyberdeck has no -Panel and no -Host: both refused, no parameter of either name' (
     $gnPanel -eq 'refused' -and $gnHost -eq 'refused' -and -not $gnParams.ContainsKey('Panel') -and -not $gnParams.ContainsKey('HostKind') -and -not $gnParams.ContainsKey('Host')) "$gnPanel $gnHost"
-# -HostCheck: a JSON bool in config.json's overlay, said; a running overlay
-# restarted for it on Windows (the Rust host reads the word at its start only),
-# a reload anywhere else, and for any other setting; off Windows it says it is
-# for the Rust host.
-$hcKeep = @{ Win = $script:ChatqIsWindows; Cfg = Read-TestFile $script:ChatqConfigPath }
-try {
-    $script:ChatqIsWindows = $true
-    $hcSaid = @(cyberdeck -HostCheck on 6>&1 | ForEach-Object { "$_" })
-    $hcOn = (([System.IO.File]::ReadAllText($script:ChatqConfigPath) | ConvertFrom-Json).overlay).hostCheck
-    $cmdsHcR = Get-OvToldCommands { cyberdeck -HostCheck off }
-    $hcOff = (([System.IO.File]::ReadAllText($script:ChatqConfigPath) | ConvertFrom-Json).overlay).hostCheck
-    $cmdsHcRows = Get-OvToldCommands { cyberdeck -Rows 7 }
-    $script:ChatqIsWindows = $false
-    $hcMacSaid = @(cyberdeck -HostCheck on 6>&1 | ForEach-Object { "$_" })
-    $cmdsHcM = Get-OvToldCommands { cyberdeck -HostCheck on }
-    $script:ChatqIsWindows = $true
-    $hcBad = try { cyberdeck -HostCheck maybe *> $null; 'took' } catch { 'refused' }
-}
-finally {
-    $script:ChatqIsWindows = $hcKeep.Win
-    Restore-TestFile $script:ChatqConfigPath $hcKeep.Cfg
-}
-Check '-HostCheck on|off kept as a JSON bool and said, the line for the Rust host only off Windows; a running overlay restarted for it on Windows, a reload off it and for any other setting; a word it does not know refused' (
-    $hcOn -is [bool] -and $hcOn -and $hcOff -is [bool] -and -not $hcOff -and ($hcSaid -join '|') -like '*host check: on - a PowerShell checker beside the Rust host, about 130 MB while it runs*' -and
-    ($hcSaid -join '|') -notlike '*for the Rust host - Windows only*' -and ($hcMacSaid -join '|') -like '*for the Rust host - Windows only*' -and
-    $cmdsHcR -match ' restart\n' -and $cmdsHcR -notmatch ' reload\n' -and $cmdsHcRows -match ' reload\n' -and $cmdsHcRows -notmatch ' restart\n' -and
-    $cmdsHcM -match ' reload\n' -and $cmdsHcM -notmatch ' restart\n' -and $hcBad -eq 'refused') "$hcOn $hcOff $hcBad / $($hcSaid -join '|') / $($hcMacSaid -join '|') / $($cmdsHcR -replace "`n", ' | ') / $($cmdsHcRows -replace "`n", ' | ') / $($cmdsHcM -replace "`n", ' | ')"
-# -ServiceStatus: overlay.serviceStatus, a JSON bool, said; read raw by the Rust
-# host and again when config.json changes, so a running overlay is sent a
-# reload - on Windows too, which -HostCheck is not; off Windows it says it is
-# for the Rust host. The default (key missing) is on, so nothing writes it.
-$ssKeep = @{ Win = $script:ChatqIsWindows; Cfg = Read-TestFile $script:ChatqConfigPath }
-try {
-    $script:ChatqIsWindows = $true
-    # the default is on: another setting leaves the key unwritten
-    $null = Get-OvToldCommands { cyberdeck -Rows 7 }
-    $null = Get-OvToldCommands { cyberdeck -HostCheck on }
-    $ssDefOv = (([System.IO.File]::ReadAllText($script:ChatqConfigPath) | ConvertFrom-Json).overlay)
-    $ssDefault = $null -ne $ssDefOv -and $null -eq $ssDefOv.PSObject.Properties['serviceStatus']
-    $ssSaid = @(cyberdeck -ServiceStatus off 6>&1 | ForEach-Object { "$_" })
-    $ssOff = (([System.IO.File]::ReadAllText($script:ChatqConfigPath) | ConvertFrom-Json).overlay).serviceStatus
-    $cmdsSs = Get-OvToldCommands { cyberdeck -ServiceStatus on }
-    $ssOn = (([System.IO.File]::ReadAllText($script:ChatqConfigPath) | ConvertFrom-Json).overlay).serviceStatus
-    $ssOnSaid = @(cyberdeck -ServiceStatus on 6>&1 | ForEach-Object { "$_" })
-    $script:ChatqIsWindows = $false
-    $ssMacSaid = @(cyberdeck -ServiceStatus off 6>&1 | ForEach-Object { "$_" })
-    $script:ChatqIsWindows = $true
-    $ssBad = try { cyberdeck -ServiceStatus maybe *> $null; 'took' } catch { 'refused' }
-    $ssHelp = (Get-Help cyberdeck -Parameter ServiceStatus | Out-String)
-    $ssEx = (Get-Help cyberdeck -Examples | Out-String)
-}
-finally {
-    $script:ChatqIsWindows = $ssKeep.Win
-    Restore-TestFile $script:ChatqConfigPath $ssKeep.Cfg
-}
-Check '-ServiceStatus on|off kept as a JSON bool and said, a running overlay sent a reload and never a restart, the line for the Rust host only off Windows; a word it does not know refused; it has help and an example, and a line on the cheat sheet' (
-    $ssDefault -and $ssOff -is [bool] -and -not $ssOff -and $ssOn -is [bool] -and $ssOn -and ($ssSaid -join '|') -like '*service status: off - nothing asked*' -and
-    ($ssOnSaid -join '|') -like '*service status: on - status.claude.com*' -and ($ssSaid -join '|') -notlike '*Windows only*' -and ($ssMacSaid -join '|') -like '*for the Rust host - Windows only*' -and
-    $cmdsSs -match ' reload\n' -and $cmdsSs -notmatch ' restart\n' -and $ssBad -eq 'refused' -and $ssHelp -like '*status.claude.com*' -and $ssEx -like '*cyberdeck -ServiceStatus off*' -and
-    (chat *>&1 | Out-String) -like '*cyberdeck -ServiceStatus on|off*') "$ssOff $ssOn $ssBad / $($ssSaid -join '|') / $($ssOnSaid -join '|') / $($ssMacSaid -join '|') / $($cmdsSs -replace "`n", ' | ')"
+# -ServiceStatus: its help, an example and a line on the cheat sheet (what it
+# saves and says is native/overlay/cli/tests/deck.rs)
+$ssHelp = (Get-Help cyberdeck -Parameter ServiceStatus | Out-String)
+$ssEx = (Get-Help cyberdeck -Examples | Out-String)
+Check '-ServiceStatus has help and an example, and a line on the cheat sheet' (
+    $ssHelp -like '*status.claude.com*' -and $ssEx -like '*cyberdeck -ServiceStatus off*' -and
+    (chat *>&1 | Out-String) -like '*cyberdeck -ServiceStatus on|off*') "$ssHelp"
 # chatqlist's status line, after the usage line: only while the overlay runs and
 # a fresh reading in its header.service has a component not operational; red for
 # an outage (the error tone), yellow for degraded or partial, grey for
@@ -1463,10 +1287,6 @@ try {
     New-Item -ItemType Directory -Force -Path (Join-Path $neRoot 'native\overlay') | Out-Null
     [System.IO.File]::WriteAllText((Join-Path $neRoot 'native\overlay\Cargo.toml'), '')
     $neRepo = Get-ChatOverlayPanelMissing $neVer
-    Save-ChatqJson (Get-ChatqNativeFile 'host-starts.json') ([ordered]@{ starts = @() })
-    $neByName = @(cyberdeck *>&1 | ForEach-Object { "$_" })
-    $neStartsGone = -not [System.IO.File]::Exists((Get-ChatqNativeFile 'host-starts.json'))
-    $neN2 = (& $ovLogLike "*no overlay for $neVer - $neRoot*").Count
     # a root with nothing at all: the zip install's
     Remove-Item -LiteralPath (Join-Path $neRoot 'bin'), (Join-Path $neRoot 'native') -Recurse -Force
     $neZip = Get-ChatOverlayPanelMissing $neVer
@@ -1488,10 +1308,9 @@ Check 'no exe for this version: nothing started, $false, said at the shell with 
     $neN1 - $neN0 -eq 1 -and ($neAuto -join '|') -eq 'off' -and $neF1 -eq $neF0) "$($ne1 -join '|') / $($neSaid -join '|') / $neN0 $neN1 / $($neAuto -join '|') $neF0 $neF1"
 Check 'no exe, config.json asking for PowerShell''s host: one line a version in overlay.log saying it is ignored on Windows' (
     $neP1 - $neP0 -eq 1) "$neP0 $neP1"
-Check 'no exe, asked for by name: said in yellow at the shell, another version''s line in overlay.log; the checkout''s stage.ps1 command or the zip install''s own fix; the Rust host''s count of unclean starts forgotten first' (
-    ($neByName -join '|') -like "*cannot start the overlay: no chatq-overlay.exe for $neVer - build and stage it from $neRoot`: powershell -File native\stage.ps1*" -and $neStartsGone -and $neN2 - $neN1 -eq 1 -and
+Check 'no exe: the checkout''s stage.ps1 command or the zip install''s own fix, and another version''s folder named in the log line' (
     $neRepo.Fix -eq "build and stage it from $neRoot`: powershell -File native\stage.ps1" -and $neRepo.Log -like "no overlay for $neVer - $neRoot\bin\$neVer\x86_64-pc-windows-msvc\chatq-overlay.exe is not there and bin has 0.0.1 - build and stage it from *" -and
-    $neZip.Fix -like "install the VS Code extension, or put chatq-overlay.exe at $neRoot\bin\$neVer\*" -and $neZip.Log -notlike '*bin has*' -and $neZip.Log -notmatch 'WPF') "$($neByName -join '|') / $neStartsGone / $($neRepo.Log) / $($neZip.Fix)"
+    $neZip.Fix -like "install the VS Code extension, or put chatq-overlay.exe at $neRoot\bin\$neVer\*" -and $neZip.Log -notlike '*bin has*' -and $neZip.Log -notmatch 'WPF') "$($neRepo.Log) / $($neZip.Fix)"
 # what config.json and the shell say of PowerShell's host or the WPF panel is
 # ignored on Windows, said once a version (Write-ChatOverlayPsHostNote): the
 # raw words, so a default says nothing; on a Mac too; not on another system
@@ -1865,24 +1684,6 @@ if ($script:ChatqIsWindows) {
 Check 'a Mac''s launcher is given --launch, no window style, and files of its own for its output; only 0 and 5 are a start there' (
     $script:McArgs -like '--launch "*"||overlay-launch.out|overlay-launch.err' -and ($mcCodes -join ' ') -eq '0=True 5=True 4=False 3=False' -and $mcWhy -eq 'its launcher ended with 3') "'$($script:McArgs)' $($mcCodes -join ' ') / $mcWhy"
 Check 'neither Windows nor a Mac: no exe, and nothing started' ($mcNeither -eq $false -and $mcNeitherExe -eq '') "$mcNeither '$mcNeitherExe'"
-# a Mac's exe that starts and never takes the lock: cyberdeck says the line
-# its launcher logged, not only that the overlay did not start
-$mwKeep = @{ Win = $script:ChatqIsWindows; Mac = $script:ChatIsMac; Spawn = $script:ChatOverlaySpawn; Ms = $script:ChatOverlayRustWatchMs }
-try {
-    $script:ChatqIsWindows = $false
-    $script:ChatIsMac = $true
-    $script:ChatOverlayRustWatchMs = 2000
-    $script:ChatOverlaySpawn = { Write-ChatOverlayLog 'the Rust host did not start (it took no lock in 15 s) - cyberdeck tries again' -Always; $true }
-    $mwSaid = (cyberdeck *>&1 | Out-String -Width 300).Trim()
-}
-finally {
-    $script:ChatqIsWindows = $mwKeep.Win
-    $script:ChatIsMac = $mwKeep.Mac
-    $script:ChatOverlaySpawn = $mwKeep.Spawn
-    $script:ChatOverlayRustWatchMs = $mwKeep.Ms
-}
-Check 'a Mac''s exe that starts and takes no lock: cyberdeck says the launcher''s reason' (
-    $mwSaid -like '*the overlay did not start (it took no lock in 15 s) - see data/logs/overlay.log*') $mwSaid
 # a Rust host that took the lock and then died wrote its start first: its own
 # count of unclean starts has that strike, the watch does not count it again
 $rsKeep = @{ Starts = Read-TestFile (Get-ChatqNativeFile 'host-starts.json') }
@@ -2627,20 +2428,13 @@ $null = New-OverlayChat $idUT @((OvUser '<command-name>/clear</command-name>'), 
 $cxUT = New-ChatOverlayContext
 Update-ChatOverlayText $cxUT ([pscustomobject]@{ SessionId = $idUT; Cwd = $projO })
 Check 'an open chat nothing has titled shows its first real prompt, past a noisy one' ($cxUT.Text[$idUT].First -eq 'untitled first ask') "$($cxUT.Text[$idUT].First)"
-# -Recent: kept, said, out of range refused, a running panel told
-$rcSaid = @(cyberdeck -Recent 10 6>&1 | ForEach-Object { "$_" })
-$rcSet = (Get-ChatOverlayConfig).recent
-cyberdeck -Recent 21 *> $null
-cyberdeck -Recent -1 *> $null
-$rcKept = (Get-ChatOverlayConfig).recent
-$rcOffSaid = @(cyberdeck -Recent 0 6>&1 | ForEach-Object { "$_" })
-$cmdsR = Get-OvToldCommands { cyberdeck -Recent 5 }
+# recent: 5 unless set, 0 is off, held to 0 to 20
+Set-ChatOverlayConfig @{ recent = 0 }
+$rcOff = (Get-ChatOverlayConfig).recent
 Set-ChatOverlayConfig @{ recent = 50 }
 $rcHeld = (Get-ChatOverlayConfig).recent
 Set-ChatOverlayConfig @{ recent = 5 }
-Check '-Recent: 5 unless set, kept and said, 0 is off; out of range refused, and held to 0 to 20 in config.json; a running panel told' (
-    $rcSet -eq 10 -and ($rcSaid -join '|') -like '*recent chats: the newest 10 not open*' -and $rcKept -eq 10 -and ($rcOffSaid -join '|') -like '*recent chats: off*' -and
-    $cmdsR -match ' reload\n' -and (Get-ChatOverlayConfig).recent -eq 5 -and $rcHeld -eq 20) "$rcSet $rcKept $rcHeld / $($rcSaid -join '|') / $($rcOffSaid -join '|')"
+Check 'recent: 0 is off, and held to 0 to 20 in config.json' ($rcOff -eq 0 -and $rcHeld -eq 20 -and (Get-ChatOverlayConfig).recent -eq 5) "$rcOff $rcHeld"
 
 # unread: a chat that finished a turn since it was last opened
 $uA = '0c0c0c0c-0c0c-40c0-80c0-0c0c0c0c0c01'
@@ -2785,9 +2579,8 @@ $script:ChatForegroundSeam = { 0 }
 Check 'unread: not for a chat whose window is in front as it finishes - VS Code by its window''s Code.exe, a terminal by what draws it, five hops up' (
     $fAsk0 -eq 0 -and $fVs -and $fChains -eq '101 71>72>73 81>82>83 91>92>93>94>95>96' -and $fAsk1 -eq 1 -and $fTerm -and $fFive -and $fNone -and $fPruned) "$fAsk0 $fVs '$fChains' $fAsk1 $fTerm $fFive $fNone $fPruned"
 Check 'unread: a chain not kept when its snapshot failed, and a slow snapshot logged in overlay.log' ($gFail -and $fSlow) "$gFail $fSlow '$($slowM.Value)'"
-# cyberdeck -Console from a shell: the overlay's own pid (overlay.pid) let
-# take the foreground first, none when the file is missing or no pid, and
-# the verb sent only after the grant
+# the foreground grant: the overlay's own pid (overlay.pid) let
+# take the foreground, none when the file is missing or no pid
 $cgPidWas = $script:ChatOverlayPidPath
 $cgSeamWas = $script:ChatForegroundGrantSeam
 $script:ChatOverlayPidPath = Join-Path $script:ChatqData 'cg-overlay.pid'
@@ -2800,13 +2593,11 @@ $cgJunk = Grant-ChatOverlayHostFront
 $cgGot = Grant-ChatOverlayHostFront
 $script:ChatForegroundGrantSeam = { param($t) $script:CgAsked.Add($t); $false }
 $cgRefused = Grant-ChatOverlayHostFront
-$cgSrc = (Get-Command cyberdeck).Definition
 Remove-Item -LiteralPath $script:ChatOverlayPidPath -Force -EA SilentlyContinue
 $script:ChatOverlayPidPath = $cgPidWas
 $script:ChatForegroundGrantSeam = $cgSeamWas
-Check 'cyberdeck -Console: the overlay''s pid let take the foreground before the verb is sent, none for no or a bad pid file' (
-    $cgNone -eq 0 -and $cgJunk -eq 0 -and $cgGot -eq 4242 -and $cgRefused -eq 0 -and ($script:CgAsked -join ',') -eq '4242,4242' -and
-    $cgSrc -match "Grant-ChatOverlayHostFront\);\s*Send-ChatOverlayCommand 'console'") "$cgNone $cgJunk $cgGot $cgRefused '$($script:CgAsked -join ',')'"
+Check 'the overlay''s pid let take the foreground, none for no or a bad pid file' (
+    $cgNone -eq 0 -and $cgJunk -eq 0 -and $cgGot -eq 4242 -and $cgRefused -eq 0 -and ($script:CgAsked -join ',') -eq '4242,4242') "$cgNone $cgJunk $cgGot $cgRefused '$($script:CgAsked -join ',')'"
 # and with no seam, as for real: Windows' own list, not the Win32_Process
 # query it stands in for - this process in it with its name, parent and
 # start, as Get-Process and that query have them

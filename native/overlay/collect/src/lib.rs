@@ -68,6 +68,7 @@ pub mod cycle;
 pub mod daemons;
 pub mod diff;
 pub mod host;
+pub mod hotkey;
 pub mod index;
 pub mod jobrow;
 pub mod live_chats;

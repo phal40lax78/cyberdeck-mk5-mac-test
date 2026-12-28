@@ -12,7 +12,7 @@ Section 'phone replies'
 $phCfgWas = Read-TestFile $script:ChatqConfigPath
 $phWas = @{ Spawn = $script:ChatqSpawn; Join = $script:ChatqJoinSeam; Poll = $script:ChatqReplyPollSeam; Devices = $script:ChatqJoinDevicesSeam; Idle = $script:ChatqIdleSeam
     Foreground = $script:ChatqForeground; Ask = $script:ChatqAskSeam; PairWait = $script:ChatqPairWaitSeam }
-# chatnotify -Pair waits for the phone and asks only where it can ask: here
+# Wait-ChatqPairCandidates asks only where it can ask: here
 # never, unless a check says so and answers through the seam itself
 $script:ChatqAskSeam = $false
 $script:ChatqPairWaitSeam = $null
@@ -252,12 +252,14 @@ Check 'Set-ChatqNotifyConfig takes a pasted Join URL apart' ((Unprotect-ChatqSec
     (Get-ChatqConfig).join.device -eq 'group.phone' -and -not $r.Error) (($r.Messages | ForEach-Object Text) -join ' | ')
 $sp0 = $script:PhSpawns
 $env:CHATQ_WATCHER = $null
-$said = (chatnotify -Reply on 6>&1 | Out-String -Width 400)
+$rOn0 = Set-ChatqNotifyConfig @{ Reply = 'on' }
+$pr0 = Start-ChatqPairing
 $env:CHATQ_WATCHER = '1'
+$said = (@($rOn0.Messages | ForEach-Object Text) + @($script:ChatqAlertReport) + @($pr0.Error)) -join ' | '
 $rc0 = Get-ChatqReplyConfig
 $pj = & $phLastJoin
-Check 'chatnotify -Reply on, no phone paired: the pairing push goes out, a topic and no key, neither printed' ($rc0.Wanted -and -not $rc0.Paired -and $rc0.PairUntil -and
-    $rc0.Topic -cmatch '^chatq-[a-z2-7]{24}$' -and $said -notlike "*$($rc0.Topic)*" -and $said -like '*pairing alert sent*' -and $pj.Q['title'] -eq "$([char]::ConvertFromUtf32(0x1F517)) Mk.5 $([char]0xB7) pair" -and
+Check 'replies on, no phone paired: the save asks for a pairing, its push goes out, a topic and no key, neither in what it says' ($rOn0.NeedsPairing -and $pr0.Sent -and -not $pr0.Error -and $rc0.Wanted -and -not $rc0.Paired -and $rc0.PairUntil -and
+    $rc0.Topic -cmatch '^chatq-[a-z2-7]{24}$' -and $said -notlike "*$($rc0.Topic)*" -and $pj.Q['title'] -eq "$([char]::ConvertFromUtf32(0x1F517)) Mk.5 $([char]0xB7) pair" -and
     $pj.Q['dismissOnTouch'] -eq 'true' -and -not $pj.Q['notificationId']) $said
 Check 'the pairing link: where to post, the pairing id and a 2048-bit public key - nothing that answers an alert' ($pj.F['v'] -eq '2' -and $pj.F['m'] -eq 'pair' -and
     $pj.F['t'] -eq $rc0.Topic -and $pj.F['s'] -eq 'https://ntfy.sh' -and $pj.F['a'] -eq $rc0.PairId -and (ConvertFrom-ChatqB64Url $pj.F['n']).Length -eq 256 -and
@@ -299,10 +301,10 @@ $phDx = New-ChatqRandomBytes 32
 $null = & $phSay 'phpair2' $pmsg
 $null = & $phSay 'phpairx' (New-PhPairMessage $pj.F $phDx 'Android - Chrome 128')
 $pc2 = @(Get-ChatqPairCandidates)
-$status = (chatnotify 6>&1 | Out-String -Width 400)
-Check 'the same answer posted again is still one candidate; another phone''s is a second; chatnotify lists both with their codes' ($pc2.Count -eq 2 -and
-    $pc2[1].Label -eq 'Android - Chrome 128' -and $status -like "*Pixel 8 - Chrome answered at * - code $code1*chatnotify -Confirm $($code1 -replace ' ', '')*" -and
-    $status -like '*Android - Chrome 128 answered*' -and $status -like '*2 answers to confirm by code*') $status
+$status = Get-ChatqPhoneStatusText
+Check 'the same answer posted again is still one candidate; another phone''s is a second; each with its code' ($pc2.Count -eq 2 -and
+    $pc2[0].Label -eq 'Pixel 8 - Chrome' -and $pc2[0].Code -ceq $code1 -and $pc2[0].At -and $pc2[0].Digits -ceq ($code1 -replace ' ', '') -and
+    $pc2[1].Label -eq 'Android - Chrome 128' -and $status -like '*2 answers to confirm by code*') $status
 # confirming: a code nobody sent, a code that is no code, then the right one
 $other = if (($code1 -replace ' ', '') -eq '000000') { '111111' } else { '000000' }
 $cNone = Confirm-ChatqPairCandidate -Code $other
@@ -310,13 +312,13 @@ $cJunk = Confirm-ChatqPairCandidate -Code '12'
 Check 'a code no answer has, or one that is not six digits, pairs nothing' ($cNone.Error -like '*no answer with the code*2 waiting*' -and $cJunk.Error -like '*six digits*' -and
     -not (Get-ChatqReplyConfig).Paired) "$($cNone.Error) | $($cJunk.Error)"
 $n0 = $script:PhJoins.Count
-$said = (chatnotify -Confirm $code1 6>&1 | Out-String -Width 400)
+$cr1 = Confirm-ChatqPairing -Code $code1
 $rc = Get-ChatqReplyConfig
 $st = Get-ChatqReplyState
 $pdone = & $phLastJoin
-Check 'chatnotify -Confirm with the phone''s code pairs that phone: its key, its label, the pairing gone' ($rc.Paired -and $rc.Key -ceq (ConvertTo-ChatqB64Url $phD1) -and
+Check 'confirming with the phone''s code pairs that phone: its key, its label, the pairing gone' ($rc.Paired -and $rc.Key -ceq (ConvertTo-ChatqB64Url $phD1) -and
     $rc.Phone -eq 'Pixel 8 - Chrome' -and -not $rc.PairId -and -not (Get-ChatqConfig).reply.PSObject.Properties['pairing'] -and $rc.PairedAt -and
-    $said -like '*paired - Pixel 8 - Chrome*') "$($rc.Phone) / $($rc.PairId) / $said"
+    -not $cr1.Error -and $cr1.Label -eq 'Pixel 8 - Chrome') "$($rc.Phone) / $($rc.PairId) / $($cr1.Error)"
 Check 'confirming kills every alert and candidate from before, and says so with a push that can be answered (about no chat)' (-not $st.alerts.ContainsKey('oldalertxx') -and
     -not @($st.pairCandidates).Count -and $script:PhJoins.Count -eq $n0 + 1 -and $pdone.Q['text'] -eq 'paired - Pixel 8 - Chrome. Tap an alert to answer it.' -and
     $pdone.F['v'] -eq '2' -and $pdone.F['e'] -eq 'reply' -and $pdone.F['x'] -eq '1' -and $st.alerts.ContainsKey($pdone.F['a']) -and -not $st.lastId) "$($pdone.Url)"
@@ -325,10 +327,8 @@ $null = & $phSay 'phpairlate' (New-PhPairMessage $pj.F $phDx 'Android - Chrome 1
 Check 'an answer after the pairing ended: no candidate, nothing said, the phone paired stays' ($script:PhJoins.Count -eq $n0 -and (Get-ChatqReplyConfig).Key -ceq $rc.Key -and
     -not @((Get-ChatqReplyState).pairCandidates).Count -and (Confirm-ChatqPairCandidate -Code $code1).Error -like '*no pairing is waiting*')
 Check 'the status line names the phone' ((Get-ChatqPhoneStatusText) -like 'paired - Pixel 8 - Chrome - since *listening until *') (Get-ChatqPhoneStatusText)
-$bad = (chatnotify -Events done, bogus 6>&1 | Out-String -Width 400)
+$bad = (@((Set-ChatqNotifyConfig @{ Events = @('done', 'bogus') }).Messages) | ForEach-Object Text) -join ' | '
 Check 'an unknown event name saves nothing' (-not (Get-ChatqConfig).PSObject.Properties['phoneEvents'] -and $bad -like '*bogus*') $bad
-$status = (chatnotify 6>&1 | Out-String -Width 400)
-Check 'chatnotify alone shows the replies line' ($status -like '*replies from the phone: paired - Pixel 8*') $status
 
 # config.json's lock (Lock-ChatqConfig). Another process - a pairing
 # confirmed there - holds it and saves: chatnotify waits, then reads the
@@ -387,7 +387,7 @@ Check 'the lock taken again inside itself - by hand, around the overlay''s setti
 # starts over - nothing sent while off runs
 $null = Use-ChatqReplyState { param($st) $st.lastId = 'oldcursor' }
 $offAlerts = @((Get-ChatqReplyState).alerts.Keys).Count
-chatnotify -Reply off *> $null
+$null = Set-ChatqNotifyConfig @{ Reply = 'off' }
 $rcOff = Get-ChatqReplyConfig
 $stOff = Get-ChatqReplyState
 $n0 = $script:PhJoins.Count
@@ -399,10 +399,10 @@ Check '-Reply off: the phone stays paired, the window shuts, the alerts out ther
     @((Get-ChatqReplyState).alerts.Keys).Count -eq 0 -and -not (Test-ChatqReplyOpen)) "$offAlerts alerts before / $($jOff.Url)"
 $null = Use-ChatqReplyState { param($st) $st.lastId = 'offcursor' }
 $n0 = $script:PhJoins.Count
-chatnotify -Reply on *> $null
+$rAgain = Set-ChatqNotifyConfig @{ Reply = 'on' }
 $rcOn = Get-ChatqReplyConfig
 $stOn = Get-ChatqReplyState
-Check '-Reply on again: the same phone, no new pairing, and polling from a minute back, not the old cursor' ($rcOn.On -and $rcOn.Key -eq $rc.Key -and
+Check '-Reply on again: the same phone, no new pairing, and polling from a minute back, not the old cursor' (-not $rAgain.NeedsPairing -and $rcOn.On -and $rcOn.Key -eq $rc.Key -and
     $script:PhJoins.Count -eq $n0 -and -not $stOn.lastId -and [Math]::Abs([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - 60 - $stOn.since) -lt 30) "$($stOn.lastId) $($stOn.since)"
 
 # --- an alert with a link --------------------------------------------------------
@@ -698,9 +698,9 @@ $script:PhFeed = & $phFeedOf @(, @('phunknown', (Protect-ChatqReplyMessage -Key 
 $null = Invoke-ChatqReplyPoll -Force
 Check 'an unknown act is ignored, not answered' ($script:PhJoins.Count -eq $n0)
 # the test alert, its ping, and a prompt it cannot take
-chatnotify -Test *> $null
+$null = Send-ChatqAlert 'test' "chatq reaches this device $($script:ChatqDot) $([Environment]::MachineName)" 1 -Loud
 $jt = & $phLastJoin
-Check 'chatnotify -Test carries a link (e=test) about no job, and replaces no notification' ($jt.F['e'] -eq 'test' -and $jt.F['n'] -eq '' -and $jt.F['x'] -eq '1' -and
+Check 'a test alert carries a link (e=test) about no job, and replaces no notification' ($jt.F['e'] -eq 'test' -and $jt.F['n'] -eq '' -and $jt.F['x'] -eq '1' -and
     -not $jt.Q['notificationId']) $jt.Url
 $txt = & $phSay 'phping' (Protect-ChatqReplyMessage -Key $rc.Key -Aid $jt.F['a'] -Act ping)
 Check 'ping comes back with the machine''s name' ($txt -like "reply reached $([Environment]::MachineName) after * s") $txt
@@ -1147,10 +1147,10 @@ Check 'replies.json unreadable: no link is made, no reply is acted on, and the f
 
 # --- sending: -Quick, -NoReply, http, a window that only grows ------------------------
 $phHook = Join-Path $sb 'phone-hook.txt'
-chatnotify -Command ("Set-Content -LiteralPath '$phHook' -Value x") *> $null
+$null = Set-ChatqNotifyConfig @{ Command = "Set-Content -LiteralPath '$phHook' -Value x" }
 $null = Send-ChatqAlert 'done' 'quick one' 1 -Quick
 $quickReport = @($script:ChatqAlertReport) -join ' | '
-chatnotify -Command '' *> $null
+$null = Set-ChatqNotifyConfig @{ Command = '' }
 Check '-Quick skips the command and still sends' (-not (Test-Path -LiteralPath $phHook) -and $quickReport -like '*join: sent*' -and $quickReport -notlike '*command*') $quickReport
 $nA = @((Get-ChatqReplyState).alerts.Keys).Count
 $null = Send-ChatqAlert 'reply' 'no link here' 1 -Loud -NoReply
@@ -1184,21 +1184,18 @@ $nbFail = $script:Ntfys[$script:Ntfys.Count - 1].Body | ConvertFrom-Json
 Check 'a failed alert: Retry and Skip' ((@($nbFail.actions | ForEach-Object { $_.label }) -join '|') -ceq 'Retry|Skip' -and @($nbFail.actions)[0].url -ceq "$($nbFail.click)&do=retry")
 # -Buttons off: no actions key at all, the click as before; on: the key is gone again
 $cfgBtn0 = Read-TestFile $script:ChatqConfigPath
-$btnOff = (chatnotify -Buttons off 6>&1 | Out-String -Width 400)
+$btnOff = (Save-TestNotify @{ Buttons = 'off' } 6>&1 | Out-String -Width 400)
 $cfgBtnOff = Get-ChatqConfig
 $null = Send-ChatqAlert 'needs input' 'buttons off' 1 -Job $job
 $nbOff = $script:Ntfys[$script:Ntfys.Count - 1].Body | ConvertFrom-Json
-Check 'chatnotify -Buttons off: phoneButtons false, the line printed, the next push has its click and no actions' ($cfgBtnOff.phoneButtons -eq $false -and
+Check '-Buttons off: phoneButtons false, the line printed, the next push has its click and no actions' ($cfgBtnOff.phoneButtons -eq $false -and
     $btnOff -match 'buttons on the ntfy notification off - a tap opens the reply page, as before' -and $nbOff.click -and -not $nbOff.PSObject.Properties['actions'] -and -not (Test-ChatqPhoneButtons)) $btnOff
-$statOff = (chatnotify 6>&1 | Out-String -Width 400)
-$btnOn = (chatnotify -Buttons on 6>&1 | Out-String -Width 400)
+$btnOn = (Save-TestNotify @{ Buttons = 'on' } 6>&1 | Out-String -Width 400)
 $cfgBtnOn = Get-ChatqConfig
-$statOn = (chatnotify 6>&1 | Out-String -Width 400)
 $null = Send-ChatqAlert 'needs input' 'buttons on' 1 -Job $job
 $nbOn = $script:Ntfys[$script:Ntfys.Count - 1].Body | ConvertFrom-Json
-Check 'chatnotify -Buttons on: the key removed, the line printed, the buttons back; the status view says which' (-not $cfgBtnOn.PSObject.Properties['phoneButtons'] -and
-    $btnOn -match 'buttons on the ntfy notification on - a button opens the reply page with its answer ready; you tap it there' -and @($nbOn.actions).Count -eq 3 -and (Test-ChatqPhoneButtons) -and
-    $statOff -match 'buttons on the ntfy notification: off \(-Buttons on\)' -and $statOn -match 'buttons on the ntfy notification: on \(-Buttons off\)') "$btnOn | $statOn"
+Check '-Buttons on: the key removed, the line printed, the buttons back' (-not $cfgBtnOn.PSObject.Properties['phoneButtons'] -and
+    $btnOn -match 'buttons on the ntfy notification on - a button opens the reply page with its answer ready; you tap it there' -and @($nbOn.actions).Count -eq 3 -and (Test-ChatqPhoneButtons)) "$btnOn"
 $cfgBtnMid = Read-TestFile $script:ChatqConfigPath
 $btnBad = Set-ChatqNotifyConfig @{ Buttons = 'maybe' }
 Check 'a bad -Buttons value: the error, nothing saved' ($btnBad.Error -eq 'bad buttons value' -and (Read-TestFile $script:ChatqConfigPath) -ceq $cfgBtnMid) "$($btnBad.Error)"
@@ -1228,20 +1225,16 @@ $nN0 = $script:Ntfys.Count
 $null = Send-ChatqNtfy (Get-ChatqConfig) 'title' 'text' 1 -Click 'https://example.com/reply.html' -Buttons @([pscustomobject]@{ Act = 'skip'; Label = 'Skip' })
 $nbNoHash = $script:Ntfys[$script:Ntfys.Count - 1].Body | ConvertFrom-Json
 Check 'a click link without a # gets no buttons' ($script:Ntfys.Count -eq $nN0 + 1 -and $nbNoHash.click -and -not $nbNoHash.PSObject.Properties['actions'])
-# the status line and the Yellow note when no button can show: ntfy over http, then none
+# the Yellow note when no button can show: ntfy over http, then none
 $null = Set-ChatqNotifyConfig @{ NtfyServer = 'http://ntfy.example' }
-$statHttp = (chatnotify 6>&1 | Out-String -Width 400)
-$onHttp = (chatnotify -Buttons on 6>&1 | Out-String -Width 400)
+$onHttp = (Save-TestNotify @{ Buttons = 'on' } 6>&1 | Out-String -Width 400)
 $null = Set-ChatqNotifyConfig @{ NtfyServer = 'https://ntfy.sh' }
-$onHttps = (chatnotify -Buttons on 6>&1 | Out-String -Width 400)
+$onHttps = (Save-TestNotify @{ Buttons = 'on' } 6>&1 | Out-String -Width 400)
 $null = Set-ChatqNotifyConfig @{ Ntfy = '' }
-$statNone = (chatnotify 6>&1 | Out-String -Width 400)
-$onNone = (chatnotify -Buttons on 6>&1 | Out-String -Width 400)
-Check 'chatnotify: with ntfy over http or none, the status says no button shows and -Buttons on says Join shows none; over https it does not' (
-    $statHttp -match 'buttons on the ntfy notification: on, but none show - they need ntfy over https and a paired phone' -and
-    $statNone -match 'buttons on the ntfy notification: on, but none show' -and
+$onNone = (Save-TestNotify @{ Buttons = 'on' } 6>&1 | Out-String -Width 400)
+Check '-Buttons on with ntfy over http or none says Join shows none; over https it does not' (
     $onHttp -match 'no ntfy over https set up - Join shows no buttons' -and $onNone -match 'no ntfy over https set up - Join shows no buttons' -and
-    $onHttps -notmatch 'no ntfy over https set up') "$statHttp | $onHttps"
+    $onHttps -notmatch 'no ntfy over https set up') "$onHttp | $onNone | $onHttps"
 [System.IO.File]::WriteAllText($script:ChatqConfigPath, $cfgBtn0, $utf8)
 $u1 =(Get-ChatqReplyState).openUntil
 $null = Set-ChatqNotifyConfig @{ ReplyHours = 1 }
@@ -1277,7 +1270,7 @@ Check 'spent nonces: kept for twice the timestamp window of the configured hours
 # --- the reply page's address -------------------------------------------------------
 $rpBad = Set-ChatqNotifyConfig @{ ReplyPage = 'http://me.example/reply.html' }
 $rpBad2 = Set-ChatqNotifyConfig @{ ReplyPage = 'https://me.example/reply.html#x' }
-$said = (chatnotify -ReplyPage 'https://replies.example.org/reply.html' 6>&1 | Out-String -Width 400)
+$said = (Save-TestNotify @{ ReplyPage = 'https://replies.example.org/reply.html' } 6>&1 | Out-String -Width 400)
 $null = Send-ChatqAlert 'done' 'own page' 1 -Job $new
 $jp = & $phLastJoin
 Check '-ReplyPage: https only; the links point there, and a paired phone is told to pair again on the new site' ($rpBad.Error -and $rpBad2.Error -and
@@ -1382,13 +1375,13 @@ Check 'with neither Join nor ntfy over https, the pairing goes through the comma
 $phBad = "$($script:ChatqReplyPath).bad"
 Remove-Item -LiteralPath $phBad -Force -EA SilentlyContinue
 [System.IO.File]::WriteAllBytes($script:ChatqReplyPath, (New-Object byte[] 64))
-$said = (chatnotify -Pair 6>&1 | Out-String -Width 400)
+$pr2 = Start-ChatqPairing
 $rc2 = Get-ChatqReplyConfig
 $pj2 = & $phLastJoin
 $st2 = Get-ChatqReplyState
 Check '-Pair over an unreadable replies.json: that one put aside as replies.json.bad, a fresh one written, the pairing push out' ((Test-Path -LiteralPath $phBad) -and
-    $st2.openUntil -and -not $st2.lastId -and $rc2.PairUntil -and $pj2.F['m'] -eq 'pair' -and $said -like '*pairing alert sent*' -and $said -like '*chatnotify -Confirm*' -and
-    (Test-ChatqReplyOpen)) $said
+    $st2.openUntil -and -not $st2.lastId -and $rc2.PairUntil -and $pj2.F['m'] -eq 'pair' -and $pr2.Sent -and -not $pr2.Error -and
+    (Test-ChatqReplyOpen)) "$($pr2.Error)"
 Remove-Item -LiteralPath $phBad -Force -EA SilentlyContinue
 $n0 = $script:PhJoins.Count
 $null = & $phSay 'phrenewed1' $mOld
@@ -1473,7 +1466,7 @@ $null = Set-ChatqNotifyConfig @{ NtfyServer = 'https://ntfy.sh' }
 Check 'a pairing push that did not go out: its error, not "sent", and no pairing waits for it - the status says not paired' ($prFail.Error -like '*join: HTTP 500*' -and
     -not $prFail.Sent -and -not (Get-ChatqConfig).reply.PSObject.Properties['pairing'] -and -not (Test-ChatqReplyOpen) -and $script:Ntfys.Count -eq $nt0 -and
     (Get-ChatqPhoneStatusText) -eq 'not paired' -and @($script:ChatqAlertReport) -like '*ntfy: skipped - not https*') "$($prFail.Error) / $(Get-ChatqPhoneStatusText)"
-# -Reply renew, in a shell that can ask: it waits for the answers and asks
+# pairing afresh, in a shell that can ask: it waits for the answers and asks
 # about each - a stranger's first (no), then the phone's (yes)
 $script:PhAsks = [System.Collections.Generic.List[string]]::new()
 $script:PhTicks = 0
@@ -1491,12 +1484,12 @@ $script:ChatqPairWaitSeam = {
     # a wait that goes on: the pairing is ended so the loop does too
     if ($script:PhTicks -gt 5) { $cc = Get-ChatqConfig; $cc.reply.PSObject.Properties.Remove('pairing'); Save-ChatqJson $script:ChatqConfigPath $cc }
 }
-try { $said = (chatnotify -Reply renew 6>&1 | Out-String -Width 400) }
+try { $pr3 = Start-ChatqPairing; $said = (Wait-ChatqPairCandidates $pr3.Until 6>&1 | Out-String -Width 400) }
 finally { $script:ChatqAskSeam = $false; $script:ChatqPairWaitSeam = $null }
 $rc3 = Get-ChatqReplyConfig
 $n0 = $script:PhJoins.Count
 $null = & $phSay 'phrenewed2' $mOld
-Check '-Reply renew waits and asks: the stranger''s code turned down, the phone''s taken - the old phone''s reply still meets silence' ($rc3.Paired -and
+Check 'pairing afresh waits and asks: the stranger''s code turned down, the phone''s taken - the old phone''s reply still meets silence' ($rc3.Paired -and
     $rc3.Phone -eq 'Second phone' -and $rc3.Key -ceq (ConvertTo-ChatqB64Url $phD2) -and $script:PhAsks.Count -eq 2 -and $script:PhTicks -eq 2 -and
     $said -like "*Stranger answered - code $(Get-ChatqPairCode $phDs -Spaced)*" -and $said -like "*Second phone answered - code $(Get-ChatqPairCode $phD2 -Spaced)*" -and
     $said -like '*paired - Second phone*' -and $script:PhJoins.Count -eq $n0) $said
@@ -1567,28 +1560,19 @@ $qrLinkNow = {
 # 1. one spawn, no push of any kind, the code in the output between its lines
 $n0 = $script:PhJoins.Count; $sp0 = $script:PhSpawns; $nt0 = $script:Ntfys.Count
 $env:CHATQ_WATCHER = $null
-try { $qrSaid = (chatnotify -Pair -Qr 6>&1 | Out-String -Width 400) }
+try { $qrPr = Start-ChatqPairing -Qr }
 finally { $env:CHATQ_WATCHER = '1' }
 $qrRc = Get-ChatqReplyConfig
 $qrLink = & $qrLinkNow
 $qrExpect = Format-ChatqQrLines (New-ChatqQrCode $qrLink)
-$qrAt = 0; $qrFirst = -1; $qrOrder = $true
-foreach ($l in $qrExpect) {
-    $i = $qrSaid.IndexOf($l, $qrAt, [StringComparison]::Ordinal)
-    if ($i -lt 0) { $qrOrder = $false; break }
-    if ($qrFirst -lt 0) { $qrFirst = $i }
-    $qrAt = $i + $l.Length
-}
+$qrDrawn = if ($qrPr.Qr) { (Format-ChatqQrLines $qrPr.Qr) -join "`n" } else { '' }
 $qrHm = if ($qrRc.PairUntil) { $qrRc.PairUntil.ToString('HH:mm') } else { '??:??' }
-$qrIScan = $qrSaid.IndexOf("scan this with the phone's camera by $qrHm, then Pair on the page that opens", [StringComparison]::Ordinal)
-$qrIAsk = $qrSaid.IndexOf("whoever scans it can only ask to pair - confirm only the code your own phone shows; it stops working at $qrHm or once paired", [StringComparison]::Ordinal)
-Check 'chatnotify -Pair -Qr: no Join or ntfy push, one watcher started, the pairing marked as a QR one and its status says to scan it - the old key gone, never Join-only' ($script:PhJoins.Count -eq $n0 -and $script:Ntfys.Count -eq $nt0 -and
+Check 'a QR pairing: no Join or ntfy push, one watcher started, the pairing marked as a QR one and its status says to scan it - the old key gone, never Join-only' ($script:PhJoins.Count -eq $n0 -and $script:Ntfys.Count -eq $nt0 -and
     $script:PhSpawns -eq $sp0 + 1 -and $qrRc.PairQr -and $qrRc.PairUntil -and -not $qrRc.Paired -and (Get-ChatqConfig).reply.pairing.qr -eq $true -and
     -not (Get-ChatqConfig).reply.pairing.PSObject.Properties['joinOnly'] -and -not $qrRc.PairTrusted -and (Test-ChatqReplyOpen) -and
-    (Get-ChatqPhoneStatusText) -like 'waiting for the phone - scan the QR code (until *' -and $qrSaid -notlike '*pairing alert sent*') "$(Get-ChatqPhoneStatusText) / $qrSaid"
-Check 'chatnotify -Pair -Qr prints the link''s QR code, line by line in order, between the scan line and the line on what a photo of it gives; the topic never as text; no ask, so the line for -Confirm' ($qrOrder -and $qrExpect.Count -ge 40 -and
-    $qrIScan -ge 0 -and $qrIScan -lt $qrFirst -and $qrAt -lt $qrIAsk -and $qrSaid -notlike "*$($qrRc.Topic)*" -and $qrSaid -like '*the phone''s pairing with this PC no longer works*' -and
-    $qrSaid -like '*the phone then shows a code: chatnotify -Confirm <that code> pairs it*' -and $qrSaid -notlike '*zoom out*' -and $qrSaid -notlike '*always asks for the code*') $qrSaid
+    (Get-ChatqPhoneStatusText) -like 'waiting for the phone - scan the QR code (until *' -and -not $qrPr.Error -and $qrPr.Shown -and -not $qrPr.Sent) "$(Get-ChatqPhoneStatusText) / $($qrPr.Error)"
+Check 'a QR pairing hands back the link''s QR code, line by line; the topic never as text' ($qrDrawn -ceq ($qrExpect -join "`n") -and $qrExpect.Count -ge 40 -and
+    $qrDrawn -notlike "*$($qrRc.Topic)*") "$($qrExpect.Count) lines"
 $qrLogText = & $phLog
 Check 'the log says the pairing started and that its link was shown as a QR code, in the version the plan named; the link is the real one (the plan''s length)' ($qrLogText -match "pairing started \(until $qrHm\)" -and
     $qrLogText -match 'pairing link shown as a QR code \(version (\d+)\)' -and [int]$Matches[1] -eq (Get-ChatqPairQrPlan (Get-ChatqConfig)).Version -and
@@ -1599,61 +1583,53 @@ $qrD = New-ChatqRandomBytes 32
 $n0 = $script:PhJoins.Count
 $null = & $phSay 'phqr1' (New-PhPairMessage $qrF $qrD 'QR phone')
 $qrWaits = @(Get-ChatqPairCandidates).Count -eq 1 -and -not (Get-ChatqReplyConfig).Paired -and $script:PhJoins.Count -eq $n0
-$qrConf = (chatnotify -Confirm (Get-ChatqPairCode $qrD) 6>&1 | Out-String -Width 400)
+$qrConf = Confirm-ChatqPairing -Code (Get-ChatqPairCode $qrD)
 $qrPush = & $phLastJoin
 Check 'an answer to the QR link waits as a candidate; its code pairs it, the "paired" push goes out, and the QR pairing is over' ($qrWaits -and (Get-ChatqReplyConfig).Paired -and (Get-ChatqReplyConfig).Key -ceq (ConvertTo-ChatqB64Url $qrD) -and
     (Get-ChatqReplyConfig).Phone -eq 'QR phone' -and -not (Get-ChatqReplyConfig).PairId -and -not (Get-ChatqConfig).reply.PSObject.Properties['pairing'] -and
-    $qrConf -like '*paired - QR phone*' -and $script:PhJoins.Count -eq $n0 + 1 -and $qrPush.Q['text'] -eq 'paired - QR phone. Tap an alert to answer it.') "$qrConf / $($qrPush.Q['text'])"
-# 3. refused: nothing changes - the key, the spawn count, no pairing begun
+    -not $qrConf.Error -and $qrConf.Label -eq 'QR phone' -and $script:PhJoins.Count -eq $n0 + 1 -and $qrPush.Q['text'] -eq 'paired - QR phone. Tap an alert to answer it.') "$($qrConf.Error) / $($qrPush.Q['text'])"
+# 3. a console that cannot show the code is refused, saying what to do
 $qrBefore = Get-ChatqReplyConfig
 $qrRefuse = {
     param([string]$Seam)
     $script:ChatqQrConsoleSeam = [scriptblock]::Create($Seam)
-    $sp = $script:PhSpawns
-    $o = (chatnotify -Pair -Qr 6>&1 | Out-String -Width 400)
-    $r = Get-ChatqReplyConfig
-    [pscustomobject]@{ Said = $o; Same = ($r.Key -ceq $qrBefore.Key -and $r.Topic -ceq $qrBefore.Topic -and -not $r.PairId -and $r.Paired -and $script:PhSpawns -eq $sp -and -not (Get-ChatqConfig).reply.PSObject.Properties['pairing']) }
+    $p = Get-ChatqPairQrPlan (Get-ChatqConfig)
+    Test-ChatqQrConsole $p.Cols $p.Rows
 }
 $qrNot = & $qrRefuse '@{ Redirected = $true; Width = 140; Height = 80; Wide = $false }'
 $qrWide = & $qrRefuse '@{ Redirected = $false; Width = 140; Height = 80; Wide = $true }'
 $qrNarrow = & $qrRefuse '@{ Redirected = $false; Width = 80; Height = 80; Wide = $false }'
 $qrCols = (Get-ChatqPairQrPlan (Get-ChatqConfig)).Cols
-Check 'chatnotify -Pair -Qr refuses a redirected output, a console that draws blocks two columns wide, a window too narrow - each before anything changes, and says the paired phone still works' (
-    $qrNot.Said -like '*pairing: -Qr draws the code in a console window, and this output is not one - run it in a terminal, or chatnotify -Pair for the pairing alert*' -and
-    $qrWide.Said -like '*pairing: this console draws block characters two columns wide (a Korean, Chinese or Japanese console font), so the code would not scan - run it in Windows Terminal, or chatnotify -Pair for the pairing alert*' -and
-    $qrNarrow.Said -like "*pairing: the code needs $($qrCols + 1) columns and the window has 80 - widen it or zoom out (Ctrl+minus), then run it again*" -and
-    $qrNot.Same -and $qrWide.Same -and $qrNarrow.Same -and
-    @($qrNot, $qrWide, $qrNarrow | Where-Object { $_.Said -like '*nothing changed: the phone paired before still works*' -and $_.Said -notlike '*scan this with*' }).Count -eq 3) "$($qrNot.Said)$($qrWide.Said)$($qrNarrow.Said)"
+Check 'Test-ChatqQrConsole refuses a redirected output, a console that draws blocks two columns wide, a window too narrow' (
+    -not $qrNot.Ok -and $qrNot.Why -like '-Qr draws the code in a console window, and this output is not one - run it in a terminal, or chatnotify -Pair for the pairing alert' -and
+    -not $qrWide.Ok -and $qrWide.Why -like 'this console draws block characters two columns wide (a Korean, Chinese or Japanese console font), so the code would not scan - run it in Windows Terminal, or chatnotify -Pair for the pairing alert' -and
+    -not $qrNarrow.Ok -and $qrNarrow.Why -like "the code needs $($qrCols + 1) columns and the window has 80 - widen it or zoom out (Ctrl+minus), then run it again") "$($qrNot.Why) / $($qrWide.Why) / $($qrNarrow.Why)"
 # a link longer than 858 bytes fits no version; a link channel is needed as for the push
 $script:ChatqQrConsoleSeam = { @{ Redirected = $false; Width = 140; Height = 80; Wide = $false } }
 $qrC1 = Get-ChatqConfig
 Set-ChatqProp $qrC1.reply 'page' ('https://example.com/' + ('p' * 400) + '/reply.html')
 Save-ChatqJson $script:ChatqConfigPath $qrC1
 $qrLongPlan = Get-ChatqPairQrPlan (Get-ChatqConfig)
-$sp = $script:PhSpawns
-$qrLongSaid = (chatnotify -Pair -Qr 6>&1 | Out-String -Width 400)
-$qrLongSame = (Get-ChatqReplyConfig).Key -ceq $qrBefore.Key -and -not (Get-ChatqReplyConfig).PairId -and $script:PhSpawns -eq $sp
 $qrC1.reply.PSObject.Properties.Remove('page')
 Save-ChatqJson $script:ChatqConfigPath $qrC1
-Check 'a link too long for a QR code (a long -ReplyPage): refused with its length and the limit, before anything changes' ($qrLongPlan.Version -eq 0 -and $qrLongPlan.Length -gt 858 -and
-    $qrLongSaid -like "*pairing: the pairing link is $($qrLongPlan.Length) characters, more than a QR code here holds (858) - a shorter -ReplyPage, or chatnotify -Pair for the pairing alert*" -and
-    $qrLongSame -and $qrLongSaid -like '*nothing changed: the phone paired before still works*') "$($qrLongPlan.Length) / $qrLongSaid"
+Check 'a link too long for a QR code (a long -ReplyPage): the plan has no version for it' ($qrLongPlan.Version -eq 0 -and $qrLongPlan.Length -gt 858) "$($qrLongPlan.Length) / $($qrLongPlan.Version)"
 $qrC2 = Get-ChatqConfig
 foreach ($pn in 'join', 'ntfy', 'command') { if ($qrC2.PSObject.Properties[$pn]) { $qrC2.PSObject.Properties.Remove($pn) } }
 Save-ChatqJson $script:ChatqConfigPath $qrC2
 $sp = $script:PhSpawns
-$qrNoCh = (chatnotify -Pair -Qr 6>&1 | Out-String -Width 400)
-Check 'no channel that carries a link: the same refusal as the push''s, nothing changed' ($qrNoCh -like '*pairing: no phone channel can carry the pairing link*' -and (Get-ChatqReplyConfig).Key -ceq $qrBefore.Key -and
-    -not (Get-ChatqReplyConfig).PairId -and $script:PhSpawns -eq $sp -and $qrNoCh -like '*nothing changed: the phone paired before still works*' -and $qrNoCh -notlike '*scan this with*') $qrNoCh
+$qrNoCh = Start-ChatqPairing -Qr
+Check 'no channel that carries a link: the same refusal as the push''s, nothing changed' ($qrNoCh.Error -like 'no phone channel can carry the pairing link*' -and (Get-ChatqReplyConfig).Key -ceq $qrBefore.Key -and
+    -not (Get-ChatqReplyConfig).PairId -and $script:PhSpawns -eq $sp -and (Get-ChatqReplyConfig).Paired -and -not $qrNoCh.Qr -and -not $qrNoCh.Shown) "$($qrNoCh.Error)"
 Restore-TestFile $script:ChatqConfigPath $qrCfgWas
-# 4. a window shorter than the code: it is drawn, with the line to zoom out. -Qr alone pairs too
+# 4. a window shorter than the code: said short, not refused, and the code is made
 $script:ChatqQrConsoleSeam = { @{ Redirected = $false; Width = 140; Height = 30; Wide = $false } }
-$qrShort = (chatnotify -Qr 6>&1 | Out-String -Width 400)
 $qrShortPlan = Get-ChatqPairQrPlan (Get-ChatqConfig)
-$qrShortLines = Format-ChatqQrLines (New-ChatqQrCode (& $qrLinkNow))
-Check '-Qr alone pairs by QR; a window of 30 lines for a code of more: the code is drawn all the same, with the line to zoom out' ((Get-ChatqReplyConfig).PairQr -and $qrShort -like '*scan this with the phone''s camera by *' -and
-    $qrShort -like "*the code is $($qrShortPlan.Rows) rows and the window shows 30 - zoom out (Ctrl+minus) until all of it shows*" -and $qrShort.Contains($qrShortLines[0]) -and $qrShort.Contains($qrShortLines[$qrShortLines.Count - 1])) $qrShort
-# 5. -Reply renew -Qr in a shell that can ask: the wait, the y/n, paired
+$qrShortCon = Test-ChatqQrConsole $qrShortPlan.Cols $qrShortPlan.Rows
+$qrShort = Start-ChatqPairing -Qr
+$qrShortLines = (Format-ChatqQrLines (New-ChatqQrCode (& $qrLinkNow))) -join "`n"
+Check 'a window of 30 lines for a code of more: short, not refused; the code is made all the same' ($qrShortCon.Ok -and $qrShortCon.Short -and $qrShortCon.Height -eq 30 -and
+    (Get-ChatqReplyConfig).PairQr -and $qrShort.Qr -and ((Format-ChatqQrLines $qrShort.Qr) -join "`n") -ceq $qrShortLines) "$($qrShort.Error)"
+# 5. a QR pairing afresh in a shell that can ask: the wait, the y/n, paired
 $script:ChatqQrConsoleSeam = { @{ Redirected = $false; Width = 140; Height = 80; Wide = $false } }
 $script:QrAsks = [System.Collections.Generic.List[string]]::new()
 $script:QrTicks = 0
@@ -1667,23 +1643,23 @@ $script:ChatqPairWaitSeam = {
     }
     if ($script:QrTicks -gt 5) { $cc = Get-ChatqConfig; $cc.reply.PSObject.Properties.Remove('pairing'); Save-ChatqJson $script:ChatqConfigPath $cc }
 }
-try { $qrAsked = (chatnotify -Reply renew -Qr 6>&1 | Out-String -Width 400) }
+try { $qrPr5 = Start-ChatqPairing -Qr; $qrAsked = (Wait-ChatqPairCandidates $qrPr5.Until 6>&1 | Out-String -Width 400) }
 finally { $script:ChatqAskSeam = $false; $script:ChatqPairWaitSeam = $null }
-Check '-Reply renew -Qr in a shell that can ask: waits for the phone, asks about its code, pairs it - and no line for -Confirm' ((Get-ChatqReplyConfig).Paired -and (Get-ChatqReplyConfig).Phone -eq 'Waiting phone' -and
+Check 'a QR pairing in a shell that can ask: waits for the phone, asks about its code, pairs it' ((Get-ChatqReplyConfig).Paired -and (Get-ChatqReplyConfig).Phone -eq 'Waiting phone' -and
     (Get-ChatqReplyConfig).Key -ceq (ConvertTo-ChatqB64Url $qrDw) -and $script:QrAsks.Count -eq 1 -and $script:QrTicks -eq 1 -and $qrAsked -like "*Waiting phone answered - code $(Get-ChatqPairCode $qrDw -Spaced)*" -and
-    $qrAsked -like '*waiting for the phone (Ctrl+C stops waiting; the pairing stays open)*' -and $qrAsked -like '*paired - Waiting phone*' -and $qrAsked -notlike '*the phone then shows a code*') $qrAsked
+    $qrAsked -like '*waiting for the phone (Ctrl+C stops waiting; the pairing stays open)*' -and $qrAsked -like '*paired - Waiting phone*') $qrAsked
 # 6. reply.trustJoin on and Join alone: the code is still asked
 $null = Set-ChatqNotifyConfig @{ Ntfy = '' }
 $null = Set-ChatqNotifyConfig @{ TrustJoin = 'on' }
 $qrAlone = ((@(Get-ChatqPairChannels (Get-ChatqConfig))) -join ',') -ceq 'join'
-$qrTj = (chatnotify -Pair -Qr 6>&1 | Out-String -Width 400)
+$qrTj = Start-ChatqPairing -Qr
 $qrLinkTj = & $qrLinkNow
 $qrFt = & $qrFrag $qrLinkTj
 $null = & $phSay 'phqrtj1' (New-PhPairMessage $qrFt (New-ChatqRandomBytes 32) 'Seen phone')
 $null = Invoke-ChatqReplyPoll -Force
-Check 'reply.trustJoin on with Join alone: the QR link has no j, the pairing no joinOnly, the first answer waits for its code and pairs nothing - and the output says so' ($qrAlone -and (Get-ChatqReplyConfig).TrustJoin -and
+Check 'reply.trustJoin on with Join alone: the QR link has no j, the pairing no joinOnly, the first answer waits for its code and pairs nothing' ($qrAlone -and (Get-ChatqReplyConfig).TrustJoin -and
     -not $qrFt.ContainsKey('j') -and -not (Get-ChatqConfig).reply.pairing.PSObject.Properties['joinOnly'] -and -not (Get-ChatqReplyConfig).PairTrusted -and @(Get-ChatqPairCandidates).Count -eq 1 -and
-    -not (Get-ChatqReplyConfig).Paired -and $qrTj -like '*the QR code always asks for the code (-TrustJoin covers the pairing alert alone)*') $qrTj
+    -not (Get-ChatqReplyConfig).Paired -and $qrTj.Shown -and -not $qrTj.Trusted) "$($qrTj.Error)"
 # 7. the command's help and the cheat sheet name it
 Check 'chatnotify''s help has -Qr (a parameter, an example, the paragraph) and the cheat sheet lists chatnotify -Pair -Qr' ((Get-Help chatnotify -Examples | Out-String) -like '*chatnotify -Pair -Qr*' -and
     (Get-Help chatnotify -Parameter Qr).name -eq 'Qr' -and (Get-Help chatnotify -Full | Out-String) -like '*Pair -Qr (or -Qr alone) pairs by the phone''s camera*' -and
@@ -1731,13 +1707,13 @@ Check 'the width: Cols - 1 and Cols refused (the line says Cols + 1 needed, neve
 # got its code: the push off for the rest, so a Join-only pairing does not
 # muddy it, and a phone paired by QR to start from
 $null = Set-ChatqNotifyConfig @{ TrustJoin = 'off' }
-$qrFresh = { $null = (chatnotify -Pair -Qr 6>&1 | Out-String -Width 400); $f = & $qrFrag (& $qrLinkNow); $f }
+$qrFresh = { $null = Start-ChatqPairing -Qr; $f = & $qrFrag (& $qrLinkNow); $f }
 $qrPairBy = {
     param([string]$Id, [string]$Name)
     $d = New-ChatqRandomBytes 32
     $f = & $qrFresh
     $null = & $phSay $Id (New-PhPairMessage $f $d $Name)
-    $null = chatnotify -Confirm (Get-ChatqPairCode $d) 6>&1
+    $null = Confirm-ChatqPairing -Code (Get-ChatqPairCode $d)
 }
 # expiry
 $qeF = & $qrFresh
@@ -1753,7 +1729,7 @@ $qrB = & $qrFresh
 $script:ChatqReplyJunkLog = @{}   # a refusal is logged once per stage in 5 minutes
 $null = & $phSay 'qrrepA' (New-PhPairMessage $qrA (New-ChatqRandomBytes 32) 'old QR phone')
 $qrRepOk = (Get-ChatqReplyConfig).PairId -ceq $qrB['a'] -and $qrB['a'] -cne $qrA['a'] -and -not @(Get-ChatqPairCandidates).Count -and (& $phLog) -like '*pairing qrrepA refused - for no pairing in progress*'
-$null = chatnotify -Pair 6>&1
+$null = Start-ChatqPairing
 $qrPush = (& $phLastJoin).F
 $qrC = & $qrFresh
 $script:ChatqReplyJunkLog = @{}
@@ -1764,15 +1740,15 @@ Check 'a second -Qr kills the first QR (its answer is refused for no pairing in 
 & $qrPairBy 'qrpd1' 'Kept phone'
 $qrK = Get-ChatqReplyConfig
 $sp = $script:PhSpawns
-$qrKeep = (chatnotify -Reply on -Qr 6>&1 | Out-String -Width 400)
+$qrKeep = Set-ChatqNotifyConfig @{ Reply = 'on' }
 $qrK2 = Get-ChatqReplyConfig
-Check '-Reply on -Qr with a phone paired: nothing re-paired - the key, the topic and the phone stay, no code drawn' ($qrK.Paired -and $qrK.Phone -eq 'Kept phone' -and $qrK2.Paired -and $qrK2.Key -ceq $qrK.Key -and
-    $qrK2.Topic -ceq $qrK.Topic -and -not $qrK2.PairId -and $qrKeep -notlike '*scan this with*' -and $script:PhSpawns -eq $sp) $qrKeep
+Check 'replies on with a phone paired: the save asks for no pairing - the key, the topic and the phone stay' ($qrK.Paired -and $qrK.Phone -eq 'Kept phone' -and $qrK2.Paired -and $qrK2.Key -ceq $qrK.Key -and
+    $qrK2.Topic -ceq $qrK.Topic -and -not $qrK2.PairId -and -not $qrKeep.NeedsPairing -and $script:PhSpawns -eq $sp) "$($qrKeep.Error)"
 $qrNp = Get-ChatqConfig
 foreach ($pn in 'key', 'phone', 'pairedAt', 'pairing') { if ($qrNp.reply.PSObject.Properties[$pn]) { $qrNp.reply.PSObject.Properties.Remove($pn) } }
 Save-ChatqJson $script:ChatqConfigPath $qrNp
-$qrOn = (chatnotify -Reply on -Qr 6>&1 | Out-String -Width 400)
-Check '-Reply on -Qr with no phone paired: pairs by QR (the code drawn, marked as a QR pairing, no push)' (-not (Get-ChatqReplyConfig).Paired -and (Get-ChatqReplyConfig).PairQr -and $qrOn -like '*scan this with the phone''s camera by *') $qrOn
+$qrOn = Set-ChatqNotifyConfig @{ Reply = 'on' }
+Check 'replies on with no phone paired: the save asks for a pairing and starts none itself' ($qrOn.NeedsPairing -and -not (Get-ChatqReplyConfig).Paired -and -not (Get-ChatqReplyConfig).PairId) "$($qrOn.Error)"
 # the code could not be made: the pairing is taken back, the old key stays gone, the error is returned
 & $qrPairBy 'qrpd2' 'Cut phone'
 $qrNewOrig = ${function:New-ChatqQrCode}
@@ -1787,18 +1763,18 @@ Check 'Start-ChatqReplyPairing -Qr when the code cannot be made: the error retur
 $qrWaOrig = ${function:Test-ChatqWatcherAlive}
 ${function:Test-ChatqWatcherAlive} = { throw 'no watcher' }
 $env:CHATQ_WATCHER = $null
-try { $qrWsaid = (chatnotify -Pair -Qr 6>&1 | Out-String -Width 400) }
+try { $qrW = Start-ChatqPairing -Qr }
 finally { $env:CHATQ_WATCHER = '1'; ${function:Test-ChatqWatcherAlive} = $qrWaOrig }
-$qrWl = Format-ChatqQrLines (New-ChatqQrCode (& $qrLinkNow))
-Check 'the watcher cannot start while a QR pairing opens: no error, the code is drawn whole, the pairing stays open' ((Get-ChatqReplyConfig).PairQr -and $qrWsaid -like '*scan this with the phone''s camera by *' -and
-    $qrWsaid.Contains($qrWl[0]) -and $qrWsaid.Contains($qrWl[$qrWl.Count - 1]) -and $qrWsaid -notlike '*pairing: *') $qrWsaid
+$qrWl = (Format-ChatqQrLines (New-ChatqQrCode (& $qrLinkNow))) -join "`n"
+Check 'the watcher cannot start while a QR pairing opens: no error, the code is made whole, the pairing stays open' ((Get-ChatqReplyConfig).PairQr -and -not $qrW.Error -and $qrW.Shown -and
+    $qrW.Qr -and ((Format-ChatqQrLines $qrW.Qr) -join "`n") -ceq $qrWl) "$($qrW.Error)"
 # a host name that is not ASCII: the plan counts the link as the pairing makes it
 $qrLinkOrig = ${function:Get-ChatqPairLink}
 $qrKo = -join (0..14 | ForEach-Object { [char](0xAC00 + $_ * 7) })
 ${function:Get-ChatqPairLink} = [scriptblock]::Create(([string]$qrLinkOrig).Replace('[string][Environment]::MachineName', "'$qrKo'"))
 try {
     $qrKoPlan = Get-ChatqPairQrPlan (Get-ChatqConfig)
-    $null = chatnotify -Pair -Qr 6>&1
+    $null = Start-ChatqPairing -Qr
     $qrKoLink = & $qrLinkNow
 }
 finally { ${function:Get-ChatqPairLink} = $qrLinkOrig }
@@ -1810,13 +1786,11 @@ Restore-TestFile $script:ChatqConfigPath $qrCfgWas
 Restore-TestFile $script:ChatqReplyPath $qrRepWas
 
 # --- pairing is part of setup: a way to the phone with nothing paired --------------
-# Get-ChatqPairHint, and what chatnotify -ApiKey does about it: asks (y/n) where
-# the shell can ask, else says how. A config.json and replies.json of its own
+# Get-ChatqPairHint, and that saving a first key pairs nothing. A config.json and replies.json of its own
 # here, put back after; pushes land in the Join seam, never on the network.
 $nwCfgWas = Read-TestFile $script:ChatqConfigPath
 $nwRepWas = Read-TestFile $script:ChatqReplyPath
 $nwHint = 'taps on alerts open nothing until the phone is paired - chatnotify -Pair'
-$nwCount = { param($s) ([regex]::Matches([string]$s, [regex]::Escape($nwHint))).Count }
 $nwFresh = { [System.IO.File]::WriteAllText($script:ChatqConfigPath, '{}', $utf8); Remove-Item -LiteralPath $script:ChatqReplyPath -Force -EA SilentlyContinue }
 & $nwFresh
 $nwH0 = Get-ChatqPairHint
@@ -1843,45 +1817,14 @@ $nwH6 = Get-ChatqPairHint
 Check 'Get-ChatqReplyConfig.Chosen: false with no reply.on, true for on and for off' (-not $nwC0 -and -not $nwC1 -and $nwC2 -and $nwC3) "$nwC0 $nwC1 $nwC2 $nwC3"
 Check 'Get-ChatqPairHint: none with no channel, the line with Join and nothing paired - also with replies on and not paired; none after -Reply off, while a pairing waits, when paired, and for ntfy over http' (
     $null -eq $nwH0 -and $nwH1 -ceq $nwHint -and $nwH2 -ceq $nwHint -and $null -eq $nwH3 -and $nwPr.Sent -and $null -eq $nwH4 -and $nwPaired -and $null -eq $nwH5 -and $null -eq $nwH6) "$nwH0 | $nwH1 | $nwH2 | $nwH3 | $nwH4 | $nwH5 | $nwH6"
-# chatnotify -ApiKey on a PC with no phone paired: the question once, an n pairs nothing and the line is said once, the test push still goes
-& $nwFresh
-$script:NwAsks = [System.Collections.Generic.List[string]]::new()
-$script:ChatqAskSeam = { param($q) $script:NwAsks.Add($q); 'n' }
-$j0 = $script:PhJoins.Count
-try { $nwSaid = (chatnotify -ApiKey ('e' * 32) 6>&1 | Out-String -Width 400) }
-finally { $script:ChatqAskSeam = $false }
-$nwP = if ($script:PhJoins.Count -gt $j0) { Get-JoinPush $script:PhJoins[$script:PhJoins.Count - 1] }
-Check 'chatnotify -ApiKey, no phone paired, a console that can ask: "pair the phone now" asked once; n pairs nothing, says the line once, and the test push goes' ($script:NwAsks.Count -eq 1 -and
-    $script:NwAsks[0] -ceq 'pair the phone now, so a tap on an alert can answer it? (y/n)' -and (& $nwCount $nwSaid) -eq 1 -and -not (Get-ChatqConfig).PSObject.Properties['reply'] -and
-    $script:PhJoins.Count -eq $j0 + 1 -and $nwP.F['m'] -ne 'pair' -and $nwSaid -like '*check your phone*') "$($script:NwAsks.Count) / $($script:PhJoins.Count - $j0) / $nwSaid"
-# y: the pairing goes, the code is confirmed in the console as with -Pair, and the pairing push stands in for the test
-& $nwFresh
-$script:NwAsks.Clear()
-$script:ChatqAskSeam = { param($q) $script:NwAsks.Add($q); 'y' }
-$script:ChatqPairWaitSeam = { $cc = Get-ChatqConfig; $cc.reply.PSObject.Properties.Remove('pairing'); Save-ChatqJson $script:ChatqConfigPath $cc }
-$j0 = $script:PhJoins.Count
-try { $nwSaid = (chatnotify -ApiKey ('e' * 32) 6>&1 | Out-String -Width 400) }
-finally { $script:ChatqAskSeam = $false; $script:ChatqPairWaitSeam = $null }
-$nwP = if ($script:PhJoins.Count -gt $j0) { Get-JoinPush $script:PhJoins[$script:PhJoins.Count - 1] }
-Check 'chatnotify -ApiKey, y: the pairing alert goes (m=pair) and no test push, the wait for the phone runs, and the line is not said' ($script:NwAsks.Count -eq 1 -and $script:PhJoins.Count -eq $j0 + 1 -and $nwP.F['m'] -eq 'pair' -and
-    $nwSaid -like '*pairing alert sent*' -and $nwSaid -like '*waiting for the phone*' -and (& $nwCount $nwSaid) -eq 0 -and $nwSaid -notlike '*check your phone*') "$($script:NwAsks.Count) / $($script:PhJoins.Count - $j0) / $nwSaid"
-# a shell that cannot ask: no question, the line once, nothing paired
+# a first way to the phone saved with no phone paired pairs nothing by itself
 & $nwFresh
 $j0 = $script:PhJoins.Count
-$nwSaid = (chatnotify -ApiKey ('e' * 32) 6>&1 | Out-String -Width 400)
-Check 'chatnotify -ApiKey in a shell that cannot ask: no question, the line saying how to pair once, nothing paired, the test push goes' ((& $nwCount $nwSaid) -eq 1 -and $nwSaid -notlike '*(y/n)*' -and
-    -not (Get-ChatqReplyConfig).PairUntil -and $script:PhJoins.Count -eq $j0 + 1) $nwSaid
-# the status says it under the replies line; chatnotify -Test says it too; replies turned off by hand, neither does
-$nwSaid = (chatnotify 6>&1 | Out-String -Width 400)
-$nwAt = $nwSaid.IndexOf('replies from the phone: off')
-Check 'chatnotify status: the line sits under "replies from the phone: off" when replies were never chosen, once - and no longer says "chatnotify -Pair sends the pairing alert to tap"' ($nwAt -ge 0 -and $nwSaid.IndexOf($nwHint) -gt $nwAt -and (& $nwCount $nwSaid) -eq 1 -and
-    $nwSaid -notlike '*sends the pairing alert to tap*') $nwSaid
-$nwSaid = (chatnotify -Test 6>&1 | Out-String -Width 400)
-Check 'chatnotify -Test on a PC with no phone paired: check your phone, and the line once' ($nwSaid -like '*check your phone*' -and (& $nwCount $nwSaid) -eq 1) $nwSaid
+$nwR = Set-ChatqNotifyConfig @{ ApiKey = 'e' * 32 }
+Check 'a first Join key saved with no phone paired: no pairing asked for or started, nothing sent, and the line saying how to pair is due' (-not $nwR.Error -and -not $nwR.NeedsPairing -and
+    -not (Get-ChatqReplyConfig).PairUntil -and -not (Get-ChatqConfig).PSObject.Properties['reply'] -and $script:PhJoins.Count -eq $j0 -and (Get-ChatqPairHint) -ceq $nwHint) "$($nwR.Error) / $($script:PhJoins.Count - $j0)"
 $null = Set-ChatqNotifyConfig @{ Reply = 'off' }
-$nwSaid = (chatnotify 6>&1 | Out-String -Width 400)
-$nwSaidT = (chatnotify -Test 6>&1 | Out-String -Width 400)
-Check 'replies turned off by hand: the status and -Test say no word about pairing' ((& $nwCount $nwSaid) -eq 0 -and (& $nwCount $nwSaidT) -eq 0 -and $nwSaid -like '*replies from the phone: off*') "$nwSaid | $nwSaidT"
+Check 'replies turned off by hand: the status says off, and no word about pairing' ($null -eq (Get-ChatqPairHint) -and (Get-ChatqPhoneStatusText) -eq 'off') (Get-ChatqPhoneStatusText)
 [System.IO.File]::WriteAllText($script:ChatqConfigPath, $nwCfgWas, $utf8)
 Restore-TestFile $script:ChatqReplyPath $nwRepWas
 
@@ -1903,7 +1846,7 @@ $tjBad = Set-ChatqNotifyConfig @{ TrustJoin = 'maybe' }
 $tjStill = (Get-ChatqConfig).reply.trustJoin -eq $true
 $null = Set-ChatqNotifyConfig @{ TrustJoin = 'on' }
 $tjOn = (Get-ChatqConfig).reply.trustJoin -eq $true -and (Get-ChatqReplyConfig).TrustJoin
-$tjSaid = (chatnotify -TrustJoin off 6>&1 | Out-String -Width 400)
+$tjSaid = (Save-TestNotify @{ TrustJoin = 'off' } 6>&1 | Out-String -Width 400)
 $tjOff = -not (Get-ChatqConfig).reply.PSObject.Properties['trustJoin'] -and -not (Get-ChatqReplyConfig).TrustJoin
 Check 'reply.trustJoin (chatnotify -TrustJoin): on writes true, off removes the key and says so; a value that is not on or off saves nothing' ($tjBad.Error -eq 'bad trust join value' -and
     $tjStill -and $tjOn -and $tjOff -and $tjSaid -like "*the phone's code is confirmed here*") "$($tjBad.Error) / $tjStill / $tjOn / $tjOff / $tjSaid"
@@ -2014,7 +1957,7 @@ try { $null = & $phSay 'tjfail1' (New-PhPairMessage $tjPj.F (New-ChatqRandomByte
 finally { ${function:Confirm-ChatqPairCandidate} = $tjCpOrig }
 Check 'a confirm that fails: joinOnly dropped, the log says so, the candidate stays for its code' ($tjPr.Trusted -and -not (Get-ChatqConfig).reply.pairing.PSObject.Properties['joinOnly'] -and
     (& $phLog) -like '*not taken at once - test failure; confirm its code instead (chatnotify -Confirm *' -and @(Get-ChatqPairCandidates).Count -eq 1 -and -not (Get-ChatqReplyConfig).Paired) (& $phLog)
-# 12. chatnotify -Pair: no y/n, "paired" once the watcher's poll pairs it
+# 12. a pairing waited for: no y/n, "paired" once the watcher's poll pairs it
 & $tjFresh
 $script:TjAsks = [System.Collections.Generic.List[string]]::new()
 $script:TjTicks = 0
@@ -2028,10 +1971,10 @@ $script:ChatqPairWaitSeam = {
     }
     if ($script:TjTicks -gt 5) { $cc = Get-ChatqConfig; $cc.reply.PSObject.Properties.Remove('pairing'); Save-ChatqJson $script:ChatqConfigPath $cc }
 }
-try { $tjSaid = (chatnotify -Pair 6>&1 | Out-String -Width 400) }
+try { $tjPr12 = Start-ChatqPairing; $tjSaid = (Wait-ChatqPairCandidates $tjPr12.Until 6>&1 | Out-String -Width 400) }
 finally { $script:ChatqAskSeam = $false; $script:ChatqPairWaitSeam = $null }
-Check 'chatnotify -Pair through Join alone: says so, asks no y/n, and prints paired once the poll pairs the first answer' ($script:TjAsks.Count -eq 0 -and $script:TjTicks -le 2 -and
-    $tjSaid -like '*sent through Join alone: the first phone to answer is paired, no code*' -and $tjSaid -like '*paired - Pair phone*' -and $tjSaid -notlike '*same code on the phone*') $tjSaid
+Check 'a pairing through Join alone, waited for: Trusted, asks no y/n, and prints paired once the poll pairs the first answer' ($script:TjAsks.Count -eq 0 -and $script:TjTicks -le 2 -and
+    $tjPr12.Trusted -and $tjSaid -like '*paired - Pair phone*' -and $tjSaid -notlike '*same code on the phone*') $tjSaid
 # 13. a question that cannot be put - Read-Host under -NonInteractive fails
 # its own statement - is a no: nothing is paired
 [System.IO.File]::WriteAllText($script:ChatqConfigPath, '{}', $utf8)
@@ -2167,23 +2110,20 @@ try {
 finally { ${function:Use-ChatqReplyState} = $fgUseOrig; ${function:Reset-ChatqReplyCursor} = $fgResetOrig }
 Check 'forget and cancel hold one lock at a time: config.json''s lock is released before replies.json is locked or a reset runs' ($fgRk.Was -and $fgCk.Was -and $script:FgDepths.Count -ge 3 -and
     -not @($script:FgDepths | Where-Object { $_ -ne 0 }).Count) ($script:FgDepths -join ',')
-# the console: one line each way
+# by either engine: what was there, and the same again
 & $fgPaired
-$fgSaid = (chatnotify -Forget 6>&1 | Out-String -Width 400)
-$fgSaid2 = (chatnotify -Forget 6>&1 | Out-String -Width 400)
-$null = Start-ChatqReplyPairing
-$fgSaid3 = (chatnotify -CancelPair 6>&1 | Out-String -Width 400)
-$fgSaid4 = (chatnotify -CancelPair 6>&1 | Out-String -Width 400)
-# -Setup opens the window on Windows: only the other editions' list is read
-$fgSetup = if ($script:ChatqIsWindows) { '' } else { (chatnotify -Setup 6>&1 | Out-String -Width 400) }
-Check 'chatnotify -Forget and -CancelPair: forgotten or none was paired; cancelled or none was waiting; the macOS -Setup list names both' ($fgSaid -like '*phone forgotten - chatnotify -Pair pairs one again*' -and
-    $fgSaid2 -like '*no phone was paired*' -and $fgSaid3 -like '*pairing cancelled*' -and $fgSaid4 -like '*no pairing was waiting*' -and
-    ($script:ChatqIsWindows -or $fgSetup -like '*-Forget / -CancelPair*')) "$fgSaid / $fgSaid2 / $fgSaid3 / $fgSaid4"
+$fg1 = Remove-ChatqPhone
+$fg2 = Remove-ChatqPhone
+$null = Start-ChatqPairing
+$fg3 = Stop-ChatqPairing
+$fg4 = Stop-ChatqPairing
+Check 'forget and cancel: forgotten or none was paired; cancelled or none was waiting' (-not @($fg1, $fg2, $fg3, $fg4 | Where-Object { $_.Error }).Count -and
+    $fg1.Was -and -not $fg2.Was -and $fg3.Was -and -not $fg4.Was) "$($fg1.Was) $($fg2.Was) $($fg3.Was) $($fg4.Was)"
 [System.IO.File]::WriteAllText($script:ChatqConfigPath, $fgCfgWas, $utf8)
 Restore-TestFile $script:ChatqReplyPath $fgRepWas
 
 # --- which events reach the phone, and the Join URL's length ---------------------
-chatnotify -Events done, 'needs-input' *> $null
+$null = Set-ChatqNotifyConfig @{ Events = @('done', 'needs-input') }
 Check '-Events saves the names, needs-input as needs input' ((@((Get-ChatqConfig).phoneEvents) -join ',') -eq 'done,needs input') (@((Get-ChatqConfig).phoneEvents) -join ',')
 $n0 = $script:PhJoins.Count; $t0 = $script:Toasts.Count
 $s1 = Send-ChatqAlert 'started' 'x' 0 -Job $new
@@ -2191,7 +2131,7 @@ $s2 = Send-ChatqAlert 'reply' 'y' 1 -Job $new
 $s3 = Send-ChatqAlert 'done' 'z' 1 -Job $new
 Check 'an event held back skips the phone but not the toast; reply and the named ones go' (-not $s1 -and $s2 -and $s3 -and $script:PhJoins.Count -eq $n0 + 2 -and
     $script:Toasts.Count -ge $t0 + 3) "$s1 $s2 $s3 joins $($script:PhJoins.Count - $n0) toasts $($script:Toasts.Count - $t0)"
-chatnotify -Events all *> $null
+$null = Set-ChatqNotifyConfig @{ Events = 'all' }
 Check '-Events all clears the filter' (-not (Get-ChatqConfig).PSObject.Properties['phoneEvents'])
 $long = [pscustomobject]@{ id = 'x'; seq = 999; sessionId = $idCard; provider = 'claude'; state = 'done'; title = (U '\uD55C\uAE00') * 40 }
 $ru = New-ChatqReplyAlert -Event 'done' -Job $long -Rc $rc
@@ -2278,8 +2218,8 @@ $logSince = { param($p, $from) $b = [System.IO.File]::ReadAllBytes($p); $utf8.Ge
 try {
     # a window: the old one shut (replies off and on), reply.hours at 0.02 -
     # 72 s, only a cap, the third wait ends it - and one alert sent
-    chatnotify -Reply off *> $null
-    chatnotify -Reply on *> $null
+    $null = Set-ChatqNotifyConfig @{ Reply = 'off' }
+    $null = Set-ChatqNotifyConfig @{ Reply = 'on' }
     $null = Set-ChatqNotifyConfig @{ ReplyHours = 0.02 }
     $null = Send-ChatqAlert 'done' 'short window' 1
     $script:PhFeed = ''
@@ -2537,19 +2477,19 @@ $rw = & $lvRun $cw $lvBusyIdle
 $rk = & $lvRun (& $lvCtx) $lvBusyIdle 'print'
 Check 'a chat the watcher is running a job in, or an entry that is not interactive: no alert' ($rw.Count -eq 0 -and $rk.Count -eq 0) "$($rw.Count) $($rk.Count)"
 $lvBad = Set-ChatqNotifyConfig @{ LiveAlerts = 'maybe' }
-$said = (chatnotify -LiveAlerts off 6>&1 | Out-String -Width 400)
+$said = (Save-TestNotify @{ LiveAlerts = 'off' } 6>&1 | Out-String -Width 400)
 $ro = & $lvRun (& $lvCtx) ($lvBusyIdle + @(@(14, 'waiting'), @(40, 'waiting')))
-$status = (chatnotify 6>&1 | Out-String -Width 400)
+$status = Get-ChatqLiveAlertStatusText
 $null = Set-ChatqNotifyConfig @{ LiveAlerts = $true }
-$statusOn = (chatnotify 6>&1 | Out-String -Width 400)
+$statusOn = Get-ChatqLiveAlertStatusText
 Check 'liveAlerts off (chatnotify -LiveAlerts off): no alert, and the status says so; on again; a value that is not on or off saves nothing' ($lvBad.Error -and
     $ro.Count -eq 0 -and (Get-ChatqConfig).liveAlerts -eq $true -and $said -like '*chats you run yourself: no phone alerts*' -and
-    $status -like '*chats you run yourself: off*' -and $statusOn -like '*chats you run yourself: on - waiting on you or finished, while you are away 5 min*') "$said / $status / $statusOn"
+    $status -like 'off - *' -and $statusOn -like 'on - waiting on you or finished, while you are away 5 min*') "$said / $status / $statusOn"
 # phoneWhilePresent (chatnotify -WhilePresent): on writes true, off takes the key out
 $wpBad = Set-ChatqNotifyConfig @{ WhilePresent = 'maybe' }
 $null = Set-ChatqNotifyConfig @{ WhilePresent = 'on' }
 $wpOn = (Get-ChatqConfig).PSObject.Properties['phoneWhilePresent'] -and (Get-ChatqConfig).phoneWhilePresent -eq $true -and (Test-ChatqPhoneWhilePresent (Get-ChatqConfig))
-$wpSaid = (chatnotify -WhilePresent off 6>&1 | Out-String -Width 400)
+$wpSaid = (Save-TestNotify @{ WhilePresent = 'off' } 6>&1 | Out-String -Width 400)
 $wpOff = -not (Get-ChatqConfig).PSObject.Properties['phoneWhilePresent'] -and -not (Test-ChatqPhoneWhilePresent (Get-ChatqConfig))
 Check 'phoneWhilePresent (chatnotify -WhilePresent): on writes true, off removes the key and says so; a value that is not on or off saves nothing' ($wpBad.Error -and
     $wpOn -and $wpOff -and $wpSaid -like '*sent to once you are away*') "$($wpBad.Error) / $wpOn / $wpOff / $wpSaid"
@@ -2577,10 +2517,10 @@ $lvCfgMid = [System.IO.File]::ReadAllText($script:ChatqConfigPath, $utf8)
 $null = Set-ChatqNotifyConfig @{ RemoveJoin = $true; Ntfy = '' }
 $rn = & $lvRun (& $lvCtx) $lvBusyIdle
 [System.IO.File]::WriteAllText($script:ChatqConfigPath, $lvCfgMid, $utf8)
-chatnotify -Events done *> $null
+$null = Set-ChatqNotifyConfig @{ Events = 'done' }
 $re1 = & $lvRun (& $lvCtx) $lvWait
 $re2 = & $lvRun (& $lvCtx) $lvBusyIdle
-chatnotify -Events all *> $null
+$null = Set-ChatqNotifyConfig @{ Events = 'all' }
 Check 'no phone channel: no alert; phoneEvents holds needs input back from live alerts too, done still goes' ($rn.Count -eq 0 -and $re1.Count -eq 0 -and $re2.Count -eq 1) "$($rn.Count) $($re1.Count) $($re2.Count)"
 Check 'the overlay''s own context never sends by itself: only the Windows host sets WantPhone (cyberdeck -Print and the macOS collector do not)' (-not (New-ChatOverlayContext).WantPhone)
 
@@ -2723,9 +2663,7 @@ $script:ChatqPushSeam = { param($j) 'fcm.googleapis.com: the request timed out' 
 $puBad = Send-ChatqAlert 'test' 'again' 1 -Loud
 Check 'a push that fails is one report line and no sent alert' (-not $puBad -and @($script:ChatqAlertReport) -contains 'push: fcm.googleapis.com: the request timed out') (@($script:ChatqAlertReport) -join '; ')
 $script:ChatqPushSeam = $null
-$puStat = (chatnotify 6>&1 | Out-String -Width 400)
-Check 'chatnotify says push is on and for which phone, and shows no endpoint' ($puStat -like '*push on*Test Pixel*-Push off*' -and $puStat -notlike '*ps-test*') $puStat
-$puOff = (chatnotify -Push off 6>&1 | Out-String -Width 400)
+$puOff = (Save-TestNotify @{ Push = 'off' } 6>&1 | Out-String -Width 400)
 $puNow = Get-ChatqConfig
 Check 'chatnotify -Push off forgets the phones and keeps the key' ($puOff -like '*push off*' -and -not (Test-ChatqPushReady $puNow) -and
     -not $puNow.push.PSObject.Properties['subs'] -and $puNow.push.key.value -eq 'k') $puOff

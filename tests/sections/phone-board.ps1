@@ -275,10 +275,10 @@ Check 'the down topic failing: no f=1, and the push goes all the same' ($sentB -
 $script:BdDown.Clear()
 $sentC = Send-ChatqAlert 'started' 'going' 0 -Job $jobA
 Check 'a started alert: no whole answer' ($sentC -and $script:BdDown.Count -eq 0 -and -not (& $bdLastJoin).F.ContainsKey('f')) ''
-chatnotify -FullText off *> $null
+$null = Set-ChatqNotifyConfig @{ FullText = 'off' }
 $script:BdDown.Clear()
 $sentD = Send-ChatqAlert 'done' 'finished' 1 -Job $jobA
-chatnotify -FullText on *> $null
+$null = Set-ChatqNotifyConfig @{ FullText = 'on' }
 Check 'chatnotify -FullText off: no whole answer goes; on again' ($sentD -and $script:BdDown.Count -eq 0 -and (Get-ChatqReplyConfig).Full -and (Get-ChatqConfig).reply.full -eq $true) ''
 $cfg = Get-ChatqConfig; Set-ChatqProp $cfg.reply 'downPerDay' 1; Save-ChatqJson $script:ChatqConfigPath $cfg
 $null = Use-ChatqReplyState { param($st) $st.down = @{ day = (Get-Date).ToString('yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture); full = 0; other = 0 } }
@@ -570,10 +570,10 @@ $null = Use-ChatqReplyState { param($st) $st.compose = @(1..20 | ForEach-Object 
 $r = & $bdSend (& $bdSeal 'send' ([ordered]@{ h = $hA; id = $idBa.Substring(0, 8); text = 'one too many' }))
 Check 'the 21st change in an hour: refused - too many from the phone this hour' (-not $r.Payload.ok -and $r.Payload.say -eq 'too many from the phone this hour - nothing done' -and @(Get-ChatqJobs).Count -eq $jn) "$($r.Payload.say)"
 $null = Use-ChatqReplyState { param($st) $st.compose = @(); $st.composeRefusedAt = $null }
-chatnotify -Compose off *> $null
+$null = Set-ChatqNotifyConfig @{ Compose = 'off' }
 $n0 = $script:BdJoins.Count
 $r = & $bdSend (& $bdSeal 'board' $null)
-chatnotify -Compose on *> $null
+$null = Set-ChatqNotifyConfig @{ Compose = 'on' }
 & $bdQuiet
 Check 'chatnotify -Compose off: the board is refused, and says how to turn it on' (-not $r.Payload.ok -and $r.Payload.say -eq 'the PC does not take chats from the phone - chatnotify -Compose on') "$($r.Payload.say)"
 Check 'a look refused is said in the ack alone, never pushed: the page that asked waits for it' ($script:BdJoins.Count -eq $n0) "$($script:BdJoins.Count - $n0) pushes"
@@ -714,9 +714,9 @@ $n0 = $script:BdJoins.Count
 $r = & $bdSend (& $bdSeal 'read' ([ordered]@{ h = $hA }))
 Check 'Read the last answer, by the chat''s handle: the turn on the down topic, no push, counted as a whole answer' ($r.Payload.kind -eq 'reply' -and
     (@($r.Payload.parts | ForEach-Object { $_.s }) -join '|') -like '*Done: all good*' -and $script:BdJoins.Count -eq $n0 -and [int](Get-ChatqReplyState).down.full -eq $full0 + 1) "$($r.Payload | ConvertTo-Json -Compress -Depth 5)"
-chatnotify -FullText off *> $null
+$null = Set-ChatqNotifyConfig @{ FullText = 'off' }
 $r = & $bdSend (& $bdSeal 'read' ([ordered]@{ h = $hA }))
-chatnotify -FullText on *> $null
+$null = Set-ChatqNotifyConfig @{ FullText = 'on' }
 Check 'with whole answers off, Read the last answer by a handle is refused too, and says how to turn them on' ($r.Payload.kind -eq 'ack' -and -not $r.Payload.ok -and
     $r.Payload.say -like '*-FullText on*' -and $script:BdJoins.Count -eq $n0) "$($r.Payload.say)"
 $r = & $bdSend (& $bdSeal 'status' $null)
@@ -1108,7 +1108,7 @@ $null = Use-ChatqReplyState { param($st) $st.openUntil = $null; $st.hotUntil = $
 $openBefore = Test-ChatqReplyOpen
 $sp0 = $script:BdSpawns
 $env:CHATQ_WATCHER = $null
-$said = (chatnotify -Listen always 6>&1 | Out-String)
+$said = (Save-TestNotify @{ Listen = 'always' } 6>&1 | Out-String)
 $env:CHATQ_WATCHER = '1'
 $openAlways = Test-ChatqReplyOpen
 $stat = Get-ChatqPhoneStatusText
@@ -1122,7 +1122,7 @@ $null = Start-ChatqReplyStanding
 $cfgNoKey = Get-ChatqConfig
 $cfgNoKey.reply.PSObject.Properties.Remove('key')
 Check 'a shell''s start begins it again; no phone paired, it listens for nothing' ((Test-ChatqReplyOpen) -and -not (Test-ChatqReplyOpen $cfgNoKey)) ''
-chatnotify -Listen alerts *> $null
+$null = Set-ChatqNotifyConfig @{ Listen = 'alerts' }
 Check '-Listen alerts: only while an alert is out again' (-not (Test-ChatqReplyOpen) -and (Get-ChatqReplyConfig).Listen -eq 'alerts') ''
 $null = Use-ChatqReplyState {
     param($st)
@@ -1152,8 +1152,8 @@ $rcS = Get-ChatqReplyConfig
 Check 'each saves: full off, 5000 characters, compose off, new chats in plan' (-not $ok.Error -and -not $rcS.Full -and $rcS.FullMax -eq 5000 -and -not $rcS.Compose -and $rcS.NewMode -eq 'plan') ''
 $null = Set-ChatqNotifyConfig @{ FullText = $true; Compose = 'on'; NewMode = 'bypassPermissions' }
 $rcS = Get-ChatqReplyConfig
-$said = (chatnotify 6>&1 | Out-String)
-Check 'a new chat''s mode above the cap is brought down to it; chatnotify lists the three settings' ($rcS.NewMode -eq 'bypassPermissions' -and (Limit-ChatqPhoneMode $rcS.NewMode $rcS.MaxMode).Mode -eq 'acceptEdits' -and
+$said = (Write-ChatqBoardNotifyStatus (Get-ChatqConfig) 6>&1 | Out-String)
+Check 'a new chat''s mode above the cap is brought down to it; the board''s status lines list the three settings' ($rcS.NewMode -eq 'bypassPermissions' -and (Limit-ChatqPhoneMode $rcS.NewMode $rcS.MaxMode).Mode -eq 'acceptEdits' -and
     $said -like '*whole answers on*board and new chats on*listen while an alert is out*') $said
 $null = Set-ChatqNotifyConfig @{ NewMode = 'default' }
 
@@ -1166,8 +1166,8 @@ Check 'a tunnel name that is not one saves nothing, and with none set the board'
 $tnOk = Set-ChatqNotifyConfig @{ Tunnel = 'my-pc_2' }
 $tnH1 = [ordered]@{}
 Complete-ChatqDownHeader $tnH1 (Get-ChatqReplyConfig) 'tnref1'
-$tnSaid = (chatnotify 6>&1 | Out-String)
-Check '-Tunnel <name> saves reply.tunnel, the header carries its address whole and chatnotify names it' (-not $tnOk.Error -and (Get-ChatqConfig).reply.tunnel -ceq 'my-pc_2' -and
+$tnSaid = (Write-ChatqBoardNotifyStatus (Get-ChatqConfig) 6>&1 | Out-String)
+Check '-Tunnel <name> saves reply.tunnel, the header carries its address whole and the board''s status lines name it' (-not $tnOk.Error -and (Get-ChatqConfig).reply.tunnel -ceq 'my-pc_2' -and
     $tnH1['tunnel'] -ceq 'https://vscode.dev/tunnel/my-pc_2' -and $tnSaid -like '*VS Code tunnel my-pc_2*') $tnSaid
 # a name written into config.json by hand is checked as -Tunnel's is
 $tnC = Get-ChatqConfig
@@ -1758,9 +1758,9 @@ Check 'a from that is no line start of this file - the middle of a line, past th
     (@($erMidLine, $erPast, $erFrac, $erText0) | Where-Object { $_.Payload.kind -eq 'ack' -and -not $_.Payload.ok -and $_.Payload.say -eq 'that chat''s transcript changed - open it again' }).Count -eq 4 -and
     $script:BdJoins.Count -eq $n0) "$($erMidLine.Payload.say) / $($erPast.Payload.say) / $($erFrac.Payload.say) / $($erText0.Payload.say)"
 & $bdQuiet
-chatnotify -FullText off *> $null
+$null = Set-ChatqNotifyConfig @{ FullText = 'off' }
 $erOff2 = & $bdSend (& $bdSeal 'earlier' ([ordered]@{ h = $hEr; from = $erFrom0 }))
-chatnotify -FullText on *> $null
+$null = Set-ChatqNotifyConfig @{ FullText = 'on' }
 Check 'with whole answers off, earlier is refused too and says how to turn them on; nothing pushed' ($erOff2.Payload.kind -eq 'ack' -and -not $erOff2.Payload.ok -and $erOff2.Payload.say -like '*-FullText on*' -and $script:BdJoins.Count -eq $n0) "$($erOff2.Payload.say)"
 & $bdQuiet
 # A Codex rollout and an Antigravity transcript the index has no row for (the fixtures above, copied to
@@ -1888,9 +1888,9 @@ Check 'the outbox record and ConvertTo-ChatqLiveJob keep the alert''s provider, 
     $eaCxL.Payload.kind -eq 'earlier' -and (& $erShape $eaCxL.Payload) -eq "you:first codex question $erHan|text:Looking around.|tool:exec ls -la|text:First answer.") "$($eaCxLive.provider) / $($eaNoProv.provider) / $(& $erShape $eaCxL.Payload) / $($eaCxL.Payload.say)"
 $eaBoard = & $bdSend (& $bdSeal 'earlier' ([ordered]@{ h = $hEr; from = -1 }))
 & $bdQuiet
-chatnotify -Compose off *> $null
+$null = Set-ChatqNotifyConfig @{ Compose = 'off' }
 $eaOffR = & $bdSend (& $bdSeal 'earlier' ([ordered]@{ h = $eaAid; from = -1 }))
-chatnotify -Compose on *> $null
+$null = Set-ChatqNotifyConfig @{ Compose = 'on' }
 & $bdQuiet
 $eaGone = 'that alert expired - open the chat from the board'
 Check 'an alert id the PC does not have, and an alert past its time: an ack that says so, no push' (

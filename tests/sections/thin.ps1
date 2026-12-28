@@ -14,7 +14,7 @@ Section 'thin: the commands chatq-cli runs'
 $tnBase = Join-Path $sb 'thin'
 $tnRoot = Join-Path $tnBase 'root'
 $null = New-Item -ItemType Directory -Path (Join-Path $tnRoot 'data\queue'), (Join-Path $tnRoot 'data\logs') -Force
-$tnNames = 'chat', 'chatarchive', 'chatcache', 'chatchanges', 'chatclean', 'chatconsole', 'chatdigest', 'chatfind', 'chatindex', 'chatprompts', 'chatproviders', 'chatqlist', 'chatqlog', 'chatqrm', 'chatqrun', 'chatrestore', 'chatrm', 'chatrun', 'chatruns', 'chatusage'
+$tnNames = 'chat', 'chatarchive', 'chatcache', 'chatchanges', 'chatclean', 'chatconsole', 'chatdigest', 'chatfind', 'chatindex', 'chatnotify', 'chatprompts', 'chatproviders', 'chatqlist', 'chatqlog', 'chatqrm', 'chatqrun', 'chatrestore', 'chatrm', 'chatrun', 'chatruns', 'chatusage', 'cyberdeck'
 $tnCliWas = $env:CHATQ_CLI
 
 Check 'the thin commands keep their help' (
@@ -198,7 +198,7 @@ function Get-TnEcho([string]$Text) {
 # --- the exe's table and the param blocks -------------------------------------
 $tnDesc = (Invoke-TnExe @('describe')).Out | ConvertFrom-Json
 $tnBad = @()
-$tnTypes = @{ 'System.String' = 'string'; 'System.Management.Automation.SwitchParameter' = 'switch'; 'System.Int32' = 'int'; 'System.String[]' = 'string[]' }
+$tnTypes = @{ 'System.String' = 'string'; 'System.Management.Automation.SwitchParameter' = 'switch'; 'System.Int32' = 'int'; 'System.Double' = 'double'; 'System.String[]' = 'string[]' }
 foreach ($tnN in $tnNames) {
     $tnMine = @{}
     foreach ($tnP in (Get-Command $tnN).Parameters.Values) {
@@ -241,6 +241,14 @@ Remove-Item -LiteralPath $tnHow[1] -Force -EA SilentlyContinue
 $tnGot = Get-TnEcho $tnLong
 Check 'one of 40,000 characters goes in a file under data/native/req, arrives whole, and the file is gone after' (
     $tnFiled -and $tnGot.args.Command -ceq $tnLong -and @(Get-ChildItem -LiteralPath $tnReqDir -Filter *.json -EA SilentlyContinue).Count -eq 0) "filed $tnFiled; $(([string]$tnGot.args.Command).Length)"
+$tnBad = @()
+foreach ($tnP in 'ApiKey', 'Ntfy', 'NtfyServer', 'NtfyToken', 'Command', 'Relay') {
+    $tnHow = @(Get-ChatCliArgs (ConvertTo-ChatCliRequest 'chatnotify' @{ $tnP = 'sk-4711' }))
+    if ($tnHow[0] -cne '--req-file' -or ($tnHow -join ' ') -like '*sk-4711*') { $tnBad += $tnP }
+    else { Remove-Item -LiteralPath $tnHow[1] -Force -EA SilentlyContinue }
+}
+Check 'a key, topic, token, command or relay never goes on chatq-cli''s command line: in a request file, however short' (-not $tnBad) ($tnBad -join ', ')
+
 $tnReq = ConvertTo-ChatCliRequest 'chatruns' @{ Json = [switch]$true; Verbose = [switch]$true } | ConvertFrom-Json
 Check 'a switch goes as true, and PowerShell''s common parameters stay in the shell' (
     $tnReq.args.Json -eq $true -and @($tnReq.args.PSObject.Properties).Count -eq 1) ($tnReq | ConvertTo-Json -Compress)
@@ -487,3 +495,111 @@ try {
     Check 'on a console the exe writes Korean as it is, with no code page set' $tnOk $tnPty.Text
 }
 finally { $tnPty.Dispose() }
+
+# --- chatnotify's questions, asked and turned down ----------------------------
+# Only a console can be asked, so these run in a pseudo-console: scratch
+# config, captured sends, no watcher started.
+$tnWas = @{}
+foreach ($tnF in $script:ChatqConfigPath, $script:ChatqReplyPath) { $tnWas[$tnF] = if (Test-Path -LiteralPath $tnF) { [IO.File]::ReadAllBytes($tnF) } else { $null } }
+$tnSeams = $env:CHATQ_NATIVE_SEAMS, $env:CHATQ_WATCHER
+$tnCap = Join-Path $tnBase 'capture'
+$tnHint = 'open nothing until the phone is paired'
+$tnKey = [Convert]::ToBase64String([byte[]](, 7 * 32)).TrimEnd('=')
+function Set-TnNotify([string]$Config) {
+    Get-ChildItem -LiteralPath $tnCap -File -EA SilentlyContinue | Remove-Item -Force
+    [IO.File]::WriteAllText($script:ChatqConfigPath, $Config, $utf8)
+    Remove-Item -LiteralPath $script:ChatqReplyPath -Force -EA SilentlyContinue
+}
+function Get-TnReply { (Get-Content -LiteralPath $script:ChatqConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json).reply }
+function Add-TnAnswer([string]$Id, [string]$Label, [string]$Code) {
+    $tnSt = Get-Content -LiteralPath $script:ChatqReplyPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $tnC = [pscustomobject]@{ id = $Id; pid = (Get-TnReply).pairing.id; label = $Label; code = $Code; d = @{ value = $tnKey; protected = $false }; at = '2999-01-01T00:00:00Z'; expires = '2999-01-01T00:00:00Z' }
+    $tnSt | Add-Member -NotePropertyName pairCandidates -NotePropertyValue @(@($tnSt.pairCandidates | Where-Object { $_ }) + $tnC) -Force
+    [IO.File]::WriteAllText($script:ChatqReplyPath, ($tnSt | ConvertTo-Json -Depth 8), $utf8)
+}
+try {
+    $null = New-Item -ItemType Directory -Force $tnCap, (Split-Path $script:ChatqConfigPath)
+    $env:CHATQ_NATIVE_SEAMS = Join-Path $tnBase 'seams.json'
+    $env:CHATQ_WATCHER = $null
+    [IO.File]::WriteAllText($env:CHATQ_NATIVE_SEAMS, (@{ spawn = $true; capture = $tnCap; alive = $true; idleSeconds = 99999 } | ConvertTo-Json), $utf8)
+    $tnKeyArgs = @{ ApiKey = 'e' * 32; Device = @('group.android') }
+
+    Set-TnNotify '{"toast":false}'
+    $tnPty = Start-TnPty 'chatnotify' $tnKeyArgs
+    try {
+        $tnOk = $tnPty.WaitFor('pair the phone now', 20000)
+        if ($tnOk) { $tnPty.Send('n') }
+        $tnCode = $tnPty.Exit(20000)
+        $null = $tnPty.WaitFor('check your phone', 3000)
+        Check 'chatnotify -ApiKey at a console that can ask: n pairs nothing, says how to pair once, and the test push goes' (
+            $tnOk -and $tnCode -eq 0 -and -not (Get-TnReply).pairing -and [regex]::Matches($tnPty.Text, $tnHint).Count -eq 1 -and
+            $tnPty.Text.Contains('check your phone') -and -not $tnPty.Text.Contains('pairing alert sent') -and @(Get-ChildItem -LiteralPath $tnCap -File).Count -eq 1) "exit $tnCode; $($tnPty.Text)"
+    }
+    finally { $tnPty.Dispose() }
+
+    Set-TnNotify '{"toast":false}'
+    $tnPty = Start-TnPty 'chatnotify' $tnKeyArgs
+    try {
+        if ($tnPty.WaitFor('pair the phone now', 20000)) { $tnPty.Send('y') }
+        $tnOk = $tnPty.WaitFor('waiting for the phone', 20000)
+        # through to the exit: a test push would only go once the wait is over
+        $tnCode = -1
+        if ($tnOk) { Add-TnAnswer 'dddddd' 'Key phone' '777 888'; $tnOk = $tnPty.WaitFor('same code on the phone?', 20000) }
+        if ($tnOk) { $tnPty.Send('y'); $tnCode = $tnPty.Exit(20000); $null = $tnPty.WaitFor('paired - Key phone', 3000) }
+        Check 'the same, y: the pairing alert goes, the phone is waited for and paired, and no test push' (
+            $tnOk -and $tnCode -eq 0 -and $tnPty.Text.Contains('pairing alert sent') -and $tnPty.Text.Contains('paired - Key phone') -and
+            -not $tnPty.Text.Contains('check your phone') -and [regex]::Matches($tnPty.Text, $tnHint).Count -eq 0) "exit $tnCode; $($tnPty.Text)"
+    }
+    finally { $tnPty.Dispose() }
+
+    Set-TnNotify '{"toast":false,"ntfy":{"topic":{"value":"topic-4711-thin","protected":false}},"reply":{"on":true}}'
+    $tnPty = Start-TnPty 'chatnotify' @{ Reply = 'renew' }
+    try {
+        $tnOk = $tnPty.WaitFor('waiting for the phone', 20000)
+        if ($tnOk) { Add-TnAnswer 'aaaaaa' 'Stranger phone' '111 222'; $tnOk = $tnPty.WaitFor('same code on the phone?', 20000) }
+        if ($tnOk) { $tnPty.Send('n'); $tnOk = $tnPty.WaitFor('not that one', 10000) }
+        $tnKept = -not (Get-TnReply).phone -and (Get-TnReply).pairing.id
+        if ($tnOk) { Add-TnAnswer 'bbbbbb' 'My phone' '333 444'; $tnOk = $tnPty.WaitFor('My phone answered', 20000) }
+        if ($tnOk) { $tnPty.Send('y'); $tnOk = $tnPty.WaitFor('paired - My phone', 20000) }
+        $tnR = Get-TnReply
+        $tnTopic = [string](Get-ChatqReplyConfig).Topic
+        Check 'chatnotify -Reply renew at a console: a stranger''s code is turned down and pairs nothing, the next answer''s taken; no topic is printed' (
+            $tnOk -and $tnKept -and $tnR.phone -eq 'My phone' -and -not $tnPty.Text.Contains('topic-4711') -and $tnTopic -cmatch '^chatq-[a-z2-7]{24}$' -and -not $tnPty.Text.Contains($tnTopic)) $tnPty.Text
+    }
+    finally { $tnPty.Dispose() }
+
+    Set-TnNotify '{"toast":false,"ntfy":{"topic":{"value":"topic-4711-thin","protected":false}},"reply":{"on":true,"trustJoin":true}}'
+    $tnPty = Start-TnPty 'chatnotify' @{ Qr = [switch]$true }
+    try {
+        $tnOk = $tnPty.WaitFor('waiting for the phone', 20000)
+        $tnSaid = $tnPty.Text
+        $tnR = Get-TnReply
+        $tnTopic = [string](Get-ChatqReplyConfig).Topic
+        $tnScan = $tnSaid.IndexOf('scan this with the phone')
+        # from the scan line on: the width probe writes a block of its own first
+        $tnBlock = if ($tnScan -ge 0) { $tnSaid.IndexOf([char]0x2580, $tnScan) } else { -1 }
+        $tnPhoto = $tnSaid.IndexOf('confirm only the code your own phone shows')
+        Check 'chatnotify -Qr draws the code between the scan line and the line on who scans it, says it asks for the code whatever -TrustJoin, pushes nothing and prints no topic' (
+            $tnOk -and $tnR.pairing.qr -and $tnScan -ge 0 -and $tnBlock -gt $tnScan -and $tnPhoto -gt $tnBlock -and $tnSaid.Contains('always asks for the code') -and
+            $tnSaid.Contains('no longer works') -and -not $tnSaid.Contains('topic-4711') -and $tnTopic -cmatch '^chatq-[a-z2-7]{24}$' -and -not $tnSaid.Contains($tnTopic) -and
+            @(Get-ChildItem -LiteralPath $tnCap -File).Count -eq 0) $tnSaid
+    }
+    finally { $tnPty.Dispose() }
+
+    Set-TnNotify '{"toast":false,"join":{"apiKey":{"value":"0123456789abcdef0123456789abcdef","protected":false},"device":"group.android"},"reply":{"on":true,"trustJoin":true}}'
+    $tnPty = Start-TnPty 'chatnotify' @{ Pair = [switch]$true }
+    try {
+        $tnOk = $tnPty.WaitFor('waiting for the phone', 20000)
+        if ($tnOk) { Add-TnAnswer 'cccccc' 'Join phone' '555 666'; $tnOk = $tnPty.WaitFor('paired - Join phone', 40000) }
+        Check 'chatnotify -Pair through Join alone, trusted: says so, asks nothing, and pairs the first answer' (
+            $tnOk -and $tnPty.Text.Contains('sent through Join alone') -and -not $tnPty.Text.Contains('same code on the phone')) $tnPty.Text
+    }
+    finally { $tnPty.Dispose() }
+}
+finally {
+    $env:CHATQ_NATIVE_SEAMS, $env:CHATQ_WATCHER = $tnSeams
+    foreach ($tnF in @($tnWas.Keys)) {
+        if ($null -eq $tnWas[$tnF]) { Remove-Item -LiteralPath $tnF -Force -EA SilentlyContinue }
+        else { [IO.File]::WriteAllBytes($tnF, $tnWas[$tnF]) }
+    }
+}

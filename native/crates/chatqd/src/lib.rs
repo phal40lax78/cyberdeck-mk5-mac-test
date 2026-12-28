@@ -29,6 +29,8 @@ mod fakecli;
 mod hooks;
 mod http;
 mod jobcli;
+// chatnotify's side effects, for chatq-cli
+pub mod notify;
 // the outbox's sender, a one-shot
 mod outboxcli;
 // the dying pages: a push that writes no file (watch's panic and respawn)

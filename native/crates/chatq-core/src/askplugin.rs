@@ -359,6 +359,39 @@ struct State {
     stale: bool,
 }
 
+/// Where the question hook stands, for chatnotify's status line
+/// ([Get-ChatqAskHookState](src/ask.ps1)). `manual`: the hook is one the
+/// user pasted into their settings, which are read and never written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HookState {
+    pub blocked: bool,
+    pub installed: bool,
+    pub stale: bool,
+}
+
+pub fn hook_state(s: &Setup, manual: bool, cli: Cli) -> HookState {
+    if manual {
+        let settings = std::fs::read(s.claude_home.join("settings.json")).unwrap_or_default();
+        let text = String::from_utf8_lossy(&settings).to_lowercase();
+        return HookState {
+            // the policy, read as the plugin's state reads it
+            blocked: state(s, "", &mut |_| (1, String::new())).blocked,
+            installed: text.contains("ask-hook.ps1") && text.contains("\"permissionrequest\""),
+            stale: false,
+        };
+    }
+    let s = &Setup {
+        want: s.want.at(&s.site),
+        ..*s
+    };
+    let st = state(s, &version(s.version, s.want, &s.site), cli);
+    HookState {
+        blocked: st.blocked,
+        installed: st.installed,
+        stale: st.stale,
+    }
+}
+
 /// [Sync-ChatqAskHook](src/ask.ps1): the plugin put in place as a watcher
 /// starts, installed, or updated where it is an older one or holds other
 /// hooks. data/ask/hook.json keeps the version last put in place, so a start

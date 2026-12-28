@@ -178,11 +178,6 @@ static class StandIn {
             }
         }
         Reset-Px
-        Set-PxDoes 101 ''
-        $pxSaid = (chatnotify -Pair 6>&1 | Out-String -Width 4000)
-        Check 'chatnotify -Pair says the doubt, and does not wait for a phone' ($pxSaid.Contains("  pairing: $pxLost") -and $pxSaid -notlike '*pairing alert sent*' -and $script:pxStarts.Count -eq 1) $pxSaid
-
-        Reset-Px
         $script:ChatqPairExeSeconds = 2
         Set-PxDoes 0 '' 60000
         $pxClock = [Diagnostics.Stopwatch]::StartNew()
@@ -301,36 +296,37 @@ static class StandIn {
         $env:CHATQ_CHATQD = $suiteChatqd
         $script:ChatqPairExeRefused = $null
         function Get-PxExeJoins { @(Get-ChildItem -LiteralPath $pxCap -Filter 'join-*.json' | Sort-Object { [int]($_.BaseName -replace '\D') } | ForEach-Object { (Read-ChatqJson $_.FullName).url }) }
-        # one chatnotify by each engine, from the same files; what it printed
-        function Invoke-PxBoth([hashtable]$A) {
+        # one pairing call by each engine, from the same files; what it gave back
+        function Invoke-PxBoth([scriptblock]$Do) {
             $c = Read-TestFile $script:ChatqConfigPath
             $r = Read-TestFile $script:ChatqReplyPath
             $env:CHATQ_ENGINE_PAIR = 'ps'
-            $ps = (chatnotify @A 6>&1 | Out-String -Width 4000) -replace '\d\d:\d\d', 'hh:mm'
+            $ps = & $Do | Select-Object Error, Sent, Trusted, Label, Was, Lines | ConvertTo-Json -Compress
             Remove-Item env:CHATQ_ENGINE_PAIR
             Restore-TestFile $script:ChatqConfigPath $c
             Restore-TestFile $script:ChatqReplyPath $r
             $script:pxStarts.Clear()
-            $rs = (chatnotify @A 6>&1 | Out-String -Width 4000) -replace '\d\d:\d\d', 'hh:mm'
+            $rs = & $Do | Select-Object Error, Sent, Trusted, Label, Was, Lines | ConvertTo-Json -Compress
             [pscustomobject]@{ Ps = $ps; Exe = $rs; Ran = ($script:pxStarts.Count -eq 1 -and $script:pxStarts[0].Code -in 0, 1) }
         }
-        function Test-PxBoth([string]$Name, [hashtable]$A, [string]$Like) {
-            $b = Invoke-PxBoth $A
-            Check "the same words by both: $Name" ($b.Ran -and $b.Ps -ceq $b.Exe -and $b.Ps -like $Like) "started $($b.Ran)`n$($b.Ps)`n-- against --`n$($b.Exe)"
+        function Test-PxBoth([string]$Name, [scriptblock]$Do, [string]$Like) {
+            $b = Invoke-PxBoth $Do
+            Check "the same result by both: $Name" ($b.Ran -and $b.Ps -ceq $b.Exe -and $b.Ps -like $Like) "started $($b.Ran)`n$($b.Ps)`n-- against --`n$($b.Exe)"
         }
+        $pxStartDo = { $p = Start-ChatqPairing; $p | Add-Member -NotePropertyName Lines -NotePropertyValue (@($script:ChatqAlertReport) -join ' | ') -PassThru }
 
         Reset-Px
-        Test-PxBoth 'chatnotify -Pair' @{ Pair = $true } '*join: sent*pairing alert sent*'
-        Test-PxBoth 'a code no answer has' @{ Confirm = '000000' } '*no answer with the code 000 000*'
-        Test-PxBoth 'a code that is none' @{ Confirm = '12' } '*six digits*'
-        Test-PxBoth '-CancelPair with a pairing open' @{ CancelPair = $true } '*pairing cancelled*'
-        Test-PxBoth '-CancelPair with none' @{ CancelPair = $true } '*no pairing was waiting*'
-        Test-PxBoth '-Confirm with none' @{ Confirm = '000000' } '*no pairing is waiting*'
-        Test-PxBoth '-Forget with no phone' @{ Forget = $true } '*no phone was paired*'
+        Test-PxBoth 'a pairing start' $pxStartDo '*"Sent":true*join: sent*'
+        Test-PxBoth 'a code no answer has' { Confirm-ChatqPairing -Code '000000' } '*no answer with the code 000 000*'
+        Test-PxBoth 'a code that is none' { Confirm-ChatqPairing -Code '12' } '*six digits*'
+        Test-PxBoth 'cancel with a pairing open' { Stop-ChatqPairing } '*"Was":true*'
+        Test-PxBoth 'cancel with none' { Stop-ChatqPairing } '*"Was":false*'
+        Test-PxBoth 'confirm with none' { Confirm-ChatqPairing -Code '000000' } '*no pairing is waiting*'
+        Test-PxBoth 'forget with no phone' { Remove-ChatqPhone } '*"Was":false*'
 
         Reset-Px
         $null = Set-ChatqNotifyConfig @{ Reply = 'on'; TrustJoin = 'on' }
-        Test-PxBoth 'chatnotify -Pair through Join alone, trusted' @{ Pair = $true } '*sent through Join alone: the first phone to answer is paired*'
+        Test-PxBoth 'a start through Join alone, trusted' $pxStartDo '*"Trusted":true*'
         Check 'and the exe marked that pairing Join-only' ((Get-ChatqConfig).reply.pairing.joinOnly -eq $true) "$((Get-ChatqConfig).reply.pairing.joinOnly)"
 
         # a key the exe made opens in PowerShell, which confirms
@@ -345,7 +341,7 @@ static class StandIn {
         $cr = Confirm-ChatqPairing -Id $pc.Id
         Remove-Item env:CHATQ_ENGINE_PAIR
         Check 'and PowerShell pairs that phone' (-not $cr.Error -and (Get-ChatqReplyConfig).Phone -eq 'Exe start') "$($cr.Error)"
-        Test-PxBoth '-Forget with a phone paired' @{ Forget = $true } '*phone forgotten*'
+        Test-PxBoth 'forget with a phone paired' { Remove-ChatqPhone } '*"Was":true*'
 
         # PowerShell starts, the exe confirms what PowerShell kept
         Reset-Px
@@ -355,9 +351,9 @@ static class StandIn {
         $pc = Send-PxAnswer $script:PxJoins[0] 'PS start'
         $script:PxJoins.Clear()
         $script:pxStarts.Clear()
-        $pxSaid = (chatnotify -Confirm $pc.Code 6>&1 | Out-String -Width 4000)
-        Check 'the exe confirms an answer PowerShell took: paired, its alert from the exe' ($pxSaid -like '*paired - PS start - a push says so on the phone*' -and
-            (Get-ChatqReplyConfig).Phone -eq 'PS start' -and $script:pxStarts[0].Code -eq 0 -and @(Get-PxExeJoins).Count -eq 1 -and -not $script:PxJoins.Count) $pxSaid
+        $cr = Confirm-ChatqPairing -Code $pc.Code
+        Check 'the exe confirms an answer PowerShell took: paired, its alert from the exe' (-not $cr.Error -and $cr.Label -eq 'PS start' -and $cr.Sent -and
+            (Get-ChatqReplyConfig).Phone -eq 'PS start' -and $script:pxStarts[0].Code -eq 0 -and @(Get-PxExeJoins).Count -eq 1 -and -not $script:PxJoins.Count) "$($cr.Error) / $($cr.Label)"
 
         Reset-Px
         $px = Start-ChatqPairing -Qr

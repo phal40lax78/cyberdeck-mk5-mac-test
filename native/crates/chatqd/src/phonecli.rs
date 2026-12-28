@@ -55,7 +55,7 @@ const OTHER: u8 = 3;
 /// `Invoke-WebRequest -TimeoutSec 15`, as [Get-ChatqJoinDevices](src/phone.ps1).
 const JOIN_WAIT: Duration = Duration::from_secs(15);
 const JOIN_HOST: &str = "https://joinjoaomgcd.appspot.com";
-const UNREADABLE: &str = "config.json cannot be read - left as it is";
+pub(crate) const UNREADABLE: &str = "config.json cannot be read - left as it is";
 
 #[derive(Clone, Copy, PartialEq)]
 enum Verb {
@@ -260,7 +260,7 @@ fn yellow(m: &Msg) -> Value {
 
 /// config.json is there and does not parse, which [configfile::change] would
 /// say too; here it is said for a save that writes nothing as well.
-fn unparseable(paths: &Paths, fl: Flavour) -> bool {
+pub(crate) fn unparseable(paths: &Paths, fl: Flavour) -> bool {
     paths.config().exists() && fsx::read_json_raw(&paths.config(), fl).is_none()
 }
 
@@ -518,7 +518,7 @@ impl Tick {
 }
 
 /// `claude` for this op, its stderr apart from the watcher's.
-fn claude(paths: &Paths, fl: Flavour) -> Claude {
+pub(crate) fn claude(paths: &Paths, fl: Flavour) -> Claude {
     let home = claudecli::home(&paths.root);
     Claude {
         fl,
@@ -646,7 +646,11 @@ fn after(
 }
 
 /// [Reset-ChatqReplyCursor](src/phone.ps1).
-fn reset(sender: &Sender, env: &dyn Env, cursor: Cursor) -> Result<(), replystate::Error> {
+pub(crate) fn reset(
+    sender: &Sender,
+    env: &dyn Env,
+    cursor: Cursor,
+) -> Result<(), replystate::Error> {
     let now = env.now();
     replystate::use_state(
         sender.paths,
@@ -715,7 +719,7 @@ fn devices(req: &Request, paths: &Paths, seams: &Seams) -> Result<Answer, Theirs
 }
 
 /// The GET, or a test's own server or refusal. `url` holds the key.
-fn ask_join(url: &str, seams: &Seams) -> Result<String, Fail> {
+pub(crate) fn ask_join(url: &str, seams: &Seams) -> Result<String, Fail> {
     if seams.connect_forbidden {
         return crate::http::get_forbidden(url);
     }

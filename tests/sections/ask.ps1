@@ -145,7 +145,7 @@ $okFull = Send-ChatqReplyText $akRc 'askalertaa' 'needs input' $live
 $rf = & $akOpen 'askalertaa'
 Check 'needs input, whole answers on: the turn and the question it waits on, together' ($okFull -and $rf.kind -eq 'reply' -and @($rf.parts).Count -ge 1 -and
     $rf.ask.q[0].h -eq 'Stability log' -and @($rf.ask.q[0].o).Count -eq 3 -and [int](Get-ChatqReplyState).down.full -eq 1) "$($rf | ConvertTo-Json -Compress -Depth 7)"
-chatnotify -FullText off *> $null
+$null = Set-ChatqNotifyConfig @{ FullText = 'off' }
 $akRc = Get-ChatqReplyConfig
 $script:AkDown.Clear()
 $okAlone = Send-ChatqReplyText $akRc 'askalertbb' 'needs input' $live
@@ -167,7 +167,7 @@ Check 'a queued job''s alert: its runs cannot ask, so no question is looked for'
 $script:AkDown.Clear()
 $okAgain = Send-ChatqReplyText $akRc 'askalertbb' 'needs input' $live -Again
 Check 'asked again (act read) within 3 hours of an inline one: not sent twice - the page reloads it' (-not $okAgain -and $script:ChatqReplyTextWhy -like 'it went at*') "$($script:ChatqReplyTextWhy)"
-chatnotify -FullText on *> $null
+$null = Set-ChatqNotifyConfig @{ FullText = 'on' }
 $akRc = Get-ChatqReplyConfig
 $script:AkDown.Clear()
 $okLim = Send-ChatqReplyText $akRc 'askalertff' 'limited' $live

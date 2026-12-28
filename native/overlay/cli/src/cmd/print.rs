@@ -417,6 +417,7 @@ mod tests {
             Colour::Blue => "Blue",
             Colour::Magenta => "Magenta",
             Colour::Screen => "Screen",
+            Colour::BlackOnWhite => "BlackOnWhite",
         }
     }
 

@@ -244,7 +244,7 @@ fn start_wanted(paths: &OverlayPaths, data: &str, open: bool) -> i32 {
 }
 
 /// `--start` with none running: a start asked for by name, as
-/// [cyberdeck](src/overlay.ps1) makes one. It always tries, so the count of
+/// `cyberdeck` makes one. It always tries, so the count of
 /// unclean starts goes first (Clear-ChatOverlayHostFuse), and so does a
 /// close by hand, which a start that fails should not leave.
 pub fn by_name(data: &str) -> i32 {

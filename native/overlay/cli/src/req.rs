@@ -25,7 +25,6 @@ pub enum Bad {
     Wrong(String),
 }
 
-#[derive(Debug)]
 pub struct Request {
     pub cmd: String,
     pub args: Map<String, Value>,
@@ -39,6 +38,16 @@ pub struct Request {
     pub claude: String,
     /// `core` for pwsh 7, else Windows PowerShell
     pub core: bool,
+}
+
+/// The arguments' names alone: chatnotify's values are secrets.
+impl std::fmt::Debug for Request {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Request")
+            .field("cmd", &self.cmd)
+            .field("args", &self.args.keys().collect::<Vec<_>>())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Request {
@@ -75,8 +84,10 @@ impl Request {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
+    /// a `[double]`
+    Number,
     Text,
     Switch,
     /// strings, any of them
@@ -86,7 +97,7 @@ pub enum Kind {
     /// strings, each one of these, in any case
     Set(&'static [&'static str]),
     /// one string of these, in any case
-    Word(&'static [&'static str]),
+    One(&'static [&'static str]),
 }
 
 pub struct Param {
@@ -119,6 +130,10 @@ const fn first(name: &'static str) -> Param {
         position: Some(0),
     }
 }
+
+const ON_OFF: Kind = Kind::One(&["on", "off"]);
+/// an int with no range of its own
+const ANY_INT: Kind = Kind::Int(i32::MIN as i64, i32::MAX as i64);
 
 const TARGETS: Param = at(0, "Target", Kind::List);
 const PROVIDERS: Param = p("Provider", Kind::List);
@@ -196,6 +211,62 @@ pub const COMMANDS: &[(&str, &[Param])] = &[
         &[at(0, "Provider", Kind::List), p("Force", Kind::Switch)],
     ),
     (
+        "chatnotify",
+        &[
+            at(0, "ApiKey", Kind::Text),
+            at(1, "Device", Kind::List),
+            p("Test", Kind::Switch),
+            p("Off", Kind::Switch),
+            at(2, "Ntfy", Kind::Text),
+            at(3, "NtfyServer", Kind::Text),
+            at(4, "NtfyToken", Kind::Text),
+            at(5, "Command", Kind::Text),
+            at(6, "CommandLinks", ON_OFF),
+            at(7, "Push", Kind::One(&["off"])),
+            at(8, "Buttons", ON_OFF),
+            at(9, "Toast", ON_OFF),
+            at(10, "QuietMinutes", ANY_INT),
+            p("Setup", Kind::Switch),
+            at(11, "Reply", Kind::One(&["on", "off", "renew"])),
+            at(12, "Events", Kind::List),
+            p("Devices", Kind::Switch),
+            p("Pair", Kind::Switch),
+            at(13, "Confirm", Kind::Text),
+            at(14, "ReplyPage", Kind::Text),
+            at(15, "LiveAlerts", ON_OFF),
+            at(16, "WhilePresent", ON_OFF),
+            at(17, "TrustJoin", ON_OFF),
+            at(18, "UsageAlerts", ON_OFF),
+            at(19, "UsageAt", Kind::List),
+            at(20, "UsageReset", ON_OFF),
+            at(21, "TaskAlerts", ON_OFF),
+            at(22, "TaskMinSeconds", Kind::Text),
+            at(23, "QuietHours", Kind::Text),
+            at(24, "Urgent", Kind::List),
+            at(25, "Say", Kind::List),
+            at(26, "SayLanguage", Kind::Text),
+            at(27, "Permit", ON_OFF),
+            at(28, "PermitWait", Kind::Text),
+            at(29, "PermitTools", Kind::List),
+            at(30, "PermitChats", ON_OFF),
+            at(31, "PermitIn", Kind::List),
+            at(32, "Ask", ON_OFF),
+            at(33, "AskWait", Kind::Text),
+            p("Manual", Kind::Switch),
+            at(34, "FullText", ON_OFF),
+            at(35, "Compose", ON_OFF),
+            at(36, "Listen", Kind::One(&["alerts", "always"])),
+            at(37, "NewMode", Kind::Text),
+            at(38, "ReplyMaxMode", Kind::Text),
+            at(39, "Reping", Kind::Text),
+            p("Qr", Kind::Switch),
+            at(40, "Tunnel", Kind::Text),
+            at(41, "Relay", Kind::Text),
+            p("Forget", Kind::Switch),
+            p("CancelPair", Kind::Switch),
+        ],
+    ),
+    (
         "chatprompts",
         &[
             at(0, "Name", Kind::List),
@@ -244,7 +315,7 @@ pub const COMMANDS: &[(&str, &[Param])] = &[
             p("Stop", Kind::Switch),
             p(
                 "Mode",
-                Kind::Word(&[
+                Kind::One(&[
                     "default",
                     "acceptEdits",
                     "auto",
@@ -256,7 +327,7 @@ pub const COMMANDS: &[(&str, &[Param])] = &[
             ),
             p(
                 "Sandbox",
-                Kind::Word(&["read-only", "workspace-write", "danger-full-access"]),
+                Kind::One(&["read-only", "workspace-write", "danger-full-access"]),
             ),
             p("First", Kind::Switch),
         ],
@@ -286,6 +357,41 @@ pub const COMMANDS: &[(&str, &[Param])] = &[
             at(1, "Provider", Kind::Set(&["claude", "codex"])),
         ],
     ),
+    (
+        "cyberdeck",
+        &[
+            p("Stop", Kind::Switch),
+            p("Unlock", Kind::Switch),
+            p("Lock", Kind::Switch),
+            p("Reset", Kind::Switch),
+            p("Print", Kind::Switch),
+            p("Collapse", Kind::Switch),
+            p("Expand", Kind::Switch),
+            p("Refresh", Kind::Switch),
+            p("Console", Kind::Switch),
+            at(0, "AutoStart", Kind::One(&["on", "off", "vscode"])),
+            at(1, "Hotkey", Kind::Text),
+            at(2, "ConsoleHotkey", Kind::Text),
+            at(3, "NextHotkey", Kind::Text),
+            at(4, "LiveUsage", ON_OFF),
+            at(
+                5,
+                "Theme",
+                Kind::One(&["dark", "light", "system", "vscode"]),
+            ),
+            at(6, "Opacity", Kind::Number),
+            at(7, "Width", ANY_INT),
+            at(8, "Rows", ANY_INT),
+            at(9, "Compact", ON_OFF),
+            at(10, "ChipDelay", ANY_INT),
+            at(11, "Recent", ANY_INT),
+            at(12, "UsageView", Kind::One(&["lines", "bars"])),
+            at(13, "CopilotUsage", ON_OFF),
+            at(14, "CodexUsage", ON_OFF),
+            at(15, "AntigravityUsage", ON_OFF),
+            at(16, "ServiceStatus", ON_OFF),
+        ],
+    ),
 ];
 
 /// What only the shell knows and hands the exe beside a command's own
@@ -303,10 +409,6 @@ pub const BRIDGES: &[(&str, &[Param])] = &[
             p("Width", Kind::Int(0, 100_000)),
         ],
     ),
-    (
-        "cyberdeck",
-        &[p("Print", Kind::Switch), p("Width", Kind::Int(0, 100_000))],
-    ),
 ];
 
 /// The table as JSON, for the check against `Get-Command` (tests/sections/thin.ps1).
@@ -319,19 +421,22 @@ pub fn describe() -> String {
                 let mut o = Map::new();
                 o.insert("name".into(), json!(q.name));
                 let ty = match q.kind {
-                    Kind::Text | Kind::Word(_) => "string",
+                    Kind::Text | Kind::One(_) => "string",
                     Kind::Switch => "switch",
                     Kind::Int(..) => "int",
-                    Kind::List | Kind::Set(_) => "string[]",
+                    Kind::Number => "double",
+                    Kind::Set(_) | Kind::List => "string[]",
                 };
                 o.insert("type".into(), json!(ty));
                 if let Some(n) = q.position {
                     o.insert("position".into(), json!(n));
                 }
-                if let Kind::Int(a, b) = q.kind {
+                if let Kind::Int(a, b) = q.kind
+                    && !matches!(q.kind, ANY_INT)
+                {
                     o.insert("range".into(), json!([a, b]));
                 }
-                if let Kind::Set(values) | Kind::Word(values) = q.kind {
+                if let Kind::Set(values) | Kind::One(values) = q.kind {
                     o.insert("values".into(), json!(values));
                 }
                 Value::Object(o)
@@ -450,19 +555,20 @@ fn check(cmd: &str, args: &Map<String, Value>) -> Result<(), Bad> {
         let ok = match q.kind {
             Kind::Text => v.is_string(),
             Kind::Switch => v.is_boolean(),
+            Kind::Int(a, b) => v.as_i64().is_some_and(|n| (a..=b).contains(&n)),
+            Kind::Number => v.is_number(),
             Kind::List => v
                 .as_array()
                 .is_some_and(|list| list.iter().all(Value::is_string)),
-            Kind::Int(a, b) => v.as_i64().is_some_and(|n| (a..=b).contains(&n)),
+            Kind::One(values) => v
+                .as_str()
+                .is_some_and(|x| values.iter().any(|v| v.eq_ignore_ascii_case(x))),
             Kind::Set(values) => v.as_array().is_some_and(|list| {
                 list.iter().all(|x| {
                     x.as_str()
                         .is_some_and(|x| values.iter().any(|v| v.eq_ignore_ascii_case(x)))
                 })
             }),
-            Kind::Word(values) => v
-                .as_str()
-                .is_some_and(|x| values.iter().any(|v| v.eq_ignore_ascii_case(x))),
         };
         if !ok {
             return Err(Bad::Wrong(format!("{cmd}: a wrong value for {name}")));

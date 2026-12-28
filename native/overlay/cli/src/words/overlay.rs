@@ -33,12 +33,12 @@ fn overlay_paths(p: &Paths) -> OverlayPaths {
     OverlayPaths::from_data(&p.data)
 }
 
-fn alive(p: &Paths) -> bool {
+pub(crate) fn alive(p: &Paths) -> bool {
     fsx::lock_held(&overlay_paths(p).lock())
 }
 
 /// Send-ChatOverlayCommand, to a running overlay alone.
-pub(super) fn tell(p: &Paths, verb: &str) -> bool {
+pub(crate) fn tell(p: &Paths, verb: &str) -> bool {
     if !alive(p) {
         return false;
     }
@@ -48,7 +48,7 @@ pub(super) fn tell(p: &Paths, verb: &str) -> bool {
 
 /// Test-ChatOverlayAutoStart: on a system with a panel, unless autoStart is
 /// off. A config.json that is there and does not read is off.
-fn auto_start_on(p: &Paths) -> bool {
+pub(crate) fn auto_start_on(p: &Paths) -> bool {
     let here = here();
     if !here.windows && !here.mac {
         return false;
@@ -240,7 +240,7 @@ fn start(p: &Paths) -> Start {
     }
 }
 
-fn closed_by_hand(p: &Paths) -> bool {
+pub(crate) fn closed_by_hand(p: &Paths) -> bool {
     let state = fsx::read_json(&overlay_paths(p).state(), FL);
     close::closed_by_hand(state.as_ref(), procs::sign_in_at())
 }
@@ -283,8 +283,44 @@ fn lift_close(p: &Paths) {
     let _ = fsx::save_text(&path, &to_pretty(&Value::Object(s)));
 }
 
+/// The lock waited for after a start: None once held, else what to say. A
+/// Mac's launcher watches for longer than 10 s and then logs why it failed.
+fn came_up(p: &Paths, log_was: u64) -> Option<String> {
+    if std::env::var_os(crate::req::TEST_ROOT).is_some() {
+        return None;
+    }
+    let tries = if cfg!(target_os = "macos") { 68 } else { 40 };
+    for _ in 0..tries {
+        std::thread::sleep(Duration::from_millis(250));
+        if alive(p) {
+            return None;
+        }
+        if cfg!(target_os = "macos")
+            && let Some(why) = start_why(p, log_was)
+        {
+            return Some(format!(
+                "the overlay did not start ({why}) - see data/logs/overlay.log"
+            ));
+        }
+    }
+    Some("the overlay did not start - data/logs/overlay.log may say why".into())
+}
+
+/// Get-ChatOverlayStartWhy: the launcher's line past `from` bytes of
+/// overlay.log.
+fn start_why(p: &Paths, from: u64) -> Option<String> {
+    let bytes = std::fs::read(overlay_paths(p).overlay_log()).ok()?;
+    let from = usize::try_from(from).ok().filter(|f| *f <= bytes.len());
+    let text = String::from_utf8_lossy(&bytes[from.unwrap_or(0)..]).into_owned();
+    text.lines().rev().find_map(|l| {
+        let l = l.trim_end().strip_suffix(") - cyberdeck tries again")?;
+        let (_, why) = l.split_once("the Rust host did not start (")?;
+        Some(why.to_string())
+    })
+}
+
 /// `cyberdeck` with no switch: shown where it runs, else started.
-pub(super) fn open(a: &Args) -> Result<Value, String> {
+pub(crate) fn open(a: &Args) -> Result<Value, String> {
     let p = a.paths();
     if tell(&p, "show") {
         return Ok(json!({ "result": "shown" }));
@@ -293,16 +329,10 @@ pub(super) fn open(a: &Args) -> Result<Value, String> {
     // asked for by name: the count of unclean starts goes
     // (Clear-ChatOverlayHostFuse)
     let _ = std::fs::remove_file(overlay_paths(&p).host_starts());
+    let log_was = std::fs::metadata(overlay_paths(&p).overlay_log()).map_or(0, |m| m.len());
     let why = match start(&p) {
         Start::NoExe(why) | Start::Failed(why) => Some(why),
-        Start::Started => {
-            let up = std::env::var_os(crate::req::TEST_ROOT).is_some()
-                || (0..40).any(|_| {
-                    std::thread::sleep(Duration::from_millis(250));
-                    alive(&p)
-                });
-            (!up).then(|| "the overlay did not start - data/logs/overlay.log may say why".into())
-        }
+        Start::Started => came_up(&p, log_was),
     };
     Ok(match why {
         None => json!({ "result": "started" }),
@@ -311,14 +341,13 @@ pub(super) fn open(a: &Args) -> Result<Value, String> {
 }
 
 /// `cyberdeck -Stop`: `closed`, `not yet` or `not running`.
-pub(super) fn stop(a: &Args) -> Result<Value, String> {
+pub(crate) fn stop(a: &Args) -> Result<Value, String> {
     let p = a.paths();
     if !alive(&p) {
         // not up: still closed by hand, so no auto start brings it back
-        if let Some(at) = procs::sign_in_at() {
-            let _ = close::mark(&overlay_paths(&p).state(), at, FL);
-        }
-        return Ok(json!({ "result": "not running" }));
+        let kept = procs::sign_in_at()
+            .is_some_and(|at| close::mark(&overlay_paths(&p).state(), at, FL).is_ok());
+        return Ok(json!({ "result": "not running", "kept": kept }));
     }
     tell(&p, "stop");
     let until = std::time::Instant::now() + STOP_WAIT;
@@ -331,11 +360,11 @@ pub(super) fn stop(a: &Args) -> Result<Value, String> {
     Ok(json!({ "result": "not yet" }))
 }
 
-/// config.json's overlay.autoStart set as [Set-ChatOverlayConfig](src/overlay-data.ps1)
-/// sets it: an `overlay` that reads as false (null, "", 0, false, an empty
+/// config.json's overlay keys set as [Set-ChatOverlayConfig](src/overlay-data.ps1)
+/// sets them: an `overlay` that reads as false (null, "", 0, false, an empty
 /// list) is replaced by an object; a list of one is that one; any other value
 /// that is no object is left as it is, and nothing is stored in it.
-fn set_auto_start(cfg: &mut Map<String, Value>, set: Value) {
+pub(crate) fn set_overlay(cfg: &mut Map<String, Value>, set: Vec<(&str, Value)>) {
     let mut all = Value::Object(std::mem::take(cfg));
     let mut o = match get(Some(&all), "overlay") {
         Some(v) if truthy(Some(v)) => v.clone(),
@@ -347,7 +376,9 @@ fn set_auto_start(cfg: &mut Map<String, Value>, set: Value) {
         o = a.remove(0);
     }
     if o.is_object() {
-        jobs::set_prop(&mut o, "autoStart", set);
+        for (key, value) in set {
+            jobs::set_prop(&mut o, key, value);
+        }
     }
     jobs::set_prop(&mut all, "overlay", o);
     if let Value::Object(all) = all {
@@ -368,7 +399,7 @@ pub(super) fn autostart(a: &Args) -> Result<Value, String> {
     let p = a.paths();
     let act = ActEnv::new(p.clone(), FL, ZONE);
     actions::with_config(&act, |cfg| {
-        set_auto_start(cfg, set);
+        set_overlay(cfg, vec![("autoStart", set)]);
         Ok(())
     })?;
     if value != "off" {
@@ -412,4 +443,28 @@ pub(super) fn restart_background(a: &Args) -> Result<Value, String> {
         return Err("overlay-cmd cannot be written".into());
     };
     Ok(json!({ "watcher": watcher, "overlay": overlay }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A Mac's `cyberdeck` says the reason its launcher logged since the
+    /// start, never an older line's.
+    #[test]
+    fn the_launchers_reason_is_read_from_past_the_start() {
+        let root = std::env::temp_dir().join(format!("chatq-why-{}", std::process::id()));
+        let p = Paths::new(&root.to_string_lossy());
+        let log = overlay_paths(&p).overlay_log();
+        std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+        let line =
+            |why: &str| format!("x  the Rust host did not start ({why}) - cyberdeck tries again\n");
+        let old = line("a while ago");
+        std::fs::write(&log, &old).unwrap();
+        assert_eq!(start_why(&p, old.len() as u64), None);
+        std::fs::write(&log, old.clone() + &line("it took no lock in 15 s")).unwrap();
+        let why = start_why(&p, old.len() as u64);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(why.as_deref(), Some("it took no lock in 15 s"));
+    }
 }

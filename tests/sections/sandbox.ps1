@@ -826,6 +826,10 @@ function Stop-FakeCodexSidebar {
     $Sidebar.Rs.Dispose()
 }
 
+# chatnotify's save step for the sections that read what it says:
+# Set-ChatqNotifyConfig, and its lines on the host
+function Save-TestNotify([hashtable]$Changes) { foreach ($m in @((Set-ChatqNotifyConfig $Changes).Messages)) { Write-Host "  $($m.Text)" -ForegroundColor $m.Color } }
+
 # --- the engine this run is for ----------------------------------------------
 # A stale -Chatqd fails its preflight and every section would quietly be the
 # PowerShell engine's: said here, before any of them

@@ -1,4 +1,4 @@
-//! chatconsole: what `cyberdeck -Console` does (src/overlay.ps1). A running
+//! chatconsole, and what `cyberdeck -Console` does. A running
 //! overlay is told to open its console; else the panel's exe is started with
 //! it open, through its own launcher.
 

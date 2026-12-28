@@ -3,14 +3,10 @@
 
 Section 'alert channels'
 $topic = 'chatq-test-topic-7f3a'
-# chatnotify -Ntfy and -ApiKey offer to pair the phone where the shell can ask:
-# never here, or the run would wait on Read-Host
-$acAsk = $script:ChatqAskSeam
-$script:ChatqAskSeam = $false
-$said = (chatnotify -Ntfy $topic 6>&1 | Out-String -Width 400)
-$script:ChatqAskSeam = $acAsk
+$said = (Save-TestNotify @{ Ntfy = $topic } 6>&1 | Out-String -Width 400)
 Check 'ntfy is saved, and the topic is never printed whole' ((Get-ChatqConfig).ntfy.topic -and $said -notlike "*$topic*" -and $said -like '*cha...*') $said
-Check 'a first ntfy topic with no phone paired, in a shell that cannot ask: the line saying how to pair, once' (([regex]::Matches($said, [regex]::Escape('taps on alerts open nothing until the phone is paired - chatnotify -Pair'))).Count -eq 1) $said
+$acHint = Get-ChatqPairHint (Get-ChatqConfig)
+Check 'a first ntfy topic with no phone paired: the line saying how to pair' ($acHint -ceq 'taps on alerts open nothing until the phone is paired - chatnotify -Pair') "$acHint"
 $script:ChatqIdleSeam = 30
 $n0 = $script:Ntfys.Count; $t0 = $script:Toasts.Count
 $sent = Send-ChatqAlert 'done' 'at the desk' 1
@@ -29,8 +25,8 @@ $null = Send-ChatqAlert 'done' 'panel view' 1
 $cvPanel = $script:Toasts.Count -eq $t1 + 2
 Remove-Item -LiteralPath $cvUi -Force
 Check 'Character view up: no toast; a stale file or panel view: the toast' ($cvSkip -and $cvStale -and $cvPanel) "skip $cvSkip stale $cvStale panel $cvPanel"
-chatnotify -Test *> $null
-Check 'chatnotify -Test reaches the phone anyway' ($script:Ntfys.Count -eq $n0 + 1)
+$null = Send-ChatqAlert 'test' "chatq reaches this device $($script:ChatqDot) $([Environment]::MachineName)" 1 -Loud
+Check 'a -Loud test alert reaches the phone anyway' ($script:Ntfys.Count -eq $n0 + 1)
 $script:ChatqIdleSeam = 99999
 $txt = "done $([char]0xC644)$([char]0xB8CC) a & b %PATH%"
 $sent = Send-ChatqAlert 'done' $txt 2
@@ -64,12 +60,12 @@ Check 'a watcher''s alert leaves its result on outbox.log, sent or left off the 
     $arNew[0] -like '*  done "*Release *" sent - toast: shown, ntfy: sent' -and
     $arNew[1] -like '*  done "*Release *" not sent - toast: shown, phone: skipped - you are at the PC') ($arNew -join ' / ')
 $hookOut = Join-Path $sb 'hook.txt'
-chatnotify -Command ("Set-Content -LiteralPath '$hookOut' -Encoding UTF8 -Value (`$env:CHATQ_EVENT + '|' + `$env:CHATQ_TEXT + '|' + `$env:CHATQ_PRESENT)") *> $null
+$null = Set-ChatqNotifyConfig @{ Command = "Set-Content -LiteralPath '$hookOut' -Encoding UTF8 -Value (`$env:CHATQ_EVENT + '|' + `$env:CHATQ_TEXT + '|' + `$env:CHATQ_PRESENT)" }
 $null = Send-ChatqAlert 'needs input' $txt 2
 $hk = if (Test-Path -LiteralPath $hookOut) { [System.IO.File]::ReadAllText($hookOut, $utf8).Trim() } else { '' }
 Check 'the command gets the alert in its environment, & and %PATH% as they are' ($hk -eq "needs input|$txt|0") $hk
 $script:ChatqHookTimeoutSec = 2
-chatnotify -Command 'Start-Sleep -Seconds 30' *> $null
+$null = Set-ChatqNotifyConfig @{ Command = 'Start-Sleep -Seconds 30' }
 # stopped, not waited out: under 20 s. The stop comes on the runner's 5 s
 # look, and a busy machine's kill and clean-up add to that; a stop that did
 # nothing comes back after the runner's 15 s wait for the exit and 5 s for
@@ -79,13 +75,11 @@ $null = Send-ChatqAlert 'test' 'slow hook' 0
 Check 'a command that hangs is stopped' ((@($script:ChatqAlertReport) -join ' ') -like '*stopped after 2 s*' -and ((Get-Date) - $t1).TotalSeconds -lt 20) (@($script:ChatqAlertReport) -join ' ')
 $script:ChatqHookTimeoutSec = $null
 # the Join page shows a whole push URL, and pasting it is the obvious move
-$script:ChatqAskSeam = $false
-chatnotify -ApiKey 'https://joinjoaomgcd.appspot.com/_ah/api/messaging/v1/sendPush?apikey=deadbeefcafe1234&deviceId=abc123' *> $null
-$script:ChatqAskSeam = $acAsk
+$null = Set-ChatqNotifyConfig @{ ApiKey = 'https://joinjoaomgcd.appspot.com/_ah/api/messaging/v1/sendPush?apikey=deadbeefcafe1234&deviceId=abc123' }
 $jn = (Get-ChatqConfig).join
 Check 'a pasted Join URL gives up its key and device' ((Unprotect-ChatqSecret $jn.apiKey) -eq 'deadbeefcafe1234' -and $jn.device -eq 'abc123') "$($jn.device)"
 # up to 5 devices, as -Device a, b or one comma string; a group goes alone
-chatnotify -Device ('a' * 32), ('2' * 32), ('A' * 32) *> $null
+$null = Set-ChatqNotifyConfig @{ Device = @(('a' * 32), ('2' * 32), ('A' * 32)) }
 $dl = (Get-ChatqConfig).join.device
 $d6 = Set-ChatqNotifyConfig @{ Device = (1..6 | ForEach-Object { ([string]$_) * 32 }) -join ',' }
 $dg = Set-ChatqNotifyConfig @{ Device = @('group.phone', ('3' * 32)) }
@@ -99,12 +93,9 @@ $q2 = Get-ChatQuotedUrlLine "chatnotify '$bareUrl'"
 $q3 = Get-ChatQuotedUrlLine "chatfind $bareUrl"
 $q4 = Get-ChatQuotedUrlLine "chatqnotify -ApiKey $bareUrl -Test"
 Check 'Enter quotes a bare Join URL on chatnotify lines only' ($q1 -eq "chatnotify '$bareUrl'" -and $q2 -eq "chatnotify '$bareUrl'" -and $q3 -eq "chatfind $bareUrl" -and $q4 -eq "chatqnotify -ApiKey '$bareUrl' -Test") "$q1 | $q2 | $q3 | $q4"
-chatnotify -Off *> $null
+$null = Set-ChatqNotifyConfig @{ Off = $true }
 Check 'chatnotify -Off clears the phone and the command' (-not (Get-ChatqConfig).PSObject.Properties['ntfy'] -and -not (Get-ChatqConfig).PSObject.Properties['command'])
 # chatqnotify is the old name, and a profile or a habit may still type it
-$newSaid = (chatnotify 6>&1 | Out-String -Width 400)
-$oldSaid = (chatqnotify 6>&1 | Out-String -Width 400)
-Check 'chatqnotify still works, and says what chatnotify says' ($newSaid.Trim() -and $oldSaid -eq $newSaid) $oldSaid
 $oldCmd = Get-Command chatqnotify -EA SilentlyContinue
 Check 'Get-Command chatqnotify is the alias of chatnotify' ($oldCmd -and $oldCmd.CommandType -eq 'Alias' -and $oldCmd.ResolvedCommand.Name -eq 'chatnotify') "$($oldCmd.CommandType) $($oldCmd.Definition)"
 $oldHelp = Get-Help chatqnotify -EA SilentlyContinue

@@ -7,7 +7,7 @@
 
 mod hostwork;
 mod jobs;
-mod overlay;
+pub(crate) mod overlay;
 mod phone;
 mod procs;
 
@@ -134,6 +134,20 @@ pub fn run(word: &str, rest: &[&str]) -> i32 {
             crate::EXIT_FAILED
         }
     }
+}
+
+/// What a word takes, for a command that does a word's work.
+pub(crate) fn args(root: &str, value: &str) -> Args {
+    Args {
+        root: root.to_string(),
+        named: HashMap::new(),
+        value: value.to_string(),
+    }
+}
+
+/// `chatnotify -Setup`: the same as the word `phone-setup`.
+pub(crate) fn phone_setup(root: &str) -> Result<Value, String> {
+    phone::run(&args(root, ""))
 }
 
 /// The processes `list` gives. None where they could not be looked at, which

@@ -32,14 +32,14 @@ impl Tool {
     pub const ALL: [Tool; 2] = [Tool::Codex, Tool::Copilot];
 
     /// What chatsIn and `--provider` call it.
-    fn word(self) -> &'static str {
+    pub fn word(self) -> &'static str {
         match self {
             Tool::Codex => "codex",
             Tool::Copilot => "copilotcli",
         }
     }
 
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Tool::Codex => "Codex",
             Tool::Copilot => "Copilot CLI",

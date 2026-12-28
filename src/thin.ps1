@@ -32,6 +32,7 @@ function ConvertTo-ChatCliRequest {
             if ($v -is [System.Management.Automation.SwitchParameter]) { $a[$k] = [bool]$v.IsPresent }
             elseif ($v -is [array]) { $a[$k] = [string[]]$v }
             elseif ($v -is [int]) { $a[$k] = [int]$v }
+            elseif ($v -is [double]) { $a[$k] = [double]$v }
             else { $a[$k] = [string]$v }
         }
     }
@@ -44,17 +45,33 @@ function ConvertTo-ChatCliRequest {
         } | ConvertTo-Json -Compress -Depth 4)
 }
 
+function Test-ChatCliSecret {
+    # A key, topic, token or command in a request: never on a command line,
+    # where any program of this user reads it
+    param([string]$Json)
+    $o = $Json | ConvertFrom-Json
+    if ($o.cmd -cne 'chatnotify') { return $false }
+    return [bool](@($o.args.PSObject.Properties.Name) | Where-Object { $_ -in 'ApiKey', 'Ntfy', 'NtfyServer', 'NtfyToken', 'Command', 'Relay' })
+}
+
 function Get-ChatCliArgs {
     # The request as arguments: base64url, so no quoting of PowerShell's can
     # change it, and in a file past what a command line holds.
     param([string]$Json)
     $bytes = [System.Text.Encoding]::UTF8.GetBytes($Json)
     $text = [Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
-    if ($text.Length -le 24000) { return '--req', $text }
+    if ($text.Length -le 24000 -and -not (Test-ChatCliSecret $Json)) { return '--req', $text }
     $dir = [System.IO.Path]::Combine([string]$script:ChatRoot, 'data', 'native', 'req')
     [void][System.IO.Directory]::CreateDirectory($dir)
     $file = [System.IO.Path]::Combine($dir, [guid]::NewGuid().ToString('N') + '.json')
-    [System.IO.File]::WriteAllBytes($file, $bytes)
+    # new, never over a file that is there; on a Mac closed to other users
+    # before the text is in it
+    $out = [System.IO.File]::Open($file, [System.IO.FileMode]::CreateNew)
+    try {
+        if (-not $script:ChatqIsWindows) { & chmod 600 $file }
+        $out.Write($bytes, 0, $bytes.Length)
+    }
+    finally { $out.Dispose() }
     return '--req-file', $file
 }
 
@@ -793,4 +810,394 @@ Remove-Variable chatRunParam -EA SilentlyContinue
 Register-ArgumentCompleter -CommandName chatrestore -ParameterName Target -ScriptBlock {
     param($cmd, $param, $word)
     Get-ChatCliCompletion archived $word
+}
+
+function chatnotify {
+    <#
+    .SYNOPSIS
+    Phone alerts through Join (joaomgcd): started, needs input, done, failed.
+    .DESCRIPTION
+    Get the API key and device id from https://joinjoaomgcd.appspot.com (the
+    "Join API" button). -Device takes a device id, a group (group.phone,
+    group.android, group.all) or a device name - or up to 5 ids and names,
+    -Device id1, id2. The key is DPAPI-protected on
+    Windows. Alerts always go to data/logs/alerts.log as well.
+
+    The key itself or the whole push URL that page shows: the URL has its
+    key and device read out of it. Pasted bare, PowerShell stops at its
+    first & - chatq's Enter key quotes it first, but a shell without that
+    key ($ChatNoKeyBindings, no PSReadLine) needs the quotes typed.
+
+    Tasker: a title is the chat's name after the event's mark, the text
+    leading with the event - or "<mark> Mk.5 <dot> <event>" when the text
+    names no chat - so a profile on the Join plugin's event can match only
+    "needs input" and "failed"; Join's group is "chatq".
+
+    ntfy instead of, or as well as, Join: -Ntfy <topic>. Anyone who knows the
+    topic can read the alerts, so treat it as a password - a long random one on
+    ntfy.sh, or your own server with -NtfyServer and -NtfyToken.
+
+    Web Push sends alerts to the phone's browser, with no app between: it is
+    turned on from the reply page on a paired phone, shows here with the
+    phone's name, and -Push off forgets it. It needs the native program.
+
+    -Command runs your own PowerShell on every alert, with the alert in
+    $env:CHATQ_EVENT, CHATQ_TITLE, CHATQ_TEXT, CHATQ_PRIORITY, CHATQ_JOB and
+    CHATQ_PRESENT (1 while you are at the PC). A desktop toast is on unless
+    -Toast off. The phone stays quiet while you are at the PC - keyboard or
+    mouse used in the last -QuietMinutes (5; 0 turns that off). -Events keeps
+    all but the named events off the phone (done, failed, 'needs input',
+    started, limited, overloaded, waiting; all for every one).
+
+    -CommandLinks on gives your command the reply link as well, in
+    $env:CHATQ_LINK - for a Pushover or Telegram command when you have
+    neither Join nor ntfy over https. The command is then a phone channel:
+    it runs where the phone alerts go, quiet while you are at the PC (with
+    no link when an alert stops short of the phone), and the pairing push
+    can go through it. Off by default: chatq cannot tell where your command
+    sends the link.
+
+    -Buttons off takes the buttons off ntfy's notification. On by default: a
+    needs input alert shows Continue, Allow edits and Skip, a failed one Retry
+    and Skip, a permission request Allow once and Deny. A button opens the
+    reply page with that answer ready, and you tap it there - only the page
+    holds the phone's key, so no button answers by itself. Join's
+    notification has none.
+
+    Chats you run yourself - in VS Code or a terminal, not through chatq -
+    alert too, from the overlay (Windows): 'needs input' when one has waited
+    on you for 20 s, 'done' when one finished a turn, and only while you are
+    away from the PC for -QuietMinutes (never with 0) - whichever window is
+    in front, since away means nobody is looking at it. -LiveAlerts off
+    keeps the phone to what chatq runs.
+
+    Usage heads-ups: 'usage' alerts when a 5-hour or weekly window reaches
+    -UsageAt (90; up to three, 75, 90), from the overlay; and, from the
+    watcher, 10 minutes before a limit resets with prompts queued - the
+    phone's page offers Send now - and when it has. -UsageAlerts off,
+    -UsageReset off.
+
+    VS Code tasks: an alert when a task ends - 'done', or 'failed' with
+    its exit code - from the overlay; not for one you stop, a background
+    one, or one that ran under -TaskMinSeconds (30). -TaskAlerts off.
+
+    Quiet hours: -QuietHours 00:00-07:00 (this PC's clock) holds the
+    phone's alerts, except -Urgent (failed, unless named otherwise; none
+    for nothing), and sends them as one summary when the window ends. The
+    toast and your command still run; the command gets CHATQ_QUIET=1.
+    -QuietHours off sends what was held at once.
+
+    -Reping <minutes>|off (15 to 720; off by default): a chat chatq ran that
+    stopped on 'needs input' and that nobody answered is said again after
+    that long - "still waiting on you" - and once more that long after, no
+    more. Answering it (at the PC or the phone), skipping, removing or
+    running it again ends the reminders. They go as any alert does: not to
+    the phone while you are at the PC, held in quiet hours. The watcher
+    stays up for them, though no job is queued. A reminder that falls due while
+    another job runs is said when that job ends. One that fell due long
+    (over 3 hours: a job that has sat for days) is not said.
+
+    -Say 'needs input', failed: Join reads a short line aloud on the phone
+    for those events - through its speaker too, when no headphones are
+    in. -SayLanguage auto (Korean for a Hangul title), en, ko or another
+    code; none for nothing.
+
+    -Reply on: each phone alert carries a link to a page where you type the
+    next prompt for that chat - or allow edits, retry, skip, stop, ask for
+    the status - and the watcher picks it up. The phone is paired once first
+    (-Pair; -Reply on does it when none is): a push you tap on it, and the
+    page there makes a key that only that phone and this PC hold, and shows
+    a six-digit code. The same code comes up here - -Pair waits for it and
+    asks - and you confirm it (or later: -Confirm 123456); an answer whose
+    code you did not see on your phone is someone else's. -TrustJoin on skips
+    the code when the pairing alert goes through Join alone (no ntfy, no
+    command carrying it): the first answer pairs - you trust Join's servers
+    with control of this PC. -ApiKey, -Ntfy
+    and -CommandLinks on offer to pair the phone when none is paired (y/n
+    in a console; a line saying how otherwise). Replies go
+    sealed with the key (AES and an HMAC) through a random ntfy.sh topic,
+    and no alert after the pairing push carries anything secret. A job a
+    reply queues or requeues runs in the chat's own mode, as at the PC;
+    -ReplyMaxMode <mode> caps it (and a Codex one at workspace-write),
+    -ReplyMaxMode keep lifts the cap again. -Pair again - or -Reply renew - pairs afresh: the phone's pairing
+    with this PC stops working at once; its pairings with other PCs stay -
+    one phone can answer several PCs. -Forget makes this PC forget the phone:
+    it stops taking replies from it until it pairs again (its pairings with
+    other PCs stay), and alerts already out stop opening a reply. -CancelPair
+    ends a pairing that waits - its alert or QR code stops working now - and
+    leaves a phone that is paired alone. -ReplyPage <https URL> serves the page
+    from a copy of your own: the page keeps the phone's key under its site,
+    and every <user>.github.io project page shares one. -Setup opens all of
+    this in a window (Windows); -Devices lists the devices on your Join
+    account.
+
+    -Pair -Qr (or -Qr alone) pairs by the phone's camera: no push, the same
+    link drawn as a QR code in this console (Windows Terminal, or a console
+    whose font draws a block character one column wide; the window about
+    90 columns wide, more for a long -ReplyPage, and as tall as the code -
+    zoom out with Ctrl+minus if it is not). Scan it and the page that opens is
+    ready to pair; the six-digit code is still confirmed here, as with the
+    push. The code holds no secret - whoever sees it can only ask to pair,
+    and an answer pairs only when you confirm its code - and it stops
+    working after 15 minutes or once paired. -TrustJoin does not apply to it.
+    The camera opens the phone's default browser: open the page in the one
+    that holds the phone's key, or alert taps there say "unpaired".
+
+    -Permit on: a queued Claude run that meets a permission prompt asks the
+    phone - a push that names the chat and the kind of call, and a page
+    that shows the call itself, sealed for the phone - and waits
+    -PermitWait minutes (10) for Allow once or Deny. Off by default: it lets
+    the phone make a command run on this PC. -PermitTools names what the
+    phone may approve (default: Bash, PowerShell, Edit, Write, MultiEdit,
+    NotebookEdit, WebFetch; mcp__server__* for an MCP server's tools).
+
+    -PermitChats off: a permission prompt in a chat you run yourself, in the
+    VS Code panel or a terminal, is answered at the PC alone. On by default
+    once a phone is paired: the phone can answer it too, the PC's prompt
+    stays and the first answer counts. It needs chatqd. chatq adds a hook to
+    the plugin chatq-ask; a chat already open picks it up after the VS Code
+    window reloads or the terminal chat restarts.
+
+    -PermitIn codex, copilotcli: while -PermitChats is on, the same in Codex and
+    GitHub Copilot CLI chats, by a hook chatq adds to each one's own file.
+    Those CLIs show their prompt only once the hook returns, so it holds one
+    only while you are away, and lets go at your first key or click. Copilot
+    CLI's hook runs before its own rules: read docs/guide-alerts.md first.
+
+    A chat you run yourself that asks a question (AskUserQuestion) shows it
+    on the board and its needs input alert's page, every option with its
+    description. -Ask on lets the phone answer it too: chatq adds a small
+    Claude Code hook, as the plugin chatq-ask, that holds the question for
+    the phone -AskWait minutes (240) while the PC's dialog stays open - the
+    first answer counts. -Manual prints the hook for your settings instead.
+
+    The page shows Claude's whole answer with done, needs input, failed and limited
+    (-FullText off leaves the alert's excerpt only), and opened from a
+    bookmark it is the overlay on the phone - usage, every chat, the queue -
+    where you can queue to any chat, act on the queue, or start a chat in a
+    folder chatq knows (-Compose off turns that off; -NewMode sets the mode
+    a new one runs in, capped as replies are). The PC reads the phone while
+    an alert is out; -Listen always keeps a hidden PowerShell listening
+    while a phone is paired, asking ntfy.sh every 20 s. -Tunnel <name> puts
+    an Open in VS Code link on the board, to https://vscode.dev/tunnel/<name>
+    - this PC's VS Code Remote Tunnel, which you start yourself (code
+    tunnel); -Tunnel off takes it away. -Relay <https address> has the phone
+    talk to a relay in front of ntfy.sh instead, where the PC also keeps what
+    it sends the phone, with ntfy.sh for what the relay will not take; the phone
+    gets it at its next pairing; -Relay off takes it away.
+
+    chatqnotify is the old name, from when this only served chatq's queue,
+    and still works.
+    .EXAMPLE
+    chatnotify -Setup
+    .EXAMPLE
+    chatnotify -ApiKey 0123abcd... -Device group.phone
+    .EXAMPLE
+    chatnotify -Reply on
+    .EXAMPLE
+    chatnotify -Pair
+    .EXAMPLE
+    chatnotify -Pair -Qr
+    .EXAMPLE
+    chatnotify -Confirm 123456
+    .EXAMPLE
+    chatnotify -Forget
+    .EXAMPLE
+    chatnotify -CancelPair
+    .EXAMPLE
+    chatnotify -Events done, failed, 'needs input'
+    .EXAMPLE
+    chatnotify -Ntfy chatq-7f3a9c1e2b
+    .EXAMPLE
+    chatnotify -Command 'Invoke-RestMethod https://example.com/hook -Method Post -Body $env:CHATQ_TEXT'
+    .EXAMPLE
+    chatnotify -CommandLinks on
+    .EXAMPLE
+    chatnotify -Push off
+    .EXAMPLE
+    chatnotify -Buttons off
+    .EXAMPLE
+    chatnotify -Test
+    .EXAMPLE
+    chatnotify -LiveAlerts off
+    .EXAMPLE
+    chatnotify -UsageAt 75, 90
+    .EXAMPLE
+    chatnotify -TaskMinSeconds 60
+    .EXAMPLE
+    chatnotify -QuietHours 00:00-07:00 -Urgent failed, 'needs input'
+    .EXAMPLE
+    chatnotify -Say 'needs input', failed
+    .EXAMPLE
+    chatnotify -Permit on -PermitWait 15
+.EXAMPLE
+    chatnotify -PermitChats off
+    .EXAMPLE
+    chatnotify -Reping 30
+    .EXAMPLE
+    chatnotify -Ask on
+    #>
+    param(
+        [string]$ApiKey, [string[]]$Device, [switch]$Test, [switch]$Off,
+        [string]$Ntfy, [string]$NtfyServer, [string]$NtfyToken,
+        [string]$Command, [ValidateSet('on', 'off')][string]$CommandLinks, [ValidateSet('off')][string]$Push, [ValidateSet('on', 'off')][string]$Buttons, [ValidateSet('on', 'off')][string]$Toast, [int]$QuietMinutes = -1,
+        [switch]$Setup, [ValidateSet('on', 'off', 'renew')][string]$Reply, [string[]]$Events, [switch]$Devices, [switch]$Pair,
+        [string]$Confirm, [string]$ReplyPage, [ValidateSet('on', 'off')][string]$LiveAlerts,
+        [ValidateSet('on', 'off')][string]$WhilePresent, [ValidateSet('on', 'off')][string]$TrustJoin,
+        [ValidateSet('on', 'off')][string]$UsageAlerts, [string[]]$UsageAt, [ValidateSet('on', 'off')][string]$UsageReset,
+        [ValidateSet('on', 'off')][string]$TaskAlerts, [string]$TaskMinSeconds,
+        [string]$QuietHours, [string[]]$Urgent, [string[]]$Say, [string]$SayLanguage,
+        [ValidateSet('on', 'off')][string]$Permit, [string]$PermitWait, [string[]]$PermitTools, [ValidateSet('on', 'off')][string]$PermitChats, [string[]]$PermitIn,
+        [ValidateSet('on', 'off')][string]$Ask, [string]$AskWait, [switch]$Manual,
+        [ValidateSet('on', 'off')][string]$FullText, [ValidateSet('on', 'off')][string]$Compose, [ValidateSet('alerts', 'always')][string]$Listen, [string]$NewMode,
+        [string]$ReplyMaxMode, [string]$Reping, [switch]$Qr, [string]$Tunnel, [string]$Relay, [switch]$Forget, [switch]$CancelPair
+    )
+    Invoke-ChatCli chatnotify $PSBoundParameters
+}
+
+function cyberdeck {
+    <#
+    .SYNOPSIS
+    A small always-on-top panel: usage live at the top, every open Claude chat and the queue beneath. On Windows it starts with every shell and VS Code window unless -AutoStart off.
+    .DESCRIPTION
+    Each open chat is a row: project, title, and whether it is working
+    (green), waiting on you (amber, at the top), or idle (grey). On Windows
+    the row is a tile in that colour alone: a mark for where the chat is
+    open, over a seven-segment clock - how long it has worked, waited or
+    sat idle, or how long until it resets or sends; its project and title
+    are on the card a rest on it brings up. A Mac's panel is the same one.
+    With -Print a row's newest prompt is under it.
+    Chats the limit cut off are red, with when it resets; once it is
+    over, the panel says how many it cut off and continues them if you say
+    so (chatq -AutoContinue off only marks them). Queued prompts
+    are rows too (purple), or ride on their chat's row when it is open. On
+    Windows, a chat that finished a turn while you were elsewhere, since
+    you last opened it from the overlay, has a small dot, cyan in the dark
+    look and blue in the light - not one whose window was in front as it
+    finished; macOS has no such dot.
+    Under them, on Windows, a faint Recent list: the newest chats not open,
+    each openable as a tab like an open one. Usage sits at the top, a line
+    for each of Claude, Codex and Copilot, each ending with when its figure
+    is from - or as bars with a countdown to each reset. On Windows the
+    panel is only as wide as a tile, and usage is a thin bar a window for
+    those with a chat or job open now, its figures on the card a rest on
+    it brings up. Claude's is asked
+    live from its usage endpoint every five minutes while a chat works,
+    every fifteen while all are idle, and on the refresh button; Copilot's
+    through the GitHub CLI (gh) every fifteen; Codex's from
+    codex app-server, which spends no turn on it, every five minutes while
+    Codex works and fifteen while it is idle - or what Codex wrote on its
+    last run, when that is newer.
+
+    Clicks go through it and it never takes focus. On Windows a bar along
+    its top strip is the exception: shown with the panel, it takes the
+    mouse, so hold it anywhere off its buttons to drag the panel. Its
+    buttons are collapse to the counts, refresh usage, settings (opacity,
+    rows, theme, how many recent chats, and whether chats the limit cut
+    off are asked about or only marked), then, as on any window, minimize
+    (to the tray - the tray icon shows it again), the queue's button
+    (chatconsole: opens and closes the column beside the panel) and
+    close. Rest the pointer on the panel and its top and bottom edges come, to drag for rows and then recent chats. The hotkey (Ctrl+Alt+Shift+O) or
+    the tray menu unlocks the whole panel to drag; it locks again by itself
+    two minutes after the pointer leaves. Windows and macOS (untested by
+    hand);
+    elsewhere -Print shows the same in the console. charlie, its name from
+    0.10.11 to 0.11.10, still works. On Windows it is chatq-overlay.exe, the
+    Rust host and its panel in one process, which the VS Code extension puts
+    under bin/<version>/x86_64-pc-windows-msvc/ beside the script; a git
+    checkout builds and stages it with powershell -File native\stage.ps1.
+    On a Mac it is chatq-overlay, under bin/<version>/universal-apple-darwin/
+    (a git checkout: sh native/stage-mac.sh).
+    With none there (a failed download; a checkout not staged since a bump)
+    there is no overlay, and overlay.log says what to do. overlay.host and overlay.panel ps in config.json are ignored.
+    .PARAMETER Stop
+    Close it.
+    .PARAMETER Unlock
+    Take the mouse, to drag it somewhere else. -Lock lets clicks through again.
+    .PARAMETER Reset
+    Back to the main screen's top-right corner.
+    .PARAMETER Collapse
+    Fold to the counts: how many chats wait, work or idle, and usage, as marks with figures. In Character view only the quest list folds, to a title a project. -Expand undoes it.
+    .PARAMETER Refresh
+    Ask Claude's usage endpoint now - unless it said to wait, which the panel shows.
+    .PARAMETER Print
+    One pass, drawn in this console.
+    .PARAMETER AutoStart
+    on (the default on Windows): start it with every new shell and every VS Code window, the way the watcher comes back after a reboot. vscode: with every VS Code window, never with a shell. off: only when asked for by name. A shell started to run a command (powershell -Command, -File or -EncodedCommand, with no -NoExit) never starts it.
+    .PARAMETER Hotkey
+    The key that unlocks it or shows it: Ctrl+Alt+Shift+O by default, none for no key.
+    .PARAMETER LiveUsage
+    off: show only Claude Code's own cached usage figure, and never ask the endpoint.
+    .PARAMETER Theme
+    vscode (the default): VS Code's colour theme, as the extension writes it, the window last used deciding, and the dark look until it has. Or dark (blue-black, cyan and gold), light, or system - following the OS's own light or dark setting.
+    .PARAMETER Opacity
+    How opaque the panel is, 0.3 to 1 - or as a percent, 30 to 100.
+    .PARAMETER Width
+    260 to 800 (380 by default), kept in config.json. The panel does not use it: it is as wide as a tile.
+    .PARAMETER Rows
+    How many chat rows it shows at most, 1 to 30 (8 by default); the rest are counted on a line of their own.
+    .PARAMETER Compact
+    on: one line a chat, no newest prompt under it - with -Print. off (the default): the prompt line too. The panel's row is its tile alone either way.
+    .PARAMETER ChipDelay
+    How long the pointer rests on a chat's row before its open chip comes, in milliseconds: 100 to 3000, 400 by default.
+    .PARAMETER Recent
+    How many of the newest chats not open are listed under the open ones: 0 to 20, 5 by default; 0 is no Recent list.
+    .PARAMETER Console
+    Open the console: the queue, as a column beside the overlay's panel, which stays. Search it and every chat, change or send a job, start a new chat from a project's +; a chat picked opens its card on the panel, to write to it there. The queue button on the panel's bar closes it, as it opened it; Esc only shuts the open box or clears the search. Open or closed is remembered. Starts the overlay if it is not running. Windows only.
+    .PARAMETER ConsoleHotkey
+    The key that opens the console: Ctrl+Alt+Shift+Q by default, none for no key. With the console in front it closes it; behind another window it brings it forward.
+    .PARAMETER NextHotkey
+    The key that opens the next chat that needs you - waiting, then cut off, then finished and unread; press again for the one after: Ctrl+Alt+Shift+U by default, none for no key. Windows only.
+    .PARAMETER UsageView
+    With -Print - lines (the default): usage as one line a provider. bars: a bar and a reset countdown per window. The panel draws a thin bar per window, its figures on its card.
+    .PARAMETER CopilotUsage
+    off: no Copilot line, and gh is never run for it.
+    .PARAMETER CodexUsage
+    off: Codex's line only from what Codex wrote on its last run, and codex app-server is never started for it.
+    .PARAMETER AntigravityUsage
+    off: no Antigravity line, and agy is never run for usage.
+    .PARAMETER ServiceStatus
+    on (the default): on Windows, the overlay asks status.claude.com about every 2 minutes, and status.openai.com too when Codex is installed, and shows a STATUS note and a small box when Claude Code or Claude API, or Codex's CLI or API, is not operational. chatqlist and chatdoctor say it too. off: nothing is asked.
+    .EXAMPLE
+    cyberdeck
+    .EXAMPLE
+    cyberdeck -ServiceStatus off
+    .EXAMPLE
+    cyberdeck -AutoStart off
+    .EXAMPLE
+    cyberdeck -Theme system -Opacity 85
+    .EXAMPLE
+    cyberdeck -Theme vscode
+    .EXAMPLE
+    cyberdeck -Rows 12
+    .EXAMPLE
+    cyberdeck -Compact on -ChipDelay 250
+    .EXAMPLE
+    cyberdeck -Recent 10
+    #>
+    [CmdletBinding()]
+    param(
+        [switch]$Stop, [switch]$Unlock, [switch]$Lock, [switch]$Reset, [switch]$Print,
+        [switch]$Collapse, [switch]$Expand, [switch]$Refresh, [switch]$Console,
+        [ValidateSet('on', 'off', 'vscode')][string]$AutoStart,
+        [string]$Hotkey,
+        [string]$ConsoleHotkey,
+        [string]$NextHotkey,
+        [ValidateSet('on', 'off')][string]$LiveUsage,
+        [ValidateSet('dark', 'light', 'system', 'vscode')][string]$Theme,
+        [double]$Opacity,
+        [int]$Width,
+        [int]$Rows,
+        [ValidateSet('on', 'off')][string]$Compact,
+        [int]$ChipDelay,
+        [int]$Recent,
+        [ValidateSet('lines', 'bars')][string]$UsageView,
+        [ValidateSet('on', 'off')][string]$CopilotUsage,
+        [ValidateSet('on', 'off')][string]$CodexUsage,
+        [ValidateSet('on', 'off')][string]$AntigravityUsage,
+        [ValidateSet('on', 'off')][string]$ServiceStatus
+    )
+    # -Print draws in this console, whose width only the shell knows
+    if ($Print) { Invoke-ChatCli 'cyberdeck' @{ Print = $Print; Width = (Get-ChatqWidth) }; return }
+    Invoke-ChatCli 'cyberdeck' $PSBoundParameters
 }

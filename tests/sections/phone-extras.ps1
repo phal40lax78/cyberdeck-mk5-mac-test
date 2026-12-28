@@ -447,9 +447,9 @@ $xtBadOnOff = Set-ChatqNotifyConfig @{ TaskAlerts = 'maybe' }
 Check 'Set-ChatqNotifyConfig TaskAlerts / TaskMinSeconds: off saved as false and said; 60 and on saved and said; a bad number or switch saves nothing' (-not $xtr.Error -and $xtSavedOff -eq $false -and
     @($xtr.Messages | ForEach-Object Text) -contains 'VS Code task alerts off' -and -not $xtr2.Error -and $xtSaved.alerts -eq $true -and $xtSaved.minSeconds -eq 60 -and
     @($xtr2.Messages | ForEach-Object Text) -contains 'VS Code task alerts on: a task that ran 60 s or more' -and -not @($xtBadSaves).Count -and $xtBadOnOff.Error) "$(($xtr.Messages + $xtr2.Messages | ForEach-Object Text) -join ' | ') / bad let by: $(@($xtBadSaves) -join ',')"
-$xtst = (chatnotify 6>&1 | Out-String -Width 400)
+$xtst = (@(Get-ChatqNotifyExtrasStatus (Get-ChatqConfig)) | ForEach-Object Text) -join "`n"
 $null = Set-ChatqNotifyConfig @{ TaskAlerts = 'off' }
-$xtst2 = (chatnotify 6>&1 | Out-String -Width 400)
+$xtst2 = (@(Get-ChatqNotifyExtrasStatus (Get-ChatqConfig)) | ForEach-Object Text) -join "`n"
 $null = Set-ChatqNotifyConfig @{ TaskAlerts = 'on'; TaskMinSeconds = '30' }
 Check 'chatnotify: a tasks line - over N s, or off' ($xtst -like '*tasks    over 60 s (the overlay sends)*' -and $xtst2 -like '*tasks    off*') $xtst2
 
@@ -606,7 +606,7 @@ Check 'a hold that cannot be written: the alert is sent, and the report says so'
 # -QuietHours off with alerts held: the summary goes at once, from chatnotify
 $null = Add-ChatqHeldAlert 'done' 'held at off' 1 $null $null
 $n0 = $script:XJoins.Count
-$offSaid = (chatnotify -QuietHours off 6>&1 | Out-String -Width 400)
+$offSaid = (Save-TestNotify @{ QuietHours = 'off' } 6>&1 | Out-String -Width 400)
 $oj2 = & $xLast
 Check '-QuietHours off with alerts held: saved off, and the summary goes at once' (-not (Get-ChatqConfig).PSObject.Properties['quietHours'] -and $script:XJoins.Count -eq $n0 + 1 -and
     $oj2.Q['title'] -eq "$([char]::ConvertFromUtf32(0x1F319)) Mk.5 $([char]0xB7) summary" -and $offSaid -like '*quiet hours off*' -and $offSaid -like '*went as one summary*') $offSaid
@@ -728,7 +728,7 @@ Check 'Say none: nothing read aloud, the key gone' (-not (Get-ChatqConfig).join.
 # --- chatnotify's status lines, read wide enough never to wrap -----------------------
 $null = Set-ChatqNotifyConfig @{ QuietHours = '00:00-07:00'; Say = @('needs input', 'failed'); Events = 'done, failed, needs input'; UsageAt = '90'; Urgent = 'failed' }
 $script:ChatqClockSeam = $xDay.AddHours(3)
-$st = (chatnotify 6>&1 | Out-String -Width 400)
+$st = (@(Get-ChatqNotifyExtrasStatus (Get-ChatqConfig)) | ForEach-Object Text) -join "`n"
 $script:ChatqClockSeam = $xDay.AddHours(12)
 $null = Set-ChatqNotifyConfig @{ Events = 'all' }
 Check 'chatnotify: usage, quiet (now until 07:00, held) and voice lines, and usage not among the phone''s events said' ($st -like "*usage    at 90% (the overlay checks)*resets on*" -and

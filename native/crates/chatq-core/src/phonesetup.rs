@@ -375,6 +375,38 @@ fn when(t: Instant, now: Instant, zone: Zone, culture: &Culture) -> String {
     }
 }
 
+/// [status] of config and replies.json as they are read: chatnotify's replies
+/// line.
+pub fn status_line(
+    cfg: &Value,
+    state: Option<&ReplyState>,
+    fl: Flavour,
+    zone: Zone,
+    now: Instant,
+    culture: &Culture,
+) -> String {
+    let rc = replyconfig::read_in(cfg, now, fl, zone);
+    let waiting = match (&rc.pair_id, state) {
+        (Some(id), Some(st)) => st.waiting_candidates(id).len(),
+        _ => 0,
+    };
+    let rp = reply_block(cfg);
+    let phone = get(rp, "phone")
+        .filter(|v| !v.is_null())
+        .map(|v| to_ps_string(Some(v)));
+    status(
+        &rc,
+        state,
+        waiting,
+        pairing::trusted_in(cfg, now, fl, zone),
+        phone.as_deref(),
+        date_of_in(get(rp, "pairedAt"), fl, zone),
+        now,
+        zone,
+        culture,
+    )
+}
+
 /// [Get-ChatqPhoneStatusText](src/phone.ps1) with
 /// [Get-ChatqBoardStatusParts](src/phone-board.ps1). `state` is None where
 /// replies.json cannot be read; `waiting` the answers to the open pairing.

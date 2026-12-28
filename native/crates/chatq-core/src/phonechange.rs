@@ -95,6 +95,27 @@ pub struct Changes {
     pub quiet_hours: Option<String>,
     pub urgent: Option<Vec<String>>,
     pub say: Option<Vec<String>>,
+    // the rest are chatnotify's alone: the window has no control for them
+    /// `-Off`: Join, ntfy, the command and Web Push off; nothing else is taken
+    pub off: bool,
+    /// `-Push off`: forget the phones Web Push goes to
+    pub push_off: bool,
+    pub buttons: Option<bool>,
+    /// minutes, 0 for off
+    pub reping: Option<u32>,
+    /// `-ReplyMaxMode`: `keep` or a mode on the ladder, checked
+    pub max_mode: Option<String>,
+    /// `-ReplyPage`, checked; empty for the default again
+    pub page: Option<String>,
+    /// `-NewMode`: a mode on the ladder
+    pub new_mode: Option<String>,
+    pub permit_wait: Option<u32>,
+    /// empty for the usual list again
+    pub permit_tools: Option<Vec<String>>,
+    /// `permit.chatsIn`, empty for none
+    pub permit_in: Option<Vec<String>>,
+    /// `auto` or a language code
+    pub say_language: Option<String>,
 }
 
 impl Changes {

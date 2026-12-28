@@ -877,7 +877,7 @@ Save-ChatqJson $script:ChatqConfigPath $cfgNp
 $sNp = Set-ChatqNotifyConfig @{ Permit = 'on' }
 Check 'on with no phone paired: said in yellow, and the status line says runs deny as before' ((@($sNp.Messages | Where-Object { $_.Color -eq 'Yellow' } | ForEach-Object Text) -join '') -eq 'no phone is paired, so runs deny as before - chatnotify -Pair' -and
     (Get-ChatqPermitStatusText) -eq 'on, but no phone is paired - runs deny as before') (Get-ChatqPermitStatusText)
-$said = (chatnotify -Permit off 6>&1 | Out-String)
+$said = (Save-TestNotify @{ Permit = 'off' } 6>&1 | Out-String)
 Check 'chatnotify -Permit off' ($said -like '*permissions from the phone off*' -and -not (Get-ChatqPermitConfig).On) $said
 
 # the queue message's default-mode line: denied with permits off, the phone only when

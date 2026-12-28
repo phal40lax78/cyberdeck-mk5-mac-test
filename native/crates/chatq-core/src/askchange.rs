@@ -4,8 +4,8 @@
 //! the point: a key that makes a hook act is set only once the hook is
 //! installed, and cleared before it is taken out, so a step that fails leaves
 //! no chat waiting on a hook that is not there and no hook acting for a
-//! setting that reads off. `-Manual` and `-AskWait` are the command line's
-//! and are not here. Claude Code's CLI comes in as a value.
+//! setting that reads off. `-Manual` and `-AskWait` are chatnotify's alone
+//! ([set_ask_manual], [set_ask_wait]). Claude Code's CLI comes in as a value.
 //! Vectors: native/vectors/ask-change.json.
 
 use crate::askhook::config::ask_config;
@@ -48,14 +48,15 @@ pub fn block_fits(cfg: &Value, name: &str) -> bool {
 }
 
 /// `<block>.<key>` set, read and saved under config.json's lock.
-fn put(s: &Setup, block: &str, key: &str, v: bool) -> Result<(), String> {
+fn put(s: &Setup, block: &str, key: &str, v: impl Into<Value>) -> Result<(), String> {
+    let v = v.into();
     configfile::change(s.paths, s.fl, |cfg| {
         let mut b = key_of(cfg, block)
             .and_then(|k| cfg.get(&k))
             .and_then(Value::as_object)
             .cloned()
             .unwrap_or_else(Map::new);
-        set(&mut b, key, json!(v));
+        set(&mut b, key, v);
         set(cfg, block, Value::Object(b));
         Ok(true)
     })
@@ -102,6 +103,84 @@ fn install(s: &Setup, want: Want, cli: Cli) -> Result<Result<(), String>, String
     askplugin::install(&Setup { want, ..*s }, cli).map_err(|e| e.to_string())
 }
 
+/// `-AskWait`, its range checked by the caller.
+pub fn set_ask_wait(s: &Setup, minutes: u32) -> Result<Vec<Line>, String> {
+    put(s, "ask", "waitMinutes", minutes)?;
+    Ok(vec![line(
+        format!(
+            "a question is held for the phone {minutes} min - the dialog stays open either way"
+        ),
+        "ok",
+        None,
+    )])
+}
+
+/// The hooks block `-Manual` prints for the user's own Claude settings:
+/// `command` is the PowerShell hook's line, which
+/// `Get-ChatqAskHookState -Manual` looks for.
+pub fn manual_block(command: &str) -> Value {
+    json!({"hooks": {"PermissionRequest": [{"matcher": "AskUserQuestion", "hooks": [{
+        "type": "command",
+        "command": command,
+        "timeout": 720 * 60 + 60,
+        "statusMessage": "chatq: your phone can answer this too",
+    }]}]}})
+}
+
+/// `-Ask on -Manual`: nothing is run for the question's hook. The other hooks
+/// of the plugin, which have no settings to be pasted into, are installed
+/// without it; then the keys, and `command`'s block to paste.
+pub fn set_ask_manual(s: &Setup, cli: Cli, command: &str) -> Result<Vec<Line>, String> {
+    let w = want(s, |w| w.ask = false);
+    let say = if w.any() {
+        if let Err(say) = install(s, w, cli)? {
+            let text = format!("questions from the phone stay off - {say}");
+            return Ok(vec![line(text, "warn", None)]);
+        }
+        format!(
+            "add this to your Claude settings (~/.claude/settings.json), merged into any hooks already there - {} in the Claude Code plugin chatq-ask:",
+            holds_verb(&w)
+        )
+    } else {
+        "add this to your Claude settings (~/.claude/settings.json), merged into any hooks already there:"
+            .to_string()
+    };
+    put(s, "ask", "on", true)?;
+    put(s, "ask", "manual", true)?;
+    let mut out = on_lines(s, say);
+    let block = serde_json::to_string_pretty(&manual_block(command)).map_err(|e| e.to_string())?;
+    out.insert(2, line(block, "code", None));
+    Ok(out)
+}
+
+/// `Get-ChatqPluginHoldsText -Verb`.
+fn holds_verb(w: &Want) -> String {
+    let t = askplugin::holds_text(w);
+    let verb = if t.ends_with("hooks") { "are" } else { "is" };
+    format!("{t} {verb}")
+}
+
+/// What `-Ask on` says once it is.
+fn on_lines(s: &Setup, say: String) -> Vec<Line> {
+    let mut out = vec![
+        line(
+            "questions from the phone on - a chat you run yourself that asks a question can be answered from the board or its alert; the PC's dialog stays open too",
+            "ok",
+            None,
+        ),
+        line(say, "dim", None),
+    ];
+    let cfg = read_config(&s.paths.config(), s.fl);
+    if !replyconfig::read(&cfg, s.now, s.fl).links {
+        out.push(line(
+            "no phone is paired - the questions only show at the PC (chatnotify -Pair)",
+            "warn",
+            Some("ask-no-pair"),
+        ));
+    }
+    out
+}
+
 /// `-Ask on|off`. The Err is what PowerShell would have thrown: the lock held
 /// by another, or a file that could not be written.
 pub fn set_ask(s: &Setup, cli: Cli, on: bool) -> Result<Vec<Line>, String> {
@@ -121,21 +200,7 @@ pub fn set_ask(s: &Setup, cli: Cli, on: bool) -> Result<Vec<Line>, String> {
         }
         put(s, "ask", "on", true)?;
         put(s, "ask", "manual", false)?;
-        out.push(line(
-            "questions from the phone on - a chat you run yourself that asks a question can be answered from the board or its alert; the PC's dialog stays open too",
-            "ok",
-            None,
-        ));
-        out.push(line(ASK_INSTALLED, "dim", None));
-        let cfg = read_config(&s.paths.config(), s.fl);
-        if !replyconfig::read(&cfg, s.now, s.fl).links {
-            out.push(line(
-                "no phone is paired - the questions only show at the PC (chatnotify -Pair)",
-                "warn",
-                Some("ask-no-pair"),
-            ));
-        }
-        return Ok(out);
+        return Ok(on_lines(s, ASK_INSTALLED.to_string()));
     }
     let manual = ask_config(&read_config(&s.paths.config(), s.fl), s.fl).manual;
     put(s, "ask", "on", false)?;

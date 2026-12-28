@@ -224,7 +224,7 @@ pub(crate) fn redacted(set: bool) -> &'static str {
 
 /// `$Cfg.PSObject.Properties['reply'] -and $Cfg.reply`, then that value as
 /// an `if` hands it on: a list of one is its item.
-pub(crate) fn reply_block(cfg: &Value) -> Option<&Value> {
+pub fn reply_block(cfg: &Value) -> Option<&Value> {
     unroll(json::get(Some(cfg), "reply").filter(|v| json::truthy(Some(v))))
 }
 

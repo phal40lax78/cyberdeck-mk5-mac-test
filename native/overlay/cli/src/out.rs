@@ -5,7 +5,7 @@
 use std::io::Write as _;
 
 /// The colours the PowerShell's Write-Host calls used.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Colour {
     Plain,
     DarkGray,
@@ -20,6 +20,8 @@ pub enum Colour {
     Magenta,
     /// no colour, but VT on for the sequences in the text ([screen])
     Screen,
+    /// a QR code's: black on white whatever the theme
+    BlackOnWhite,
 }
 
 impl Colour {
@@ -37,6 +39,7 @@ impl Colour {
             Colour::Blue => Some("94"),
             Colour::Magenta => Some("95"),
             Colour::Screen => Some("0"),
+            Colour::BlackOnWhite => Some("30;107"),
         }
     }
 }
@@ -333,6 +336,88 @@ pub fn clipped(s: &str, width: i64) -> String {
         let c = cell(s, width as usize);
         c.trim_end_matches(' ').to_string()
     }
+}
+
+/// [Format-ChatCell](src/discoverability.ps1)'s padding alone, as `{0,-34}`:
+/// a longer text stays whole.
+pub fn cell_pad(text: &str, width: usize) -> String {
+    format!("{text}{}", " ".repeat(width.saturating_sub(cells(text))))
+}
+
+const NOT_A_CONSOLE: &str = "-Qr draws the code in a console window, and this output is not one - run it in a terminal, or chatnotify -Pair for the pairing alert";
+
+/// [Test-ChatqQrConsole](src/phone.ps1): can this console show a code `cols`
+/// wide so a camera reads it. Ok: the window's height.
+pub fn qr_console(cols: usize) -> Result<usize, String> {
+    let (width, height) = window().ok_or(NOT_A_CONSOLE)?;
+    if width > cols && half_block_is_wide() {
+        return Err("this console draws block characters two columns wide (a Korean, Chinese or Japanese console font), so the code would not scan - run it in Windows Terminal, or chatnotify -Pair for the pairing alert".into());
+    }
+    if width <= cols {
+        return Err(format!(
+            "the code needs {} columns and the window has {width} - widen it or zoom out (Ctrl+minus), then run it again",
+            cols + 1
+        ));
+    }
+    Ok(height)
+}
+
+/// stdout's window, None where stdout is no console.
+#[cfg(windows)]
+fn window() -> Option<(usize, usize)> {
+    let info = output_info()?;
+    let span = |a: i16, b: i16| usize::try_from(i32::from(b) - i32::from(a) + 1).unwrap_or(0);
+    Some((
+        span(info.srWindow.Left, info.srWindow.Right),
+        span(info.srWindow.Top, info.srWindow.Bottom),
+    ))
+}
+
+#[cfg(windows)]
+fn output_info() -> Option<windows::Win32::System::Console::CONSOLE_SCREEN_BUFFER_INFO> {
+    use windows::Win32::System::Console::{
+        CONSOLE_SCREEN_BUFFER_INFO, GetConsoleScreenBufferInfo, GetStdHandle, STD_OUTPUT_HANDLE,
+    };
+    // SAFETY: a standard handle, and the info written into a local
+    unsafe {
+        let mut info = CONSOLE_SCREEN_BUFFER_INFO::default();
+        let h = GetStdHandle(STD_OUTPUT_HANDLE).ok()?;
+        GetConsoleScreenBufferInfo(h, &mut info).ok()?;
+        Some(info)
+    }
+}
+
+/// Asked of the console itself: the glyph written, the cursor read, the line
+/// erased.
+#[cfg(windows)]
+fn half_block_is_wide() -> bool {
+    let at = || output_info().map(|i| i.dwCursorPosition.X);
+    if at().is_some_and(|x| x != 0) {
+        line("");
+    }
+    let before = at();
+    raw("\u{2580}");
+    let after = at();
+    raw("\r  \r");
+    matches!((before, after), (Some(a), Some(b)) if b - a != 1)
+}
+
+#[cfg(unix)]
+fn window() -> Option<(usize, usize)> {
+    // SAFETY: a zeroed winsize the call fills
+    unsafe {
+        let mut w: libc::winsize = std::mem::zeroed();
+        if libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &mut w) != 0 || w.ws_col == 0 {
+            return None;
+        }
+        Some((usize::from(w.ws_col), usize::from(w.ws_row)))
+    }
+}
+
+/// A Mac's terminals draw it one column wide.
+#[cfg(not(windows))]
+fn half_block_is_wide() -> bool {
+    false
 }
 
 #[cfg(test)]

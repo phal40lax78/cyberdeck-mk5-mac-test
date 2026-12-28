@@ -13,11 +13,13 @@
 //! window's `ask` op, never part of a save.
 //! Vectors: native/vectors/phone-save.json.
 
+use crate::askchange::Line;
+use crate::askhook::config::max_mode;
 use crate::configfile::protect;
 use crate::json::{self, eq_true, get, ieq, truthy};
 use crate::pairing::{self, drop_key, key_of, object_of, set};
 use crate::phonechange::Changes;
-use crate::phonesetup::channel;
+use crate::phonesetup::{channel, task_config, thresholds};
 use crate::replyconfig::{self, relay_url};
 use crate::time::{Flavour, Instant, Zone};
 use regex::Regex;
@@ -173,6 +175,9 @@ pub struct Edited {
     pub changed: bool,
     /// the last Yellow line, the op's `warn`
     pub warn: Option<Msg>,
+    /// every line PowerShell says of the edit, in its order and colours:
+    /// chatnotify prints them
+    pub messages: Vec<Line>,
     pub due: Due,
 }
 
@@ -347,11 +352,27 @@ struct Edit<'a> {
     zone: Zone,
     changed: bool,
     warn: Option<Msg>,
+    messages: Vec<Line>,
 }
 
 impl Edit<'_> {
     fn say(&mut self, text: impl Into<String>, code: Option<&'static str>) {
+        let text = text.into();
+        self.messages.push(Line {
+            text: text.clone(),
+            tone: "warn",
+            code,
+        });
         self.warn = Some(msg(text, code));
+    }
+
+    /// A Green (`ok`) or DarkGray (`dim`) line.
+    fn note(&mut self, tone: &'static str, text: impl Into<String>) {
+        self.messages.push(Line {
+            text: text.into(),
+            tone,
+            code: None,
+        });
     }
 
     fn value(&self) -> Value {
@@ -382,6 +403,7 @@ impl Edit<'_> {
         let paste = join_paste(&key);
         if paste.from_url && !paste.key.is_empty() {
             key = paste.key;
+            self.note("dim", "took the key out of the URL you pasted");
         }
         let had = has_truthy(self.cfg, "join");
         // `$apiKey -or $device.Trim() -or ($joinExtras.Count -and $cfg.join)`
@@ -405,8 +427,42 @@ impl Edit<'_> {
                 (!n.is_empty()).then(|| json!(n.trim())),
             );
         }
+        let said = (!key.is_empty() || !device.is_empty()).then(|| {
+            let kept = truthy(json::get(
+                key_of(&j, "apiKey").and_then(|k| j.get(&k)),
+                "protected",
+            ));
+            format!(
+                "Join saved \u{b7} device {}{}",
+                json::to_ps_string(key_of(&j, "device").and_then(|k| j.get(&k))),
+                if kept {
+                    " \u{b7} key protected with DPAPI"
+                } else {
+                    ""
+                }
+            )
+        });
         self.put("join", Some(Value::Object(j)));
+        if let Some(said) = said {
+            self.note("ok", said);
+        }
         Ok(())
+    }
+
+    /// `-Push off`.
+    fn push_off(&mut self, c: &Changes) {
+        if !c.push_off {
+            return;
+        }
+        if crate::pushconf::clear_subs(self.cfg) {
+            self.changed = true;
+            self.note(
+                "ok",
+                "push off - this PC sends to no browser now; turn it on again from the reply page",
+            );
+        } else {
+            self.note("dim", "push was not on");
+        }
     }
 
     fn ntfy(&mut self, c: &Changes) -> Result<(), Stop> {
@@ -436,7 +492,20 @@ impl Edit<'_> {
             && !json::to_ps_string(kept)
                 .get(..8)
                 .is_some_and(|p| p.eq_ignore_ascii_case("https://"));
+        let shown = key_of(&n, "topic")
+            .and_then(|k| n.get(&k))
+            .and_then(|v| crate::secret::unprotect(Some(v)))
+            .filter(|t| !t.is_empty())
+            .map(|t| format!("{}...", t.chars().take(3).collect::<String>()))
+            .unwrap_or_default();
+        let at = key_of(&n, "server").and_then(|k| n.get(&k));
+        let at = if truthy(at) {
+            json::to_ps_string(at)
+        } else {
+            "https://ntfy.sh".to_string()
+        };
         self.put("ntfy", Some(Value::Object(n)));
+        self.note("ok", format!("ntfy saved \u{b7} topic {shown} \u{b7} {at}"));
         if plain {
             self.say(
                 "that ntfy server is not https: alerts through it carry no reply link",
@@ -447,15 +516,32 @@ impl Edit<'_> {
     }
 
     /// The command and what is said at once: links, toast, quiet minutes,
-    /// while present.
+    /// reping, while present, buttons.
     fn switches(&mut self, c: &Changes) {
         if let Some(cmd) = &c.command {
             let cmd = cmd.get();
-            self.put("command", (!cmd.trim().is_empty()).then(|| json!(cmd)));
+            let had = key_of(self.cfg, "command").is_some();
+            let set = !cmd.trim().is_empty();
+            self.put("command", set.then(|| json!(cmd)));
+            if set {
+                self.note("ok", "command saved - it runs on every alert");
+            } else if had {
+                self.note("dim", "command removed");
+            }
         }
         if let Some(on) = c.command_links {
             self.put("commandLinks", Some(json!(on)));
-            if on && !has_truthy(self.cfg, "command") {
+            if !on {
+                self.note(
+                    "ok",
+                    "the command gets no reply link - it runs on every alert, as before",
+                );
+            } else if has_truthy(self.cfg, "command") {
+                self.note(
+                    "ok",
+                    "the command gets the reply link as $env:CHATQ_LINK \u{b7} on an alert that reaches the phone; at the PC it runs as before, with none",
+                );
+            } else {
                 self.say(
                     "the command will get the reply link - no command is set yet (-Command)",
                     Some("links-no-command"),
@@ -464,12 +550,72 @@ impl Edit<'_> {
         }
         if let Some(on) = c.toast {
             self.put("toast", Some(json!(on)));
+            self.note("ok", format!("desktop toast {}", on_off(on)));
         }
         if let Some(q) = c.quiet_minutes {
             self.put("quietMinutes", Some(json!(q)));
+            self.note(
+                "ok",
+                if q != 0 {
+                    format!("the phone stays quiet while you used the PC in the last {q} min")
+                } else {
+                    "the phone is always sent to".to_string()
+                },
+            );
+        }
+        if let Some(m) = c.reping {
+            self.put("repingMinutes", (m != 0).then(|| json!(m)));
+            self.note(
+                "ok",
+                if m != 0 {
+                    format!(
+                        "a needs input nobody answers is said again after {m} min, and once more {m} min later"
+                    )
+                } else {
+                    "a needs input is said once".to_string()
+                },
+            );
+            if m != 0 && !self.phone_event("needs input") {
+                self.say(
+                    "the phone does not get 'needs input' alerts (-Events), so only the toast and your command repeat",
+                    None,
+                );
+            }
         }
         if let Some(on) = c.while_present {
             self.put("phoneWhilePresent", on.then(|| json!(true)));
+            self.note(
+                "ok",
+                if on {
+                    "the phone is sent to at the PC too, as soon as it happens"
+                } else {
+                    "the phone is sent to once you are away"
+                },
+            );
+        }
+        if let Some(on) = c.buttons {
+            self.put("phoneButtons", (!on).then(|| json!(false)));
+            if !on {
+                self.note(
+                    "ok",
+                    "buttons on the ntfy notification off - a tap opens the reply page, as before",
+                );
+                return;
+            }
+            self.note(
+                "ok",
+                "buttons on the ntfy notification on - a button opens the reply page with its answer ready; you tap it there",
+            );
+            let value = self.value();
+            let ntfy = get(Some(&value), "ntfy");
+            let server = json::to_ps_string(get(ntfy, "server"));
+            let https = server.is_empty()
+                || server
+                    .get(..8)
+                    .is_some_and(|p| p.eq_ignore_ascii_case("https://"));
+            if !(truthy(ntfy) && https) {
+                self.say("no ntfy over https set up - Join shows no buttons", None);
+            }
         }
     }
 
@@ -480,7 +626,15 @@ impl Edit<'_> {
         let mut rp = block(self.cfg, "reply")?.unwrap_or_default();
         put(&mut rp, "trustJoin", on.then(|| json!(true)));
         self.put("reply", Some(Value::Object(rp)));
-        if on && pairing::pair_channels(&self.value()) != ["join"] {
+        if !on {
+            self.note("ok", "pairing: the phone's code is confirmed here");
+            return Ok(());
+        }
+        self.note(
+            "ok",
+            "pairing: when only Join carries the pairing alert, the first phone to answer is paired - no code",
+        );
+        if pairing::pair_channels(&self.value()) != ["join"] {
             self.say(
                 "ntfy or your command carries the pairing alert too, so a pairing still asks for its code",
                 None,
@@ -489,10 +643,47 @@ impl Edit<'_> {
         Ok(())
     }
 
+    /// `-ReplyMaxMode` and `-ReplyPage`.
+    fn max_mode_and_page(&mut self, c: &Changes) -> Result<(), Stop> {
+        if let Some(mode) = &c.max_mode {
+            let mut rp = block(self.cfg, "reply")?.unwrap_or_default();
+            set(&mut rp, "maxMode", json!(mode));
+            self.put("reply", Some(Value::Object(rp)));
+            self.note(
+                "ok",
+                if mode == "keep" {
+                    "a reply runs a job in the chat's own mode".to_string()
+                } else {
+                    format!("a reply runs a job in {mode} at most")
+                },
+            );
+        }
+        if let Some(page) = &c.page {
+            let mut rp = block(self.cfg, "reply")?.unwrap_or_default();
+            let was = self.reply_config().page;
+            put(&mut rp, "page", (!page.is_empty()).then(|| json!(page)));
+            self.put("reply", Some(Value::Object(rp)));
+            let now = if page.is_empty() {
+                replyconfig::DEFAULT_PAGE
+            } else {
+                page.as_str()
+            };
+            self.note("ok", format!("the reply page: {now}"));
+            if self.reply_config().paired && origin(&was) != origin(now) {
+                self.say(
+                    "a page on another site has no key for the phone - pair it again there (chatnotify -Pair)",
+                    None,
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// [Set-ChatqDownChanges](src/phone-board.ps1).
     fn down(&mut self, c: &Changes) -> Result<(), Stop> {
         if c.full.is_none()
             && c.compose.is_none()
+            && c.new_mode.is_none()
             && c.listen.is_none()
             && c.tunnel.is_none()
             && c.relay.is_none()
@@ -501,25 +692,85 @@ impl Edit<'_> {
         }
         let mut any = false;
         let mut rp = block(self.cfg, "reply")?.unwrap_or_default();
+        let cap = max_mode(&self.value());
         if let Some(v) = c.full {
             set(&mut rp, "full", json!(v));
             any = true;
+            let via = if self.reply_config().keep.is_some() {
+                "kept by the relay"
+            } else {
+                "through ntfy.sh"
+            };
+            self.note(
+                "ok",
+                if v {
+                    format!(
+                        "the whole answer goes to the phone with done, needs input, failed and limited - sealed, {via}"
+                    )
+                } else {
+                    "whole answers off - the phone gets the alert's excerpt only".to_string()
+                },
+            );
         }
         if let Some(v) = c.compose {
             set(&mut rp, "compose", json!(v));
             any = true;
+            let within = if cap == "keep" {
+                "in the chat's own mode".to_string()
+            } else {
+                format!("in {cap} at most")
+            };
+            self.note(
+                "ok",
+                if v {
+                    format!(
+                        "the phone's board can queue to any chat, act on the queue and start new chats - {within}"
+                    )
+                } else {
+                    "the phone takes no chats but its alerts'".to_string()
+                },
+            );
+        }
+        if let Some(mode) = &c.new_mode {
+            set(&mut rp, "newMode", json!(mode));
+            any = true;
+            let lim = crate::phonejob::limit_phone_mode(mode, &cap, "");
+            let over = if lim.capped {
+                format!(" - {mode} is above the phone's limit")
+            } else {
+                String::new()
+            };
+            self.note(
+                "ok",
+                format!("a chat started from the phone runs in {}{over}", lim.mode),
+            );
         }
         if let Some(always) = c.listen {
             let word = if always { "always" } else { "alerts" };
             set(&mut rp, "listen", json!(word));
             any = true;
+            self.note(
+                "ok",
+                if always {
+                    "listening all the time while a phone is paired - a hidden PowerShell stays running and asks ntfy.sh every 20 s"
+                } else {
+                    "listening only while an alert is out"
+                },
+            );
         }
         if let Some(t) = c.tunnel.as_ref().map(|t| t.get()) {
             if ieq(t, "off") {
                 any |= drop_key(&mut rp, "tunnel");
+                self.note("ok", "the phone's board has no link to VS Code");
             } else {
                 set(&mut rp, "tunnel", json!(t));
                 any = true;
+                self.note(
+                    "ok",
+                    format!(
+                        "the phone's board links to https://vscode.dev/tunnel/{t} - the name goes sealed, with the board only; chatq does not start the tunnel"
+                    ),
+                );
             }
         }
         let mut again = false;
@@ -541,9 +792,16 @@ impl Edit<'_> {
             }
             if new.is_empty() {
                 any |= drop_key(&mut rp, "relay");
+                self.note("ok", "the phone talks to ntfy.sh itself");
             } else {
                 set(&mut rp, "relay", json!(new));
                 any = true;
+                self.note(
+                    "ok",
+                    format!(
+                        "the phone talks to the relay {new}, not ntfy.sh - and what the PC sends the phone is kept there"
+                    ),
+                );
             }
             // `$was -cne $D.Relay -and $rcWas.Paired -and
             // [string](ConvertTo-ChatqRelayUrl $rp.pairedRelay) -cne $D.Relay`:
@@ -571,6 +829,19 @@ impl Edit<'_> {
         set(&mut rp, "on", json!(on));
         self.put("reply", Some(Value::Object(rp)));
         let cfg = self.value();
+        if !on {
+            self.note(
+                "dim",
+                "replies from the phone off - the phone stays paired, the alerts out there stop working; -Reply on picks it up again",
+            );
+        } else if self.reply_config().paired {
+            self.note(
+                "ok",
+                "replies from the phone on \u{b7} tap an alert, type the next prompt \u{b7} it goes sealed through ntfy.sh",
+            );
+        } else {
+            self.note("ok", "replies from the phone on - no phone is paired yet");
+        }
         if on && !channel(&cfg) {
             self.say(
                 "a reply needs an alert to tap - set up Join first (chatnotify -Setup, or -ApiKey)",
@@ -595,8 +866,35 @@ impl Edit<'_> {
                 set(&mut u, "reset", json!(v));
             }
             // Get-ChatqUsageAlertConfig: on unless the file says false
-            let alerts = key_of(&u, "alerts").and_then(|k| u.get(&k)) != Some(&Value::Bool(false));
+            let on =
+                |name: &str| key_of(&u, name).and_then(|k| u.get(&k)) != Some(&Value::Bool(false));
+            let (alerts, reset) = (on("alerts"), on("reset"));
             self.put("usage", Some(Value::Object(u)));
+            let value = self.value();
+            if c.usage_alerts.is_some() || c.usage_at.is_some() {
+                let said = if alerts {
+                    let at: Vec<String> =
+                        thresholds(&value).iter().map(|n| format!("{n}%")).collect();
+                    format!(
+                        "usage heads-ups at {} of a 5-hour or weekly window",
+                        at.join(", ")
+                    )
+                } else {
+                    "usage heads-ups off".to_string()
+                };
+                self.note("ok", said);
+            }
+            if c.usage_reset.is_some() {
+                let said = if reset {
+                    format!(
+                        "resets: an alert {} min before one with prompts queued, and when it happens",
+                        soon_minutes(&value)
+                    )
+                } else {
+                    "resets: no alerts".to_string()
+                };
+                self.note("ok", said);
+            }
             if alerts && !self.phone_event("usage") {
                 self.say(
                     "usage heads-ups are on, but 'usage' is not among the phone's events",
@@ -613,9 +911,18 @@ impl Edit<'_> {
                 set(&mut t, "minSeconds", json!(v));
             }
             self.put("tasks", Some(Value::Object(t)));
+            let (alerts, min) = task_config(&self.value());
+            self.note(
+                "ok",
+                if alerts {
+                    format!("VS Code task alerts on: a task that ran {min} s or more")
+                } else {
+                    "VS Code task alerts off".to_string()
+                },
+            );
         }
         self.quiet_hours(c)?;
-        self.read_aloud(c);
+        self.read_aloud(c)?;
         Ok(())
     }
 
@@ -624,10 +931,12 @@ impl Edit<'_> {
             return Ok(());
         }
         let mut q = block(self.cfg, "quietHours")?;
+        let off = c.quiet_hours.as_deref() == Some("off");
         match c.quiet_hours.as_deref() {
             Some("off") => {
                 self.put("quietHours", None);
                 q = None;
+                self.note("ok", "quiet hours off");
             }
             Some(window) => {
                 let (from, to) = window
@@ -647,59 +956,192 @@ impl Edit<'_> {
             self.put("quietHours", Some(Value::Object(q)));
         }
         self.changed = true;
+        if let Some(qh) = crate::gates::quiet_hours(&self.value()) {
+            let through = if qh.urgent.is_empty() {
+                "nothing comes through".to_string()
+            } else {
+                format!("{} still comes through", qh.urgent.join(", "))
+            };
+            let end = qh.text.split('-').nth(1).unwrap_or_default().to_string();
+            self.note(
+                "ok",
+                format!(
+                    "quiet hours {} (this PC's clock) \u{b7} {through} \u{b7} the rest in one summary at {end}",
+                    qh.text
+                ),
+            );
+        } else if c.urgent.is_some() && !off {
+            self.note(
+                "dim",
+                "saved - quiet hours are off (-QuietHours 00:00-07:00 turns them on)",
+            );
+        }
         Ok(())
     }
 
-    /// `join.say`, edited where it is; nothing without a `join`.
-    fn read_aloud(&mut self, c: &Changes) {
-        let Some(say) = &c.say else {
-            return;
-        };
+    /// `join.say` and `join.sayLanguage`, edited where they are; nothing
+    /// without a `join`.
+    fn read_aloud(&mut self, c: &Changes) -> Result<(), Stop> {
+        if c.say.is_none() && c.say_language.is_none() {
+            return Ok(());
+        }
         if !has_truthy(self.cfg, "join") {
-            return;
+            return Ok(());
         }
-        let list: &[String] = if say[..] == ["none"] { &[] } else { say };
         let Some(j) = object_of(self.cfg, "join") else {
-            return;
-        };
-        put(j, "say", (!list.is_empty()).then(|| json!(list)));
-        self.changed = true;
-        for e in list {
-            if e != "test" && !self.phone_event(e) {
-                self.say(
-                    format!(
-                        "{e} is not among the phone's events - it is never read aloud until it is (-Events)"
-                    ),
-                    None,
-                );
-            }
-        }
-    }
-
-    /// [Set-ChatqPermitChanges](src/permit.ps1): `permit.on`.
-    fn permit(&mut self, c: &Changes) -> Result<(), Stop> {
-        let Some(on) = c.permit else {
             return Ok(());
         };
-        let mut p = block(self.cfg, "permit")?.unwrap_or_default();
-        set(&mut p, "on", json!(on));
-        self.put("permit", Some(Value::Object(p)));
-        if on {
-            let rc = self.reply_config();
-            if !rc.paired {
-                self.say(
-                    "no phone is paired, so runs deny as before - chatnotify -Pair",
-                    Some("permit-no-pair"),
-                );
-            } else if !rc.on {
-                self.say(
-                    "replies from the phone are off, so runs deny as before - chatnotify -Reply on",
-                    Some("permit-reply-off"),
-                );
+        if let Some(say) = &c.say {
+            let list: &[String] = if say[..] == ["none"] { &[] } else { say };
+            put(j, "say", (!list.is_empty()).then(|| json!(list)));
+        }
+        if let Some(lang) = &c.say_language {
+            put(j, "sayLanguage", (lang != "auto").then(|| json!(lang)));
+        }
+        self.changed = true;
+        let value = self.value();
+        let join = get(Some(&value), "join");
+        let list: Vec<String> = match get(join, "say").filter(|v| !v.is_null()) {
+            Some(Value::Array(a)) => a.iter().map(|v| json::to_ps_string(Some(v))).collect(),
+            Some(v) => vec![json::to_ps_string(Some(v))],
+            None => Vec::new(),
+        };
+        let lang = get(join, "sayLanguage").filter(|v| truthy(Some(v)));
+        let lang = lang.map_or("auto".to_string(), |v| json::to_ps_string(Some(v)));
+        let how = if lang == "auto" {
+            "auto - Korean for a Hangul title".to_string()
+        } else {
+            lang
+        };
+        if !list.is_empty() {
+            self.note(
+                "ok",
+                format!(
+                    "read aloud on the phone: {} (language: {how})",
+                    list.join(", ")
+                ),
+            );
+            for e in &list {
+                if e != "test" && !self.phone_event(e) {
+                    self.say(
+                        format!(
+                            "{e} is not among the phone's events - it is never read aloud until it is (-Events)"
+                        ),
+                        None,
+                    );
+                }
             }
+            self.note(
+                "dim",
+                "Join speaks through the phone's speaker as well as headphones",
+            );
+        } else if c.say.is_some() {
+            self.note("ok", "nothing is read aloud on the phone");
+        } else {
+            self.note("ok", format!("the spoken language: {how}"));
         }
         Ok(())
     }
+
+    /// [Set-ChatqPermitChanges](src/permit.ps1): the `permit` block but
+    /// `chats`, which is set with the plugin.
+    fn permit(&mut self, c: &Changes) -> Result<(), Stop> {
+        if c.permit.is_none()
+            && c.permit_wait.is_none()
+            && c.permit_tools.is_none()
+            && c.permit_in.is_none()
+        {
+            return Ok(());
+        }
+        let mut p = block(self.cfg, "permit")?.unwrap_or_default();
+        if let Some(on) = c.permit {
+            set(&mut p, "on", json!(on));
+        }
+        if let Some(w) = c.permit_wait {
+            set(&mut p, "waitMinutes", json!(w));
+        }
+        if let Some(t) = &c.permit_tools {
+            put(&mut p, "tools", (!t.is_empty()).then(|| json!(t)));
+        }
+        if let Some(i) = &c.permit_in {
+            put(&mut p, "chatsIn", (!i.is_empty()).then(|| json!(i)));
+        }
+        self.put("permit", Some(Value::Object(p)));
+        let pc = crate::permitrun::config(&self.value(), self.fl);
+        match c.permit {
+            Some(true) => {
+                self.note(
+                    "ok",
+                    format!(
+                        "permissions from the phone on - a queued run that needs one asks the phone and waits {} min",
+                        pc.wait_minutes
+                    ),
+                );
+                let rc = self.reply_config();
+                if !rc.paired {
+                    self.say(
+                        "no phone is paired, so runs deny as before - chatnotify -Pair",
+                        Some("permit-no-pair"),
+                    );
+                } else if !rc.on {
+                    self.say(
+                        "replies from the phone are off, so runs deny as before - chatnotify -Reply on",
+                        Some("permit-reply-off"),
+                    );
+                }
+            }
+            Some(false) => self.note(
+                "dim",
+                "permissions from the phone off - a run that needs one stops as needs input",
+            ),
+            None if c.permit_wait.is_some() => self.note(
+                "ok",
+                format!(
+                    "permissions from the phone: {} min to answer",
+                    pc.wait_minutes
+                ),
+            ),
+            None => {}
+        }
+        if c.permit_tools.is_some() {
+            self.note(
+                "ok",
+                format!(
+                    "permissions from the phone: {} can be approved",
+                    pc.tools.join(", ")
+                ),
+            );
+        }
+        Ok(())
+    }
+}
+
+/// `Get-ChatqUsageAlertConfig`'s SoonMinutes: `usage.soonMinutes` up to 120,
+/// else 10.
+pub fn soon_minutes(cfg: &Value) -> u32 {
+    let v = get(get(Some(cfg), "usage"), "soonMinutes").filter(|v| !v.is_null());
+    let text = v.map(|v| json::to_ps_string(Some(v))).unwrap_or_default();
+    let digits = (1..=3).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit());
+    text.parse()
+        .ok()
+        .filter(|n| digits && *n <= 120)
+        .unwrap_or(10)
+}
+
+fn on_off(on: bool) -> &'static str {
+    if on { "on" } else { "off" }
+}
+
+/// `scheme://host[:port]` of a page's address in lower case, empty where it
+/// is none.
+fn origin(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return String::new();
+    };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = host.rsplit('@').next().unwrap_or("");
+    let host = host.strip_suffix(":443").unwrap_or(host);
+    format!("{scheme}://{host}").to_lowercase()
 }
 
 /// `c` into `cfg`, config.json's object. On a [Stop] `cfg` may be half
@@ -719,20 +1161,54 @@ pub fn edit(
         zone,
         changed: false,
         warn: None,
+        messages: Vec::new(),
     };
+    if c.off {
+        for name in ["join", "ntfy", "command"] {
+            drop_key(e.cfg, name);
+        }
+        crate::pushconf::clear_subs(e.cfg);
+        e.note(
+            "dim",
+            "phone alerts and the command off - they still go to data/logs/alerts.log (and the toast)",
+        );
+        return Ok(Edited {
+            changed: true,
+            warn: None,
+            messages: e.messages,
+            due: Due::default(),
+        });
+    }
     e.join(c, &device)?;
+    e.push_off(c);
     e.ntfy(c)?;
     e.switches(c);
     e.trust_join(c)?;
     if let Some(on) = c.live_alerts {
         e.put("liveAlerts", Some(json!(on)));
-    }
-    if let Some(events) = &c.events {
-        e.put(
-            "phoneEvents",
-            (events[..] != ["all"]).then(|| json!(events)),
+        e.note(
+            "ok",
+            if on {
+                "chats you run yourself: the phone hears when one waits on you or finishes while you are away"
+            } else {
+                "chats you run yourself: no phone alerts - only what chatq runs"
+            },
         );
     }
+    if let Some(events) = &c.events {
+        let all = events[..] == ["all"];
+        e.put("phoneEvents", (!all).then(|| json!(events)));
+        let said = if all {
+            "the phone gets every alert".to_string()
+        } else {
+            format!(
+                "the phone gets: {} (and tests and replies)",
+                events.join(", ")
+            )
+        };
+        e.note("ok", said);
+    }
+    e.max_mode_and_page(c)?;
     e.down(c)?;
     let flipped = e.reply(c)?;
     e.extras(c)?;
@@ -746,6 +1222,7 @@ pub fn edit(
     Ok(Edited {
         changed,
         warn: e.warn,
+        messages: e.messages,
         due: Due {
             held_summary: c.quiet_hours.as_deref() == Some("off"),
             permit_chats: c.permit_chats,

@@ -4,9 +4,11 @@ mod cache;
 mod changes;
 pub mod chats;
 mod console;
+mod deck;
 mod digest;
 mod find;
 mod menu;
+mod notify;
 mod print;
 mod prompts;
 mod qlist;
@@ -38,6 +40,7 @@ pub fn run(r: &Request) -> i32 {
         "chatdigest" => digest::run(r),
         "chatfind" => find::run_find(r),
         "chatindex" => find::run_index(r),
+        "chatnotify" => notify::run(r),
         "chatprompts" => prompts::run(r),
         "chatproviders" => find::run_providers(r),
         "chatqlist" => qlist::run(r),
@@ -48,6 +51,7 @@ pub fn run(r: &Request) -> i32 {
         "chatruns" => runs::list(r),
         "chatusage" => usage::run(r),
         "cyberdeck" if r.flag("Print") => print::run(r),
+        "cyberdeck" => deck::run(r),
         "probe-keys" => probe_keys(r),
         "probe-echo" => probe_echo(r),
         _ => 64,
