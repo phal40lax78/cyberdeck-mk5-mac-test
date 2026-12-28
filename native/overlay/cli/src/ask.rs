@@ -4,6 +4,8 @@
 use crate::out;
 use std::io::IsTerminal as _;
 
+// Only the Windows console makes keys so far.
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Debug, PartialEq, Eq)]
 pub enum Key {
     Char(char),
