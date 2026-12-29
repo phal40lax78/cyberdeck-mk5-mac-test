@@ -868,3 +868,9 @@ src/commands.ps1	Write-ChatqPendingFiles
 src/queue.ps1	Write-ChatqPick
 src/queue.ps1	Write-ChatqPromptHint
 src/commands.ps1	Write-ChatqQueued
+# chatinstall's end and Tab's rows became chatq-cli's
+src/discoverability.ps1	Write-ChatCliReport
+src/discoverability.ps1	Restart-ChatBackground
+src/discoverability.ps1	Format-ChatMenuRow
+src/discoverability.ps1	Get-ChatCompletionPreview
+src/discoverability.ps1	Get-ChatRowAge

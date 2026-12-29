@@ -343,15 +343,15 @@ $script:AkCli.Clear()
 # the plugin with, as -All itself would
 $pfAk = (chatuninstall -All -Force -ByExtension -Preflight *>&1 | Out-String -Width 300)
 $pfAkCli = $script:AkCli.Count
-$pfFindWas = ${function:Find-ChatqExe}
-$pfSeamWas = $script:ChatqAskCliSeam
-$script:ChatqAskCliSeam = $null
-${function:Find-ChatqExe} = { param([string]$Provider) $null }
+# chatq-cli looks for claude itself: an override that names no file is none
+$pfClaudeWas = $env:CHATQ_CLAUDE
+$env:CHATQ_CLAUDE = Join-Path $sb 'no-such-claude.exe'
 try { $pfNo = (chatuninstall -All -Force -ByExtension -Preflight *>&1 | Out-String -Width 300) }
-finally { ${function:Find-ChatqExe} = $pfFindWas; $script:ChatqAskCliSeam = $pfSeamWas }
-Check 'chatuninstall -All -Preflight with the hook on: preflight ok, no claude run, the plugin''s files kept; with no claude it refuses, as -All would' (
+finally { $env:CHATQ_CLAUDE = $pfClaudeWas }
+if (-not $suiteCli) { Write-Host '  skip  chatuninstall -All -Preflight with the hook on - no -Cli <exe> given' -ForegroundColor Yellow }
+else { Check 'chatuninstall -All -Preflight with the hook on: preflight ok, no claude run, the plugin''s files kept; with no claude it refuses, as -All would' (
     $pfAk -match '(?m)^preflight ok\s*$' -and $pfAk -notlike '*removed the question hook*' -and $pfAkCli -eq 0 -and (Test-Path -LiteralPath $plugDir) -and
-    $pfNo -like '*the question hook could not be removed (claude is not on PATH)*' -and $pfNo -notmatch 'preflight ok') "$pfAk / $pfAkCli / $pfNo"
+    $pfNo -like '*the question hook could not be removed (claude is not on PATH)*' -and $pfNo -notmatch 'preflight ok') "$pfAk / $pfAkCli / $pfNo" }
 $script:AkCli.Clear()
 $un = Uninstall-ChatqAskHook
 Check 'the hook removed: the plugin uninstalled and its marketplace removed, the files gone' ($un.Ok -and
@@ -454,16 +454,15 @@ else {
     $svPlain = (chatuninstall -Force -ByExtension -Preflight *>&1 | Out-String -Width 300)
     $svAll = (chatuninstall -All -Force -ByExtension -Preflight *>&1 | Out-String -Width 300)
     $svAllCli = $script:AkCli.Count
-    $svFindWas = ${function:Find-ChatqExe}
-    $svSeamWas = $script:ChatqAskCliSeam
-    $script:ChatqAskCliSeam = $null
-    ${function:Find-ChatqExe} = { param([string]$Provider) $null }
+    $svClaudeWas = $env:CHATQ_CLAUDE
+    $env:CHATQ_CLAUDE = Join-Path $sb 'no-such-claude.exe'
     try { $svNo = (chatuninstall -All -Force -ByExtension -Preflight *>&1 | Out-String -Width 300) }
-    finally { ${function:Find-ChatqExe} = $svFindWas; $script:ChatqAskCliSeam = $svSeamWas }
-    Check 'chatuninstall with the saver on: the plain one says the saver stays, -All -Preflight runs no claude and removes nothing, and with no claude it names the plugin and Token saver Off in Settings' (
+    finally { $env:CHATQ_CLAUDE = $svClaudeWas }
+    if (-not $suiteCli) { Write-Host '  skip  chatuninstall with the saver on - no -Cli <exe> given' -ForegroundColor Yellow }
+    else { Check 'chatuninstall with the saver on: the plain one says the saver stays, -All -Preflight runs no claude and removes nothing, and with no claude it names the plugin and Token saver Off in Settings' (
         $svPlain -like '*the token saver stays - turn it Off in Settings > Setup view to remove it*' -and $svPlain -match '(?m)^preflight ok\s*$' -and
         $svAll -match '(?m)^preflight ok\s*$' -and $svAll -notlike '*the token saver stays*' -and $svAllCli -eq 0 -and (Test-Path -LiteralPath $plugDir) -and
-        $svNo -like '*the Claude Code plugin chatq-ask could not be removed (claude is not on PATH)*Token saver Off in Settings > Setup view*' -and $svNo -notmatch 'preflight ok') "$svPlain / $svAll / $svNo"
+        $svNo -like '*the Claude Code plugin chatq-ask could not be removed (claude is not on PATH)*Token saver Off in Settings > Setup view*' -and $svNo -notmatch 'preflight ok') "$svPlain / $svAll / $svNo" }
     # chatnotify -Ask off with the saver on and the checkpoint off: the plugin stays for the saver's hook,
     # updated without the question's, never uninstalled - and the status does not say it may be left over
     # put back as the section found it

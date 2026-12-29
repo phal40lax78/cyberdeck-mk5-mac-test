@@ -63,7 +63,7 @@ const TAB: [&str; 3] = [
 
 /// [Get-ChatBuildStamp](src/discoverability.ps1): where this copy was built
 /// from, by data/build.json; '' for none, or one of another version.
-fn build_stamp(text: &str, version: &str, fl: Flavour, zone: Zone) -> String {
+pub(super) fn build_stamp(text: &str, version: &str, fl: Flavour, zone: Zone) -> String {
     let Ok(b) = serde_json::from_str::<Value>(text.trim_start_matches('\u{FEFF}')) else {
         return String::new();
     };

@@ -210,6 +210,45 @@ pub fn files(provider: Provider, homes: &Homes) -> Vec<(PathBuf, u64)> {
         .collect()
 }
 
+/// `When` of `row`'s chat as its file now says, None where the file is as the
+/// index has it, is gone or says nothing ([Get-ChatRowAge]
+/// (src/discoverability.ps1)). `data` is as [sync]'s.
+pub fn moved(
+    data: &Path,
+    provider: Provider,
+    row: &IndexRow,
+    homes: &Homes,
+    fl: Flavour,
+) -> Option<String> {
+    let gemini_home = full(&homes.gemini);
+    let codex_home = full(&homes.codex);
+    let found = match provider {
+        Provider::Antigravity => antigravity::discover(&gemini_home),
+        Provider::Claude => claude::discover(&full(&homes.claude)),
+        Provider::Codex => codex::discover(&codex_home),
+        Provider::Copilot => copilot::discover(&full(&homes.code_user)),
+        Provider::CopilotCli => copilotcli::discover(&full(&homes.copilot)),
+        Provider::Gemini => gemini::discover(&gemini_home),
+    };
+    let f = found
+        .into_iter()
+        .find(|f| f.path.to_string_lossy() == row.path)?;
+    if f.size == row.size && f.ticks == row.mtime {
+        return None;
+    }
+    let env = env_of(homes, fl);
+    let mut sums = antigravity::Sums::new(data, &gemini_home);
+    let rec = match provider {
+        Provider::Antigravity => antigravity::describe(&f, &env, &mut sums),
+        Provider::Claude => claude::describe(&f, &env),
+        Provider::Codex => codex::describe(&f, &env, &codex::thread_names(&codex_home, fl)),
+        Provider::Copilot => copilot::describe(&f, &env),
+        Provider::CopilotCli => copilotcli::describe(&f, &env),
+        Provider::Gemini => gemini::describe(&f, &env, &gemini::project_roots(&gemini_home, fl)),
+    }?;
+    Some(stamp_in(rec.when, env.zone))
+}
+
 /// [Remove-ChatTombstone](src/chatrm.ps1): the lines of `data`'s tombstone
 /// file that name `path` are taken out, the rest left as they lay. A chat
 /// restored from a backup calls it before its file goes back, or a ghost

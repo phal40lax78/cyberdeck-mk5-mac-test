@@ -1,7 +1,7 @@
 //! `overlay-auto`, `overlay-open`, `overlay-stop`, `overlay-autostart` and
 //! `restart-background`: [Start-ChatOverlayAuto](src/overlay.ps1), what
 //! `cyberdeck`, `cyberdeck -Stop` and `cyberdeck -AutoStart` do, and
-//! [Restart-ChatBackground](src/discoverability.ps1).
+//! PowerShell's old Restart-ChatBackground.
 
 use super::{Args, FL, ZONE, test_spawn};
 use chatq_core::json::{get, ieq, to_pretty, to_ps_string, truthy};
@@ -29,7 +29,7 @@ fn here() -> Plat {
     }
 }
 
-fn overlay_paths(p: &Paths) -> OverlayPaths {
+pub(crate) fn overlay_paths(p: &Paths) -> OverlayPaths {
     OverlayPaths::from_data(&p.data)
 }
 
@@ -70,7 +70,7 @@ enum Start {
 
 /// Why there is no overlay for `version` and what to do
 /// (Get-ChatOverlayPanelMissing): overlay.log's line and the fix alone.
-fn missing(p: &Paths, version: &str) -> (String, String) {
+pub(crate) fn missing(p: &Paths, version: &str) -> (String, String) {
     let want = launch::exe_path(p, version);
     let shown = want.display();
     let root = Path::new(&p.root);
@@ -425,24 +425,31 @@ fn newer(file: &Path, ours: &str) -> bool {
 pub(super) fn restart_background(a: &Args) -> Result<Value, String> {
     let p = a.paths();
     let ours = version_of(&p);
+    let (watcher, overlay) = restart_to(&p, &ours)?;
+    Ok(json!({ "watcher": watcher, "overlay": overlay }))
+}
+
+/// [restart_background] for a copy of version `ours`: what each was told,
+/// "asked", "newer" or "not running".
+pub(crate) fn restart_to(p: &Paths, ours: &str) -> Result<(&'static str, &'static str), String> {
     let watcher = if !fsx::lock_held(&p.lock()) {
         "not running"
-    } else if newer(&p.state(), &ours) {
+    } else if newer(&p.state(), ours) {
         "newer"
     } else {
         fsx::save_text(&p.restart(), "restart").map_err(|e| e.to_string())?;
         "asked"
     };
-    let overlay = if !alive(&p) {
+    let overlay = if !alive(p) {
         "not running"
-    } else if newer(&p.overlay(), &ours) {
+    } else if newer(&p.overlay(), ours) {
         "newer"
-    } else if tell(&p, "restart") {
+    } else if tell(p, "restart") {
         "asked"
     } else {
         return Err("overlay-cmd cannot be written".into());
     };
-    Ok(json!({ "watcher": watcher, "overlay": overlay }))
+    Ok((watcher, overlay))
 }
 
 #[cfg(test)]

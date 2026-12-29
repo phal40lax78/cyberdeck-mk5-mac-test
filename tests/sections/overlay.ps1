@@ -372,10 +372,15 @@ $env:FAKE_AGENTS = '[{"pid":1,"sessionId":"' + $idO3 + '","kind":"interactive","
 $swAg = @(Get-ChatqLiveSessions $claudeHome)[0]
 Remove-Item env:FAKE_AGENTS
 Check 'so does what claude agents answers' ($swAg.Status -eq 'busy' -and $swAg.StatusWord -eq 'compacting' -and $swAg.Version -eq '2.1.400') "$($swAg.Status) $($swAg.StatusWord) $($swAg.Version)"
-$swDoc = @(Get-ChatDoctorChecks | Where-Object { $_.Text -like 'Claude Code says a chat is "compacting"*' })
-Check 'chatdoctor warns of it' ($swDoc.Count -eq 1 -and $swDoc[0].Tag -eq 'warn') "$($swDoc.Count)"
+if ($suiteCli) {
+    # the exe's process list is procs.json: the chat's process is in it
+    $script:CliClaude[889] = $true; Save-CliProcs
+    $swDoc = @(Get-DoctorLines | Where-Object { $_.Text -like 'Claude Code says a chat is "compacting"*' })
+    Check 'chatdoctor warns of it' ($swDoc.Count -eq 1 -and $swDoc[0].Tag -eq 'warn') "$($swDoc.Count)"
+    $script:CliClaude.Remove(889); Save-CliProcs
+}
 Remove-Item -LiteralPath (Join-Path $sessDir '889.json')
-Check 'and says nothing once no chat has such a word' (-not @(Get-ChatDoctorChecks | Where-Object { $_.Text -like 'Claude Code says a chat is*' }).Count)
+Check 'and says nothing once no chat has such a word' (-not @(Get-DoctorLines | Where-Object { $_.Text -like 'Claude Code says a chat is*' }).Count)
 
 # the same session test, against a real process
 $node = Get-Command node -CommandType Application -EA SilentlyContinue | Select-Object -First 1
@@ -630,7 +635,8 @@ try {
     chatinstall *> $null
     chatuninstall *> $null
     $cmds = [System.IO.File]::ReadAllText($script:ChatOverlayCmdPath)
-    Check 'chatinstall and chatuninstall each tell it' ($cmds -match ' restart\n' -and $cmds -match ' stop\n') ($cmds -replace "`n", ' | ')
+    # chatinstall's restart is chatq-cli's, so only with -Cli
+    Check 'chatinstall and chatuninstall each tell it' (-not $suiteCli -or ($cmds -match ' restart\n' -and $cmds -match ' stop\n')) ($cmds -replace "`n", ' | ')
 }
 finally { $ovLock.Dispose() }
 Remove-Item -LiteralPath $script:ChatOverlayCmdPath -Force -EA SilentlyContinue
@@ -763,7 +769,7 @@ $chUnWas = Test-ChatOverlayClosedByHand
 chatuninstall *> $null
 $chUn = (Read-ChatOverlayState).closedSignIn
 $script:ChatqSignInSeam = $null
-Check 'chatuninstall lifts a close by hand: a reinstall in this sign-in is not left closed' ($chUnWas -and $null -eq $chUn) "$chUnWas / $chUn"
+Check 'chatuninstall lifts a close by hand: a reinstall in this sign-in is not left closed' ($chUnWas -and (-not $suiteCli -or $null -eq $chUn)) "$chUnWas / $chUn"
 # and it takes the Start menu's shortcut the overlay made: this copy's, not
 # another folder's of the same name. A shortcut's words are UTF-16 in it, so
 # bytes stand in for one here, at an odd offset; the real one is startmenu.rs's test

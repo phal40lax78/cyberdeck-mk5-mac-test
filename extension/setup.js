@@ -213,13 +213,26 @@ function sayOnce(folder, key, show, log) {
     return true;
 }
 
+// A rename Windows refuses while something holds the file for a moment (a
+// virus scanner, another window): tried again, 100 ms doubling to 3.2 s.
+function renameHeld(from, to) {
+    for (let ms = 100; ; ms *= 2) {
+        try { module.exports._rename(from, to); return; }
+        catch (e) {
+            if (ms > 3200 || !e || !['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) throw e;
+            module.exports._sleep(ms);
+        }
+    }
+}
+
 // written beside the target, then renamed over it: never half a file, and
-// no .new left behind when it fails
-function put(from, to) {
+// no .new left behind when it fails. rename: stableExe's own has no retry,
+// since its refusal is most often a running exe, which it moves aside.
+function put(from, to, rename) {
     const tmp = to + '.new';
     try {
         fs.copyFileSync(from, tmp);
-        fs.renameSync(tmp, to);
+        (typeof rename === 'function' ? rename : renameHeld)(tmp, to);
     } catch (e) {
         try { fs.unlinkSync(tmp); } catch (e2) { }
         throw e;
@@ -380,7 +393,7 @@ function stableExe(folder, version, log, platform) {
                     const aside = asideOf(n);
                     try { m._renameFile(to, aside); }
                     catch (e2) { log('setup: could not replace ' + shown + ' - left as it was: ' + (e2 && e2.message)); continue; }
-                    try { m._stablePut(from, to); }
+                    try { m._put(from, to); }
                     catch (e3) {
                         let back = '';
                         try { m._renameFile(aside, to); } catch (e4) { back = ' (and the old copy is left as ' + path.basename(aside) + ')'; }
@@ -464,6 +477,22 @@ function firstSaid(why, platform) {
 }
 function forgetSaid() { causesSaid.clear(); }
 
+// The programs the package carries, each asked its version before an update
+// replaces anything: '' when they run, else what to say. A slow one is not a
+// blocked one. Windows alone; a Mac's get their exec bit only once put.
+async function blockedPayload(payload, version, log, platform) {
+    const on = platform || process.platform;
+    const os = binOf(on);
+    if (!os || os === MAC_BIN) return '';
+    for (const name of [os.cli, os.panel]) {
+        const exe = path.join(payload, 'bin', version, os.target, name);
+        if (!fs.existsSync(exe)) continue;
+        const r = await module.exports._run(exe, ['--version'], '--version', VERSION_MS, log);
+        if (!r.ok && r.why !== 'timeout') return texts.keptOld(name);
+    }
+    return '';
+}
+
 // The console program started once with --version, right after it was put:
 // one Windows blocks (it is not signed) is said here first, not at the first
 // command. The same sentence as the command's own (src/thin.ps1).
@@ -487,6 +516,23 @@ async function startCli(folder, version, log, platform) {
     const name = path.basename(exe);
     const said = why === 'timeout' ? texts.slowStart(name) : why === 'failed' ? texts.failedStart(name, code) : notRun(why, exe, on, code);
     log('setup: ' + said + ' (' + exe + ')');
+    if (firstSaid(why, on)) vs().window.showWarningMessage(said);
+    return false;
+}
+
+// The panel's program (chatqd is the same file) started once too, so a block
+// is said here and not at the first run. One warning a cause, so after
+// startCli this one only where the console program ran.
+async function startPanel(folder, version, log, platform) {
+    const on = platform || process.platform;
+    if (!binOf(on)) return true;
+    const panel = module.exports._nativeOf(folder, 'panel', on, version).exe;
+    if (!panel) return true;
+    const r = await module.exports._run(panel, ['--version'], '--version', VERSION_MS, log);
+    if (r.ok || r.why === 'timeout') return true;
+    const why = r.why || 'blocked';
+    const said = why === 'failed' ? texts.failedStart(path.basename(panel), r.code) : notRun(why, panel, on, r.code);
+    log('setup: ' + said + ' (' + panel + ')');
     if (firstSaid(why, on)) vs().window.showWarningMessage(said);
     return false;
 }
@@ -721,6 +767,8 @@ async function allowScripts(exe, log) {
 }
 
 const texts = {
+    keptOld: (name) => name + ' in this extension does not run on this PC (Windows blocks the program - it is not signed), so nothing was replaced and the version here stays.',
+    older: (there, mine) => 'The tool folder holds ' + there + ', newer than this extension\'s ' + mine + '. Put ' + mine + ' over it?',
     platform: 'Cyberdeck Mk.5 runs on Windows and Mac only for now - not on Linux. Nothing was installed.',
     ask: 'Cyberdeck Mk.5: add chatrm, chatq and cyberdeck to your PowerShell profile, so every new terminal has them? The profile is backed up first.',
     askPolicy: (p) => 'Cyberdeck Mk.5: add chatrm, chatq and cyberdeck to your PowerShell profile, so every new terminal has them? ' +
@@ -867,7 +915,30 @@ function isPowerShell(pid, platform) {
     } catch (e) { return false; }
 }
 
-// Removes them, and resolves to their names. opts: waitMs and pollMs for the tests.
+// Whether pid is that watcher's and not, watcher.pid being stale, some
+// terminal's that got its number: the watcher holds data/watcher.lock
+// (Test-ChatqWatcherAlive). A Mac's lock is not one node can see, so there the
+// command line is asked: the watcher's ran Invoke-ChatqWatchLoop.
+function isOldWatcher(pid, folder, platform) {
+    const m = module.exports;
+    const on = platform || process.platform;
+    if (pid === process.pid || !m._isPowerShell(pid, on)) return false;
+    if (on === 'win32') {
+        try { m._openForWrite(path.join(folder, 'data', 'watcher.lock')); return false; }
+        catch (e) { return !e || e.code !== 'ENOENT'; }
+    }
+    const enc = /-EncodedCommand\s+(\S+)/i.exec(m._commandOf(pid));
+    return !!enc && Buffer.from(enc[1], 'base64').toString('utf16le').includes('Invoke-ChatqWatchLoop');
+}
+
+function commandOf(pid) {
+    try {
+        const r = cp.spawnSync('ps', ['-ww', '-p', String(pid), '-o', 'command='], { encoding: 'utf8', timeout: 10000 });
+        return String(r.stdout || '');
+    } catch (e) { return ''; }
+}
+
+// Removes them, and resolves to their names. opts: waitMs, pollMs and platform for the tests.
 async function retire(payload, folder, log, opts) {
     const m = module.exports;
     const o = opts || {};
@@ -876,12 +947,13 @@ async function retire(payload, folder, log, opts) {
     if (!gone.length) return [];
     let pid = 0;
     try { pid = Number(fs.readFileSync(path.join(folder, 'data', 'watcher.pid'), 'utf8').trim()) || 0; } catch (e) { }
-    if (pid > 0 && m._isPowerShell(pid)) {
+    const running = () => isOldWatcher(pid, folder, o.platform);
+    if (pid > 0 && running()) {
         log('setup: asking the old PowerShell watcher (' + pid + ') to stop');
         try { fs.writeFileSync(path.join(folder, 'data', 'stop'), 'stop'); } catch (e) { log('setup: could not ask: ' + e.message); }
         const until = Date.now() + (o.waitMs !== undefined ? o.waitMs : RETIRE_WAIT_MS);
-        while (m._isPowerShell(pid) && Date.now() < until) await new Promise(r => setTimeout(r, o.pollMs || 500));
-        if (m._isPowerShell(pid)) { log('setup: it is still running - the old files in src stay'); return []; }
+        while (running() && Date.now() < until) await new Promise(r => setTimeout(r, o.pollMs || 500));
+        if (running()) { log('setup: it is still running - the old files in src stay'); return []; }
     }
     const removed = [];
     for (const n of gone) {
@@ -952,10 +1024,16 @@ async function setUp(o) {
     const onDisk = hasLoader ? readVersionFile(found) : null;
     const git = module.exports._inGitCheckout(folder);
     const foreign = !hasLoader && isForeign(folder);
-    const action = decide({ bundled, loader: hasLoader, onDisk, git, foreign });
+    let action = decide({ bundled, loader: hasLoader, onDisk, git, foreign });
     log('setup: ' + action + ' - carries ' + (bundled || 'nothing') + ', ' + folder + ' has ' +
         (hasLoader ? (onDisk || 'a loader of no readable version') : 'nothing') + (git ? ' (in a git checkout)' : ''));
     if (force && !bundled && !hasLoader) { vscode.window.showWarningMessage(texts.noPayload); return action; }
+    // an older version chosen: asked only of a click, never on activation
+    let chosen = false;
+    if (action === 'newer' && force) {
+        const yes = 'Install ' + bundled;
+        chosen = await vscode.window.showWarningMessage(texts.older(onDisk, bundled), { modal: true }, yes) === yes;
+    }
     // not our folder: nothing written there, not even a note of having said so
     if (action === 'foreign') {
         if (force || !module.exports._saidForeign) { module.exports._saidForeign = true; vscode.window.showWarningMessage(texts.foreign(folder)); }
@@ -1002,7 +1080,13 @@ async function setUp(o) {
             } finally { releaseLock(ask); }
         }
     };
-    if (action === 'install' || action === 'update') {
+    if (action === 'install' || action === 'update' || chosen) {
+        // a failed update leaves the version that worked: one whose programs
+        // do not run here replaces nothing
+        if (action !== 'install') {
+            const blocked = await module.exports._blockedPayload(payload, bundled, log);
+            if (blocked) { log('setup: ' + blocked); vscode.window.showWarningMessage(blocked); return 'failed'; }
+        }
         const why = {};
         const bad = module.exports._usable(folder);
         let r;
@@ -1013,10 +1097,12 @@ async function setUp(o) {
         if (r === 'done') ready();
         if (r === 'failed') await failedWith(why.msg, !!bad);
         if (r !== 'copied') return r === 'done' ? 'none' : r;
+        if (chosen) action = 'update';
         // not awaited: a watcher running a job stops only when it ends, and
         // setup must not wait on that
         module.exports._retire(payload, folder, log).catch(e => log('setup: removing old files failed: ' + (e && e.message)));
         await module.exports._startCli(folder, bundled, log);
+        await module.exports._startPanel(folder, bundled, log);
     }
     ready();
     const notice = action === 'skew' || action === 'unknown';
@@ -1045,11 +1131,12 @@ module.exports = {
     setUp, OLD_ID, RENAMED_FROM, LOADER, OLD_LOADER, texts, psQuote, windowsPowerShell, lastSaid, readJson,
     _readVersion: readVersion, _compareVersions: compareVersions, _decide: decide, _needsProbe: needsProbe,
     _shouldAsk: shouldAsk, _takeLock: takeLock, _releaseLock: releaseLock, _readState: readState, _writeState: writeState,
-    _retire: retire, _isPowerShell: isPowerShell, _retired: RETIRED, _copyPayload: copyPayload, _copyBin: copyBin, _pruneBin: pruneBin, _stableExe: stableExe, _startCli: startCli, _run: run, _psArgs: psArgs, _lastBool: lastBool, _blocksProfile: blocksProfile,
+    _retire: retire, _isPowerShell: isPowerShell, _isOldWatcher: isOldWatcher, _commandOf: commandOf, _retired: RETIRED, _copyPayload: copyPayload, _copyBin: copyBin, _pruneBin: pruneBin, _stableExe: stableExe, _startCli: startCli, _startPanel: startPanel, _blockedPayload: blockedPayload, _run: run, _psArgs: psArgs, _lastBool: lastBool, _blocksProfile: blocksProfile,
     _inGitCheckout: inGitCheckout, _isForeign: isForeign, _findLoader: findLoader, _stubText: stubText,
     // replaced by the tests, which start no PowerShell - and stand in for
     // an exe Windows holds, which no file of node's own can be
-    _put: put, _stablePut: put, _putExec: putExec, _chmod: (p, m) => fs.chmodSync(p, m), _renameFile: (a, b) => fs.renameSync(a, b), _unlinkFile: (p) => fs.unlinkSync(p),
+    _put: put, _stablePut: (a, b) => put(a, b, (x, y) => module.exports._rename(x, y)), _putExec: putExec, _chmod: (p, m) => fs.chmodSync(p, m), _renameFile: renameHeld,
+    _rename: (a, b) => fs.renameSync(a, b), _sleep: (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms), _unlinkFile: (p) => fs.unlinkSync(p),
     _renameDir: (a, b) => fs.renameSync(a, b),
     _openForWrite: (p) => fs.closeSync(fs.openSync(p, 'r+')), _rmDir: (p) => fs.rmSync(p, { recursive: true, force: true }),
     _nativeOf: nativeOf, _nativeUse: nativeUse, _firstSaid: firstSaid, _forgetSaid: forgetSaid, _askCli: askCli, _execCli: (exe, args, opts, done) => cp.execFile(exe, args, opts, done), _cliWhy: cliWhy, notRun, binOf,

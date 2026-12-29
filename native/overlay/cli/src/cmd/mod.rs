@@ -8,7 +8,9 @@ pub mod chats;
 mod console;
 mod deck;
 mod digest;
+mod doctor;
 mod find;
+mod install;
 mod menu;
 mod notify;
 mod print;
@@ -21,6 +23,8 @@ mod queue;
 mod resolve;
 mod rows;
 pub mod runs;
+pub mod tab;
+mod uninstall;
 mod usage;
 mod watch;
 
@@ -40,8 +44,11 @@ pub fn run(r: &Request) -> i32 {
         "chatchanges" => changes::run(r),
         "chatconsole" => console::run(r),
         "chatdigest" => digest::run(r),
+        "chatdoctor" => doctor::run(r),
         "chatfind" => find::run_find(r),
         "chatindex" => find::run_index(r),
+        "install-finish" => install::run(r),
+        "uninstall-prepare" => uninstall::run(r),
         "chatnotify" => notify::run(r),
         "chatprompts" => prompts::run(r),
         "chatproviders" => find::run_providers(r),

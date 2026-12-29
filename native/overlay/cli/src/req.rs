@@ -318,6 +318,7 @@ pub const COMMANDS: &[(&str, &[Param])] = &[
             p("Worktree", Kind::Switch),
         ],
     ),
+    ("chatdoctor", &[]),
     (
         "chatqlist",
         &[
@@ -440,6 +441,18 @@ pub const BRIDGES: &[(&str, &[Param])] = &[
             p("SpareNote", Kind::Text),
         ],
     ),
+    // the two checks the shell makes, each its tag, text and hint
+    (
+        "chatdoctor",
+        &[p("ProfileLine", Kind::List), p("CliLine", Kind::List)],
+    ),
+    // chatinstall's half that is not the shell's (cmd/install.rs)
+    ("install-finish", &[p("NoRestart", Kind::Switch)]),
+    // chatuninstall's (cmd/uninstall.rs)
+    (
+        "uninstall-prepare",
+        &[p("All", Kind::Switch), p("Preflight", Kind::Switch)],
+    ),
     // the console's width
     ("chatqlist", &[p("Width", Kind::Int(0, 100_000))]),
     // the shell's own exe, for the watcher; its culture and width
@@ -559,7 +572,9 @@ pub fn parse(text: &str, completing: bool) -> Result<Request, Bad> {
         _ => return Err(wrong("args is not an object")),
     };
     if completing {
-        if let Some(k) = args.keys().find(|k| k.as_str() != "word") {
+        // the word, and `titles`' and `cycle`'s switches and console width (cmd/tab.rs)
+        const ASKS: [&str; 6] = ["word", "queue", "new", "all", "wide", "width"];
+        if let Some(k) = args.keys().find(|k| !ASKS.contains(&k.as_str())) {
             return Err(Bad::Wrong(format!("unknown argument {k}")));
         }
     } else if !(cmd.starts_with("probe-") && std::env::var_os(TEST_ROOT).is_some()) {
@@ -722,6 +737,19 @@ mod tests {
             parse(r#"{"v":1,"cmd":"chatusage","root":"r","extra":1}"#, false),
             Err(Bad::Wrong(_))
         ));
+    }
+
+    #[test]
+    fn a_completion_takes_the_word_and_tabs_switches_alone() {
+        let ask = |args: &str| {
+            parse(
+                &format!(r#"{{"v":1,"cmd":"complete","root":"r","args":{args}}}"#),
+                true,
+            )
+        };
+        let titles = r#"{"word":"a","queue":true,"new":false,"all":false,"wide":false,"width":80}"#;
+        assert!(ask(titles).is_ok());
+        assert!(matches!(ask(r#"{"Days":7}"#), Err(Bad::Wrong(_))));
     }
 
     #[test]

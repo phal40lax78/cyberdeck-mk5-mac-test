@@ -10,8 +10,9 @@ use chatq_core::fsx::save_text;
 use chatq_core::jobstore::new_guid;
 use chatq_core::json::to_pretty;
 use chatq_core::launch::{
-    self, Ask, NO_ANSWER, Probes, ack_pending_id, binary_path, fuse_blown, native_args, preflight,
-    read_loader_version, record_strike, runnable, stable_path, write_pending_id,
+    self, Ask, NO_ANSWER, Probes, ack_pending_id, binary_path, claim_fuse_alert, fuse_blown,
+    native_args, preflight, read_loader_version, record_strike, runnable, stable_path,
+    write_pending_id,
 };
 use chatq_core::time::stamp_utc;
 use chrono::Utc;
@@ -208,7 +209,9 @@ fn follow(
         Err(why) => {
             down(ctx, version, &why);
             if fuse_is_why(ctx, version, &why) {
-                pager::fuse_page(pager, version);
+                if pager.is_some() && claim_fuse_alert(&ctx.p, version, Utc::now()) {
+                    pager::fuse_page(pager, version);
+                }
             } else {
                 pager::start_failed_page(pager, version);
             }

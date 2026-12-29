@@ -174,21 +174,43 @@ fn service(c: &Ctx, out: &mut Vec<Line>) {
     if get(Some(svc), "on").and_then(Value::as_bool) == Some(false) {
         return;
     }
-    let ms = |v: Option<&Value>| {
-        v.and_then(Value::as_f64)
-            .map(|n| n.round_ties_even() as i64)
-    };
-    let now = c.now.timestamp_millis();
-    let providers = match get(Some(svc), "providers") {
+    for (mut line, link, colour) in incidents(c, svc) {
+        if !link.is_empty() {
+            line += &format!(" {DOT} {link}");
+        }
+        out.push(one(format!("  status  {line}"), colour));
+    }
+}
+
+fn millis(v: Option<&Value>) -> Option<i64> {
+    v.and_then(Value::as_f64)
+        .map(|n| n.round_ties_even() as i64)
+}
+
+fn providers(svc: &Value) -> Vec<&Value> {
+    match get(Some(svc), "providers") {
         Some(Value::Array(a)) => a.iter().collect(),
         Some(v) => vec![v],
         None => Vec::new(),
-    };
-    for p in providers {
-        // service.rs fresh(): not from the future, not over 600 s
-        if !ms(get(Some(p), "at")).is_some_and(|at| at <= now && now - at <= 600_000) {
-            continue;
-        }
+    }
+}
+
+/// service.rs fresh(): not from the future, not over 600 s
+fn fresh(p: &Value, now: i64) -> bool {
+    millis(get(Some(p), "at")).is_some_and(|at| at <= now && now - at <= 600_000)
+}
+
+/// Whether any provider's reading in header.service still counts.
+pub(crate) fn fresh_reading(svc: &Value, now: i64) -> bool {
+    providers(svc).into_iter().any(|p| fresh(p, now))
+}
+
+/// Of the fresh readings, one (line, link, colour) per provider not
+/// operational; a maintenance is dark gray.
+pub(crate) fn incidents(c: &Ctx, svc: &Value) -> Vec<(String, String, Colour)> {
+    let now = c.now.timestamp_millis();
+    let mut all = Vec::new();
+    for p in providers(svc).into_iter().filter(|p| fresh(p, now)) {
         let word = text(p, "status");
         let colour = match word.to_ascii_lowercase().as_str() {
             "major_outage" => Colour::Red,
@@ -216,16 +238,15 @@ fn service(c: &Ctx, out: &mut Vec<Line>) {
         let mut line = format!("{name}: {}", word.replace('_', " "));
         if let Some(i) = incident {
             line += &format!(" - {}", text(i, "name"));
-            if let Some(since) = ms(get(Some(i), "since")).and_then(Instant::from_timestamp_millis)
+            if let Some(since) =
+                millis(get(Some(i), "since")).and_then(Instant::from_timestamp_millis)
             {
                 line += &format!(" (since {})", c.culture().hh_mm(&c.zone.wall(since)));
             }
         }
-        if !link.is_empty() {
-            line += &format!(" {DOT} {link}");
-        }
-        out.push(one(format!("  status  {line}"), colour));
+        all.push((line, link, colour));
     }
+    all
 }
 
 /// The chats the limit or a 529 cut off that nothing is queued for.

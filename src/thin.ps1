@@ -6,19 +6,6 @@
 # line. The param blocks and the exe's own table are held to each other by
 # tests/sections/thin.ps1.
 
-function Get-ChatCliPath {
-    # The version-stable copy, else this version's own, beside the script.
-    # CHATQ_CLI names another exe, for the tests.
-    if ($env:CHATQ_CLI) { return $env:CHATQ_CLI }
-    $leaf = if ($script:ChatqIsWindows) { 'chatq-cli.exe' } else { 'chatq-cli' }
-    $own = $null
-    foreach ($v in 'current', $script:ChatVersion) {
-        $own = [System.IO.Path]::Combine([string]$script:ChatRoot, 'bin', $v, [string]$script:ChatqNativeTarget, $leaf)
-        if (Test-ChatqNativeRunnable $own) { return $own }
-    }
-    return $own
-}
-
 function ConvertTo-ChatCliRequest {
     # The request as JSON: what was typed, and where from. A switch goes as
     # true or false, a list as a list; PowerShell's common parameters stay
@@ -31,6 +18,7 @@ function ConvertTo-ChatCliRequest {
             $v = $Bound[$k]
             if ($v -is [System.Management.Automation.SwitchParameter]) { $a[$k] = [bool]$v.IsPresent }
             elseif ($v -is [array]) { $a[$k] = [string[]]$v }
+            elseif ($v -is [bool]) { $a[$k] = $v }
             elseif ($v -is [int]) { $a[$k] = [int]$v }
             elseif ($v -is [double]) { $a[$k] = [double]$v }
             else { $a[$k] = [string]$v }
@@ -135,7 +123,7 @@ function Invoke-ChatCli {
 function Get-ChatCliCompletion {
     # Tab's rows from `chatq-cli complete <What>`; nothing, and silently,
     # where the exe is not there. Its JSON is ASCII, so no encoding is set.
-    param([string]$What, [string]$Word)
+    param([string]$What, [string]$Word, [hashtable]$More)
     Set-StrictMode -Off
     # as in Invoke-ChatCli: the rows stand whatever a caller's preferences are
     $ErrorActionPreference = 'Continue'
@@ -145,7 +133,9 @@ function Get-ChatCliCompletion {
     # a Tab is no command: the last one's exit code stays
     $code = $global:LASTEXITCODE
     try {
-        $how = Get-ChatCliArgs (ConvertTo-ChatCliRequest 'complete' @{ word = $Word })
+        $ask = @{ word = $Word }
+        if ($More) { $ask += $More }
+        $how = Get-ChatCliArgs (ConvertTo-ChatCliRequest 'complete' $ask)
         $rows = ((& $exe complete $What @how 2>$null) -join '') | ConvertFrom-Json
     }
     catch { return }

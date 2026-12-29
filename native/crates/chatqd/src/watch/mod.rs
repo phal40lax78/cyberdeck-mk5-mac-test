@@ -33,7 +33,9 @@ use chatq_core::clifind::{cmp_version, parse_version};
 use chatq_core::config::read_config;
 use chatq_core::culture::Culture;
 use chatq_core::fsx::{read_json, save_text, try_lock};
-use chatq_core::launch::{ack_pending, ack_pending_id, record_strike, write_last};
+use chatq_core::launch::{
+    ack_pending, ack_pending_id, claim_fuse_alert, record_strike, write_last,
+};
 use chatq_core::log::add_log_line;
 use chatq_core::paths::Paths;
 use chatq_core::state::WatchState;
@@ -151,6 +153,32 @@ pub(crate) fn start_watcher(root: &str, seams: Seams) {
     spawn::respawn(&ctx);
 }
 
+/// A blown fuse said to the phone by a one-shot (chatq-cli's `shell-start`),
+/// once per blown fuse ([claim_fuse_alert]): the watcher's own dying page,
+/// its channel read now.
+pub(crate) fn fuse_alert(root: &str, version: &str) {
+    let p = Paths::new(root);
+    if !claim_fuse_alert(&p, version, Utc::now()) {
+        return;
+    }
+    let fl = Flavour::from_exe(&host_ps());
+    let logs = p.log_dir();
+    let log = move |t: &str| {
+        let _ = add_log_line(&logs, "chatqd.log", t, Utc::now());
+    };
+    log(&format!(
+        "the watcher failed 3 times for {version} and is not started again"
+    ));
+    let pager = Pager::load(
+        &read_config(&p.config(), fl),
+        fl,
+        Culture::invariant(),
+        Arc::new(ChatqdTransport::new(Seams::load().alert_capture)),
+        Arc::new(log),
+    );
+    pager::fuse_page(Some(&pager), version);
+}
+
 /// The PowerShell a one-shot names as its host: Windows PowerShell on
 /// Windows, elsewhere pwsh at its usual places (a Mac app's PATH names
 /// neither), as the overlay looks for it.
@@ -205,7 +233,7 @@ fn ignored_ps_words(cfg: &Value, env: impl Iterator<Item = (String, String)>) ->
 }
 
 /// The version rule of
-/// [Restart-ChatBackground](src/discoverability.ps1): whoever finds a
+/// PowerShell's old Restart-ChatBackground: whoever finds a
 /// watcher older than itself asks it to hand over after its current job; a
 /// newer one, or one whose version does not read, is left alone.
 fn ask_older_to_restart(p: &Paths, mine: &str) -> bool {

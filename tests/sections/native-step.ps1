@@ -99,7 +99,7 @@ $nsPnWant = [ordered]@{
     hook    = 'ask.ps1: Test-ChatqAskHookAlive .ProcessName', 'ask.ps1: Test-ChatqAskHookAlive a process name'
     # the watcher's own image, from the pid in its pid file: never an ancestor,
     # so a chatqd above a CLI changes nothing for them
-    watcher = 'watcher.ps1: Test-ChatqNativeAlive .ProcessName', 'discoverability.ps1: Get-ChatDoctorChecks .ProcessName'
+    watcher = 'watcher.ps1: Test-ChatqNativeAlive .ProcessName'
     # no test at all: the sign-in's start
     other   = 'shell.ps1: Get-ChatShellSignInAt a process name'
 }
@@ -109,7 +109,7 @@ $nsPnGot = & $nsPnScan @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Fil
 $nsPnNew = @($nsPnGot.Keys | Where-Object { -not $nsPnList.ContainsKey($_) } | Sort-Object)
 $nsPnGone = @($nsPnList.Keys | Where-Object { -not $nsPnGot.ContainsKey($_) } | Sort-Object)
 Check 'the parent-name audit: every test of a process by its name, and every read of a parent, in src\ is listed with its class; one not listed, or listed and gone, fails' (
-    -not $nsPnNew -and -not $nsPnGone -and $nsPnGot.Count -ge 9) "$($nsPnGot.Count) found; new: $($nsPnNew -join '; ') / gone: $($nsPnGone -join '; ')"
+    -not $nsPnNew -and -not $nsPnGone -and $nsPnGot.Count -ge 8) "$($nsPnGot.Count) found; new: $($nsPnNew -join '; ') / gone: $($nsPnGone -join '; ')"
 
 # the check itself: each way of testing a name or reading a parent, planted in
 # a file, is found, and found as not listed

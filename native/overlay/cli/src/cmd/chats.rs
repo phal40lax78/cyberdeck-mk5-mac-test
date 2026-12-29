@@ -1192,34 +1192,18 @@ pub fn clean(r: &Request) -> i32 {
 
 // ---------------------------------------------------------------- Tab
 
-/// (value, text, tip) rows: the titles and ids of this project's chats, or
-/// of the archive's.
-pub fn titles(r: &Request, archived: bool, word: &str) -> Vec<(String, String, String)> {
+/// (value, text, tip) rows of the archive's chats, for chatrestore.
+pub fn archived_titles(r: &Request, word: &str) -> Vec<(String, String, String)> {
     let w = world(r);
     let word = word.trim_matches(['\'', '"']).to_lowercase();
     let quote = |t: &str| format!("'{}'", t.replace('\'', "''"));
-    let hit = |title: &str, id: &str| {
-        title.to_lowercase().contains(&word) || id.to_lowercase().starts_with(&word)
-    };
-    if archived {
-        return archive_rows(&w)
-            .into_iter()
-            .filter(|x| hit(&x.title, &x.id))
-            .take(25)
-            .map(|x| (quote(&x.title), x.title.clone(), x.provider))
-            .collect();
-    }
-    // Tab reads the index as it is: no sync, which can take seconds
-    let bytes = std::fs::read(&w.env.index_path).unwrap_or_default();
-    let mut rows = read_index(&bytes, w.fl).unwrap_or_default();
-    rows.sort_by(|a, b| b.when.cmp(&a.when));
-    rows.into_iter()
-        .filter(|x| !x.hidden && !x.title.is_empty() && hit(&x.title, &x.id))
-        .take(25)
-        .map(|x| {
-            let tip = format!("{} {} {}", x.provider, age(&x.when, w.fl), x.id);
-            (quote(&x.title), x.title, tip)
+    archive_rows(&w)
+        .into_iter()
+        .filter(|x| {
+            x.title.to_lowercase().contains(&word) || x.id.to_lowercase().starts_with(&word)
         })
+        .take(25)
+        .map(|x| (quote(&x.title), x.title.clone(), x.provider))
         .collect()
 }
 

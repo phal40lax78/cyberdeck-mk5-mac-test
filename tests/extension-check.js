@@ -6564,6 +6564,26 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
     steps.length = 0;
     const r5s = await up(ext70);
     check('setUp: an older package leaves a newer copy alone', r5s === 'newer' && diskText().includes("'0.7.1'") && steps.length === 0, r5s);
+    // the way back: a click on an older package asks, and puts it over
+    {
+        const asked = [];
+        let pick = false;
+        stub.window.showWarningMessage = async (m, o, button) => { asked.push(button); warned.push(m); return pick ? button : undefined; };
+        steps.length = 0;
+        const no = await up(ext70, true);
+        const kept = diskText().includes("'0.7.1'");
+        pick = true;
+        steps.length = 0; said.length = 0;
+        const yes = await up(ext70, true);
+        check('setUp: asked for by hand, an older package asks before it replaces a newer copy - no leaves it, yes puts it over, and runs the profile step as an update',
+            no === 'newer' && kept && yes === 'update' && diskText().includes("'0.7.0'") && coreText().includes('0.7.0') && steps.join() === 'update' &&
+            asked[0] === 'Install 0.7.0' && said.some(m => m.includes('0.7.0')), no + ' ' + yes + ' ' + steps.join() + ' ' + asked.join('|') + ' ' + said.join('|'));
+        stub.window.showWarningMessage = async (m) => { warned.push(m); };
+        // and back, for what follows
+        steps.length = 0;
+        await up(ext71);
+        steps.length = 0;
+    }
     fs.writeFileSync(path.join(tool, su.LOADER), "$script:ChatVersion = '0.9.0-dev'\r\n");
     warned.length = 0;
     const u1 = await up(ext70);
@@ -6619,15 +6639,47 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
         const realIs = su._isPowerShell;
         let alive = true;
         su._isPowerShell = (pid) => pid === 4242 && alive;
-        const stuck = await su._retire(fresh, over, () => { }, { waitMs: 60, pollMs: 10 });
+        // the watcher's lock, held or not: Windows refuses node the open
+        const realOpen = su._openForWrite;
+        let held = true;
+        su._openForWrite = (p) => { if (held && path.basename(p) === 'watcher.lock') throw Object.assign(new Error('held'), { code: 'EBUSY' }); };
+        const win = { waitMs: 60, pollMs: 10, platform: 'win32' };
+        const stuck = await su._retire(fresh, over, () => { }, win);
         check('retire: while the old PowerShell watcher runs on, it is asked to stop and its files stay',
             stuck.length === 0 && has('src/overlay-host.ps1') && has('src/native-step.ps1') && fs.readFileSync(path.join(over, 'data', 'stop'), 'utf8') === 'stop', stuck.join());
         let thereWhenEnded = false;
         setTimeout(() => { thereWhenEnded = has('src/overlay-host.ps1'); alive = false; }, 80);
-        const gone = await su._retire(fresh, over, () => { }, { waitMs: 5000, pollMs: 10 });
+        const gone = await su._retire(fresh, over, () => { }, { waitMs: 5000, pollMs: 10, platform: 'win32' });
         check('retire: once it has ended, the retired parts go - never an unknown file, a listed one or anything in data/',
             thereWhenEnded && gone.slice().sort().join() === 'native-step,overlay-host' && !has('src/overlay-host.ps1') && !has('src/native-step.ps1') &&
             has('src/core.ps1') && has('src/mine.ps1') && has('data/overlay-host.ps1'), thereWhenEnded + ' ' + gone.join());
+        // a stale watcher.pid: its number is a terminal's now, or this process's
+        const left = async (opts) => {
+            put(over, 'src/agyhub.ps1');
+            fs.rmSync(path.join(over, 'data', 'stop'), { force: true });
+            const went = await su._retire(fresh, over, () => { }, opts);
+            return went.join() === 'agyhub' && !has('data/stop');
+        };
+        alive = true;
+        held = false;
+        check('retire: a PowerShell under a stale watcher.pid, the watcher\'s lock free, is not asked or waited for', await left(win));
+        held = true;
+        su._isPowerShell = () => true;
+        put(over, 'data/watcher.pid', String(process.pid));
+        check('retire: this process\'s own number in watcher.pid is no watcher', await left(win));
+        put(over, 'data/watcher.pid', '4242');
+        // a Mac's lock is not node's to see: the command line says
+        const realCommand = su._commandOf;
+        const mac = { waitMs: 60, pollMs: 10, platform: 'darwin' };
+        su._commandOf = () => '/usr/local/bin/pwsh -NoLogo';
+        const terminal = await left(mac);
+        su._commandOf = () => 'pwsh -NoProfile -EncodedCommand ' + Buffer.from('. s; Invoke-ChatqWatchLoop', 'utf16le').toString('base64');
+        put(over, 'src/agyhub.ps1');
+        const waited = await su._retire(fresh, over, () => { }, mac);
+        check('retire: on a Mac a terminal under that number is left be, the watcher\'s command line waited for',
+            terminal && waited.length === 0 && has('src/agyhub.ps1') && has('data/stop'), terminal + ' ' + waited.join());
+        su._commandOf = realCommand;
+        su._openForWrite = realOpen;
         su._isPowerShell = realIs;
         check('retire: this process, which is node, is no PowerShell', su._isPowerShell(process.pid) === false);
     }
@@ -7172,6 +7224,45 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
     check('cli: after a copy chatq-cli is asked --version once; one that does not start is said, warned once and logged, and a package without it is not asked',
         clBlocked === false && clAgain === false && clFine === true && clNone === true && clRan.join() === 'chatq-cli.exe --version' && clSaid.length === 1 &&
         /chatq-cli\.exe is missing or Windows blocked it \(it is not signed\)/.test(clSaid[0]) && binLog.some(m => /blocked it/.test(m)), clRan.join() + ' | ' + clSaid.join() + ' | ' + binLog.join());
+
+    // a rename Windows holds locked is tried again with a growing wait; the
+    // exes of an update are asked their version first; a click may put an
+    // older version over a newer one
+    {
+        const realRen = su._rename, realSleep = su._sleep;
+        const waits = [];
+        let refusals = 3;
+        const hr = path.join(sbx, 'held-rename');
+        fs.mkdirSync(hr, { recursive: true });
+        fs.writeFileSync(path.join(hr, 'from'), 'new');
+        su._sleep = (ms) => waits.push(ms);
+        su._rename = (a, b) => { if (refusals-- > 0) { const e = new Error('EPERM: held'); e.code = 'EPERM'; throw e; } realRen(a, b); };
+        su._put(path.join(hr, 'from'), path.join(hr, 'to'));
+        const first = waits.join();
+        waits.length = 0;
+        su._rename = () => { const e = new Error('EBUSY: held'); e.code = 'EBUSY'; throw e; };
+        let gave = '';
+        try { su._put(path.join(hr, 'from'), path.join(hr, 'to2')); } catch (e) { gave = e.code; }
+        const second = waits.join();
+        waits.length = 0;
+        try { su._stablePut(path.join(hr, 'from'), path.join(hr, 'to3')); } catch (e) { gave += ' ' + e.code; }
+        su._rename = realRen; su._sleep = realSleep;
+        check('setup: a rename held locked is tried again, 100 ms doubling to 3.2 s, then given up with no .new left; stableExe\'s own is not retried',
+            first === '100,200,400' && read(path.join(hr, 'to')) === 'new' && second === '100,200,400,800,1600,3200' && gave === 'EBUSY EBUSY' && waits.length === 0 &&
+            !fs.readdirSync(hr).some(n => n.endsWith('.new')), first + ' | ' + second + ' | ' + gave + ' | ' + waits.join());
+
+        const realRun2 = su._run;
+        const ask = mkBinPayload(path.join(sbx, 'askbin'), '0.7.1');
+        su._run = async () => ({ ok: false, why: 'blocked' });
+        const blocked = await su._blockedPayload(ask, '0.7.1', () => { }, 'win32');
+        su._run = async () => ({ ok: false, why: 'timeout' });
+        const slow = await su._blockedPayload(ask, '0.7.1', () => { }, 'win32');
+        su._run = async () => ({ ok: true });
+        const fine = await su._blockedPayload(ask, '0.7.1', () => { }, 'win32');
+        su._run = realRun2;
+        check('setup: a package whose program does not run is said before an update replaces anything; a slow one is not a blocked one',
+            /chatq-overlay\.exe in this extension does not run on this PC/.test(blocked) && slow === '' && fine === '', blocked + ' | ' + slow + ' | ' + fine);
+    }
 
     // the profile step itself, with PowerShell stood in for: hosts A and B,
     // what each answers, and every command recorded

@@ -94,7 +94,7 @@ try {
     $env:PATH = "$cvBin;$cvSys"
     $env:FAKE_VERSION = 'codex-cli 0.150.0'
     $cvOld = Get-ChatqCliReport codex
-    $cvSaid = Write-ChatCliReport 6>&1 | Out-String -Width 400
+    $cvSaid = Invoke-ChatCli install-finish @{ NoRestart = $true } *>&1 | Out-String -Width 400
     $cvRow = @(chatproviders | Where-Object { $_.Provider -eq 'codex' })[0]
     Check 'an older codex on PATH: picked, its version read from its own --version, and warned about beside the extension''s' (
         $cvOld.Path -eq $cvPathExe -and $cvOld.From -eq 'PATH' -and $cvOld.Version -eq '0.150.0' -and $cvOld.Bundled -eq $cvBundled -and

@@ -157,6 +157,11 @@ pub fn foreground(root: &str, ps: &str, culture: Option<String>, held: &mut dyn 
     watch::foreground(args, held)
 }
 
+/// A blown fuse's phone alert, once per blown fuse ([watch::fuse_alert]).
+pub fn fuse_alert(root: &str, version: &str) {
+    watch::fuse_alert(root, version);
+}
+
 /// `unfuse --root R`: the strike fuse cleared, for the callers who ask for a
 /// watcher by hand. 1 where fuse.json cannot be removed.
 fn unfuse(args: &[String]) -> ExitCode {

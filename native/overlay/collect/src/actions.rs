@@ -576,7 +576,7 @@ fn standing_wanted(cfg: &Map<String, Value>) -> bool {
 /// [Start-ChatqReplyStanding](src/phone-down.ps1): replies.json marked as
 /// standing where the config wants it. A lock not had, a file that will not
 /// read and a save that fails are false, as its `catch`.
-fn reply_standing(env: &ActEnv, cfg: &Map<String, Value>) -> bool {
+pub fn reply_standing(env: &ActEnv, cfg: &Map<String, Value>) -> bool {
     if !standing_wanted(cfg) {
         return false;
     }

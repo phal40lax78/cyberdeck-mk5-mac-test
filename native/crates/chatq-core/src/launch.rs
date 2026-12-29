@@ -515,6 +515,24 @@ pub fn clear_fuse(p: &Paths) -> std::io::Result<()> {
     }
 }
 
+/// A blown fuse's phone alert claimed: true for one caller alone, the first
+/// to find the fuse of `version` blown and not yet said. `alerted` is set
+/// under launch.lock before the alert goes, so a launch meanwhile says
+/// nothing ([Send-ChatqNativeFuseAlert](src/watcher.ps1)).
+pub fn claim_fuse_alert(p: &Paths, version: &str, now: Instant) -> bool {
+    let _held = launch_lock(p);
+    if !fuse_blown(p, version, now) {
+        return false;
+    }
+    let (strikes, alerted) = fuse_for(p, version);
+    !alerted
+        && save_text(
+            &p.fuse(),
+            &pretty(&json!({"version": version, "strikes": strikes, "alerted": true})),
+        )
+        .is_ok()
+}
+
 /// 3 strikes within 24 h for the same version: PowerShell until the version
 /// changes or fuse.json is deleted.
 pub fn fuse_blown(p: &Paths, version: &str, now: Instant) -> bool {
@@ -1049,7 +1067,11 @@ mod tests {
             record_strike(&p, "1.0.1", "crash", None, now).unwrap();
         }
         assert!(fuse_blown(&p, "1.0.1", now));
+        assert!(!claim_fuse_alert(&p, "1.0.0", now), "not the blown one");
+        assert!(claim_fuse_alert(&p, "1.0.1", now));
+        assert!(!claim_fuse_alert(&p, "1.0.1", now), "one caller alone");
         clear_fuse(&p).unwrap();
+        assert!(!claim_fuse_alert(&p, "1.0.1", now), "nothing blown");
         assert!(!fuse_blown(&p, "1.0.1", now), "cleared by hand");
         clear_fuse(&p).unwrap();
     }

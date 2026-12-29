@@ -554,6 +554,9 @@ Check 'a Copilot chat is named, then refused' ($r.Error -like '*Copilot*') $r.Er
 $r = Resolve-ChatqTarget 'zzqx nothing like it'
 Check 'a guess is never a Copilot chat' ($r.Row -and $r.Row.Provider -ne 'copilot') "$($r.Row.Provider)"
 
+# Tab's rows are chatq-cli's (`complete`): every check of them needs -Cli
+if (-not $suiteCli) { Write-Host '  skip  Tab''s rows of a chat''s title and the cycler''s - no -Cli <exe> given' -ForegroundColor Yellow }
+else {
 function Complete([string]$Cmd, [string]$Param, [string]$Word, [hashtable]$Bound = @{}) {
     @(& $script:ChatTitleCompleter $Cmd $Param $Word $null $Bound)
 }
@@ -567,9 +570,9 @@ Check 'a title that looks like hex still completes' (@(Complete 'chatrm' 'Target
 $sq = @(Complete 'chatq' 'Target' 'Don')[0].CompletionText
 $sqOk = try { (& ([scriptblock]::Create($sq))) -eq $tSmart } catch { $false }
 Check 'a typographic apostrophe is quoted so it survives' $sqOk $sq
-$byId = $false
-Check 'Tab cycling skips a subagent chat' (@(Get-ChatCycleRows 'Hidden sub' ([ref]$byId)).Count -eq 0)
-Check 'chatq cycling skips Copilot, chatrm cycling does not' (@(Get-ChatCycleRows 'Copilot' ([ref]$byId) -Queue).Count -eq 0 -and @(Get-ChatCycleRows 'Copilot' ([ref]$byId)).Count -eq 1)
+Check 'Tab cycling skips a subagent chat' (@(Get-ChatCycleRows 'Hidden sub').Count -eq 0)
+Check 'chatq cycling skips Copilot, chatrm cycling does not' (@(Get-ChatCycleRows 'Copilot' -Queue).Count -eq 0 -and @(Get-ChatCycleRows 'Copilot').Count -eq 1)
+}
 Check 'a tail left mid-line comes off a chatq line' (("chatq 'Parser rewrite' (1h) #1/2 -Prompt 'x'" -replace $script:ChatMidTailPattern, '') -eq "chatq 'Parser rewrite' -Prompt 'x'")
 Check 'a zero-width cell is empty, not an error' ((Format-ChatCell 'abc' 0) -eq '' -and (Format-ChatCell 'abcdef' 2) -eq '..')
 Start-ChatGhostWatch
@@ -581,14 +584,22 @@ Check 'no ghost watch inside the background watcher' (-not (Test-ChatGhostWatch)
 Set-Variable -Name PROFILE -Value (Join-Path $sb 'profile.ps1')
 [System.IO.File]::WriteAllLines($PROFILE, [string[]]@('. "C:\x\chatrm\chatrm.ps1"', 'Set-Alias foo bar', '. "C:\x\chatq\chatq.ps1"', '. "C:\x\VS-code-chat-manager\VS-code-chat-manager.ps1"', '. "C:\x\claude-codex-chat-manager\claude-codex-chat-manager.ps1"'))
 $lineBefore = Test-ChatProfileLine
-# the watcher and overlay restart counted, not done: none runs here
-$rcWas = ${function:Restart-ChatBackground}
-$script:RestartCalls = 0
-${function:Restart-ChatBackground} = { $script:RestartCalls++ }
-chatinstall *> $null
-$lineAfter = Test-ChatProfileLine
-chatinstall -NoRestart *> $null
-${function:Restart-ChatBackground} = $rcWas
+# the rest of chatinstall is chatq-cli's (`install-finish`): every check of it
+# needs -Cli. A watcher runs as far as its lock says
+if (-not $suiteCli) { Write-Host '  skip  chatinstall''s version line, restart and no-overlay line - no -Cli <exe> given' -ForegroundColor Yellow }
+$ciHeld = [System.IO.File]::Open($script:ChatqLockPath, 'OpenOrCreate', 'ReadWrite', 'None')
+Remove-Item -LiteralPath $script:ChatqRestartPath -Force -EA SilentlyContinue
+try {
+    chatinstall -NoRestart *> $null
+    $lineAfter = Test-ChatProfileLine
+    $ciKept = Test-Path -LiteralPath $script:ChatqRestartPath
+    chatinstall *> $null
+    $ciMoved = Test-Path -LiteralPath $script:ChatqRestartPath
+}
+finally {
+    $ciHeld.Dispose()
+    Remove-Item -LiteralPath $script:ChatqRestartPath -Force -EA SilentlyContinue
+}
 # no overlay exe for this version on Windows: chatinstall ends with a line
 # that says so and what to do; with the exe staged it says nothing of it
 $ciNo = (@(chatinstall -NoRestart *>&1) | ForEach-Object { "$_" }) -join "`n"
@@ -601,7 +612,7 @@ $ciYes = (@(chatinstall -NoRestart *>&1) | ForEach-Object { "$_" }) -join "`n"
 Remove-Item -LiteralPath $ciBin -Force -EA SilentlyContinue
 if (-not $suiteChatqd) { Remove-Item -LiteralPath (Join-Path $script:ChatRoot 'bin') -Recurse -Force -EA SilentlyContinue }
 Check 'chatinstall on Windows ends with the no-overlay line and the fix when no exe is staged for this version, and says nothing of it when one is' (
-    -not $script:ChatqIsWindows -or ($ciNo -like "*no overlay on this PC for $($script:ChatVersion) - there is no chatq-overlay.exe for it*" -and
+    -not $suiteCli -or -not $script:ChatqIsWindows -or ($ciNo -like "*no overlay on this PC for $($script:ChatVersion) - there is no chatq-overlay.exe for it*" -and
         $ciNo -like '*install the VS Code extension, or put chatq-overlay.exe at *' -and $ciYes -notlike '*no overlay on this PC*')) "$ciNo / $ciYes"
 # the build stamp (data/build.json, from tools/install-local.ps1): Get-ChatBuildStamp
 # reads it only at the loader's own version, and never fails
@@ -635,12 +646,12 @@ $bsWith = (@(chatinstall -NoRestart *>&1) | ForEach-Object { "$_" }) -join "`n"
 Remove-Item -LiteralPath $bsLive -Force
 $bsWithout = (@(chatinstall -NoRestart *>&1) | ForEach-Object { "$_" }) -join "`n"
 Check 'chatinstall''s version line ends with the build when data/build.json is at this version, and has nothing added without one' (
-    $bsWith -like "*version $bsV - unchanged (working tree 0123456 + 3 changed, $bsWhen)*" -and $bsWithout -like "*version $bsV - unchanged`n*") "$bsWith / $bsWithout"
+    -not $suiteCli -or ($bsWith -like "*version $bsV - unchanged (working tree 0123456 + 3 changed, $bsWhen)*" -and $bsWithout -like "*version $bsV - unchanged`n*")) "$bsWith / $bsWithout"
 $pl = @(Get-Content -LiteralPath $PROFILE)
 $me = Join-Path $sb 'tool\Chat-Session-Agent-Mk5.ps1'
 Check 'one install line replaces chatrm''s, chatq''s and the loader''s under both its old names' (@($pl | Where-Object { $_ -match $script:ChatProfilePattern }).Count -eq 1 -and
     ($pl -join "`n").Contains($me) -and $pl -contains 'Set-Alias foo bar') ($pl -join ' | ')
-Check 'chatinstall moves a running watcher and overlay to this copy; -NoRestart, for the extension, leaves them' ($script:RestartCalls -eq 1) $script:RestartCalls
+Check 'chatinstall moves a running watcher to this copy; -NoRestart, for the extension, leaves it' (-not $suiteCli -or (-not $ciKept -and $ciMoved)) "$ciKept $ciMoved"
 chatuninstall *> $null
 $pl = @(Get-Content -LiteralPath $PROFILE)
 Check 'uninstall leaves the rest of the profile alone' ($pl.Count -eq 1 -and $pl[0] -eq 'Set-Alias foo bar') ($pl -join ' | ')
@@ -658,7 +669,7 @@ $cuStillHeld = Test-ChatqWatcherAlive
 $null = Wait-Job $cuLock -Timeout 30
 Remove-Job $cuLock -Force
 Remove-Item -LiteralPath $script:ChatqStopPath -Force -EA SilentlyContinue
-Check 'chatuninstall waits for the watcher''s lock past 10 s, and says it stopped once the lock is let go' ($cuHeld -and -not $cuStillHeld -and $cuSecs -ge 11 -and $cuWaited -like '*stopped the watcher*') "held $cuHeld, still held $cuStillHeld, $cuSecs s, $cuWaited"
+Check 'chatuninstall waits for the watcher''s lock past 10 s, and says it stopped once the lock is let go' ($cuHeld -and -not $cuStillHeld -and (-not $suiteCli -or ($cuSecs -ge 11 -and $cuWaited -like '*stopped the watcher*'))) "held $cuHeld, still held $cuStillHeld, $cuSecs s, $cuWaited"
 # chatuninstall in one edition takes the line out of the other's console
 # profile too, on Windows, backing it up; the sandbox's own $PROFILE above
 # names no other (Get-ChatUninstallProfiles)
@@ -722,15 +733,29 @@ Check 'chatuninstall -All -Preflight says preflight ok and changes nothing - the
 # one in another folder is another copy's
 [System.IO.File]::WriteAllLines($PROFILE, [string[]]@('Set-Alias foo bar', ". `"$(Join-Path (Join-Path $sb 'tool') $script:ChatLoaderBefore)`""))
 $olHere = Test-ChatProfileLine
-${function:Restart-ChatBackground} = { }
 chatinstall *> $null
-${function:Restart-ChatBackground} = $rcWas
 $olPl = @(Get-Content -LiteralPath $PROFILE)
 [System.IO.File]::WriteAllLines($PROFILE, [string[]]@(". `"$(Join-Path (Join-Path $sb 'elsewhere') $script:ChatLoaderBefore)`""))
 $olElse = Test-ChatProfileLine
 [System.IO.File]::WriteAllLines($PROFILE, [string[]]@('Set-Alias foo bar'))
 Check 'a profile line naming the old loader beside this copy counts as its own, and chatinstall rewrites it to the new name; one elsewhere does not count' (
     $olHere -and -not $olElse -and $olPl.Count -eq 2 -and $olPl[0] -eq 'Set-Alias foo bar' -and $olPl[1] -eq ". `"$me`"") "$olHere $olElse / $($olPl -join ' | ')"
+# the profile keeps its encoding, BOM, line ends and every other line, byte
+# for byte; the line is added once, after a line with no end of its own
+$peBad = @()
+foreach ($peEnc in [System.Text.UTF8Encoding]::new($false), [System.Text.UTF8Encoding]::new($true), [System.Text.Encoding]::Unicode) {
+    $peText = "# $([char]0xD55C)$([char]0xAE00) note`nSet-Alias foo bar"
+    $peWas = [byte[]]($peEnc.GetPreamble() + $peEnc.GetBytes($peText))
+    [System.IO.File]::WriteAllBytes($PROFILE, $peWas)
+    chatinstall -NoRestart *> $null
+    chatinstall -NoRestart *> $null
+    $peIs = [System.IO.File]::ReadAllBytes($PROFILE)
+    $peHead = $peIs.Length -gt $peWas.Length -and -not @(0..($peWas.Length - 1) | Where-Object { $peIs[$_] -ne $peWas[$_] }).Count
+    $peLines = @($peEnc.GetString($peIs) -split "`n" | Where-Object { $_ -match $script:ChatProfilePattern })
+    if (-not $peHead -or $peLines.Count -ne 1 -or $peEnc.GetString($peIs).Contains("`r")) { $peBad += "$($peEnc.WebName) $($peEnc.GetPreamble().Length): $peHead $($peLines.Count)" }
+}
+[System.IO.File]::WriteAllLines($PROFILE, [string[]]@('Set-Alias foo bar'))
+Check 'chatinstall keeps the profile''s encoding, BOM, line ends and other lines, and adds its line once' (-not $peBad) ($peBad -join '; ')
 # the default tool folder (Get-ChatDefaultRoot): the new name, unless it is
 # not there and the one from before 0.11.11 holds the tool
 $drHome = Join-Path $sb 'home-default'
@@ -892,6 +917,8 @@ Check 'a C# compile''s files go in a folder of its own in data/tmp, gone after, 
 
 # chatdoctor: a line for each check and the summary, a missing claude a fail
 # with its hint, and no secret from config.json anywhere in what it prints
+if (-not $suiteCli) { Write-Host '  skip  chatdoctor''s lines and the service status line - no -Cli <exe> given' -ForegroundColor Yellow }
+if ($suiteCli) {
 $cdCfgWas = Read-TestFile $script:ChatqConfigPath
 $cdClaudeWas = $env:CHATQ_CLAUDE
 $cdSecrets = 'TOPIC-SECRET-7731', 'KEY-SECRET-5520', 'JOIN-SECRET-9914', 'DEVICE-SECRET-1'
@@ -903,13 +930,13 @@ try {
     $cdProtect = { param($s) @{ value = (ConvertFrom-SecureString (ConvertTo-SecureString $s -AsPlainText -Force)); protected = $true } }
     Set-ChatqProp $cdCfg 'reply' ([pscustomobject]@{ on = $true; topic = (& $cdProtect $cdSecrets[0]); key = (& $cdProtect $cdSecrets[1]) })
     Save-ChatqJson $script:ChatqConfigPath $cdCfg
-    $cdAll = @(Get-ChatDoctorChecks)
+    $cdAll = @(Get-DoctorLines)
     $cdOk = chatdoctor *>&1 | Out-String -Width 300
     $env:CHATQ_CLAUDE = Join-Path $sb 'no-such-claude.exe'
     $cdMissing = chatdoctor *>&1 | Out-String -Width 300
     $cdCfg.reply.on = $false
     Save-ChatqJson $script:ChatqConfigPath $cdCfg
-    $cdOff = @(Get-ChatDoctorChecks | Where-Object { $_.Text -like 'phone:*' })
+    $cdOff = @(Get-DoctorLines | Where-Object { $_.Text -like 'phone:*' })
 }
 finally {
     $env:CHATQ_CLAUDE = $cdClaudeWas
@@ -931,6 +958,7 @@ Check 'chatdoctor: every warn and fail names what to run, and nothing it prints 
     $cdOk -match 'phone: a channel is set yes, paired no' -and $cdOk -match '(?m)^    -> chatnotify -Pair') $cdOk
 Check 'chatdoctor: unpaired with replies switched off is alerts only, a choice - ok, not a warn' (
     $cdOff.Count -eq 1 -and $cdOff[0].Tag -eq 'ok' -and $cdOff[0].Text -like '*paired no (replies off)') "$($cdOff | Out-String)"
+}
 Check 'chatdoctor is on the cheat sheet, has help, and the lazy shell has a stand-in for it' (
     (chat *>&1 | Out-String) -like '*chatdoctor*' -and (Get-Help chatdoctor).Synopsis -like 'Check the install*' -and 'chatdoctor' -in $script:ChatShellCommands) ''
 
@@ -977,7 +1005,7 @@ try {
     # no overlay running: not watched, whatever the file says
     Set-SvcOverlayFile (New-SvcState @(New-SvcProvider 'Claude' 'https://status.claude.com' 10 $svCc @($svInc)))
     $svGot.none = Get-ChatqServiceStatus
-    $svGot.noneDoc = @(Get-ChatDoctorChecks | Where-Object { $_.Text -like 'service status*' })
+    $svGot.noneDoc = @(Get-DoctorLines | Where-Object { $_.Text -like 'service status*' })
     Invoke-SvcOverlay {
         Set-SvcOverlayFile $null
         $svGot.nosvc = Get-ChatqServiceStatus
@@ -985,21 +1013,21 @@ try {
         $svGot.empty = Get-ChatqServiceStatus
         Set-SvcOverlayFile (New-SvcState @() -On $false -CheckedAgoSec $null)
         $svGot.off = Get-ChatqServiceStatus
-        $svGot.offDoc = @(Get-ChatDoctorChecks | Where-Object { $_.Text -like 'service status*' })
+        $svGot.offDoc = @(Get-DoctorLines | Where-Object { $_.Text -like 'service status*' })
         Set-SvcOverlayFile (New-SvcState @() -CheckedAgoSec $null)
         $svGot.unread = Get-ChatqServiceStatus
-        $svGot.unreadDoc = @(Get-ChatDoctorChecks | Where-Object { $_.Text -like 'service status*' })
+        $svGot.unreadDoc = @(Get-DoctorLines | Where-Object { $_.Text -like 'service status*' })
         Set-SvcOverlayFile (New-SvcState @() -Why 'status.claude.com: HTTP 503')
         $svGot.fail = Get-ChatqServiceStatus
-        $svGot.failDoc = @(Get-ChatDoctorChecks | Where-Object { $_.Text -like 'service status*' })
+        $svGot.failDoc = @(Get-DoctorLines | Where-Object { $_.Text -like 'service status*' })
         Set-SvcOverlayFile (New-SvcState @(New-SvcProvider 'Claude' 'https://status.claude.com' 700 $svCc @($svInc)) -CheckedAgoSec 650)
         $svGot.old = Get-ChatqServiceStatus
         Set-SvcOverlayFile (New-SvcState @(New-SvcProvider 'Claude' 'https://status.claude.com' 5 @(@{ name = 'Claude Code'; status = 'operational' }, @{ name = 'Claude API (api.anthropic.com)'; status = 'operational' })))
         $svGot.ok = Get-ChatqServiceStatus
-        $svGot.okDoc = @(Get-ChatDoctorChecks | Where-Object { $_.Text -like 'service status*' })
+        $svGot.okDoc = @(Get-DoctorLines | Where-Object { $_.Text -like 'service status*' })
         Set-SvcOverlayFile (New-SvcState @(New-SvcProvider 'Claude' 'https://status.claude.com' 5 $svCc @($svInc)))
         $svGot.inc = Get-ChatqServiceStatus
-        $svGot.incDoc = @(Get-ChatDoctorChecks | Where-Object { $_.Text -like 'service status*' })
+        $svGot.incDoc = @(Get-DoctorLines | Where-Object { $_.Text -like 'service status*' })
         # a reading 590 s old still counts, one 610 s old does not
         Set-SvcOverlayFile (New-SvcState @(New-SvcProvider 'Claude' 'https://status.claude.com' 590 $svCc @($svInc)))
         $svGot.s590 = Get-ChatqServiceStatus
@@ -1018,7 +1046,7 @@ try {
         # maintenance is dim and, for chatdoctor, nothing wrong; a status word nobody knows is no badge
         Set-SvcOverlayFile (New-SvcState @(New-SvcProvider 'Claude' 'https://status.claude.com' 5 @(@{ name = 'Claude Code'; status = 'under_maintenance' })))
         $svGot.maint = Get-ChatqServiceStatus
-        $svGot.maintDoc = @(Get-ChatDoctorChecks | Where-Object { $_.Text -like 'service status*' })
+        $svGot.maintDoc = @(Get-DoctorLines | Where-Object { $_.Text -like 'service status*' })
         Set-SvcOverlayFile (New-SvcState @(New-SvcProvider 'Claude' 'https://status.claude.com' 5 @(@{ name = 'Claude Code'; status = 'on_fire' })))
         $svGot.word = Get-ChatqServiceStatus
         # a second incident is counted, the first is the one named; a link not https is the page
@@ -1031,20 +1059,20 @@ try {
         $svOkCc = @(@{ name = 'Claude Code'; status = 'operational' })
         Set-SvcOverlayFile (New-SvcState @(New-SvcProvider 'Claude' 'https://status.claude.com' 5 $svCc @($svInc)) -Why 'status.openai.com: HTTP 503')
         $svGot.failInc = Get-ChatqServiceStatus
-        $svGot.failIncDoc = @(Get-ChatDoctorChecks | Where-Object { $_.Text -like 'service status*' })
+        $svGot.failIncDoc = @(Get-DoctorLines | Where-Object { $_.Text -like 'service status*' })
         Set-SvcOverlayFile (New-SvcState @(New-SvcProvider 'Claude' 'https://status.claude.com' 5 $svOkCc) -Why 'status.openai.com: HTTP 503')
         $svGot.failOk = Get-ChatqServiceStatus
-        $svGot.failOkDoc = @(Get-ChatDoctorChecks | Where-Object { $_.Text -like 'service status*' })
+        $svGot.failOkDoc = @(Get-DoctorLines | Where-Object { $_.Text -like 'service status*' })
         # the doctor of an overlay that is alive but writes no header.service, or an empty one
         Set-SvcOverlayFile $null
-        $svGot.nosvcDoc = @(Get-ChatDoctorChecks | Where-Object { $_.Text -like 'service status*' })
+        $svGot.nosvcDoc = @(Get-DoctorLines | Where-Object { $_.Text -like 'service status*' })
         Set-SvcOverlayFile ([ordered]@{})
-        $svGot.emptyDoc = @(Get-ChatDoctorChecks | Where-Object { $_.Text -like 'service status*' })
+        $svGot.emptyDoc = @(Get-DoctorLines | Where-Object { $_.Text -like 'service status*' })
         # the last reading over 10 minutes old: unreadable, and the doctor warns; asked 3 minutes ago with
         # nothing shown (the host dropped its readings) is only unread; a reading from the future (the
         # clock set back) is not shown, as service.rs fresh() has it
         Set-SvcOverlayFile (New-SvcState @(New-SvcProvider 'Claude' 'https://status.claude.com' 700 $svCc @($svInc)) -CheckedAgoSec 650)
-        $svGot.oldDoc = @(Get-ChatDoctorChecks | Where-Object { $_.Text -like 'service status*' })
+        $svGot.oldDoc = @(Get-DoctorLines | Where-Object { $_.Text -like 'service status*' })
         Set-SvcOverlayFile (New-SvcState @() -CheckedAgoSec 180)
         $svGot.recent = Get-ChatqServiceStatus
         Set-SvcOverlayFile (New-SvcState @(New-SvcProvider 'Claude' 'https://status.claude.com' -60 $svCc @($svInc)) -CheckedAgoSec 5)
@@ -1053,7 +1081,7 @@ try {
         Set-SvcOverlayFile (New-SvcState @(
                 (New-SvcProvider 'Claude' 'https://status.claude.com' 5 $svCc @($svInc)),
                 (New-SvcProvider 'Codex' 'https://status.openai.com' 5 @(@{ name = 'CLI'; status = 'partial_outage' }, @{ name = 'Codex API'; status = 'operational' }))))
-        $svGot.cliDoc = @(Get-ChatDoctorChecks | Where-Object { $_.Text -like 'service status*' })
+        $svGot.cliDoc = @(Get-DoctorLines | Where-Object { $_.Text -like 'service status*' })
         # what the host can leave empty: an incident with no since and no link has no "(since ...)" and the
         # page as its link; a provider with no label is named by its worst component
         $svBare = [ordered]@{ name = 'Elevated errors on Claude Code'; status = 'investigating'; impact = 'major'; link = ''; since = $null }
@@ -1088,7 +1116,8 @@ Check 'service status: maintenance is a dim item, an unknown status word no badg
     $svM.Tone -eq 'dim' -and $svM.Status -eq 'under_maintenance' -and $svGot.word.State -eq 'ok' -and $svGot.word.Items.Count -eq 0 -and
     $svTwo.Title -eq 'Elevated errors on Claude Code' -and $svTwo.Link -eq 'https://status.claude.com' -and $svTwo.Text -like "Claude Code: partial outage - Elevated errors on Claude Code (since $svSinceTxt) * https://status.claude.com") "$($svTwo.Text)"
 $svD = { param($l) @($l | ForEach-Object { "$($_.Tag)|$($_.Text)|$($_.Hint)" }) -join ' ; ' }
-Check 'chatdoctor: the service status line - not watched, off and not read yet are ok; could not be read is a warn that names the log; all operational is ok; an incident is a warn with the link under it; maintenance is ok' (
+if ($suiteCli) {
+    Check 'chatdoctor: the service status line - not watched, off and not read yet are ok; could not be read is a warn that names the log; all operational is ok; an incident is a warn with the link under it; maintenance is ok' (
     $svGot.noneDoc.Count -eq 1 -and $svGot.noneDoc[0].Tag -eq 'ok' -and $svGot.noneDoc[0].Text -like 'service status: not watched*' -and
     $svGot.offDoc.Count -eq 1 -and $svGot.offDoc[0].Tag -eq 'ok' -and $svGot.offDoc[0].Text -like 'service status: off*cyberdeck -ServiceStatus on*' -and
     $svGot.unreadDoc.Count -eq 1 -and $svGot.unreadDoc[0].Tag -eq 'ok' -and $svGot.unreadDoc[0].Text -like 'service status: not read yet*' -and
@@ -1096,10 +1125,13 @@ Check 'chatdoctor: the service status line - not watched, off and not read yet a
     $svGot.okDoc.Count -eq 1 -and $svGot.okDoc[0].Tag -eq 'ok' -and $svGot.okDoc[0].Text -like 'service status: all operational, checked ??:??' -and
     $svGot.incDoc.Count -eq 1 -and $svGot.incDoc[0].Tag -eq 'warn' -and $svGot.incDoc[0].Text -eq "service status: Claude Code: partial outage - Elevated errors on Claude Code (since $svSinceTxt)" -and $svGot.incDoc[0].Hint -eq 'https://stspg.io/fx0example' -and
     $svGot.maintDoc.Count -eq 1 -and $svGot.maintDoc[0].Tag -eq 'ok') "none $(& $svD $svGot.noneDoc) / off $(& $svD $svGot.offDoc) / unread $(& $svD $svGot.unreadDoc) / fail $(& $svD $svGot.failDoc) / ok $(& $svD $svGot.okDoc) / inc $(& $svD $svGot.incDoc) / maint $(& $svD $svGot.maintDoc)"
-Check 'chatdoctor: an overlay that runs but writes no or an empty header.service is not watched; a reading over 10 minutes old is a warn that names the log' (
+}
+if ($suiteCli) {
+    Check 'chatdoctor: an overlay that runs but writes no or an empty header.service is not watched; a reading over 10 minutes old is a warn that names the log' (
     $svGot.nosvcDoc.Count -eq 1 -and $svGot.nosvcDoc[0].Tag -eq 'ok' -and $svGot.nosvcDoc[0].Text -like 'service status: not watched*' -and
     $svGot.emptyDoc.Count -eq 1 -and $svGot.emptyDoc[0].Tag -eq 'ok' -and $svGot.emptyDoc[0].Text -like 'service status: not watched*' -and
     $svGot.oldDoc.Count -eq 1 -and $svGot.oldDoc[0].Tag -eq 'warn' -and $svGot.oldDoc[0].Text -eq 'service status: could not be read - the last reading is over 10 minutes old' -and $svGot.oldDoc[0].Hint -like '*overlay.log*') "nosvc $(& $svD $svGot.nosvcDoc) / empty $(& $svD $svGot.emptyDoc) / old $(& $svD $svGot.oldDoc)"
+}
 Check 'service status: asked 3 minutes ago with nothing shown and no why is unread, not "over 10 minutes old"; a reading from the future (clock set back) is not shown' (
     $svGot.recent.State -eq 'unread' -and -not $svGot.recent.Why -and $svGot.future.State -eq 'unread' -and $svGot.future.Items.Count -eq 0) "$($svGot.recent.State) $($svGot.recent.Why) / $($svGot.future.State)"
 Check 'service status: a failed page beside a fresh reading never clears it - an incident stays an incident with the link under it; all operational then is a warn that says what was not read' (
@@ -1107,9 +1139,11 @@ Check 'service status: a failed page beside a fresh reading never clears it - an
     $svGot.failIncDoc.Count -eq 1 -and $svGot.failIncDoc[0].Tag -eq 'warn' -and $svGot.failIncDoc[0].Text -like 'service status: Claude Code: partial outage - *' -and $svGot.failIncDoc[0].Hint -eq 'https://stspg.io/fx0example' -and
     $svGot.failOk.State -eq 'ok' -and $svGot.failOkDoc.Count -eq 1 -and $svGot.failOkDoc[0].Tag -eq 'warn' -and
     $svGot.failOkDoc[0].Text -eq 'service status: all operational for what was read, but status.openai.com: HTTP 503' -and $svGot.failOkDoc[0].Hint -like '*overlay.log*') "inc $(& $svD $svGot.failIncDoc) / ok $(& $svD $svGot.failOkDoc)"
-Check 'chatdoctor: two providers in trouble are a line each; one with no incident has its page under it' (
+if ($suiteCli) {
+    Check 'chatdoctor: two providers in trouble are a line each; one with no incident has its page under it' (
     $svGot.cliDoc.Count -eq 2 -and $svGot.cliDoc[0].Text -like 'service status: Claude Code: partial outage - *' -and
     $svGot.cliDoc[1].Tag -eq 'warn' -and $svGot.cliDoc[1].Text -eq 'service status: Codex CLI: partial outage' -and $svGot.cliDoc[1].Hint -eq 'https://status.openai.com') "cli $(& $svD $svGot.cliDoc)"
+}
 $svB = $svGot.bare.Items | Select-Object -First 1
 $svNl = $svGot.nolabel.Items | Select-Object -First 1
 Check 'service status: an incident with no since and no link has no "(since ...)" and the page as its link; a provider with no label is named by its worst component' (
@@ -1309,7 +1343,7 @@ foreach ($f in @(Get-ChildItem -LiteralPath (Join-Path $root 'tests\vectors\orac
     foreach ($d in $a.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { $orDefs[$d.Name] = $f.Name }
 }
 $orClash = @($orDefs.Keys | Where-Object { $gtDefs.ContainsKey($_) } | Sort-Object)
-$orMiss = @(@(foreach ($g in 'tests\vectors\jobs-create.ps1', 'tests\vectors\overlay-console.ps1', 'tests\vectors\overlay-panel.ps1', 'tests\m9\console-loopback.ps1') {
+$orMiss = @(@(foreach ($g in 'tests\vectors\jobs-create.ps1', 'tests\vectors\cli-complete.ps1', 'tests\m9\console-loopback.ps1') {
         $a = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $root $g), [ref]$null, [ref]$null)
         $own = @{}
         foreach ($d in $a.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { $own[$d.Name] = 1 }
@@ -1320,4 +1354,4 @@ $orMiss = @(@(foreach ($g in 'tests\vectors\jobs-create.ps1', 'tests\vectors\ove
     }) | Sort-Object -Unique)
 Check 'the frozen oracles define what the vector generators and the loopback call, and no part defines one again' (
     $orDefs.Count -ge 30 -and $orClash.Count -eq 0 -and $orMiss.Count -eq 0 -and
-    (@(Get-ChildItem -LiteralPath (Join-Path $root 'tests\vectors\oracle') -Filter '*.ps1').Count) -eq 3) "defined $($orDefs.Count); in a part too [$($orClash -join ',')]; called, defined nowhere [$($orMiss -join ',')]"
+    (@(Get-ChildItem -LiteralPath (Join-Path $root 'tests\vectors\oracle') -Filter '*.ps1').Count) -eq 4) "defined $($orDefs.Count); in a part too [$($orClash -join ',')]; called, defined nowhere [$($orMiss -join ',')]"

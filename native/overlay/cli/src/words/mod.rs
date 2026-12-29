@@ -4,12 +4,14 @@
 //! or switch this exe does not know exit 64 (an older exe answers so, which
 //! the extension reads). The words are no requests of the chat* commands
 //! (no `--req`): they take no text of a user's, so plain arguments do.
+//! `shell-start` is the shell's, not the extension's, and prints nothing.
 
 mod hostwork;
 mod jobs;
 pub(crate) mod overlay;
 mod phone;
 mod procs;
+mod shell;
 
 use crate::out;
 use crate::req;
@@ -37,6 +39,7 @@ const WORDS: &[(&str, &[&str])] = &[
     ("auto-continue", &[]),
     ("restart-background", &[]),
     ("host-work", &["claude", "host-pid", "host-start"]),
+    ("shell-start", &["ps"]),
 ];
 
 pub fn is_word(w: &str) -> bool {
@@ -122,11 +125,15 @@ pub fn run(word: &str, rest: &[&str]) -> i32 {
         "overlay-autostart" => overlay::autostart(&a),
         "restart-background" => overlay::restart_background(&a),
         "phone-setup" => phone::run(&a),
+        "shell-start" => shell::start(&a),
         _ => hostwork::run(&a),
     };
     match said {
         Ok(v) => {
-            out::line(&ascii(&v));
+            // shell-start says nothing: nothing reads it
+            if !v.is_null() {
+                out::line(&ascii(&v));
+            }
             0
         }
         Err(e) => {

@@ -179,7 +179,7 @@ $nwEsc = Format-ChatqNewChatTitle "$([char]27)[31mfix it$([char]7)`nmore"
 Check 'a first line with an ESC or BEL pasted in names the chat without them' ($nwEsc -eq '[31mfix it' -and $nwEsc -notmatch '[\x00-\x1f]') $nwEsc
 Check 'Tab offers no chat''s title as a new chat''s name, and still does without -New' (
     -not @(& $script:ChatTitleCompleter 'chatq' 'Target' 'Deadline' $null @{ New = '.' }).Count -and
-    @(& $script:ChatTitleCompleter 'chatq' 'Target' 'Deadline' $null @{}).Count)
+    (-not $suiteCli -or @(& $script:ChatTitleCompleter 'chatq' 'Target' 'Deadline' $null @{}).Count))
 foreach ($x in @(Get-ChatqJobs | Where-Object { $_.id -in @($nw.id, $nwRel.id, $nwEd.id, $nwCb.id) })) { chatqrm $x.seq -Force *> $null }
 # off Windows the sweep tries a path and a file: link every way
 $urWant = '/u/a%20b.png|/u/a b.png'

@@ -14,7 +14,7 @@ Section 'thin: the commands chatq-cli runs'
 $tnBase = Join-Path $sb 'thin'
 $tnRoot = Join-Path $tnBase 'root'
 $null = New-Item -ItemType Directory -Path (Join-Path $tnRoot 'data\queue'), (Join-Path $tnRoot 'data\logs') -Force
-$tnNames = 'chat', 'chatarchive', 'chatcache', 'chatchanges', 'chatclean', 'chatconsole', 'chatdigest', 'chatfind', 'chatindex', 'chatnotify', 'chatprompts', 'chatproviders', 'chatq', 'chatqlist', 'chatqlog', 'chatqrm', 'chatqrun', 'chatrestore', 'chatrm', 'chatrun', 'chatruns', 'chatusage', 'cyberdeck'
+$tnNames = 'chat', 'chatarchive', 'chatcache', 'chatchanges', 'chatclean', 'chatconsole', 'chatdigest', 'chatdoctor', 'chatfind', 'chatindex', 'chatnotify', 'chatprompts', 'chatproviders', 'chatq', 'chatqlist', 'chatqlog', 'chatqrm', 'chatqrun', 'chatrestore', 'chatrm', 'chatrun', 'chatruns', 'chatusage', 'cyberdeck'
 $tnCliWas = $env:CHATQ_CLI
 
 Check 'the thin commands keep their help' (

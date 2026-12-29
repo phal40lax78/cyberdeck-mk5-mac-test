@@ -23,8 +23,9 @@ $arTitles = & $arTab 'chatarchive Archive me'
 $arProv = & $arTab 'chatarchive -Provider co'
 $arSheet = (chat *>&1 | Out-String -Width 300)
 Check 'chatarchive: Tab fills its titles and -Provider, Enter fills a title typed in part, the cheat sheet and Get-Help name it' (
-    $arTitles -contains "'Archive me please'" -and ($arProv -join ',') -eq 'copilot,codex,copilotcli' -and
-    (Test-ChatPartialTarget 'chatarchive Archive me') -and -not (Test-ChatPartialTarget "chatarchive 'Archive me please'") -and
+    # the titles and the fill-in are chatq-cli's: only with -Cli
+    (-not $suiteCli -or ($arTitles -contains "'Archive me please'" -and (Test-ChatPartialTarget 'chatarchive Archive me'))) -and
+    ($arProv -join ',') -eq 'copilot,codex,copilotcli' -and -not (Test-ChatPartialTarget "chatarchive 'Archive me please'") -and
     $arSheet -like '*chatarchive ...*chatrestore brings it back*' -and $arSheet -notlike '*-Archive*' -and
     (Get-Help chatarchive).Synopsis -like '*chatrestore brings*') "$($arTitles -join ',') / $($arProv -join ',')"
 chatarchive 'Archive me please' -Force -NoWait *> $null

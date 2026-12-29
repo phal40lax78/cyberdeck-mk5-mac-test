@@ -111,7 +111,7 @@ pub fn reload_text(r: &Value) -> String {
 
 /// [Get-ChatqUnknownStatusText](src/live-chats.ps1) over header.unknownState
 /// (`{word, version}` per live chat with a word not known), its two lines.
-fn state_text(found: &[&Value]) -> String {
+pub fn state_text(found: &[&Value]) -> String {
     static UNSEEN: LazyLock<Regex> = LazyLock::new(|| {
         // past the BMP too: .NET sees each half of such a character as \p{C}
         Regex::new(r"[\p{C}\p{Zl}\p{Zp}\x{10000}-\x{10FFFF}]").expect("regex")

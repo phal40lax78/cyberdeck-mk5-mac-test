@@ -78,6 +78,15 @@ function Check([string]$Name, [bool]$Ok, $Detail) {
     if ($Ok) { $script:Pass++; Write-Host "  ok    $Name" -ForegroundColor Green }
     else { $script:Fail++; Write-Host "  FAIL  $Name  $Detail" -ForegroundColor Red }
 }
+# chatdoctor's lines as objects: most are chatq-cli's, so only with -Cli
+function Get-DoctorLines {
+    $all = New-Object System.Collections.Generic.List[object]
+    foreach ($l in @((chatdoctor *>&1 | Out-String -Width 4096) -split "`r?`n")) {
+        if ($l -match '^  (ok|warn|fail) +(.*)$') { $all.Add([pscustomobject]@{ Tag = $Matches[1]; Text = $Matches[2].TrimEnd(); Hint = $null }) }
+        elseif ($l -match '^    -> (.*)$' -and $all.Count) { $all[$all.Count - 1].Hint = $Matches[1].TrimEnd() }
+    }
+    return $all.ToArray()
+}
 function Section([string]$Name) { Write-Host ''; Write-Host "  $Name" -ForegroundColor Cyan }
 # A file as a section found it - $null when there was none - and put back
 # just so: written again, or removed again. $Text stays untyped: [string]

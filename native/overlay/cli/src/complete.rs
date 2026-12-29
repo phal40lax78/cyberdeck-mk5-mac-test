@@ -1,6 +1,7 @@
 //! `complete <what>`: the rows a PowerShell completer turns into
 //! CompletionResults, as ASCII JSON so no console encoding touches them.
 
+use crate::cmd::tab;
 use crate::out;
 use crate::req::Request;
 use chatq_core::jobs;
@@ -45,6 +46,12 @@ fn job_rows(all: &[Value], word: &str) -> Vec<Value> {
         .collect()
 }
 
+fn triples(all: tab::Rows) -> Vec<Value> {
+    all.iter()
+        .map(|(value, text, tip)| row(value, text, tip))
+        .collect()
+}
+
 pub fn run(r: &Request, what: &str) -> i32 {
     let word = r.text("word");
     let rows = match what {
@@ -56,10 +63,12 @@ pub fn run(r: &Request, what: &str) -> i32 {
             .iter()
             .map(|l| row(l, l, l))
             .collect(),
-        "chats" | "archived" => crate::cmd::chats::titles(r, what == "archived", word)
-            .iter()
-            .map(|(value, text, tip)| row(value, text, tip))
-            .collect(),
+        "titles" => triples(tab::titles(r, word)),
+        "cycle" => triples(tab::cycle(r, word)),
+        "partial" => triples(tab::partial(r, word)),
+        "age" => triples(tab::row_age(r, word)),
+        "prompts" => triples(tab::saved(r, word)),
+        "archived" => triples(crate::cmd::chats::archived_titles(r, word)),
         _ => return 64,
     };
     out::line(&ascii(&Value::Array(rows)));

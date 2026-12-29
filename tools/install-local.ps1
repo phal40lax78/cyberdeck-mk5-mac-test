@@ -175,9 +175,14 @@ function Remove-RetiredParts([string]$Folder, [string]$Payload) {
     $old = {
         $n = 0
         try { $n = [int]([IO.File]::ReadAllText((Join-Path $Folder 'data\watcher.pid'))).Trim() } catch {}
-        if ($n -le 0) { return $false }
+        # as install.ps1: a stale number is some terminal's by now, and the
+        # watcher is the one that holds watcher.lock
+        if ($n -le 0 -or $n -eq $PID) { return $false }
         $p = Get-Process -Id $n -ErrorAction SilentlyContinue
-        return [bool]($p -and $p.ProcessName -match '^(powershell|pwsh)$')
+        if (-not ($p -and $p.ProcessName -match '^(powershell|pwsh)$')) { return $false }
+        $lock = Join-Path $Folder 'data\watcher.lock'
+        if (-not [IO.File]::Exists($lock)) { return $false }
+        try { [IO.File]::Open($lock, 'Open', 'ReadWrite', 'None').Dispose(); return $false } catch { return $true }
     }
     if (& $old) {
         Write-Host '  asking the old PowerShell watcher to stop - after the job it is running, if any'

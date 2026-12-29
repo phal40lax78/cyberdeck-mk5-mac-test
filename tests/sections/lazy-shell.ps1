@@ -275,12 +275,16 @@ Out-Lz after (& $lzState)
         ($lzEnv -join ',') -eq 'CHATQ_WATCHER=False|True,CHATQ_OVERLAY=False|True,CHATQ_ALLPARTS=False|True,CLAUDECODE=False|True' -and
         $lzEager.state -eq 'False|True|True') "$($lzEnv -join ',') / $($lzEager.state)"
 
-    # The duties a shell's start runs (Start-ChatShellDuties), each against
-    # the cheap gate a lazy shell asks first (Test-ChatShellDuty): the tool
-    # loaded whole, the watcher's and the overlay's launches caught in their
-    # seams - the watcher's takes its lock, as a real one does - and each
-    # case's files written fresh. The gate may say yes where nothing acts
-    # (one load too many); never no where something does.
+    # The duties a shell's start runs (Start-ChatShellDuties, which starts
+    # chatq-cli shell-start), each against the cheap gate a lazy shell asks
+    # first (Test-ChatShellDuty): the tool loaded whole, the exe's starts
+    # caught in data/spawned.txt under its test root and the exe waited for,
+    # a fake overlay exe in bin/ for it to find, and each case's files
+    # written fresh. The gate may say yes where nothing acts (one short
+    # process too many); never no where something does. The last case is no
+    # exe at all: prompts waiting get one line a day.
+    if (-not $suiteCli) { Write-Host '  skip  lazy shell: a shell''s start - no -Cli <exe> given' -ForegroundColor Yellow }
+    else {
     $lzGateDir = New-LzCopy 'gate' $null
     $lzGate = Invoke-Lz $lzGateDir @'
 $env:CHATQ_WATCHER = '1'
@@ -292,8 +296,11 @@ function Get-ChatqWatcherEngine { @{ Engine = 'native'; Exe = 'chatqd'; Version 
 $global:lzP = Get-ChatShellPaths
 $global:lzHold = @()
 $global:lzDid = @()
-$script:ChatqSpawn = { $global:lzDid += 'watcher'; $global:lzHold += [System.IO.File]::Open($global:lzP.WatcherLock, 'OpenOrCreate', 'ReadWrite', 'None'); $true }
-$script:ChatOverlaySpawn = { $global:lzDid += 'overlay'; $true }
+$lzSpawned = [System.IO.Path]::Combine($ChatRoot, 'data', 'spawned.txt')
+$lzFake = [System.IO.Path]::Combine($ChatRoot, 'bin', $ChatVersion, [string]$ChatqNativeTarget, $(if ($ChatqIsWindows) { 'chatq-overlay.exe' } else { 'chatq-overlay' }))
+$null = [System.IO.Directory]::CreateDirectory((Split-Path -Parent $lzFake))
+[System.IO.File]::WriteAllText($lzFake, 'not a program')
+if (-not $ChatqIsWindows) { chmod +x $lzFake }
 $lzOff = '{"overlay":{"autoStart":false}'
 $lzReply = { param($r) $lzOff + ',"reply":' + $r + '}' }
 $lzSoon = [datetime]::UtcNow.AddHours(1).ToString('o')
@@ -351,12 +358,26 @@ foreach ($c in $lzCases) {
     $gate = Test-ChatShellDuty
     $was = if ([System.IO.File]::Exists($lzP.Replies)) { [System.IO.File]::ReadAllText($lzP.Replies) } else { $null }
     $global:lzDid = @()
+    [System.IO.File]::Delete($lzSpawned)
     $null = Start-ChatShellDuties *>&1
+    if ($script:ChatShellStartProc) { $null = $script:ChatShellStartProc.WaitForExit(60000) }
+    if ([System.IO.File]::Exists($lzSpawned)) {
+        foreach ($l in [System.IO.File]::ReadAllLines($lzSpawned)) { $global:lzDid += if ($l -like 'watcher*') { 'watcher' } else { 'overlay' } }
+    }
     $now = if ([System.IO.File]::Exists($lzP.Replies)) { [System.IO.File]::ReadAllText($lzP.Replies) } else { $null }
     if ($now -ne $was) { $global:lzDid += 'standing' }
     Out-Lz $c.N ('{0}|{1}' -f $gate, ((@($global:lzDid) | Sort-Object -Unique) -join '+'))
 }
 foreach ($h in $global:lzHold) { $h.Dispose() }
+# no exe: one line while prompts wait, not said again the same day, and
+# nothing said with none waiting
+foreach ($f in $lzP.Queue, $lzP.Native) { if ([System.IO.Directory]::Exists($f)) { [System.IO.Directory]::Delete($f, $true) } }
+[System.IO.File]::Delete($lzP.WatcherLock)
+$env:CHATQ_CLI = [System.IO.Path]::Combine($ChatRoot, 'no-such-chatq-cli')
+$lzNone = @(Start-ChatShellDuties *>&1) -join ' '
+$null = [System.IO.Directory]::CreateDirectory($lzP.Queue)
+[System.IO.File]::WriteAllText([System.IO.Path]::Combine($lzP.Queue, 'lz1.json'), '{"id":"lz1","state":"queued"}')
+Out-Lz blocked ('{0}|{1}|{2}' -f $lzNone, ((@(Start-ChatShellDuties *>&1) -join ' ').Trim()), (@(Start-ChatShellDuties *>&1) -join ' '))
 '@
     # what each case is expected to start, and so the gate's answer: yes
     # wherever something starts, and where the files cannot say - an
@@ -379,21 +400,26 @@ foreach ($h in $global:lzHold) { $h.Dispose() }
     $lzLost = @($lzWant.Keys | Where-Object { $lzGate[$_] -like 'False|?*' })
     Check 'a shell''s start: the gate a lazy shell asks says yes wherever the duties start the watcher, mark the phone''s listening or start the overlay, and no where none would' (
         -not $lzLost.Count -and ($lzGot -join ',') -eq (@($lzWant.Keys | ForEach-Object { "$_=$($lzWant[$_])" }) -join ',')) "lost $($lzLost -join ',') / $($lzGot -join ', ') / $(Get-LzDetail $lzGate)"
+    Check 'a shell''s start with no chatq-cli: one line while prompts wait, once a day, and none with nothing queued' (
+        $lzGate.blocked -eq '|chatq: 1 queued and nothing to send them - chatq-cli: it is missing. chatdoctor says more.|') "$($lzGate.blocked)"
 
-    # and in a real profile load: a gate that says yes loads the tool and
-    # runs the duties - here marking the phone's listening, the watcher's
-    # lock held so none starts - and one that says no leaves it to first use
+    # and in a real profile load: a gate that says yes starts shell-start -
+    # here marking the phone's listening, the watcher's lock held so none
+    # starts - and loads nothing; the next shell's gate then says no
     $lzDutyDir = New-LzCopy 'duty' '{"overlay":{"autoStart":false},"reply":{"on":true,"topic":"lz-topic","key":"lz-key","listen":"always"}}'
     $lzHeld = [System.IO.File]::Open((Join-Path $lzDutyDir 'data\watcher.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
     try {
-        $lzDuty = Invoke-Lz $lzDutyDir '. $PROFILE; Out-Lz state (& $lzState)'
+        $lzChild = '. $PROFILE; if ($ChatShellStartProc) { Out-Lz ran $ChatShellStartProc.WaitForExit(60000) }; Out-Lz state (& $lzState)'
+        $lzDuty = Invoke-Lz $lzDutyDir $lzChild
         $lzStanding = Read-TestFile (Join-Path $lzDutyDir 'data\replies.json')
-        $lzQuiet = Invoke-Lz $lzDutyDir '. $PROFILE; Out-Lz state (& $lzState)'
+        $lzQuiet = Invoke-Lz $lzDutyDir $lzChild
         $lzStanding2 = Read-TestFile (Join-Path $lzDutyDir 'data\replies.json')
     }
     finally { $lzHeld.Dispose() }
-    Check 'a profile''s load whose gate says yes loads the tool and runs the duties; once they are done, the next shell''s load stays lazy' (
-        $lzDuty.state -eq 'False|True|True' -and $lzStanding -match '"standing"\s*:\s*true' -and $lzQuiet.state -eq 'True|False|False' -and $lzStanding2 -eq $lzStanding) "$($lzDuty.state) / $lzStanding / $($lzQuiet.state) / $(Get-LzDetail $lzDuty)"
+    Check 'a profile''s load whose gate says yes starts chatq-cli for the duties and loads nothing; once they are done, the next shell''s load starts nothing' (
+        $lzDuty.ran -eq 'True' -and $lzDuty.state -eq 'True|False|False' -and $lzStanding -match '"standing"\s*:\s*true' -and
+        -not $lzQuiet.ran -and $lzQuiet.state -eq 'True|False|False' -and $lzStanding2 -eq $lzStanding) "$($lzDuty.state) / $lzStanding / $($lzQuiet.state) / $(Get-LzDetail $lzDuty)"
+    }
 
     # the same files, in a shell started to run a command - a program asking
     # PowerShell one thing at sign-in: no duty runs, lazy or whole

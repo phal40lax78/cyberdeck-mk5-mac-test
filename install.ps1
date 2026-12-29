@@ -29,6 +29,9 @@
 # ~/Tools/Chat-Session-Agent-Mk5. Where that does not exist and the folder
 # from before 0.11.11, ~/Tools/Charlie-and-the-chat-factory, holds the tool,
 # that one is updated, data/ and all (Get-ChatDefaultRoot decides the same).
+#
+# Set CHAT_MANAGER_VERSION = '1.2.3' to install that release instead of main,
+# scripts and exes both: the way back from a release that does not work.
 
 if (Get-Variable -Name IsLinux -ValueOnly -ErrorAction SilentlyContinue) {
     Write-Host '  Cyberdeck Mk.5 runs on Windows and Mac only for now - not on Linux. Nothing was installed.' -ForegroundColor Yellow
@@ -36,6 +39,18 @@ if (Get-Variable -Name IsLinux -ValueOnly -ErrorAction SilentlyContinue) {
 }
 
 $chatManagerUrl = 'https://github.com/phal40lax78/cyberdeck-mk5/archive/refs/heads/main.zip'
+if ($env:CHAT_MANAGER_VERSION) {
+    $chatManagerUrl = & {
+        param($Url, $Version)
+        if ($Version -notmatch '^v?(\d+\.\d+\.\d+)$') { return }
+        $Url -replace 'heads/main\.zip$', "tags/v$($Matches[1]).zip"
+    } $chatManagerUrl $env:CHAT_MANAGER_VERSION
+    if (-not $chatManagerUrl) {
+        Write-Host "  CHAT_MANAGER_VERSION is not a version like 1.2.3 - nothing was installed" -ForegroundColor Yellow
+        Remove-Variable chatManagerUrl -ErrorAction SilentlyContinue
+        return
+    }
+}
 $chatManagerDir = if ($env:CHAT_MANAGER_DIR) { $env:CHAT_MANAGER_DIR } else { Join-Path (Join-Path $HOME 'Tools') 'Chat-Session-Agent-Mk5' }
 $chatManagerWas = Join-Path (Join-Path $HOME 'Tools') 'Charlie-and-the-chat-factory'
 if (-not $env:CHAT_MANAGER_DIR -and -not (Test-Path -LiteralPath $chatManagerDir) -and
@@ -72,7 +87,7 @@ $chatManagerFrom = @(Get-ChildItem -LiteralPath $chatManagerTmp -Directory -Erro
 # Deferred: DEFERRED.md "Signing chatq-overlay.exe" - no signature to check yet
 if ($env:OS -eq 'Windows_NT') {
     & {
-        param($Root, $From, $Tmp, $Releases)
+        param($Root, $From, $Tmp, $Releases, $Ask)
         $ErrorActionPreference = 'Stop'
         # 5.1 redraws its progress bar so often that a download takes minutes
         $ProgressPreference = 'SilentlyContinue'
@@ -81,6 +96,19 @@ if ($env:OS -eq 'Windows_NT') {
         # As stableExe in extension/setup.js: Windows will not write over an exe
         # that runs but lets it be renamed, so a different one there goes aside
         # to <name>.old-<n>.exe, which a later install deletes
+        # a copy or rename Windows refuses while something holds the file for a
+        # moment (a virus scanner): tried again, 100 ms doubling to 3.2 s
+        $retry = {
+            param($do)
+            for ($ms = 100; ; $ms *= 2) {
+                try { & $do; return }
+                catch {
+                    $e = $_.Exception.GetBaseException()
+                    if ($ms -gt 3200 -or -not ($e -is [IO.IOException] -or $e -is [UnauthorizedAccessException])) { throw }
+                    Start-Sleep -Milliseconds $ms
+                }
+            }
+        }
         $put = {
             param($a, $b)
             $dir = [IO.Path]::GetDirectoryName($b)
@@ -88,15 +116,15 @@ if ($env:OS -eq 'Windows_NT') {
             $ext = [IO.Path]::GetExtension($b)
             if (-not [IO.File]::Exists($b) -or (& $hash $a) -ne (& $hash $b)) {
                 [void][IO.Directory]::CreateDirectory($dir)
-                Copy-Item -LiteralPath $a -Destination "$b.new" -Force
+                & $retry { Copy-Item -LiteralPath $a -Destination "$b.new" -Force -ErrorAction Stop }
                 if ([IO.File]::Exists($b)) {
                     $n = 1
                     while ([IO.File]::Exists("$dir\$stem.old-$n$ext")) { $n++ }
-                    [IO.File]::Move($b, "$dir\$stem.old-$n$ext")
-                    try { [IO.File]::Move("$b.new", $b) }
-                    catch { [IO.File]::Move("$dir\$stem.old-$n$ext", $b); throw }
+                    & $retry { [IO.File]::Move($b, "$dir\$stem.old-$n$ext") }
+                    try { & $retry { [IO.File]::Move("$b.new", $b) } }
+                    catch { & $retry { [IO.File]::Move("$dir\$stem.old-$n$ext", $b) }; throw }
                 }
-                else { [IO.File]::Move("$b.new", $b) }
+                else { & $retry { [IO.File]::Move("$b.new", $b) } }
             }
             Get-ChildItem -LiteralPath $dir -Filter "$stem.old-*$ext" | Remove-Item -Force -ErrorAction SilentlyContinue
         }
@@ -123,6 +151,18 @@ if ($env:OS -eq 'Windows_NT') {
             & $put (Join-Path $out 'THIRD-PARTY-NOTICES.html') "$Root\bin\$v\$target\THIRD-PARTY-NOTICES.html"
         }
         catch { $why = $_.Exception.Message }
+        # each asked its version before it replaces anything: one Windows blocks
+        # leaves the one already here
+        $bad = @{}
+        foreach ($leaf in 'chatq-cli', 'chatq-overlay') {
+            $exe = Join-Path $out "$leaf.exe"
+            if ($why -or -not [IO.File]::Exists($exe)) { continue }
+            try {
+                $said = "$(& $Ask $exe)".Trim()
+                if ($said -ne "$leaf $v") { throw "it said '$said'" }
+            }
+            catch { $bad[$leaf] = "Windows did not run the downloaded $leaf.exe as $v (it is not signed - see 'Windows blocks the program' in the guide): $($_.Exception.Message)" }
+        }
         # each name on its own: one that runs and cannot be replaced does not
         # keep the other back
         # chatq-cli, the console program the chat* commands run, is its own exe
@@ -133,8 +173,10 @@ if ($env:OS -eq 'Windows_NT') {
                 # in this one, which under chatqd's name is no watcher. A loader
                 # pushed before its next version is released names such a one
                 if ($name -eq 'chatqd' -and $sums.Contains("chatqd-$v-$target.zip")) { throw "release $v has a chatqd zip of its own: its chatq-overlay.exe is the panel alone" }
-                $exe = Join-Path $out $(if ($name -eq 'chatq-cli') { 'chatq-cli.exe' } else { 'chatq-overlay.exe' })
+                $leaf = if ($name -eq 'chatq-cli') { 'chatq-cli' } else { 'chatq-overlay' }
+                $exe = Join-Path $out "$leaf.exe"
                 if (-not [IO.File]::Exists($exe)) { throw "release $v has no $name.exe" }
+                if ($bad[$leaf]) { throw $bad[$leaf] }
                 & $put $exe "$Root\bin\$v\$target\$name.exe"
                 # the copy whose path no release moves, for the firewall rule and
                 # the token saver's hook; the launch does without it
@@ -161,7 +203,7 @@ if ($env:OS -eq 'Windows_NT') {
                 Write-Host "    ${exe}: $($_.Exception.Message)" -ForegroundColor DarkGray
             }
         }
-    } $chatManagerDir $chatManagerFrom $chatManagerTmp ($chatManagerUrl -replace '/archive/.*$', '/releases/download')
+    } $chatManagerDir $chatManagerFrom $chatManagerTmp ($chatManagerUrl -replace '/archive/.*$', '/releases/download') { param($f) & $f --version }
 }
 # The Mac's: two universal files, chatq-overlay and chatq-cli, in the
 # release's own zip, checked against SHA256SUMS, against the build.json inside it, for both its slices, and by
@@ -242,6 +284,30 @@ elseif ($IsMacOS) {
         }
     } $chatManagerDir $chatManagerFrom $chatManagerTmp ($chatManagerUrl -replace '/archive/.*$', '/releases/download') { param($f) & /bin/chmod 755 $f } { param($f) & $f --version }
 }
+# An update whose programs could not be put leaves the version that worked,
+# whole: the new scripts would find none of their own, and do nothing
+$chatManagerKept = & {
+    param($Root, $From, $Target, $Suffix)
+    $read = {
+        param($f)
+        if ([IO.File]::Exists($f)) { [regex]::Match([IO.File]::ReadAllText($f), '(?m)^\$script:ChatVersion = ''(\d+\.\d+\.\d+)''').Groups[1].Value }
+    }
+    $new = & $read (Join-Path $From 'Chat-Session-Agent-Mk5.ps1')
+    $old = & $read (Join-Path $Root 'Chat-Session-Agent-Mk5.ps1')
+    # one before chatq-cli worked in PowerShell alone: kept as any other is
+    if (-not $old -or $old -eq $new) { return }
+    foreach ($name in 'chatq-cli', 'chatqd') {
+        if (-not [IO.File]::Exists("$Root/bin/$new/$Target/$name$Suffix")) {
+            Write-Host "  the update to $new stopped: $name$Suffix could not be put - $old stays as it was" -ForegroundColor Yellow
+            return $true
+        }
+    }
+} $chatManagerDir $chatManagerFrom $(if ($env:OS -eq 'Windows_NT') { 'x86_64-pc-windows-msvc' } else { 'universal-apple-darwin' }) $(if ($env:OS -eq 'Windows_NT') { '.exe' } else { '' })
+if ($chatManagerKept) {
+    Remove-Item -LiteralPath $chatManagerTmp -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Variable chatManagerUrl, chatManagerDir, chatManagerFile, chatManagerTmp, chatManagerFrom, chatManagerWas, chatManagerKept -ErrorAction SilentlyContinue
+    return
+}
 New-Item -ItemType Directory -Path (Join-Path $chatManagerDir 'src') -Force -ErrorAction Stop | Out-Null
 Copy-Item -Path (Join-Path (Join-Path $chatManagerFrom 'src') '*.ps1') -Destination (Join-Path $chatManagerDir 'src') -Force -ErrorAction Stop
 Copy-Item -LiteralPath (Join-Path $chatManagerFrom 'Chat-Session-Agent-Mk5.ps1') -Destination $chatManagerFile -Force -ErrorAction Stop
@@ -257,9 +323,14 @@ Copy-Item -LiteralPath (Join-Path $chatManagerFrom 'Chat-Session-Agent-Mk5.ps1')
     $old = {
         $n = 0
         try { $n = [int]([IO.File]::ReadAllText((Join-Path $Root 'data/watcher.pid'))).Trim() } catch {}
-        if ($n -le 0) { return $false }
+        # watcher.pid can be long stale and its number some terminal's by now,
+        # this one's even: the watcher is the one that holds watcher.lock
+        if ($n -le 0 -or $n -eq $PID) { return $false }
         $p = Get-Process -Id $n -ErrorAction SilentlyContinue
-        return [bool]($p -and $p.ProcessName -match '^(powershell|pwsh)$')
+        if (-not ($p -and $p.ProcessName -match '^(powershell|pwsh)$')) { return $false }
+        $lock = Join-Path $Root 'data/watcher.lock'
+        if (-not [IO.File]::Exists($lock)) { return $false }
+        try { [IO.File]::Open($lock, 'Open', 'ReadWrite', 'None').Dispose(); return $false } catch { return $true }
     }
     if (& $old) {
         Write-Host '  asking the old PowerShell watcher to stop - after the job it is running, if any' -ForegroundColor DarkGray
@@ -318,4 +389,4 @@ if (Test-Path -LiteralPath $chatManagerWas) {
 . $chatManagerFile
 chatinstall
 
-Remove-Variable chatManagerUrl, chatManagerDir, chatManagerFile, chatManagerTmp, chatManagerFrom, chatManagerWas, chatManagerVer -ErrorAction SilentlyContinue
+Remove-Variable chatManagerUrl, chatManagerDir, chatManagerFile, chatManagerTmp, chatManagerFrom, chatManagerWas, chatManagerVer, chatManagerKept -ErrorAction SilentlyContinue

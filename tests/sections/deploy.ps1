@@ -155,10 +155,12 @@ Section 'deploy'
         $dpStop = Join-Path $dpOver 'data\stop'
         $dpSeen = Join-Path $dpOver 'data\seen'
         $dpPart = Join-Path $dpOver 'src\overlay-host.ps1'
-        $dpCode = "foreach (`$i in 1..300) { if (Test-Path -LiteralPath '$dpStop') { break }; Start-Sleep -Milliseconds 200 }; Start-Sleep -Seconds 1; [IO.File]::WriteAllText('$dpSeen', [string](Test-Path -LiteralPath '$dpPart'))"
+        $dpLockFile = Join-Path $dpOver 'data\watcher.lock'
+        $dpCode = "`$h = [IO.File]::Open('$dpLockFile', 'OpenOrCreate', 'ReadWrite', 'None'); [IO.File]::WriteAllText('$dpOver\data\up', 'up'); foreach (`$i in 1..300) { if (Test-Path -LiteralPath '$dpStop') { break }; Start-Sleep -Milliseconds 200 }; Start-Sleep -Seconds 1; [IO.File]::WriteAllText('$dpSeen', [string](Test-Path -LiteralPath '$dpPart'))"
         $dpOld = Start-Process $dpShell -PassThru -WindowStyle Hidden -ArgumentList @('-NoProfile', '-EncodedCommand', [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($dpCode)))
         try {
             Write-DpFile (Join-Path $dpOver 'data\watcher.pid') "$($dpOld.Id)"
+            foreach ($i in 1..300) { if (Test-Path -LiteralPath (Join-Path $dpOver 'data\up')) { break }; Start-Sleep -Milliseconds 100 }
             & $dpHow.Run $dpOver $dpNew 6>$null
             $dpLeftSrc = @(Get-ChildItem -LiteralPath (Join-Path $dpOver 'src') -Name | Sort-Object) -join ','
             Check "$($dpHow.Name) asks an old PowerShell watcher to stop and waits for it before its files go" (
@@ -172,6 +174,24 @@ Section 'deploy'
         Remove-Item -LiteralPath $dpStop -Force -ErrorAction SilentlyContinue
         & $dpHow.Run $dpOver $dpNew 6>$null
         Check "$($dpHow.Name) asks nothing where no PowerShell watcher runs" (
+            -not (Test-Path -LiteralPath (Join-Path $dpOver 'src\agyhub.ps1')) -and -not (Test-Path -LiteralPath $dpStop)) 'a stop was written, or the file stayed'
+        # watcher.pid long stale, its number a terminal's by now: the lock is free
+        $dpTerm = Start-Process $dpShell -PassThru -WindowStyle Hidden -ArgumentList @('-NoProfile', '-Command', 'Start-Sleep -Seconds 60')
+        try {
+            Write-DpFile (Join-Path $dpOver 'data\watcher.pid') "$($dpTerm.Id)"
+            Write-DpFile (Join-Path $dpOver 'src\agyhub.ps1') 'old'
+            $dpAt = Get-Date
+            & $dpHow.Run $dpOver $dpNew 6>$null
+            Check "$($dpHow.Name) does not ask or wait for a PowerShell under a stale watcher.pid, the watcher's lock free" (
+                -not $dpTerm.HasExited -and ((Get-Date) - $dpAt).TotalSeconds -lt 30 -and -not (Test-Path -LiteralPath (Join-Path $dpOver 'src\agyhub.ps1')) -and -not (Test-Path -LiteralPath $dpStop)) 'waited, or asked'
+        }
+        finally { if (-not $dpTerm.HasExited) { $dpTerm.Kill() } }
+        # the very PowerShell installing, the lock held by another watcher
+        Write-DpFile (Join-Path $dpOver 'data\watcher.pid') "$PID"
+        Write-DpFile (Join-Path $dpOver 'src\agyhub.ps1') 'old'
+        $dpHeldW = [IO.File]::Open($dpLockFile, 'OpenOrCreate', 'ReadWrite', 'None')
+        try { & $dpHow.Run $dpOver $dpNew 6>$null } finally { $dpHeldW.Dispose() }
+        Check "$($dpHow.Name) never takes its own PowerShell for the watcher" (
             -not (Test-Path -LiteralPath (Join-Path $dpOver 'src\agyhub.ps1')) -and -not (Test-Path -LiteralPath $dpStop)) 'a stop was written, or the file stayed'
     }
 
@@ -471,6 +491,85 @@ Section 'deploy'
     $dpLeft = @(Get-ChildItem -LiteralPath (Join-Path $dpPb 'bin') -Name | Sort-Object) -join ','
     Check 'install.ps1 on a Mac prunes other versions only once this version''s exe is in; current and other names stay' (
         $dpKept -eq '1.0.0,1.1.0.prune,1.2.3,current,mine' -and $dpLeft -eq '1.2.3,current,mine') "before $dpKept / after $dpLeft"
+
+    # install.ps1's Windows exes, its version choice and the gate that keeps a
+    # working version: each a block, taken by its parameters. The download and
+    # the version question are stood in for. Never the script itself.
+    if ($env:OS -eq 'Windows_NT') {
+        function Get-DpPart([string[]]$Params) {
+            $found = @($dpAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.ScriptBlockExpressionAst] -and $n.ScriptBlock.ParamBlock -and
+                        (@($n.ScriptBlock.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath }) -join ',') -eq ($Params -join ',') }, $true))
+            if ($found.Count -ne 1) { throw "install.ps1 has $($found.Count) blocks of $($Params -join ',')" }
+            $text = $found[0].ScriptBlock.Extent.Text
+            [scriptblock]::Create($text.Substring(1, $text.Length - 2))
+        }
+        $dpWin = Get-DpPart @('Root', 'From', 'Tmp', 'Releases', 'Ask')
+        $dpGate = Get-DpPart @('Root', 'From', 'Target', 'Suffix')
+        $dpPick = Get-DpPart @('Url', 'Version')
+        $dpW = 'x86_64-pc-windows-msvc'
+        $dpWinRel = Join-Path $dp 'win-rel'
+        foreach ($f in 'chatq-overlay.exe', 'chatq-cli.exe', 'THIRD-PARTY-NOTICES.html') { Write-DpFile (Join-Path $dpWinRel "in\$f") "new $f" }
+        $dpWinZip = Join-Path $dpWinRel "chatq-overlay-1.2.3-$dpW.zip"
+        Compress-Archive -Path (Join-Path $dpWinRel 'in\*') -DestinationPath $dpWinZip
+        Write-DpFile (Join-Path $dpWinRel 'SHA256SUMS') "$((Get-FileHash -LiteralPath $dpWinZip -Algorithm SHA256).Hash.ToLowerInvariant())  chatq-overlay-1.2.3-$dpW.zip`n"
+        # $Blocked: the program whose version question fails; $Hold: a file held
+        # open for half a second while the block runs, as a scanner holds one
+        function Invoke-DpWin([string]$Name, [string]$Blocked, [string]$Hold) {
+            $top = Join-Path $dp "win-$Name"
+            $from = Join-Path $top 'from'
+            $tmp = Join-Path $top 'tmp'
+            $tool = Join-Path $top 'tool'
+            Write-DpFile (Join-Path $from $dpLoader) (New-DpLoader '1.2.3')
+            $null = New-Item -ItemType Directory -Path $tmp -Force
+            $release = $dpWinRel
+            $later = $null
+            if ($Hold) {
+                $held = [IO.File]::Open((Join-Path $tool $Hold), 'Open', 'Read', 'Read')
+                $later = [powershell]::Create().AddScript('param($h) Start-Sleep -Milliseconds 700; $h.Dispose()').AddArgument($held)
+                $null = $later.BeginInvoke()
+            }
+            $said = @(& {
+                    function Invoke-WebRequest($Uri, [string]$OutFile, [switch]$UseBasicParsing) { Copy-Item -LiteralPath (Join-Path $release ($Uri -replace '^.*/', '')) -Destination $OutFile -ErrorAction Stop }
+                    & $dpWin $tool $from $tmp 'https://example.invalid/releases/download' {
+                        param($f)
+                        $leaf = [IO.Path]::GetFileNameWithoutExtension($f)
+                        if ($leaf -eq $Blocked) { throw 'Access is denied' }
+                        "$leaf 1.2.3"
+                    }
+                } *>&1 | ForEach-Object { "$_" }) -join "`n"
+            if ($later) { $later.Dispose() }
+            [pscustomobject]@{ Said = $said; Bin = (Join-Path $tool "bin") }
+        }
+        Write-DpFile (Join-Path $dp "win-blocked\tool\bin\1.2.3\$dpW\chatq-overlay.exe") 'there before'
+        $dpWb = Invoke-DpWin 'blocked' 'chatq-overlay'
+        Check 'install.ps1 asks each downloaded exe its version before it replaces anything: one that does not run keeps the one there, and the other is put' (
+            (Read-DpFile (Join-Path $dpWb.Bin "1.2.3\$dpW\chatq-overlay.exe")) -eq 'there before' -and (Read-DpFile (Join-Path $dpWb.Bin "1.2.3\$dpW\chatq-cli.exe")) -eq 'new chatq-cli.exe' -and
+            -not (Test-Path -LiteralPath (Join-Path $dpWb.Bin "1.2.3\$dpW\chatqd.exe")) -and $dpWb.Said -match 'Windows did not run the downloaded chatq-overlay\.exe') $dpWb.Said
+        Write-DpFile (Join-Path $dp "win-held\tool\bin\1.2.3\$dpW\chatq-cli.exe") 'there before'
+        $dpWh = Invoke-DpWin 'held' '' "bin\1.2.3\$dpW\chatq-cli.exe"
+        Check 'install.ps1 tries a rename a scanner holds again, until it goes' (
+            (Read-DpFile (Join-Path $dpWh.Bin "1.2.3\$dpW\chatq-cli.exe")) -eq 'new chatq-cli.exe' -and $dpWh.Said -notmatch 'not downloaded again') $dpWh.Said
+
+        $dpK = Join-Path $dp 'kept'
+        Write-DpFile (Join-Path $dpK "from\$dpLoader") (New-DpLoader '1.2.4')
+        Write-DpFile (Join-Path $dpK "tool\$dpLoader") (New-DpLoader '1.2.3')
+        $dpGated = { @(& $dpGate (Join-Path $dpK 'tool') (Join-Path $dpK 'from') $dpW '.exe' 6>&1 | ForEach-Object { "$_" }) -join '|' }
+        # a version from before chatq-cli, which has none, is kept too
+        $dpNoCli = & $dpGated
+        Write-DpFile (Join-Path $dpK "tool\bin\1.2.3\$dpW\chatq-cli.exe") 'x'
+        $dpNoNew = & $dpGated
+        Write-DpFile (Join-Path $dpK "tool\bin\1.2.4\$dpW\chatq-cli.exe") 'x'
+        $dpHalf = & $dpGated
+        Write-DpFile (Join-Path $dpK "tool\bin\1.2.4\$dpW\chatqd.exe") 'x'
+        $dpBothNew = & $dpGated
+        Check 'install.ps1 keeps the scripts that work when the new version''s programs could not be put' (
+            $dpNoCli -eq $dpNoNew -and $dpNoNew -match 'could not be put - 1\.2\.3 stays.*True$' -and $dpHalf -match 'chatqd\.exe could not be put.*True$' -and $dpBothNew -eq '') "$dpNoCli / $dpNoNew / $dpHalf / $dpBothNew"
+        $dpUrl = 'https://example.invalid/r/archive/refs/heads/main.zip'
+        Check 'install.ps1 takes a chosen version from its tag, and nothing that is not a version' (
+            (& $dpPick $dpUrl '1.2.3') -eq 'https://example.invalid/r/archive/refs/tags/v1.2.3.zip' -and (& $dpPick $dpUrl 'v1.2.3') -eq 'https://example.invalid/r/archive/refs/tags/v1.2.3.zip' -and
+            $null -eq (& $dpPick $dpUrl 'latest') -and $null -eq (& $dpPick $dpUrl '1.2.3; x')) "$(& $dpPick $dpUrl '1.2.3')"
+    }
+    else { Write-Host '  skip install.ps1''s Windows parts: Windows only' -ForegroundColor DarkGray }
 
     # pack.ps1's Mac part (Get-HeadMacExe -> Get-MacPart in publish.ps1), gh
     # stood in for: the run list, each run's native/ tree, and the artifact

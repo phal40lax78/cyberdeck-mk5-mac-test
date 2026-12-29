@@ -204,7 +204,7 @@ fn first_version(line: &str) -> Option<String> {
 
 /// What chatq runs of a provider ([Get-ChatqCliReport](src/queue.ps1)):
 /// [Cli, CliVersion, CliFrom, Warning].
-fn cli_report(name: &str, env: &clifind::Env) -> [Value; 4] {
+pub(super) fn cli_report(name: &str, env: &clifind::Env) -> [Value; 4] {
     let none = [Value::Null, Value::Null, Value::Null, Value::Null];
     // VS Code's Copilot Chat has no CLI chatq resumes a chat with, and
     // Gemini CLI's chats none it queues into

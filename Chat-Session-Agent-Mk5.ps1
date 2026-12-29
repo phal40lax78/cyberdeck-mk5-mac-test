@@ -141,5 +141,5 @@ elseif (-not $env:CHATQ_WATCHER -and -not $env:CHATQ_OVERLAY -and -not $env:CLAU
     # it opened (Enter-ChatShell), and this is its first use loading the tool.
     # Asked of the session, not Get-Variable, which files a miss in $Error.
     # Not in a shell started to run a command (Test-ChatShellScripted).
-    Start-ChatShellDuties
+    if (Test-ChatShellDuty) { Start-ChatShellDuties }
 }

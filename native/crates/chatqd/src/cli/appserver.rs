@@ -685,8 +685,7 @@ mod fake_tests {
         let r = root("timeout");
         let home = r.join("codex-home");
         fs::create_dir_all(&home).unwrap();
-        // says its version, then as a server says nothing for 60 s; the
-        // deadline leaves a loaded PC time to read the version first
+        // says its version, then as a server says nothing for 60 s
         let exe = script(
             &r,
             "if \"%1\"==\"--version\" goto ver\nping -n 61 127.0.0.1 >nul\nexit /b 0\n:ver\necho codex-cli 0.159.2",
@@ -698,6 +697,10 @@ mod fake_tests {
             exit_wait: Duration::from_secs(1),
             kill_wait: Duration::from_secs(10),
         };
+        // read before the clock starts: a loaded PC can take the whole
+        // deadline to do it, and then no server is started
+        let mut versions = versions(&r);
+        assert!(versions.get(&exe, false).is_some());
         let t = Instant::now();
         let a = read(
             &Session {
@@ -709,7 +712,7 @@ mod fake_tests {
                 limits,
             },
             &mut || Some(exe.clone()),
-            &mut versions(&r),
+            &mut versions,
         );
         assert_eq!(a.why.as_deref(), Some("timed out"), "{a:?}");
         assert!(t.elapsed() >= Duration::from_secs(10));
