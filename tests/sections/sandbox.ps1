@@ -24,6 +24,12 @@ function Copy-SuiteBin([string]$To) {
     if ($suiteChatqd) { Copy-Item -LiteralPath (Join-Path $sb 'tool\bin') -Destination $To -Recurse -Force }
 }
 
+# The run's own $PROFILE from here on, so no chatinstall or chatuninstall in
+# any section can touch the real one, nor the other edition's beside it. Set
+# here, not where it is first used: a run cut down to a few sections once
+# emptied both real profiles (2026-12-29). Set-Variable, as the analyzer reads
+# a plain = as clobbering an automatic.
+Set-Variable -Name PROFILE -Value (Join-Path $sb 'profile.ps1')
 $env:CLAUDE_CONFIG_DIR = $claudeHome
 $env:CODEX_HOME = $codexHome
 # Copilot CLI's home: a real ~/.copilot is never read, and its CLI is the fake

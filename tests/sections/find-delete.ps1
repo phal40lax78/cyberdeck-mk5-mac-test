@@ -17,10 +17,9 @@ Check 'a tail left mid-line comes off a chatq line' (("chatq 'Parser rewrite' (1
 Start-ChatGhostWatch
 Check 'no ghost watch inside the background watcher' (-not (Test-ChatGhostWatch))
 
-# one profile line for both halves, and uninstall takes only that. The run's
-# own $PROFILE from here on, so neither half can touch the real one -
-# Set-Variable, as the analyzer reads a plain = as clobbering an automatic
-Set-Variable -Name PROFILE -Value (Join-Path $sb 'profile.ps1')
+# one profile line for both halves, and uninstall takes only that, in the
+# run's own $PROFILE (sandbox.ps1)
+Check 'the run has a $PROFILE of its own, in its sandbox' ($PROFILE -eq (Join-Path $sb 'profile.ps1')) "$PROFILE"
 [System.IO.File]::WriteAllLines($PROFILE, [string[]]@('. "C:\x\chatrm\chatrm.ps1"', 'Set-Alias foo bar', '. "C:\x\chatq\chatq.ps1"', '. "C:\x\VS-code-chat-manager\VS-code-chat-manager.ps1"', '. "C:\x\claude-codex-chat-manager\claude-codex-chat-manager.ps1"'))
 $lineBefore = Test-ChatProfileLine
 # the rest of chatinstall is chatq-cli's (`install-finish`): every check of it

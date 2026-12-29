@@ -299,6 +299,9 @@ Section 'deploy'
     $dpTools = Join-Path $dp 'Tools'
     Write-DpFile (Join-Path $dpTools $dpLoader) (New-DpLoader '9.9.8')
     Write-DpFile (Join-Path $dpTools 'src\a.ps1') '# old a'
+    # copies an earlier run set aside, of a part and of the loader
+    Write-DpFile (Join-Path $dpTools 'src\gone.old-12.ps1') '# older'
+    Write-DpFile (Join-Path $dpTools ($dpLoader -replace '\.ps1$', '.old-7.ps1')) '# older'
     Write-DpFile (Join-Path $dpTools "bin\9.9.8\$dpTriple\chatqd.exe") ([byte[]](20))
     Write-DpFile (Join-Path $dpTools "bin\current\$dpTriple\chatqd.exe") ([byte[]](20))
     Write-DpFile (Join-Path $dpTools 'data\config.json') '{"mine":true}'
@@ -322,6 +325,9 @@ Section 'deploy'
         $dpLog.Count -gt 0 -and $dpLog[$dpLog.Count - 1] -eq $dpLoaderTo -and $dpLastBin -ge 0 -and $dpLastBin -lt $dpFirstSrc -and $dpFirstSrc -ge 0) "order $($dpLog -join ' | ')"
     Check 'the folder then has the payload loader and every src file' (
         (Get-LoaderVersion $dpLoaderTo) -eq '9.9.9' -and (Read-DpFile (Join-Path $dpTools 'src\a.ps1')) -eq '# a' -and (Read-DpFile (Join-Path $dpTools 'src\b.ps1')) -eq '# b') 'files not there'
+    Check 'copies an earlier install set aside in src and beside the loader are gone, this one''s stay' (
+        -not (Test-Path -LiteralPath (Join-Path $dpTools 'src\gone.old-12.ps1')) -and -not (Test-Path -LiteralPath (Join-Path $dpTools ($dpLoader -replace '\.ps1$', '.old-7.ps1'))) -and
+        (Test-Path -LiteralPath (Join-Path $dpTools 'src\a.old-1.ps1'))) 'left or removed wrongly'
     $dpBinTo = Join-Path $dpTools "bin\9.9.9\$dpTriple"
     Check 'the VSIX''s one exe goes in as the overlay and as chatqd.exe, byte for byte, with the notices' (
         [IO.File]::ReadAllBytes((Join-Path $dpBinTo 'chatq-overlay.exe')).Length -eq 2 -and (Test-Path -LiteralPath (Join-Path $dpBinTo 'THIRD-PARTY-NOTICES.html')) -and

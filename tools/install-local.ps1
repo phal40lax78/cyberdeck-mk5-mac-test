@@ -155,6 +155,8 @@ function Install-Payload([string]$Payload, [string]$Folder, [string]$V, [string]
     foreach ($n in 'chatq-overlay.exe', 'chatqd.exe') { Install-File $exe (Join-Path $curTo $n) }
     Install-File $cli (Join-Path $curTo 'chatq-cli.exe')
     $srcTo = Join-Path $Folder 'src'
+    Remove-SetAside $srcTo
+    Remove-SetAside $Folder
     foreach ($f in @(Get-ChildItem -LiteralPath (Join-Path $Payload 'src') -File | Sort-Object Name)) { Install-File $f.FullName (Join-Path $srcTo $f.Name) }
     Install-File (Join-Path $Payload $Loader) (Join-Path $Folder $Loader)
     Remove-RetiredParts $Folder $Payload
