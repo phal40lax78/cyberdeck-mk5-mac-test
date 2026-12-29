@@ -136,6 +136,16 @@ const ON_OFF: Kind = Kind::One(&["on", "off"]);
 const ANY_INT: Kind = Kind::Int(i32::MIN as i64, i32::MAX as i64);
 
 const TARGETS: Param = at(0, "Target", Kind::List);
+const MODES: &[&str] = &[
+    "default",
+    "acceptEdits",
+    "auto",
+    "bypassPermissions",
+    "manual",
+    "dontAsk",
+    "plan",
+];
+const SANDBOXES: &[&str] = &["read-only", "workspace-write", "danger-full-access"];
 const PROVIDERS: Param = p("Provider", Kind::List);
 
 /// What no user types: [Remove-ChatSession](src/chatrm.ps1)'s callers. Not
@@ -276,6 +286,39 @@ pub const COMMANDS: &[(&str, &[Param])] = &[
     ),
     ("chatproviders", &[]),
     (
+        "chatq",
+        &[
+            TARGETS,
+            p("Prompt", Kind::Text),
+            p("Continue", Kind::Switch),
+            p("Mode", Kind::One(MODES)),
+            p("Sandbox", Kind::One(SANDBOXES)),
+            p("At", Kind::Text),
+            p("In", Kind::Text),
+            p(
+                "Provider",
+                Kind::Set(&["claude", "codex", "antigravity", "copilotcli"]),
+            ),
+            p("AllProjects", Kind::Switch),
+            p("WhatIf", Kind::Switch),
+            p("Model", Kind::Text),
+            p("First", Kind::Switch),
+            p("Attach", Kind::List),
+            p("Paste", Kind::Switch),
+            p(
+                "AutoContinue",
+                Kind::One(&["on", "ask", "off", "always", "never", "default"]),
+            ),
+            p("New", Kind::Text),
+            p("Reserve", Kind::Text),
+            p("Checkpoint", Kind::Text),
+            p("Every", Kind::Text),
+            p("Use", Kind::Text),
+            p("WhenSpare", Kind::Switch),
+            p("Worktree", Kind::Switch),
+        ],
+    ),
+    (
         "chatqlist",
         &[
             p("Board", Kind::Switch),
@@ -313,22 +356,8 @@ pub const COMMANDS: &[(&str, &[Param])] = &[
             p("Now", Kind::Switch),
             p("Foreground", Kind::Switch),
             p("Stop", Kind::Switch),
-            p(
-                "Mode",
-                Kind::One(&[
-                    "default",
-                    "acceptEdits",
-                    "auto",
-                    "bypassPermissions",
-                    "manual",
-                    "dontAsk",
-                    "plan",
-                ]),
-            ),
-            p(
-                "Sandbox",
-                Kind::One(&["read-only", "workspace-write", "danger-full-access"]),
-            ),
+            p("Mode", Kind::One(MODES)),
+            p("Sandbox", Kind::One(SANDBOXES)),
             p("First", Kind::Switch),
         ],
     ),
@@ -398,6 +427,19 @@ pub const COMMANDS: &[(&str, &[Param])] = &[
 /// parameters, or for one switch of a PowerShell command: no param block to
 /// hold these to.
 pub const BRIDGES: &[(&str, &[Param])] = &[
+    // for the watcher as chatqrun's; -WhenSpare as the shell read it off the
+    // typed line ([Resolve-ChatqWhenSpare](src/queue.ps1))
+    (
+        "chatq",
+        &[
+            p("Ps", Kind::Text),
+            p("Culture", Kind::Text),
+            p("Width", Kind::Int(0, 100_000)),
+            p("SpareMinutes", Kind::Int(0, 100_000)),
+            p("SpareError", Kind::Text),
+            p("SpareNote", Kind::Text),
+        ],
+    ),
     // the console's width
     ("chatqlist", &[p("Width", Kind::Int(0, 100_000))]),
     // the shell's own exe, for the watcher; its culture and width

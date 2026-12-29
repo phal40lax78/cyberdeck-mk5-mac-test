@@ -826,6 +826,43 @@ function Stop-FakeCodexSidebar {
     $Sidebar.Rs.Dispose()
 }
 
+# --- what chatq-cli has for an editor and a clipboard -------------------------
+# The program is a process of its own, so a function here stands in for
+# neither: CHATQ_EDITOR names a script, CHATQ_CLI_CLIPBOARD a JSON file of
+# what is on it.
+$cliEdDir = Join-Path $sb 'cli-editor'
+$null = New-Item -ItemType Directory -Path $cliEdDir -Force
+[System.IO.File]::WriteAllText((Join-Path $cliEdDir 'editor.cmd'), "@powershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0editor.ps1`" %*`r`n", $utf8)
+[System.IO.File]::WriteAllText((Join-Path $cliEdDir 'editor.ps1'), @'
+param([string]$Path)
+$u = New-Object System.Text.UTF8Encoding $false
+$saw = @{ Path = $Path; Was = (Test-Path -LiteralPath $Path)
+    Dirs = @(Get-ChildItem -LiteralPath (Split-Path -Parent $Path) -Directory | ForEach-Object FullName) }
+[System.IO.File]::AppendAllText((Join-Path $PSScriptRoot 'saw.jsonl'), (($saw | ConvertTo-Json -Compress) + "`n"), $u)
+[System.IO.File]::AppendAllText($Path, [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot 'say.txt'), $u), $u)
+'@, $utf8)
+# a tab that writes $Say under the header and is closed
+function Set-CliEditor([string]$Say) {
+    [System.IO.File]::WriteAllText((Join-Path $cliEdDir 'say.txt'), $Say, $utf8)
+    Remove-Item -LiteralPath (Join-Path $cliEdDir 'saw.jsonl') -Force -EA SilentlyContinue
+    $env:CHATQ_EDITOR = Join-Path $cliEdDir 'editor.cmd'
+}
+function Set-CliEditorSay([string]$Say) { [System.IO.File]::WriteAllText((Join-Path $cliEdDir 'say.txt'), $Say, $utf8) }
+# each tab opened since Set-CliEditor: { Path; Was; Dirs }
+function Get-CliEditorSaw {
+    $f = Join-Path $cliEdDir 'saw.jsonl'
+    if (Test-Path -LiteralPath $f) { foreach ($l in [System.IO.File]::ReadAllLines($f, $utf8)) { $l | ConvertFrom-Json } }
+}
+function Clear-CliEditor { Remove-Item env:CHATQ_EDITOR -EA SilentlyContinue }
+function Set-CliClipboard([string[]]$Files = @(), [string]$Text, [byte[]]$Image) {
+    $c = [ordered]@{ files = @($Files | Where-Object { $_ }) }
+    if ($PSBoundParameters.ContainsKey('Text')) { $c.text = $Text }
+    if ($Image) { $png = Join-Path $cliEdDir 'clip.png'; [System.IO.File]::WriteAllBytes($png, $Image); $c.png = $png }
+    $env:CHATQ_CLI_CLIPBOARD = Join-Path $cliEdDir 'clip.json'
+    [System.IO.File]::WriteAllText($env:CHATQ_CLI_CLIPBOARD, (ConvertTo-Json $c -Compress), $utf8)
+}
+function Clear-CliClipboard { Remove-Item env:CHATQ_CLI_CLIPBOARD -EA SilentlyContinue }
+
 # chatnotify's save step for the sections that read what it says:
 # Set-ChatqNotifyConfig, and its lines on the host
 function Save-TestNotify([hashtable]$Changes) { foreach ($m in @((Set-ChatqNotifyConfig $Changes).Messages)) { Write-Host "  $($m.Text)" -ForegroundColor $m.Color } }

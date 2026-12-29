@@ -630,7 +630,8 @@ Check 'with the switch on ask - the default - the watcher''s scan queues nothing
 Remove-Item -LiteralPath $w7.Path -Force
 
 # --- chatq -AutoContinue ---------------------------------------------------------------
-$say = { param([scriptblock]$Do) (& $Do 6>&1 | Out-String) -replace '\r', '' }
+# chatq's refusals are on stderr: every stream, each record as its own words
+$say = { param([scriptblock]$Do) (& $Do *>&1 | ForEach-Object { "$_" } | Out-String) -replace '\r', '' }
 $idC1 = 'ac0000c1-0000-4000-8000-0000000000c1'
 $cc1 = New-AcChat $idC1 'Autocli target chat' 1 30
 $null = Invoke-AcScan @(Get-AcCut $idC1)

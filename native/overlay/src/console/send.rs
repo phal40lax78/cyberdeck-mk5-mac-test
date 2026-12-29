@@ -241,6 +241,7 @@ pub(super) fn write_native(
     let att = Attach {
         files: &req.files,
         moved: true,
+        image: &[],
         step: true,
     };
     jobstore::create_job_with(c.paths, &job, &att, c.fl, c.zone, c.now)
@@ -297,6 +298,7 @@ pub(super) fn write_new_chat(c: &Ctx, env: &Env, req: &SendReq) -> Result<Create
     let att = Attach {
         files: &req.files,
         moved: true,
+        image: &[],
         step: true,
     };
     jobstore::create_new_chat_job(c.paths, &nc, &job, &att, c.fl, c.zone, c.now)

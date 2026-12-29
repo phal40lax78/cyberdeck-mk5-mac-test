@@ -100,6 +100,9 @@ pub struct Attach<'a> {
     /// and the restart's own jobs), such a prompt is queued as it was before
     /// this port, its links not synced.
     pub step: bool,
+    /// a picture off the clipboard, the bytes of a .png; empty for none.
+    /// [save_sources] writes it as clip.png after the files
+    pub image: &'a [u8],
 }
 
 impl Attach<'_> {
@@ -109,7 +112,7 @@ impl Attach<'_> {
 
     /// `$hasFiles`: there is a file to take in.
     pub fn any(&self) -> bool {
-        self.given().next().is_some()
+        self.given().next().is_some() || !self.image.is_empty()
     }
 }
 
@@ -693,7 +696,31 @@ pub fn save_sources(dir: &Path, att: &Attach) -> Result<Taken, Stop> {
             }
         }
     }
+    if !att.image.is_empty() {
+        match put_bytes(dir, "clip", ".png", att.image) {
+            Ok(to) => added.push((to, None)),
+            Err(why) => {
+                let back = put_back(dir, &added);
+                return Err(stopped(dir, Some(why), back));
+            }
+        }
+    }
     Ok(added)
+}
+
+/// [Add-ChatqAttachmentBytes](src/queue.ps1): `<base><ext>` in `dir`, or the
+/// first of `<base>-2<ext>`, -3 and so on that is free.
+fn put_bytes(dir: &Path, base: &str, ext: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let mut dest = dir.join(format!("{base}{ext}"));
+    let mut n = 2;
+    while dest.exists() {
+        dest = dir.join(format!("{base}-{n}{ext}"));
+        n += 1;
+    }
+    fs::write(&dest, bytes).map_err(|e| e.to_string())?;
+    stamp_created(&dest);
+    Ok(dest)
 }
 
 /// Which file `path` opens, as the volume tells it: a volume folds names by

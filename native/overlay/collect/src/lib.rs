@@ -66,6 +66,7 @@ pub mod consolejob;
 pub mod cutoff;
 pub mod cycle;
 pub mod daemons;
+pub mod dib;
 pub mod diff;
 pub mod host;
 pub mod hotkey;

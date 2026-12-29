@@ -240,9 +240,9 @@ $cnWatch = ${function:Start-ChatqWatcher}
 ${function:Start-ChatqWatcher} = { param([string]$Wake) $true }
 $cnBefore = @(Get-ChatqJobs).Count
 try {
-    $cnSaid = (chatq -New $newDir 'Parser rewrite' -Prompt 'plan the rewrite first' -Mode plan -Model sonnet 6>&1 | Out-String -Width 400)
-    $cnWhat = (chatq -New $newDir -Prompt 'x' -WhatIf 6>&1 | Out-String -Width 400)
-    $cnModel = (chatq -New $newDir -Prompt 'x' -Model 'sonnet "4"' 6>&1 | Out-String -Width 400)
+    $cnSaid = (chatq -New $newDir 'Parser rewrite' -Prompt 'plan the rewrite first' -Mode plan -Model sonnet *>&1 | ForEach-Object { "$_" } | Out-String -Width 400)
+    $cnWhat = (chatq -New $newDir -Prompt 'x' -WhatIf *>&1 | ForEach-Object { "$_" } | Out-String -Width 400)
+    $cnModel = (chatq -New $newDir -Prompt 'x' -Model 'sonnet "4"' *>&1 | ForEach-Object { "$_" } | Out-String -Width 400)
 }
 finally { ${function:Start-ChatqWatcher} = $cnWatch }
 $cnJobs = @(Get-ChatqJobs | Where-Object { $_.kind -eq 'new' -and $_.title -eq 'Parser rewrite' })
@@ -269,37 +269,29 @@ foreach ($x in $cnJobs) { $null = Remove-ChatqJob $x 'test' }
 # and given up once read - the job takes a number of its own, and a tab
 # left empty queues nothing and holds none. With -Attach the file goes into
 # the job's folder by its own name; -Paste's text goes under the prompt given.
-$cnEdFn = ${function:Invoke-ChatqEditor}
-$script:CnEdSaw = [System.Collections.Generic.List[object]]::new()
-$script:CnEdSay = 'written in the tab'
 $cnEdBefore = @(Get-ChildItem -LiteralPath $script:ChatqQueueDir -Directory -EA SilentlyContinue | ForEach-Object FullName)
 $cnAtt = Join-Path $sb 'new-chat-notes.txt'
 [System.IO.File]::WriteAllText($cnAtt, 'the notes', $utf8)
 ${function:Start-ChatqWatcher} = { param([string]$Wake) $true }
-${function:Invoke-ChatqEditor} = {
-    param([string]$Path, [switch]$NoWait)
-    $noBom = New-Object System.Text.UTF8Encoding $false
-    $script:CnEdSaw.Add([pscustomobject]@{ Path = $Path; Was = (Test-Path -LiteralPath $Path)
-            Dirs = @(Get-ChildItem -LiteralPath $script:ChatqQueueDir -Directory | ForEach-Object FullName) })
-    [System.IO.File]::WriteAllText($Path, [System.IO.File]::ReadAllText($Path, $noBom) + $script:CnEdSay, $noBom)
-}
+Set-CliEditor 'written in the tab'
 try {
-    $cnEdOut = (chatq -New $newDir 'Edited first' -Mode plan 6>&1 | Out-String -Width 400)
-    $script:CnEdSay = ''
-    $cnEdNo = (chatq -New $newDir 'Never queued' 6>&1 | Out-String -Width 400)
-    $cnAttOut = (chatq -New $newDir 'With a file' -Prompt 'read the notes' -Attach $cnAtt 6>&1 | Out-String -Width 400)
-    $script:ChatqClipboardSeam = { [pscustomobject]@{ Image = $null; Files = @(); Text = 'from the clipboard' } }
-    $cnEdCalls = $script:CnEdSaw.Count
-    $null = (chatq -New $newDir 'Pasted under' -Prompt 'look:' -Paste 6>&1 | Out-String -Width 400)
-    $cnEdAfter = $script:CnEdSaw.Count
+    $cnEdOut = (chatq -New $newDir 'Edited first' -Mode plan *>&1 | ForEach-Object { "$_" } | Out-String -Width 400)
+    Set-CliEditorSay ''
+    $cnEdNo = (chatq -New $newDir 'Never queued' *>&1 | ForEach-Object { "$_" } | Out-String -Width 400)
+    $cnAttOut = (chatq -New $newDir 'With a file' -Prompt 'read the notes' -Attach $cnAtt *>&1 | ForEach-Object { "$_" } | Out-String -Width 400)
+    Set-CliClipboard -Text 'from the clipboard'
+    $cnEdCalls = @(Get-CliEditorSaw).Count
+    $null = (chatq -New $newDir 'Pasted under' -Prompt 'look:' -Paste *>&1 | ForEach-Object { "$_" } | Out-String -Width 400)
+    $cnEdAfter = @(Get-CliEditorSaw).Count
+    $cnSaw = @(Get-CliEditorSaw)
 }
-finally { ${function:Invoke-ChatqEditor} = $cnEdFn; ${function:Start-ChatqWatcher} = $cnWatch; $script:ChatqClipboardSeam = $null }
+finally { Clear-CliEditor; ${function:Start-ChatqWatcher} = $cnWatch; Clear-CliClipboard }
 $cnBy = { param($t) @(Get-ChatqJobs | Where-Object { $_.kind -eq 'new' -and $_.title -eq $t }) }
 $cnSeqOf = { param($p) if ((Split-Path $p -Leaf) -match '^#(\d+) ') { [int]$Matches[1] } else { -1 } }
 # @() at each call: a scriptblock's one-job array comes back unrolled, and
 # a lone [pscustomobject] has no .Count in Windows PowerShell 5.1
 $cnEd = @(& $cnBy 'Edited first')
-$cnS1 = $script:CnEdSaw[0]; $cnS2 = $script:CnEdSaw[1]
+$cnS1 = $cnSaw[0]; $cnS2 = $cnSaw[1]
 $cnD1 = @($cnS1.Dirs | Where-Object { $_ -notin $cnEdBefore })
 $cnD2 = @($cnS2.Dirs | Where-Object { $_ -notin $cnEdBefore -and $_ -notin $cnD1 -and $_ -ne (Join-Path $script:ChatqQueueDir $cnEd[0].id) })
 # the job takes the slot's number back, and with the same name its prompt
@@ -328,25 +320,20 @@ foreach ($x in @($cnEd) + @($cnAj) + @($cnPu)) { if ($x) { $null = Remove-ChatqJ
 # of providers are refused with nothing queued.
 ${function:Start-ChatqWatcher} = { param([string]$Wake) $true }
 # the editor path too (no -Prompt): the tab is the stub above, writing what the case says
-$script:CnEdSay = 'agy written in the tab'
-${function:Invoke-ChatqEditor} = {
-    param([string]$Path, [switch]$NoWait)
-    $noBom = New-Object System.Text.UTF8Encoding $false
-    [System.IO.File]::WriteAllText($Path, [System.IO.File]::ReadAllText($Path, $noBom) + $script:CnEdSay, $noBom)
-}
+Set-CliEditor 'agy written in the tab'
 $cnAgN0 = @(Get-ChatqJobs).Count
 try {
-    $null = (chatq -New $newDir 'Agy editor' -Mode acceptEdits -Provider antigravity 6>&1 | Out-String -Width 400)
-    $null = (chatq -New $newDir 'Agy capitals' -Prompt 'in capitals' -Provider ANTIGRAVITY 6>&1 | Out-String -Width 400)
-    $cnAgSaid = (chatq -New $newDir 'Agy rewrite' -Prompt 'plan it' -Mode plan -Provider antigravity 6>&1 | Out-String -Width 400)
-    $cnAgWt = (chatq -New $newDir -Prompt 'x' -Provider antigravity -Worktree 6>&1 | Out-String -Width 400)
-    $cnAgSpare = (chatq -New $newDir -Prompt 'x' -Provider antigravity -WhenSpare 6>&1 | Out-String -Width 400)
-    $cnAgMode = (chatq -New $newDir -Prompt 'x' -Provider antigravity -Mode bypassPermissions 6>&1 | Out-String -Width 400)
-    $cnAgBox = (chatq -New $newDir -Prompt 'x' -Provider antigravity -Sandbox read-only 6>&1 | Out-String -Width 400)
-    $cnAgMix = (chatq -New $newDir -Prompt 'x' -Provider claude, antigravity 6>&1 | Out-String -Width 400)
-    $cnAgCodex = (chatq -New $newDir -Prompt 'x' -Provider codex 6>&1 | Out-String -Width 400)
+    $null = (chatq -New $newDir 'Agy editor' -Mode acceptEdits -Provider antigravity *>&1 | ForEach-Object { "$_" } | Out-String -Width 400)
+    $null = (chatq -New $newDir 'Agy capitals' -Prompt 'in capitals' -Provider ANTIGRAVITY *>&1 | ForEach-Object { "$_" } | Out-String -Width 400)
+    $cnAgSaid = (chatq -New $newDir 'Agy rewrite' -Prompt 'plan it' -Mode plan -Provider antigravity *>&1 | ForEach-Object { "$_" } | Out-String -Width 400)
+    $cnAgWt = (chatq -New $newDir -Prompt 'x' -Provider antigravity -Worktree *>&1 | ForEach-Object { "$_" } | Out-String -Width 400)
+    $cnAgSpare = (chatq -New $newDir -Prompt 'x' -Provider antigravity -WhenSpare *>&1 | ForEach-Object { "$_" } | Out-String -Width 400)
+    $cnAgMode = (chatq -New $newDir -Prompt 'x' -Provider antigravity -Mode bypassPermissions *>&1 | ForEach-Object { "$_" } | Out-String -Width 400)
+    $cnAgBox = (chatq -New $newDir -Prompt 'x' -Provider antigravity -Sandbox read-only *>&1 | ForEach-Object { "$_" } | Out-String -Width 400)
+    $cnAgMix = (chatq -New $newDir -Prompt 'x' -Provider claude, antigravity *>&1 | ForEach-Object { "$_" } | Out-String -Width 400)
+    $cnAgCodex = (chatq -New $newDir -Prompt 'x' -Provider codex *>&1 | ForEach-Object { "$_" } | Out-String -Width 400)
 }
-finally { ${function:Invoke-ChatqEditor} = $cnEdFn; ${function:Start-ChatqWatcher} = $cnWatch }
+finally { Clear-CliEditor; ${function:Start-ChatqWatcher} = $cnWatch }
 $cnAg = @(Get-ChatqJobs | Where-Object { $_.kind -eq 'new' -and $_.provider -eq 'antigravity' -and $_.title -eq 'Agy rewrite' })
 $cnAgEd = @(Get-ChatqJobs | Where-Object { $_.kind -eq 'new' -and $_.title -eq 'Agy editor' })
 $cnAgCap = @(Get-ChatqJobs | Where-Object { $_.kind -eq 'new' -and $_.title -eq 'Agy capitals' })
@@ -397,7 +384,7 @@ Check 'a branch''s name from a title: lower-case words, one dash between, 30 cha
 $env:GIT_CEILING_DIRECTORIES = $sb
 ${function:Start-ChatqWatcher} = { param([string]$Wake) $true }
 $wtN0 = @(Get-ChatqJobs).Count
-$wtSay = { param([scriptblock]$Run) (& $Run 6>&1 | Out-String -Width 400) }
+$wtSay = { param([scriptblock]$Run) (& $Run *>&1 | ForEach-Object { "$_" } | Out-String -Width 400) }
 try {
     $wtNoRepo = & $wtSay { chatq -New $newDir -Prompt 'x' -Worktree }
     $wtNoCommit = & $wtSay { chatq -New $wtEmpty -Prompt 'x' -Worktree }
@@ -636,15 +623,10 @@ Check 'a detached HEAD is a base too: said when queued, baseRef is detached, job
     $wlJobsLog -like "*#$($wlDet.seq) worktree: branch $($wlDet.worktree.branch) from a detached HEAD $($wtHead.Substring(0, 7))*") "$wlDetSay | $($wlDet.state) $($wlDet.worktree.baseRef)"
 
 # no -Prompt: the editor path keeps the worktree too
-$wlEdFn = ${function:Invoke-ChatqEditor}
-${function:Invoke-ChatqEditor} = {
-    param([string]$Path, [switch]$NoWait)
-    $nb = New-Object System.Text.UTF8Encoding $false
-    [System.IO.File]::WriteAllText($Path, [System.IO.File]::ReadAllText($Path, $nb) + 'from the tab', $nb)
-}
+Set-CliEditor 'from the tab'
 ${function:Start-ChatqWatcher} = { param([string]$Wake) $true }
 try { $null = & $wtSay { chatq -New $wtRepo 'Edited wt' -Worktree } }
-finally { ${function:Invoke-ChatqEditor} = $wlEdFn; ${function:Start-ChatqWatcher} = $cnWatch }
+finally { Clear-CliEditor; ${function:Start-ChatqWatcher} = $cnWatch }
 $wlEd = @(Get-ChatqJobs | Where-Object { $_.title -eq 'Edited wt' })[0]
 Check 'chatq -New -Worktree with no -Prompt: the job the editor tab makes holds its worktree' (
     $wlEd -and (Read-ChatqPrompt $wlEd) -eq 'from the tab' -and $wlEd.worktree.from -eq $wtRepo -and $wlEd.worktree.repo -eq $wtRepo) "$($wlEd | ConvertTo-Json -Compress -Depth 4)"

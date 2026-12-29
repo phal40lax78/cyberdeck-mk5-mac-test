@@ -2,6 +2,8 @@
 
 mod cache;
 mod changes;
+mod chatq;
+mod chatqset;
 pub mod chats;
 mod console;
 mod deck;
@@ -43,6 +45,7 @@ pub fn run(r: &Request) -> i32 {
         "chatnotify" => notify::run(r),
         "chatprompts" => prompts::run(r),
         "chatproviders" => find::run_providers(r),
+        "chatq" => chatq::run(r),
         "chatqlist" => qlist::run(r),
         "chatqlog" => qlog::run(r),
         "chatqrm" => qrm::run(r),

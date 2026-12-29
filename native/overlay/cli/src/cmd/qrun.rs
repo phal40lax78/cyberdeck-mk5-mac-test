@@ -21,11 +21,16 @@ use std::time::Duration;
 
 const FINISHED: [&str; 4] = ["failed", "needs-input", "done", "skipped"];
 
-pub fn run(r: &Request) -> i32 {
-    let c = Ctx::new(r);
-    // under the test variable no watcher is ever started: what would have
-    // been is written down
-    let real = || start_process(&c, r.text("Ps"));
+/// chatq's watcher start on a job it queued ([Start-ChatqWatcher], a poke):
+/// whether one is up. Under the test variable none is started.
+pub(crate) fn ensure_watcher(c: &Ctx, ps: &str) -> bool {
+    with_host(c, ps, |host| start_watcher(c, "poke", host))
+}
+
+/// `f` with what starting a watcher does here: under the test variable no
+/// watcher is ever started, what would have been is written down.
+fn with_host<R>(c: &Ctx, ps: &str, f: impl FnOnce(&Host) -> R) -> R {
+    let real = || start_process(c, ps);
     let fake = || {
         let file = std::path::Path::new(&c.p.data).join("spawned.txt");
         let mut all = std::fs::read_to_string(&file).unwrap_or_default();
@@ -33,7 +38,7 @@ pub fn run(r: &Request) -> i32 {
         std::fs::write(&file, all).is_ok()
     };
     let still = |_: Duration| {};
-    let sleep = |d| std::thread::sleep(d);
+    let pause = |d| std::thread::sleep(d);
     let host = match req::test_root() {
         Some(_) => Host {
             launch: &fake,
@@ -41,9 +46,14 @@ pub fn run(r: &Request) -> i32 {
         },
         None => Host {
             launch: &real,
-            nap: &sleep,
+            nap: &pause,
         },
     };
+    f(&host)
+}
+
+pub fn run(r: &Request) -> i32 {
+    let c = Ctx::new(r);
     if r.flag("Stop") {
         return stop(&c);
     }
@@ -80,7 +90,9 @@ pub fn run(r: &Request) -> i32 {
     // -Now travels as the watcher's one wake-up write: sent separately, the
     // poke that follows would overwrite it before the watcher read it
     let how = if now { "now" } else { "poke" };
-    if c.jobs().iter().any(|j| state_in(j, &["queued"])) && !start_watcher(&c, how, &host) {
+    if c.jobs().iter().any(|j| state_in(j, &["queued"]))
+        && !with_host(&c, r.text("Ps"), |host| start_watcher(&c, how, host))
+    {
         out::error("  the watcher did not start - chatqrun -Foreground to see why");
         code = 1;
     }

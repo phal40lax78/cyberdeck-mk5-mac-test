@@ -5,6 +5,7 @@
 //! exe's own: only chatrun hands on chatqd's codes.
 
 mod ask;
+mod clip;
 mod cmd;
 mod complete;
 mod out;

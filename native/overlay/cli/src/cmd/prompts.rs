@@ -59,7 +59,7 @@ fn is_name(n: &str) -> bool {
 
 /// Invoke-ChatqEditor: CHATQ_EDITOR, else `code --wait`, VISUAL, EDITOR,
 /// notepad or nano; waited for.
-fn edit(file: &Path, ctx: &Ctx) -> Result<(), String> {
+pub(crate) fn edit(file: &Path, ctx: &Ctx) -> Result<(), String> {
     let env = clifind::Env::process(
         &chatq_overlay_collect::paths::user_home(),
         &ctx.homes.claude,

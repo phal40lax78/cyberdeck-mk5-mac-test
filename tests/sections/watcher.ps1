@@ -541,7 +541,7 @@ Check 'the next time after a fixed one: interval, daily before and after, a week
 $evHad = { $h = @{}; foreach ($x in @(Get-ChatqJobs)) { $h[[string]$x.id] = $true }; $h }
 $evNewJob = { param($had) @(Get-ChatqJobs | Where-Object { -not $had[[string]$_.id] })[-1] }
 $h0 = & $evHad
-$evSay = Lock-Queue { chatq 'card redesign' -Prompt 'weekly digest' -Every 'Weekdays 09:00' -Mode plan -Model sonnet 6>&1 | Out-String -Width 400 }
+$evSay = Lock-Queue { chatq 'card redesign' -Prompt 'weekly digest' -Every 'Weekdays 09:00' -Mode plan -Model sonnet *>&1 | ForEach-Object { "$_" } | Out-String -Width 400 }
 $evAfter = Get-Date
 $ev1 = & $evNewJob $h0
 $ev1Fields = ($ev1.PSObject.Properties | ForEach-Object Name) -join ','
@@ -566,19 +566,18 @@ foreach ($x in $ev2, $ev3) { $null = Remove-ChatqJob $x 'test' }
 # refusals queue nothing
 $evJobs0 = @(Get-ChatqJobs).Count
 $evRef = foreach ($a in @{ New = $sb }, @{ Continue = $true }, @{ Attach = @($pFw) }, @{ Paste = $true }) {
-    Lock-Queue { chatq 'card redesign' -Prompt 'x' -Every 2h @a 6>&1 | Out-String -Width 400 }
+    Lock-Queue { chatq 'card redesign' -Prompt 'x' -Every 2h @a *>&1 | ForEach-Object { "$_" } | Out-String -Width 400 }
 }
-$evBad = Lock-Queue { chatq 'card redesign' -Prompt 'x' -Every 'sometimes' 6>&1 | Out-String -Width 400 }
+$evBad = Lock-Queue { chatq 'card redesign' -Prompt 'x' -Every 'sometimes' *>&1 | ForEach-Object { "$_" } | Out-String -Width 400 }
 # chatq <n> only opens a queued prompt: a schedule typed after it was dropped
 # without a word, so it is refused, and no editor tab opens. ev1 is queued.
-$evEd = ${function:Invoke-ChatqEditor}
-$script:EvOpened = 0
-${function:Invoke-ChatqEditor} = { param($Path, [switch]$NoWait) $script:EvOpened++ }
-try { $evNum = Lock-Queue { chatq $ev1.seq -Every 2h 6>&1 | Out-String -Width 400 } } finally { ${function:Invoke-ChatqEditor} = $evEd }
+Set-CliEditor ''
+try { $evNum = Lock-Queue { chatq $ev1.seq -Every 2h *>&1 | ForEach-Object { "$_" } | Out-String -Width 400 } } finally { Clear-CliEditor }
+$evOpened = @(Get-CliEditorSaw).Count
 Check 'chatq <n> -Every is refused, as -WhenSpare is there: said, nothing opened, the job left as it was' (
-    $evNum -like "*-Every is for a job being queued - chatq $($ev1.seq) only opens one; nothing changed*" -and $script:EvOpened -eq 0 -and
-    (Find-ChatqJob $ev1.id).every -eq 'weekdays 09:00' -and @(Get-ChatqJobs).Count -eq $evJobs0) "$($script:EvOpened) $evNum"
-$evShort = Lock-Queue { chatq 'card redesign' -Prompt 'x' -Every '5m' 6>&1 | Out-String -Width 400 }
+    $evNum -like "*-Every is for a job being queued - chatq $($ev1.seq) only opens one; nothing changed*" -and $evOpened -eq 0 -and
+    (Find-ChatqJob $ev1.id).every -eq 'weekdays 09:00' -and @(Get-ChatqJobs).Count -eq $evJobs0) "$evOpened $evNum"
+$evShort = Lock-Queue { chatq 'card redesign' -Prompt 'x' -Every '5m' *>&1 | ForEach-Object { "$_" } | Out-String -Width 400 }
 Check 'chatq -Every is refused with -New, -Continue, -Attach and -Paste, and for a bad schedule: said in a line, nothing queued' (
     @($evRef | Where-Object { $_ -like '*-Every repeats a prompt for an existing chat - not with -New, -Continue, -Attach or -Paste; nothing queued*' }).Count -eq 4 -and
     $evBad -like "*-Every 'sometimes': use 2h or 90m*nothing queued*" -and $evShort -like "*-Every '5m': 15 minutes is the shortest - nothing queued*" -and @(Get-ChatqJobs).Count -eq $evJobs0) "$($evRef -join ' | ') / $evBad / $evShort"

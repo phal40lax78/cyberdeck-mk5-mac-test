@@ -515,16 +515,16 @@ try {
     $rcCfg = Get-ChatqConfig
     Set-ChatqProp $rcCfg 'usage' ([pscustomobject]@{ soonMinutes = 7 })
     Save-ChatqJson $script:ChatqConfigPath $rcCfg
-    $rcSet = (chatq -Reserve '5h=20,week=15' 6>&1 | Out-String).Trim()
+    $rcSet = (chatq -Reserve '5h=20,week=15' *>&1 | ForEach-Object { "$_" } | Out-String).Trim()
     $rcAfter = Get-ChatqConfig
     $rcRead = Get-ChatqReserve
-    $rcOne = (chatq -Reserve 'week=5' 6>&1 | Out-String).Trim()
+    $rcOne = (chatq -Reserve 'week=5' *>&1 | ForEach-Object { "$_" } | Out-String).Trim()
     $rcOneRead = Get-ChatqReserve
-    $rcBad = (chatq -Reserve '5h=100' 6>&1 | Out-String).Trim()
+    $rcBad = (chatq -Reserve '5h=100' *>&1 | ForEach-Object { "$_" } | Out-String).Trim()
     $rcBadRead = Get-ChatqReserve
-    $rcBeside = (chatq -Reserve '5h=20' -Prompt 'x' 6>&1 | Out-String).Trim()
+    $rcBeside = (chatq -Reserve '5h=20' -Prompt 'x' *>&1 | ForEach-Object { "$_" } | Out-String).Trim()
     $rcBesideRead = Get-ChatqReserve
-    $rcOff = (chatq -Reserve off 6>&1 | Out-String).Trim()
+    $rcOff = (chatq -Reserve off *>&1 | ForEach-Object { "$_" } | Out-String).Trim()
     $rcOffCfg = Get-ChatqConfig
 }
 finally { Restore-TestFile $script:ChatqConfigPath $rcWas }
@@ -616,24 +616,38 @@ Check 'the continue prompt: a note with no timestamp has no "at" and no NoteAt, 
 
 $ckWas = Read-TestFile $script:ChatqConfigPath
 $ckPlugWas = Test-Path -LiteralPath (Get-ChatqAskPluginDir)
-$ckSeamWas = $script:ChatqAskCliSeam
-$ckBashWas = $script:ChatqGitBashSeam
-$ckWinWas = $script:ChatqIsWindows
-$script:CkCli = [System.Collections.Generic.List[string]]::new()
-$script:CkAtInstall = 'unset'
-$script:CkFailLine = $null
-$script:ChatqAskCliSeam = {
-    param([string[]]$ArgList)
-    $line = $ArgList -join ' '
-    $script:CkCli.Add($line)
-    if ($script:CkFailLine -and $line -like $script:CkFailLine) { return [pscustomobject]@{ Code = 1; Out = 'Error: no network' } }
-    # what the setting was as the plugin went in
-    if ($line -like 'plugin install*' -or $line -like 'plugin update*') { $script:CkAtInstall = "[$(Get-ChatqCheckpoint)]" }
-    if ($line -in 'plugin list --json', 'plugin marketplace list --json') { return [pscustomobject]@{ Code = 0; Out = '[]' } }
-    [pscustomobject]@{ Code = 0; Out = '' }
+# chatq-cli runs claude and looks for git itself: a claude of this section's
+# own, which notes each command and the setting as the plugin went in, fails
+# the ones fail.txt names, and lists no plugin
+$ckFakeDir = Join-Path $sb 'ck-claude'
+$null = New-Item -ItemType Directory -Path $ckFakeDir -Force
+[System.IO.File]::WriteAllText((Join-Path $ckFakeDir 'claude.cmd'), "@powershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0claude.ps1`" %*`r`n", $utf8)
+[System.IO.File]::WriteAllText((Join-Path $ckFakeDir 'claude.ps1'), @'
+$line = $args -join ' '
+[System.IO.File]::AppendAllText((Join-Path $PSScriptRoot 'calls.txt'), "$line`n")
+$fail = Join-Path $PSScriptRoot 'fail.txt'
+if ((Test-Path -LiteralPath $fail) -and $line -like [System.IO.File]::ReadAllText($fail)) { 'Error: no network'; exit 1 }
+if ($line -like 'plugin install*' -or $line -like 'plugin update*') {
+    $cfg = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot 'config.txt'))
+    if (Test-Path -LiteralPath $cfg) { Copy-Item -LiteralPath $cfg -Destination (Join-Path $PSScriptRoot 'at-install.json') -Force }
 }
-$script:ChatqGitBashSeam = $true
-# the hooks' engine named, so the command does not depend on whether this run has a chatqd
+if ($line -in 'plugin list --json', 'plugin marketplace list --json') { '[]' }
+exit 0
+'@, $utf8)
+[System.IO.File]::WriteAllText((Join-Path $ckFakeDir 'config.txt'), $script:ChatqConfigPath, $utf8)
+function Get-CkCalls { $f = Join-Path $ckFakeDir 'calls.txt'; if (Test-Path -LiteralPath $f) { @([System.IO.File]::ReadAllLines($f)) } else { @() } }
+function Clear-CkCalls { Remove-Item -LiteralPath (Join-Path $ckFakeDir 'calls.txt') -Force -EA SilentlyContinue }
+function Set-CkFail([string]$Like) {
+    if ($Like) { [System.IO.File]::WriteAllText((Join-Path $ckFakeDir 'fail.txt'), $Like, $utf8) }
+    else { Remove-Item -LiteralPath (Join-Path $ckFakeDir 'fail.txt') -Force -EA SilentlyContinue }
+}
+$ckEnvWas = @{ Claude = $env:CHATQ_CLAUDE; Bash = $env:CLAUDE_CODE_GIT_BASH_PATH; Path = $env:PATH }
+$env:CHATQ_CLAUDE = Join-Path $ckFakeDir 'claude.cmd'
+# a bash.exe by name: whether this machine has Git Bash is not the test's
+$ckBash = Join-Path $ckFakeDir 'bash.exe'
+[System.IO.File]::WriteAllText($ckBash, '')
+$env:CLAUDE_CODE_GIT_BASH_PATH = $ckBash
+# chatq writes the plugin from the exe, whose hooks are native whatever the engine word says
 $ckEngWas = $env:CHATQ_ENGINE_HOOKS
 $env:CHATQ_ENGINE_HOOKS = 'ps'
 try {
@@ -645,48 +659,49 @@ try {
     $ckHooksPath = Join-Path (Get-ChatqAskPluginDir) 'chatq-ask\hooks\hooks.json'
     $ckOn = @(chatq -Checkpoint 90 6>&1 | ForEach-Object { "$_" })
     $ckAfter = Get-ChatqConfig
-    $ckAtInstall = $script:CkAtInstall
-    $ckCliOn = $script:CkCli -join ' | '
+    $ckAtFile = Read-ChatqJson (Join-Path $ckFakeDir 'at-install.json')
+    $ckAtInstall = "[$($ckAtFile.usage.checkpoint)]"
+    $ckCliOn = (Get-CkCalls) -join ' | '
     $ckGateText = if (Test-Path -LiteralPath $ckGate) { [System.IO.File]::ReadAllText($ckGate) } else { $null }
     $ckHooks = Read-ChatqJson $ckHooksPath
     # refused, and nothing changes
-    $script:CkCli.Clear()
-    $ckBad = foreach ($b in '49', '100', 'x') { (chatq -Checkpoint $b 6>&1 | Out-String).Trim() }
-    $ckBeside = (chatq -Checkpoint 80 -Prompt 'x' 6>&1 | Out-String).Trim()
-    $script:ChatqGitBashSeam = $false
-    $ckNoBash = (chatq -Checkpoint 80 6>&1 | Out-String -Width 1000).Trim()
-    $script:ChatqGitBashSeam = $true
-    $script:ChatqIsWindows = $false
-    $ckNoWin = (chatq -Checkpoint 80 6>&1 | Out-String).Trim()
-    $script:ChatqIsWindows = $ckWinWas
+    Clear-CkCalls
+    $ckBad = foreach ($b in '49', '100', 'x') { (chatq -Checkpoint $b *>&1 | ForEach-Object { "$_" } | Out-String).Trim() }
+    $ckBeside = (chatq -Checkpoint 80 -Prompt 'x' *>&1 | ForEach-Object { "$_" } | Out-String).Trim()
+    # no git on the PATH and no bash named
+    $env:CLAUDE_CODE_GIT_BASH_PATH = $null
+    $env:PATH = "$env:windir\System32;$env:windir\System32\WindowsPowerShell\v1.0"
+    $ckNoBash = (chatq -Checkpoint 80 *>&1 | ForEach-Object { "$_" } | Out-String -Width 1000).Trim()
+    $env:PATH = $ckEnvWas.Path
+    $env:CLAUDE_CODE_GIT_BASH_PATH = $ckBash
     $ckRefusedCfg = Get-ChatqCheckpoint
-    $ckRefusedCli = $script:CkCli.Count
+    $ckRefusedCli = @(Get-CkCalls).Count
     # off, then on again with the plugin failing: it stays off, the gate not made
-    $script:CkCli.Clear()
+    Clear-CkCalls
     $ckTold = Join-Path $ckDir 'told\5h-100\21111111-2222-4333-8444-555555555551'
     New-ChatqDir (Split-Path -Parent $ckTold); [System.IO.File]::WriteAllText($ckTold, '')
-    $ckOff = (chatq -Checkpoint off 6>&1 | Out-String).Trim()
+    $ckOff = (chatq -Checkpoint off *>&1 | ForEach-Object { "$_" } | Out-String).Trim()
     $ckOffCfg = Get-ChatqConfig
     $ckOffGate = Test-Path -LiteralPath $ckGate
     $ckOffTold = Test-Path -LiteralPath $ckTold
     $ckOffHooks = Read-ChatqJson $ckHooksPath
     # off with the plugin failing: the setting and the gate gone, the hook said to be still in the plugin
     $null = chatq -Checkpoint 90 6>&1
-    $script:CkFailLine = 'plugin install*'
-    $ckOffFail = @(chatq -Checkpoint off 6>&1 | ForEach-Object { "$_".Trim() })
-    $script:CkFailLine = $null
+    Set-CkFail 'plugin install*'
+    $ckOffFail = @(chatq -Checkpoint off *>&1 | ForEach-Object { "$_".Trim() })
+    Set-CkFail ''
     $ckOffFailCfg = Get-ChatqCheckpoint
-    $script:CkFailLine = 'plugin install*'
-    $ckFail = (chatq -Checkpoint 90 *>&1 | Out-String).Trim()
-    $script:CkFailLine = $null
+    Set-CkFail 'plugin install*'
+    $ckFail = (chatq -Checkpoint 90 *>&1 | ForEach-Object { "$_" } | Out-String).Trim()
+    Set-CkFail ''
     $ckFailCfg = Get-ChatqCheckpoint
     $ckFailGate = Test-Path -LiteralPath $ckGate
 }
 finally {
     [Environment]::SetEnvironmentVariable('CHATQ_ENGINE_HOOKS', $ckEngWas)
-    $script:ChatqAskCliSeam = $ckSeamWas
-    $script:ChatqGitBashSeam = $ckBashWas
-    $script:ChatqIsWindows = $ckWinWas
+    $env:CHATQ_CLAUDE = $ckEnvWas.Claude
+    $env:CLAUDE_CODE_GIT_BASH_PATH = $ckEnvWas.Bash
+    $env:PATH = $ckEnvWas.Path
     Restore-TestFile $script:ChatqConfigPath $ckWas
     Remove-Item -LiteralPath $script:ChatqCheckpointDir -Recurse -Force -EA SilentlyContinue
     if (-not $ckPlugWas) { Remove-Item -LiteralPath (Get-ChatqAskPluginDir) -Recurse -Force -EA SilentlyContinue }
@@ -699,10 +714,10 @@ Check 'chatq -Checkpoint 90 says what it does and where its hook is, and saves u
 Check 'the plugin goes in before the setting is saved, and the gate starts "0 -" with an LF' (
     $ckAtInstall -eq '[]' -and $ckCliOn -like '*plugin install chatq-ask@chatq-local --scope user' -and $ckGateText -ceq "0 -`n") "$ckAtInstall / $ckCliOn / $ckGateText"
 $ckPost = @($ckHooks.hooks.PostToolUse)[0]
-Check 'its hook: PostToolUse on every tool, 60 s, no status message, the bash gate in front of the launcher' (
+Check 'its hook: PostToolUse on every tool, 60 s, no status message, the bash gate in front of chatqd' (
     $ckPost.matcher -eq '*' -and [int]$ckPost.hooks[0].timeout -eq 60 -and -not $ckPost.hooks[0].PSObject.Properties['statusMessage'] -and
     ([string]$ckPost.hooks[0].command).StartsWith("g='") -and ([string]$ckPost.hooks[0].command).Contains("/checkpoint'; [ -f ""`$g/gate"" ] || exit 0;") -and
-    ([string]$ckPost.hooks[0].command).Contains('powershell.exe" ') -and ([string]$ckPost.hooks[0].command).EndsWith('ask-hook.ps1" -Checkpoint -Session $s -Sub $a') -and
+    ([string]$ckPost.hooks[0].command).Contains("chatqd.exe' checkpoint-hook --root '") -and ([string]$ckPost.hooks[0].command).EndsWith('--session $s --sub $a 2>/dev/null && exit 0; exit 0') -and
     $ckHooks.hooks.PermissionRequest[0].matcher -eq 'AskUserQuestion') ($ckHooks | ConvertTo-Json -Depth 6 -Compress)
 # the same hook with the hooks' decision native (native/SPEC.md 5.5.3): chatqd checkpoint-hook goes before the
 # launcher, the rest is the command as written above; the question hook beside it is the wrapper
@@ -718,20 +733,26 @@ try {
 }
 finally { [Environment]::SetEnvironmentVariable('CHATQ_ENGINE_HOOKS', $ckNvOld.E); [Environment]::SetEnvironmentVariable('CHATQ_CHATQD', $ckNvOld.C) }
 $ckNvCmd = [string]$ckNv.PostToolUse[0].hooks[0].command
+$ckPsWas = $env:CHATQ_ENGINE_HOOKS
+try {
+    $env:CHATQ_ENGINE_HOOKS = 'ps'
+    $ckPsCmd = [string](Get-ChatqAskHooksBlock @{ Ask = $true; Checkpoint = $true; Any = $true }).PostToolUse[0].hooks[0].command
+}
+finally { [Environment]::SetEnvironmentVariable('CHATQ_ENGINE_HOOKS', $ckPsWas) }
 $ckNvX = "'" + $ckNvExe.Replace('\', '/').Replace("'", "'\''") + "'"
 $ckNvPart = "[ -x $ckNvX ] && /usr/bin/timeout 5 $ckNvX checkpoint-hook --root '$(([string]$script:ChatRoot).Replace('\', '/'))' --session `$s --sub `$a 2>/dev/null && exit 0; "
 Check 'its hook with the decision native: chatqd checkpoint-hook before the same PowerShell launcher, the question hook the wrapper' (
-    $ckNvCmd.Contains($ckNvPart + 'exec "') -and $ckNvCmd.Replace($ckNvPart, '') -ceq [string]$ckPost.hooks[0].command -and $ckNv.PermissionRequest[0].hooks[0].command.StartsWith("[ -x '") -and
+    $ckNvCmd.Contains($ckNvPart + 'exec "') -and $ckNvCmd.Replace($ckNvPart, '') -ceq $ckPsCmd -and $ckNv.PermissionRequest[0].hooks[0].command.StartsWith("[ -x '") -and
     $ckNv.PermissionRequest[0].hooks[0].command.Contains(' ask-hook --root ')) ($ckNv | ConvertTo-Json -Depth 6 -Compress)
-Check 'a bad value, one beside another parameter, no Git Bash and not Windows: said, nothing changed, no claude run' (
+Check 'a bad value, one beside another parameter, no Git Bash: said, nothing changed, no claude run' (
     $ckBad[0] -eq '-Checkpoint takes 50 to 99 (the percent of a usage window) or off - nothing changed' -and $ckBad[1] -like '*50 to 99*nothing changed' -and $ckBad[2] -like '*50 to 99*nothing changed' -and
-    $ckBeside -like '*run it on its own' -and $ckNoBash -like '*needs Git Bash, which Claude Code runs its hooks in, and none is found (CLAUDE_CODE_GIT_BASH_PATH is not set to a bash.exe, and no git on the PATH has bin\bash.exe in its install folder) - nothing changed' -and $ckNoWin -like '*Windows only*nothing changed' -and
-    $ckRefusedCfg -eq 90 -and $ckRefusedCli -eq 0) "$($ckBad -join ' | ') / $ckBeside / $ckNoBash / $ckNoWin / $ckRefusedCfg / $ckRefusedCli"
+    $ckBeside -like '*run it on its own' -and $ckNoBash -like '*needs Git Bash, which Claude Code runs its hooks in, and none is found (CLAUDE_CODE_GIT_BASH_PATH is not set to a bash.exe, and no git on the PATH has bin\bash.exe in its install folder) - nothing changed' -and
+    $ckRefusedCfg -eq 90 -and $ckRefusedCli -eq 0) "$($ckBad -join ' | ') / $ckBeside / $ckNoBash / $ckRefusedCfg / $ckRefusedCli"
 Check 'chatq -Checkpoint off: the key gone and the rest of usage kept, the gate gone, the told markers kept (on again in the same window tells no one twice), the plugin updated without the hook' (
     $ckOff -eq 'checkpoint: off' -and -not $ckOffCfg.usage.PSObject.Properties['checkpoint'] -and $ckOffCfg.usage.soonMinutes -eq 7 -and -not $ckOffGate -and $ckOffTold -and
     -not $ckOffHooks.hooks.PSObject.Properties['PostToolUse'] -and $ckOffHooks.hooks.PermissionRequest) "$ckOff"
 Check 'chatq -Checkpoint off with the plugin update failing: the setting off all the same, and it says the hook is still in the plugin and to run it again' (
-    $ckOffFailCfg -eq $null -and $ckOffFail[0] -like 'the hook is still in the plugin chatq-ask - *run it again' -and $ckOffFail[-1] -eq 'checkpoint: off') ($ckOffFail -join ' | ')
+    $ckOffFailCfg -eq $null -and @($ckOffFail -like 'the hook is still in the plugin chatq-ask - *run it again').Count -eq 1 -and $ckOffFail -ccontains 'checkpoint: off') ($ckOffFail -join ' | ')
 Check 'an install that fails: "checkpoint stays off", the setting not saved, no gate' (
     $ckFail -eq 'checkpoint stays off - claude plugin install failed: Error: no network' -and -not $ckFailCfg -and -not $ckFailGate) "$ckFail / $ckFailCfg / $ckFailGate"
 Check 'chatq -Checkpoint is in the cheat sheet and in the chat one' (
@@ -976,7 +997,7 @@ Check 'watch loop: a spare job that waits for its last minutes to begin holds th
 $null = Remove-ChatqJob (Find-ChatqJob $slJob.id) 'test'
 
 # chatq ... -WhenSpare as typed: the minutes on the job, the lines said, Codex and an open job refused
-$spPass = Lock-Queue { chatq 'card redesign' -Prompt 'in the spare quota' -WhenSpare 45 6>&1 | Out-String -Width 300 }
+$spPass = Lock-Queue { chatq 'card redesign' -Prompt 'in the spare quota' -WhenSpare 45 *>&1 | ForEach-Object { "$_" } | Out-String -Width 300 }
 $spMade = @(Get-ChatqJobs | Where-Object { (Read-ChatqPrompt $_) -eq 'in the spare quota' })[0]
 $spDefault = Lock-Queue { chatq 'card redesign' -Prompt 'in the spare default' -WhenSpare *> $null }
 $spMadeDef = @(Get-ChatqJobs | Where-Object { (Read-ChatqPrompt $_) -eq 'in the spare default' })[0]
@@ -989,16 +1010,16 @@ $spMadeShort = @(Get-ChatqJobs | Where-Object { (Read-ChatqPrompt $_) -eq 'in th
 $null = Lock-Queue { chatq card -WhenSpare 55 redesign -Prompt 'in the spare mid' *> $null }
 $spMadeMid = @(Get-ChatqJobs | Where-Object { (Read-ChatqPrompt $_) -eq 'in the spare mid' })[0]
 $spOpts = @{ Prompt = 'in the spare splat'; WhenSpare = $true }
-$spSplat = Lock-Queue { chatq 'card redesign' @spOpts 6>&1 | Out-String -Width 300 }
+$spSplat = Lock-Queue { chatq 'card redesign' @spOpts *>&1 | ForEach-Object { "$_" } | Out-String -Width 300 }
 $spMadeSplat = @(Get-ChatqJobs | Where-Object { (Read-ChatqPrompt $_) -eq 'in the spare splat' })[0]
 Check 'chatq -WhenS 50 and a number in the middle of the title: the minutes on the job, the chat found by the words that are left' (
     $spMadeShort -and $spMadeShort.whenSpare -eq 50 -and $spMadeMid -and $spMadeMid.whenSpare -eq 55 -and $spMadeMid.cwd -eq $projA) "$($spMadeShort.whenSpare) / $($spMadeMid.whenSpare) $($spMadeMid.cwd)"
 Check 'chatq @splat -WhenSpare: 30 minutes, and it says no minutes were read' (
     $spMadeSplat -and $spMadeSplat.whenSpare -eq 30 -and $spSplat -like '*gave no minutes to read from this call - 30 used*') "$($spMadeSplat.whenSpare) | $spSplat"
 $spCount = @(Get-ChatqJobs).Count
-$spBad = Lock-Queue { chatq 'card redesign' -Prompt 'in the spare bad' -WhenSpare 4 6>&1 | Out-String -Width 300 }
-$spCodex = Lock-Queue { chatq 'Codex gitignore thread' -Prompt 'in the spare codex' -WhenSpare 30 6>&1 | Out-String -Width 300 }
-$spOpen = Lock-Queue { chatq $spMade.seq -WhenSpare 6>&1 | Out-String -Width 300 }
+$spBad = Lock-Queue { chatq 'card redesign' -Prompt 'in the spare bad' -WhenSpare 4 *>&1 | ForEach-Object { "$_" } | Out-String -Width 300 }
+$spCodex = Lock-Queue { chatq 'Codex gitignore thread' -Prompt 'in the spare codex' -WhenSpare 30 *>&1 | ForEach-Object { "$_" } | Out-String -Width 300 }
+$spOpen = Lock-Queue { chatq $spMade.seq -WhenSpare *>&1 | ForEach-Object { "$_" } | Out-String -Width 300 }
 Check 'chatq -WhenSpare outside 5 to 120, for a Codex chat, or beside a job number queues nothing and says why' (
     @(Get-ChatqJobs).Count -eq $spCount -and $spBad -like '*5 to 120 minutes*nothing queued*' -and $spCodex -like '*-WhenSpare is for a Claude chat*nothing queued*' -and
     $spOpen -like '*only opens one; nothing changed*') "$spBad | $spCodex | $spOpen"

@@ -288,7 +288,7 @@ fn noise() -> u64 {
 /// [Get-ChatqPromptFileName](src/commands.ps1): `#<n> <title>.md`. A done job
 /// keeps its file and not its number, so where that name is taken it is
 /// `#<n> <title> (2).md`, (3) and so on, and the number stays.
-fn prompt_file_name(queue: &Path, seq: i64, name: &str) -> String {
+pub fn prompt_file_name(queue: &Path, seq: i64, name: &str) -> String {
     let base = format!("#{seq} {}", safe_name(name));
     let mut file = format!("{base}.md");
     let mut n = 2;
@@ -949,7 +949,7 @@ pub fn new_guid() -> String {
 /// there.
 ///
 /// Deferred: DEFERRED.md "What the console still leaves to steps"
-fn new_chat_title(prompt: &str, fl: Flavour) -> Result<String, &'static str> {
+pub fn new_chat_title(prompt: &str, fl: Flavour) -> Result<String, &'static str> {
     let first = crate::board::prompt_stats(prompt).first;
     let spaced = blank_controls(&first, fl)
         .ok_or("a first line with a format character 5.1 may class otherwise")?;
@@ -1583,6 +1583,7 @@ mod new_chat_tests {
         let att = Attach {
             files: &files,
             moved: true,
+            image: &[],
             step: true,
         };
         let (ghost, none) = (NewRow::default(), Info::default());
@@ -2353,6 +2354,7 @@ mod tests {
         let att = Attach {
             files: &files,
             moved: true,
+            image: &[],
             step: true,
         };
         let taken = attachsync::save_sources(&dir, &att).unwrap();

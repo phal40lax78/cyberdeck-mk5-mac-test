@@ -46,10 +46,11 @@ function ConvertTo-ChatCliRequest {
 }
 
 function Test-ChatCliSecret {
-    # A key, topic, token or command in a request: never on a command line,
-    # where any program of this user reads it
+    # A key, topic, token or command in a request, or chatq's prompt: never
+    # on a command line, where any program of this user reads it
     param([string]$Json)
     $o = $Json | ConvertFrom-Json
+    if ($o.cmd -ceq 'chatq') { return [bool]$o.args.PSObject.Properties['Prompt'] }
     if ($o.cmd -cne 'chatnotify') { return $false }
     return [bool](@($o.args.PSObject.Properties.Name) | Where-Object { $_ -in 'ApiKey', 'Ntfy', 'NtfyServer', 'NtfyToken', 'Command', 'Relay' })
 }
@@ -125,8 +126,9 @@ function Invoke-ChatCli {
     finally {
         if ($was) { try { [Console]::OutputEncoding = $was } catch {} }
         # the exe removes a request file as it reads it; one it never read
-        # holds the command's text
-        if ($how[0] -ceq '--req-file') { Remove-Item -LiteralPath $how[1] -Force -EA SilentlyContinue }
+        # holds the command's text. File.Delete says nothing of one that is
+        # gone, where Remove-Item would file it in $Error
+        if ($how[0] -ceq '--req-file') { try { [System.IO.File]::Delete($how[1]) } catch {} }
     }
 }
 
@@ -197,6 +199,220 @@ function chatqrm {
     #>
     param([Parameter(Position = 0, ValueFromRemainingArguments)][string[]]$Ref, [switch]$Force, [switch]$Finished, [switch]$Worktrees)
     Invoke-ChatCli chatqrm $PSBoundParameters
+}
+
+function chatq {
+    <#
+    .SYNOPSIS
+    Queue a prompt for a chat - an existing one, or a new one with -New. It is
+    sent when the usage limit resets.
+    .DESCRIPTION
+    Picks the chat now, while you are here to see the pick, and hands the job to
+    a background watcher that sends it once the limit has reset - into the chat
+    itself, in the permission mode that chat last used. Without -Prompt an
+    editor tab opens for the prompt; save and close it to queue.
+
+    chatq <n> opens queued prompt n in the editor instead, and chatq alone shows
+    the cheat sheet and the queue.
+
+    chatq -New <folder> queues it for a new Claude chat in that folder instead:
+    its first run makes the chat, which then takes prompts like any other.
+    .PARAMETER Target
+    Part or all of a chat title, or a session id. Tab completes titles. With
+    -New, the new chat's name - left out, the prompt's first line names it.
+    .PARAMETER New
+    A new Claude chat in this folder (. for the one you are in), rather than
+    an existing chat. Its first run is claude -p with an id chosen now, so
+    afterwards chatq <first 8 of that id> writes to it and claude --resume
+    opens it; VS Code's chat list does not show chats started that way.
+    With -Provider antigravity it is an agy chat instead: its first run is
+    agy -p with no --conversation, and the job takes the id agy names. With
+    -Provider copilotcli it is a Copilot CLI chat, its id chosen now as a
+    Claude one's.
+    .PARAMETER Prompt
+    The prompt, instead of writing it in the editor.
+    .PARAMETER Use
+    A saved prompt (chatprompts -Save) by name, instead of -Prompt: its text
+    is the prompt, wherever -Prompt works. Tab completes names. Not with
+    -Prompt. With -Every each repeat takes the saved prompt as it is then
+    (its own text if it was removed), so a hand edit of one copy's prompt
+    (chatq <n>) changes that run only; otherwise the job keeps the text it
+    was queued with.
+    .PARAMETER Continue
+    Send "Continue from where you left off." - for a chat the limit cut off.
+    .PARAMETER Mode
+    Run in this permission mode instead of the one the chat last used. A
+    Claude chat's, an Antigravity chat's (default, plan or acceptEdits), or a
+    Copilot CLI chat's (default, plan or bypassPermissions); a Codex chat
+    takes -Sandbox.
+    .PARAMETER Sandbox
+    A Codex chat's: run in this sandbox - read-only, workspace-write or
+    danger-full-access - instead of the one it last used. It stays with the
+    chat, wider or narrower: the run records it, and later jobs take it as
+    the chat's own.
+    .PARAMETER At
+    Not before this time (13:00 - tomorrow if already past).
+    .PARAMETER In
+    Not before this long from now (90m, 2h, 1d).
+    .PARAMETER Every
+    Repeat the prompt: 2h or 90m (15 minutes or more), daily 09:00, weekdays
+    09:00 (Mon-Fri) or mon,thu 09:00, local time. The first run is the next
+    such time, or -At / -In; when a run ends, done or failed, the next copy
+    is queued for the time after - one copy only, however many were missed
+    while the PC slept. chatqrm on the waiting copy, or chatqrun -Stop on a
+    running one, ends it. Not with -New, -Continue, -Attach or -Paste.
+    .PARAMETER WhatIf
+    Show which chat would be picked, queue nothing.
+    .PARAMETER Model
+    Run this one job on another model (claude --model / codex -m / agy
+    --model). Without it the chat keeps its own, which is what a resume
+    does anyway.
+    .PARAMETER First
+    Put the job at the front of the queue instead of the back.
+    .PARAMETER Attach
+    Files to send with the prompt - images, text, code, PDF - comma-separated.
+    They are copied into the job now, so moving or editing the originals
+    changes nothing. Codex gets images as real attachments (-i); everything
+    else, and everything for Claude, is named in the prompt for it to open.
+    .PARAMETER Paste
+    Take what is on the clipboard now: a screenshot, files copied in Explorer,
+    or text. Text becomes the prompt, or is added under the one given. In the
+    editor tab, Ctrl+V pastes an image into the prompt too.
+    .PARAMETER AutoContinue
+    What becomes of a chat the usage limit cuts off. With no title, the
+    switch for every chat: ask (the default) - once the limit is over, the
+    overlay says how many chats it cut off, and continues them if you say
+    so; on - "continue" is queued for each by itself, a minute after the
+    reset; off - they are only marked. With a title or a job number, that
+    chat's own: always (continued even with the switch on ask or off),
+    never, or default (follow the switch). Run it on its own - it queues
+    nothing.
+    .PARAMETER Reserve
+    Keep part of the 5-hour and weekly usage windows free for your own work:
+    queued jobs - auto-continue's too, bar one sent now - wait while a window
+    has that much used, until it resets. 5h=20,week=15 keeps 20% of the 5-hour
+    window and 15% of the week (1 to 99 each, either one alone); off clears
+    it. It reads the overlay's usage figure, so with none fresh nothing waits.
+    Run it on its own - it queues nothing.
+    .PARAMETER Checkpoint
+    A checkpoint before the usage limit, for Claude chats on Windows: once the
+    5-hour or the weekly window is that used (50 to 99, 90 is a good one), a
+    chat at work is told - once per window - to write a short handoff note as
+    a message of its own, and the "continue" sent after the reset quotes that
+    note, which a turn cut off in the middle of a tool call resumes much
+    better from. off clears it (the default). The hook that tells is in the
+    Claude Code plugin chatq-ask, so new chats have it and a VS Code window
+    needs a reload for the chats open in it. It reads the overlay's usage
+    figure, so with none fresh no chat is told. Run it on its own - it
+    queues nothing.
+    .PARAMETER WhenSpare
+    Run this job only in the last minutes of the current Claude 5-hour usage
+    window, while that window still has quota left (under the reserve, when
+    one is set), so quota that would reset unused gets used. -WhenSpare
+    alone is the last 30 minutes; -WhenSpare 45 the last 45 (5 to 120). Until
+    then the job stays queued and chatqlist says "waits for spare quota, from
+    14:20". It reads the overlay's usage figure, so with none fresh it waits
+    - it never runs blind - and chatqlist says why. For a Claude chat; Codex
+    has its own limit, so a Codex job is refused. With -Every, each repeat
+    waits for spare quota too. The minutes are read from the line as typed
+    (any shortening of the name too, -WhenS 45); from a splat or a wrapper
+    there is no line, so it is 30 and says so.
+    .EXAMPLE
+    chatq 'Parser rewrite and plugin unification' -Prompt 'Also update the changelog'
+    .EXAMPLE
+    chatq card redesign -WhatIf
+    .EXAMPLE
+    chatq 'Card layout redesign' -Prompt 'Match these two mock-ups' -Attach .\a.png, .\b.png
+    .EXAMPLE
+    chatq 'Card layout redesign' -Prompt 'What is wrong in this screenshot?' -Paste
+    .EXAMPLE
+    chatq -New . 'Release notes' -Prompt 'Draft the 0.11 release notes from CHANGELOG.md'
+    .EXAMPLE
+    chatq -New D:\src\site -Attach .\mock.png -At 13:00
+    .EXAMPLE
+    chatq 'Release notes' -Prompt 'Summarise yesterday''s commits' -Every 'weekdays 09:00'
+    .EXAMPLE
+    chatq -AutoContinue off
+    .EXAMPLE
+    chatq 'Parser rewrite' -AutoContinue never
+    .EXAMPLE
+    chatq -Reserve '5h=20,week=15'
+    .EXAMPLE
+    chatq -Checkpoint 90
+    .PARAMETER Worktree
+    With -New: the new chat's first run starts in a git worktree of its own,
+    on a branch of its own - chatq/<n>-<name>, from HEAD of the folder's
+    repository as it is when the job runs - so it never edits the files of a
+    chat open in the main checkout. The worktree is made beside the repo, in
+    <repo>.chatq-worktrees, when the job first runs; the chat stays in it, so
+    later prompts for it (and an -Every series on it) run there too. Only
+    HEAD's files are in it: your uncommitted changes, untracked and ignored
+    files (.env, node_modules), submodules and LFS objects are not set up or
+    copied - except, as with claude --worktree, the git-ignored files that
+    a .worktreeinclude at the repository's top names (gitignore syntax), when
+    HEAD's own rules ignore them too. jobs.log says what was copied and what
+    could not be. Claude Code's own checks that keep a chat out of the main
+    checkout are not there - a prompt naming absolute paths there can still
+    edit it. The job's end names the branch (chatqlist, jobs.log, the done
+    and failed alerts). Refused for an existing chat - a transcript is filed
+    under the folder it ran in, so it cannot move to a worktree and stay the
+    same chat - and for a folder that is not in a git repository with a
+    commit. Nothing is removed by itself: chatqlist -Worktrees shows them,
+    chatqrm -Worktrees removes the clean ones of finished jobs.
+    .EXAMPLE
+    chatq 'Parser rewrite' -Prompt 'Run the full test suite and fix what fails' -WhenSpare 45
+    .EXAMPLE
+    chatq -New D:\src\site 'Fix the parser' -Prompt 'Make the failing parser tests pass' -Worktree
+    #>
+    param(
+        [Parameter(Position = 0, ValueFromRemainingArguments)][string[]]$Target,
+        [string]$Prompt,
+        [switch]$Continue,
+        [ValidateSet('default', 'acceptEdits', 'auto', 'bypassPermissions', 'manual', 'dontAsk', 'plan')][string]$Mode,
+        [ValidateSet('read-only', 'workspace-write', 'danger-full-access')][string]$Sandbox,
+        [string]$At,
+        [string]$In,
+        [ValidateSet('claude', 'codex', 'antigravity', 'copilotcli')][string[]]$Provider,
+        [switch]$AllProjects,
+        [switch]$WhatIf,
+        [string]$Model,
+        [switch]$First,
+        [string[]]$Attach,
+        [switch]$Paste,
+        [ValidateSet('on', 'ask', 'off', 'always', 'never', 'default')][string]$AutoContinue,
+        [string]$New,
+        [string]$Reserve,
+        [string]$Checkpoint,
+        [string]$Every,
+        [string]$Use,
+        [switch]$WhenSpare,
+        [switch]$Worktree
+    )
+    Set-StrictMode -Off
+    # -WhenSpare [<minutes>]: a switch, so the number typed after it has
+    # landed among the words of -Target; Resolve-ChatqWhenSpare takes it out
+    # (read from the line as typed, so a splat or wrapper gets 30 and a note).
+    # The exe says what is wrong with it, after what it refuses first.
+    if ($WhenSpare) {
+        $sp = Resolve-ChatqWhenSpare $Target $MyInvocation.Line $MyInvocation.OffsetInLine $MyInvocation.MyCommand.Parameters
+        $PSBoundParameters['SpareError'] = [string]$sp.Error
+        $PSBoundParameters['SpareNote'] = [string]$sp.Note
+        if (-not $sp.Error) {
+            $PSBoundParameters['SpareMinutes'] = [int]$sp.Minutes
+            $Target = $sp.Target
+            $PSBoundParameters['Target'] = [string[]]@($sp.Target)
+        }
+    }
+    # relative to the shell's folder and drives, which only the shell knows
+    $full = { param($p) try { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($p) } catch { $p } }
+    if ($PSBoundParameters.ContainsKey('New') -and ([string]$New).Trim()) { $PSBoundParameters['New'] = [string](& $full $New) }
+    if ($Attach) { $PSBoundParameters['Attach'] = [string[]]@($Attach | Where-Object { $_ } | ForEach-Object { & $full $_ }) }
+    $alone = @('New', 'Reserve', 'Checkpoint', 'AutoContinue', 'Use', 'Every', 'Worktree' | Where-Object { $PSBoundParameters.ContainsKey($_) })
+    if (-not $alone -and -not (@($Target) -join ' ').Trim()) { Write-ChatqCheatSheet }
+    $PSBoundParameters['Ps'] = (Get-Process -Id $PID).Path
+    $PSBoundParameters['Culture'] = Get-ChatqCultureArg
+    $PSBoundParameters['Width'] = Get-ChatqWidth
+    Invoke-ChatCli chatq $PSBoundParameters
 }
 
 function chatqrun {

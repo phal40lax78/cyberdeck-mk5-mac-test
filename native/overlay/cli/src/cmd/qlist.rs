@@ -1,6 +1,6 @@
 //! chatqlist: the queue as [Write-ChatqList](src/alerts.ps1) writes it,
 //! `-Worktrees` chatq's worktrees and `-Board` data/queue.md opened.
-//! `chatq` still writes its own list in PowerShell.
+//! `chatq` with no chat named shows the same list.
 
 use crate::cmd::{qrm, queue::Ctx};
 use crate::out::{self, Colour, cell, cells, clipped};
@@ -640,7 +640,7 @@ fn on_path(name: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
-fn open_editor(file: &Path) -> Result<(), String> {
+pub(crate) fn open_editor(file: &Path) -> Result<(), String> {
     let var = |n: &str| std::env::var(n).unwrap_or_default();
     let set = var("CHATQ_EDITOR");
     // a test names its editor, or none is started: never a real VS Code

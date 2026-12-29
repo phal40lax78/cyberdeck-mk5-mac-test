@@ -380,6 +380,7 @@ fn create(p: &Paths, req: &Request, zone: Zone, now: Instant) -> (u8, Option<Str
     let att = Attach {
         files: &req.files,
         moved: false,
+        image: &[],
         step: true,
     };
     match &req.new_chat {

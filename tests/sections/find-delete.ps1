@@ -1043,7 +1043,7 @@ $grP = & $grLoad "`$env:CHATQ_ALLPARTS = '1'; `$env:CHATQ_ROLE = 'permit'"
 $grA = & $grLoad "`$env:CHATQ_ROLE = 'ask'"
 $grX = & $grLoad "`$env:CHATQ_ROLE = 'nosuch'"
 Check 'a role''s load: the bridge''s parts alone, CHATQ_ALLPARTS or not, the hook''s alone, CHATQ_ROLE dropped once read, and a role not known loads as a shell' (
-    $grP -eq '101000|False' -and $grA -eq '111110|False' -and $grX -eq '111111|False') "$grP $grA $grX"
+    $grP -eq '101000|False' -and $grA -eq '111100|False' -and $grX -eq '111111|False') "$grP $grA $grX"
 $grO = Invoke-Sta 'role-load-ostep' @"
 Remove-Item env:CHATQ_OVERLAY, env:CHATQ_ALLPARTS, env:CHATQ_ROLE -EA SilentlyContinue
 `$env:CHATQ_OVERLAY = '1'
@@ -1515,16 +1515,16 @@ Check 'chatq -Use queues the saved text as the prompt, and a plain job has no us
 $null = & $spOut { chatprompts -Save review 'Third try' }
 Check 'saving the prompt again changes no job already queued' ((Read-ChatqPrompt (Find-ChatqJob $spJ.id)) -eq 'Second try')
 $spCnt = @(Get-ChatqJobs).Count
-$spBoth = Lock-Queue { chatq 'card redesign' -Use review -Prompt 'x' 6>&1 | Out-String -Width 400 }
-$spUnk = Lock-Queue { chatq 'card redesign' -Use nosuch 6>&1 | Out-String -Width 400 }
-$spBadUse = Lock-Queue { chatq 'card redesign' -Use 'a b' 6>&1 | Out-String -Width 400 }
+$spBoth = Lock-Queue { chatq 'card redesign' -Use review -Prompt 'x' *>&1 | ForEach-Object { "$_" } | Out-String -Width 400 }
+$spUnk = Lock-Queue { chatq 'card redesign' -Use nosuch *>&1 | ForEach-Object { "$_" } | Out-String -Width 400 }
+$spBadUse = Lock-Queue { chatq 'card redesign' -Use 'a b' *>&1 | ForEach-Object { "$_" } | Out-String -Width 400 }
 Check '-Use with -Prompt, or an unknown name, is refused in one line naming chatprompts; nothing queued' (
     $spBoth -like '*-Use is the prompt - not with -Prompt; nothing queued*' -and $spUnk -like "*no saved prompt 'nosuch' - chatprompts lists them; nothing queued*" -and
     $spBadUse -like "*no saved prompt 'a b'*" -and @(Get-ChatqJobs).Count -eq $spCnt) "$spBoth / $spUnk"
 $spDir = Join-Path $sb 'sp-newdir'
 $null = New-Item -ItemType Directory -Path $spDir -Force
 $h0 = & $spHad
-$spNewSay = Lock-Queue { chatq -New $spDir 'Used new' -Use review 6>&1 | Out-String -Width 400 }
+$spNewSay = Lock-Queue { chatq -New $spDir 'Used new' -Use review *>&1 | ForEach-Object { "$_" } | Out-String -Width 400 }
 $spNj = & $spNew $h0
 Check 'chatq -New takes -Use too' ($spNj -and (Read-ChatqPrompt $spNj) -eq 'Third try') $spNewSay
 $h0 = & $spHad

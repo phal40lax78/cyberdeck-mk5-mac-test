@@ -14,7 +14,7 @@ Section 'thin: the commands chatq-cli runs'
 $tnBase = Join-Path $sb 'thin'
 $tnRoot = Join-Path $tnBase 'root'
 $null = New-Item -ItemType Directory -Path (Join-Path $tnRoot 'data\queue'), (Join-Path $tnRoot 'data\logs') -Force
-$tnNames = 'chat', 'chatarchive', 'chatcache', 'chatchanges', 'chatclean', 'chatconsole', 'chatdigest', 'chatfind', 'chatindex', 'chatnotify', 'chatprompts', 'chatproviders', 'chatqlist', 'chatqlog', 'chatqrm', 'chatqrun', 'chatrestore', 'chatrm', 'chatrun', 'chatruns', 'chatusage', 'cyberdeck'
+$tnNames = 'chat', 'chatarchive', 'chatcache', 'chatchanges', 'chatclean', 'chatconsole', 'chatdigest', 'chatfind', 'chatindex', 'chatnotify', 'chatprompts', 'chatproviders', 'chatq', 'chatqlist', 'chatqlog', 'chatqrm', 'chatqrun', 'chatrestore', 'chatrm', 'chatrun', 'chatruns', 'chatusage', 'cyberdeck'
 $tnCliWas = $env:CHATQ_CLI
 
 Check 'the thin commands keep their help' (
@@ -248,6 +248,13 @@ foreach ($tnP in 'ApiKey', 'Ntfy', 'NtfyServer', 'NtfyToken', 'Command', 'Relay'
     else { Remove-Item -LiteralPath $tnHow[1] -Force -EA SilentlyContinue }
 }
 Check 'a key, topic, token, command or relay never goes on chatq-cli''s command line: in a request file, however short' (-not $tnBad) ($tnBad -join ', ')
+
+$tnHow = @(Get-ChatCliArgs (ConvertTo-ChatCliRequest 'chatq' @{ Target = 'a chat'; Prompt = 'my words 4711' }))
+$tnFiled = $tnHow[0] -ceq '--req-file' -and ($tnHow -join ' ') -notlike '*4711*'
+if ($tnHow[0] -ceq '--req-file') { Remove-Item -LiteralPath $tnHow[1] -Force -EA SilentlyContinue }
+$tnPlain = @(Get-ChatCliArgs (ConvertTo-ChatCliRequest 'chatq' @{ Target = 'a chat' }))
+Check 'chatq''s prompt never goes on chatq-cli''s command line, however short; without one the request does' (
+    $tnFiled -and $tnPlain[0] -ceq '--req') "$($tnHow[0]) / $($tnPlain[0])"
 
 $tnReq = ConvertTo-ChatCliRequest 'chatruns' @{ Json = [switch]$true; Verbose = [switch]$true } | ConvertFrom-Json
 Check 'a switch goes as true, and PowerShell''s common parameters stay in the shell' (

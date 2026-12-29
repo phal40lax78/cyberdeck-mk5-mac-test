@@ -31,7 +31,7 @@ $r2 = Resolve-ChatqTarget 'card redesign'
 $said = (Write-ChatqPromptHint 'card redesign and a few more words here' $r2 6>&1 | Out-String -Width 400)
 Check 'no hint when a title really matched' (-not $said.Trim()) $said
 # and through chatq itself, the way it was typed - -WhatIf queues nothing
-$said = (chatq zzqx nothing like it read the notes at C:\tmp\p.txt and improve -WhatIf 6>&1 | Out-String -Width 400)
+$said = (chatq zzqx nothing like it read the notes at C:\tmp\p.txt and improve -WhatIf *>&1 | ForEach-Object { "$_" } | Out-String -Width 400)
 Check 'chatq itself says it for a prompt typed where the title goes' ($said -like "*-Prompt '<the rest>'*") $said
 $r = Resolve-ChatqTarget 'Mobile only chat'
 Check 'a title only in another project is found there' ($r.Row.Id -eq $idMob -and $r.Wide) "$($r.Rule) wide=$($r.Wide)"

@@ -22,7 +22,7 @@ const CLI_TIMEOUT: Duration = Duration::from_secs(120);
 /// `$HOME` (`USERPROFILE` on Windows), else chatq's own root: never the
 /// caller's folder, which Windows will not delete or rename while a
 /// long-lived process is in it.
-pub(crate) fn home(root: &str) -> String {
+pub fn home(root: &str) -> String {
     let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     std::env::var(var)
         .ok()
@@ -31,7 +31,7 @@ pub(crate) fn home(root: &str) -> String {
 }
 
 /// `$script:ChatClaudeHome`: `CLAUDE_CONFIG_DIR`, else `{home}/.claude`.
-pub(crate) fn claude_home(home: &str) -> PathBuf {
+pub fn claude_home(home: &str) -> PathBuf {
     std::env::var_os("CLAUDE_CONFIG_DIR")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
@@ -39,7 +39,7 @@ pub(crate) fn claude_home(home: &str) -> PathBuf {
 }
 
 /// What one `claude plugin` command needs.
-pub(crate) struct Claude {
+pub struct Claude {
     pub fl: Flavour,
     /// [home]
     pub home: String,

@@ -43,7 +43,7 @@ chatqrm $jx.seq -Force *> $null
 
 # -Sandbox for one Codex job: its mode, the chat's own kept as its sandbox,
 # sent as sandbox_mode - the chat's network flag only under workspace-write
-$sbSaid = Lock-Queue { chatq 'Codex gitignore thread' -Prompt 'only read, please' -Sandbox read-only 6>&1 | Out-String -Width 400 }
+$sbSaid = Lock-Queue { chatq 'Codex gitignore thread' -Prompt 'only read, please' -Sandbox read-only *>&1 | ForEach-Object { "$_" } | Out-String -Width 400 }
 $jro = @(Get-ChatqJobs | Where-Object { $_.provider -eq 'codex' -and (Read-ChatqPrompt $_) -eq 'only read, please' })[0]
 # A miss (once seen under 5.1) fails here with the job files the sandbox
 # holds, and the lines that need the job are skipped, not thrown
@@ -96,8 +96,8 @@ if (-not $jro) {
 # -Mode on a Codex chat and -Sandbox on a Claude one: refused as given,
 # never stored and then ignored as -Mode on Codex used to be
 $mrBefore = @(Get-ChatqJobs).Count
-$mrCx = Lock-Queue { chatq 'Codex gitignore thread' -Prompt 'x' -Mode auto 6>&1 | Out-String -Width 400 }
-$mrCl = Lock-Queue { chatq 'Deadline notes' -Prompt 'x' -Sandbox read-only 6>&1 | Out-String -Width 400 }
+$mrCx = Lock-Queue { chatq 'Codex gitignore thread' -Prompt 'x' -Mode auto *>&1 | ForEach-Object { "$_" } | Out-String -Width 400 }
+$mrCl = Lock-Queue { chatq 'Deadline notes' -Prompt 'x' -Sandbox read-only *>&1 | ForEach-Object { "$_" } | Out-String -Width 400 }
 $mrNew = New-ChatqJob -Row (Get-ChatqRowById -Id $cxId -Provider codex) -Prompt 'x' -Mode 'acceptEdits'
 Check '-Mode on a Codex chat and -Sandbox on a Claude one are refused and queue nothing; New-ChatqJob refuses a Claude mode for Codex' (
     @(Get-ChatqJobs).Count -eq $mrBefore -and $mrCx -like '*a Codex chat runs in a sandbox, not a mode*nothing queued*' -and

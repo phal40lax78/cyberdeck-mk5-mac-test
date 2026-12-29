@@ -377,7 +377,7 @@ ps_run 120 deck1 'cyberdeck'
 lock_held || no 'overlay.lock is not held'
 host=$(overlay_pid)
 [ -n "$host" ] && ps -ww -o command= -p "$host" | grep -q -- ' --host ' || no 'overlay.pid names no host'
-[ -f "$ROOT/data/logs/overlay-launch.out" ] || no 'the launcher did not start it (no overlay-launch.out)'
+grep -q 'overlay started' "$LOGS/deck1.txt" || no 'cyberdeck did not say it started it'
 has_panel() { [ -n "$host" ] && [ -n "$(children "$host" | while read -r c; do ps -ww -o command= -p "$c" | grep -F chatq-overlay; done)" ]; }
 until_true 30 has_panel || no 'the host has no panel child'
 ps_run 120 deck2 'cyberdeck'

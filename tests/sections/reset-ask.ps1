@@ -130,11 +130,11 @@ try { $acRunSaid = @(chatq -AutoContinue off 6>&1 | ForEach-Object { "$_" }); $a
 Remove-Item -LiteralPath $script:ChatOverlayCmdPath -Force -EA SilentlyContinue
 Check 'with an overlay running it is told to reload' (($acRunSaid -join '|') -eq $acOffLine -and $acCmds -match ' reload\n') "$($acRunSaid -join '|') / $acCmds"
 $acJobs = @(Get-ChatqJobs).Count
-$acT = @(chatq 'Parser rewrite' -AutoContinue ask 6>&1 | ForEach-Object { "$_" })
-$acP = @(chatq -AutoContinue ask -First 6>&1 | ForEach-Object { "$_" })
+$acT = @(chatq 'Parser rewrite' -AutoContinue ask *>&1 | ForEach-Object { "$_" })
+$acP = @(chatq -AutoContinue ask -First *>&1 | ForEach-Object { "$_" })
 $acRef = '  -AutoContinue sets a switch and queues nothing - run it on its own'
 $acRefT = '  -AutoContinue on|ask|off is the switch for every chat - for this one, always|never|default'
-$acW = @(chatq -AutoContinue ask -WhatIf 6>&1 | ForEach-Object { "$_" })
+$acW = @(chatq -AutoContinue ask -WhatIf *>&1 | ForEach-Object { "$_" })
 Check 'refused with a title or another parameter - nothing saved, nothing queued; -WhatIf says what it would set and saves nothing' (
     ($acT -join '|') -eq $acRefT -and ($acP -join '|') -eq $acRef -and (Get-ChatqConfig).autoContinue -eq 'off' -and @(Get-ChatqJobs).Count -eq $acJobs -and
     ($acW -join '|') -eq "  -WhatIf: $($acAskLine.TrimStart())") "$($acT -join '|') / $($acP -join '|') / $($acW -join '|')"

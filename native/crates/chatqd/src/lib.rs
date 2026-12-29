@@ -19,7 +19,7 @@
 mod bridge;
 // the probe's CLIs; watch/lane.rs uses them
 #[allow(dead_code)]
-mod claudecli;
+pub mod claudecli;
 mod cli;
 #[cfg(test)]
 mod fakecli;

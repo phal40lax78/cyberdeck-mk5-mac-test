@@ -231,8 +231,9 @@ Out-Lz reload (& $lzState)
     Check 'a stand-in hands on a -Name:value beside a plain switch, a common parameter or an array, and a quoted ''-S:'', as the command itself takes them' (
         $lzFwd.mix -eq '10|') $lzFwd.mix
 
-    # a load that stops part way - a part that throws, after chatq's but
-    # before cyberdeck's - leaves cyberdeck a stand-in, which says so once
+    # a load that stops part way - a part that throws before thin.ps1, where
+    # chatq and cyberdeck's stand-ins are replaced - leaves the shell lazy:
+    # each command loads again, says why it did not, and returns
     $lzBrokenDir = New-LzCopy 'broken'
     $lzOv = Join-Path $lzBrokenDir 'src\overlay.ps1'
     [System.IO.File]::WriteAllText($lzOv, "throw 'lz broken part'`n" + [System.IO.File]::ReadAllText($lzOv, $utf8), $utf8)
@@ -242,9 +243,9 @@ Out-Lz first (@(chatqlist *>&1 | ForEach-Object { "$_" }) -join ' / ')
 Out-Lz after (& $lzState)
 Out-Lz cyberdeck (@(try { cyberdeck *>&1 | ForEach-Object { "$_" } } catch { "ERR $($_.Exception.Message)" }) -join ' / ')
 '@
-    Check 'a load that stops part way says so, and a command it did not reach says it did not load rather than calling itself' (
-        $lzBroken.first -like '*did not load*lz broken part*' -and $lzBroken.after -eq 'False|True|True' -and
-        $lzBroken.cyberdeck -like '*did not load cyberdeck*' -and $lzBroken.cyberdeck -notlike '*ERR*') (Get-LzDetail $lzBroken)
+    Check 'a load that stops part way says so, and the next command tries again and says so rather than calling itself' (
+        $lzBroken.first -like '*did not load*lz broken part*' -and $lzBroken.after -eq 'True|True|True' -and
+        $lzBroken.cyberdeck -like '*did not load*lz broken part*' -and $lzBroken.cyberdeck -notlike '*ERR*') (Get-LzDetail $lzBroken)
     Check 'the profile dot-sourced again once the tool is loaded reloads it whole, as before' ($lzFwd.reload -eq 'False|True|True') $lzFwd.reload
     # Each lookup that misses files itself in $Error, even told to be
     # silent; a lazy shell files none a whole load does not

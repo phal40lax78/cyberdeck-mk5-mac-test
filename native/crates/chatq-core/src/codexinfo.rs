@@ -292,6 +292,27 @@ fn copilot_info(row: &NewRow, fl: Flavour) -> Option<Info> {
     })
 }
 
+/// [Get-ChatqJobInfo](src/commands.ps1) of an Antigravity or Copilot CLI
+/// chat whose own store names no folder: the index row's `cwd` then, and the
+/// model its record at `row.path` names. Err in that function's words where
+/// neither names a folder.
+pub fn row_folder_info(row: &NewRow, cwd: &str, fl: Flavour) -> Result<Info, String> {
+    let (model, name) = if ieq(&row.provider, "antigravity") {
+        (&AGY_MODEL, "Antigravity")
+    } else {
+        (&COPILOT_MODEL, "Copilot CLI")
+    };
+    if cwd.is_empty() {
+        return Err(format!("can't tell which folder this {name} chat ran in"));
+    }
+    Ok(Info {
+        cwd: cwd.into(),
+        mode: Some("default".into()),
+        model: find_tail_match(Path::new(&row.path), model, fl),
+        ..Info::default()
+    })
+}
+
 /// [Get-ChatqJobInfo](src/commands.ps1) of a chat of any provider; None
 /// where only PowerShell can say ([codex_info], [agy_info]). A Claude chat's
 /// is always answered.
