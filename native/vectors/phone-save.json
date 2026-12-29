@@ -1,4 +1,5 @@
 {
+  "frozen": "1.6.48",
   "about": "What Save of the phone-setup window does: Invoke-ChatqPhoneSetupOp save (src/phone-setup.ps1) over Set-ChatqNotifyConfig (src/phone.ps1) - ok, code, error, nothing, warn, next, the refusal's warn lines, config.json afterwards (secrets as {seal}), and what would have been started, reset or sent (calls). Every secret and address is invented.",
   "cases": [
     {

@@ -1,4 +1,5 @@
 {
+  "frozen": "1.6.48",
   "about": "Get-ChatAgyHub (src/agyhub.ps1): the live hub of an Antigravity home from its daemon\\hub_*.json files and the processes that run: {files [{name, text, mtime}] or null, procs {pid: start}} (times in Unix seconds) -> {found, port, pid}. kind run and cancel: Invoke-ChatAgyHubRun and Invoke-ChatAgyHubCancel over a scripted hub, clock and send note: {port, hubPort, id, prompt, answers [{value | throw, times}], noteBefore, noteDir} -> {code, lines, calls [{method, body, sec}], note, noted, waited} or {took, calls, note, noted}",
   "cases": [
     {

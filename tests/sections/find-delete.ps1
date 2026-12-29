@@ -216,15 +216,18 @@ function New-AgThrow([string]$Tag, [switch]$NoDb) {
 }
 function Set-AgRec([string]$Name) { $env:FAKE_RECORD = Join-Path $agRec $Name; return $env:FAKE_RECORD }
 function Test-InBin([string]$Name) { @(Get-ChildItem -LiteralPath (Join-Path $sb 'bin') -Filter "*-$Name" -EA SilentlyContinue).Count -gt 0 }
-function Get-AgTake([string]$Target) { ((chatrm $Target -NoWait *>&1 | Out-String) -replace '\r?\n', '') }
-function New-AgHit([string]$Path, [string]$Id) {
-    $file = if (Test-Path -LiteralPath $Path) { Get-Item -LiteralPath $Path } else { [pscustomobject]@{ FullName = $Path } }
-    [pscustomobject]@{ Provider = 'antigravity'; File = $file; Record = [pscustomobject]@{ Id = $Id; Title = 'strict probe' } }
+# a deleted path's line out of rewritten.txt, or a shell that sees the file put
+# back takes it for a stub
+function Remove-TestTombstone([string]$Path) {
+    if (-not (Test-Path -LiteralPath $script:ChatTombPath)) { return }
+    $keep = @(Get-Content -LiteralPath $script:ChatTombPath -EA SilentlyContinue | Where-Object { @($_ -split "`t", 2)[1] -ne $Path })
+    if ($keep) { Set-Content -LiteralPath $script:ChatTombPath -Value $keep }
+    else { Remove-Item -LiteralPath $script:ChatTombPath -Force -EA SilentlyContinue; Stop-ChatGhostWatch }
 }
-$idE = ''
+function Get-AgTake([string]$Target) { ((chatrm $Target -NoWait *>&1 | Out-String) -replace '\r?\n', '') }
 try {
     Set-CliCode @($PID)
-    # a queued job keeps the chat before anything of agy is asked (Test-ChatJobsHold)
+    # a queued job keeps the chat before anything of agy is asked
     $r = Set-AgRec 'jobs'
     $agHold = New-ChatqJob -Row $agBy[$agB] -Prompt 'hold it'
     $agOut = Get-AgTake $agB
@@ -326,44 +329,12 @@ try {
         $agOut -like '*deleted*agy throwaway T12*' -and $agOut -notlike '*LOCKED*' -and $agOut -notlike '*another process*' -and
         -not (Test-Path -LiteralPath $t12.Brain) -and -not @(Get-ChatIndex | Where-Object { $_.Id -eq $t12.Id }).Count) $agOut
 
-    # strictness: a folder goes whole, so only exactly agy's layout is taken
-    $t11 = New-AgThrow 'T11'
-    $r = Set-AgRec 't11'
-    $idA = [guid]::NewGuid().ToString()
-    $rootA = Join-Path $sb 'agy-strict-a'
-    $pathA = New-FakeAgy $idA @((Get-AgUser 0 'agy strict a' 0)) 4 -Root $rootA
-    $idE = [guid]::NewGuid().ToString()
-    $rootE = Join-Path $sb 'agy-strict-target'
-    $pathE = New-FakeAgy $idE @((Get-AgUser 0 'agy strict e' 0)) 4 -Root $rootE
-    # a brain folder of the right name that is a link to another
-    $null = New-Item -ItemType Junction -Path (Join-Path $agRoot "brain\$idE") -Target (Join-Path $rootE "brain\$idE")
-    $pathL = Join-Path $agRoot "brain\$idE\.system_generated\logs\transcript.jsonl"
-    $shallow = Join-Path $t11.Brain '.system_generated\transcript.jsonl'
-    [System.IO.File]::WriteAllText($shallow, "{}`n", $utf8)
-    $strict = [ordered]@{
-        'a home with no conversations folder'    = New-AgHit $pathA $idA
-        'an id that is not the folder'          = New-AgHit $t11.Path ([guid]::NewGuid().ToString())
-        'no id at all'                          = New-AgHit $t11.Path ''
-        'an id that is no GUID'                 = New-AgHit $t11.Path '*'
-        'a path too short for the layout'       = New-AgHit 'C:\transcript.jsonl' $t11.Id
-        'a transcript that is not in logs'      = New-AgHit $shallow $t11.Id
-    }
-    foreach ($k in $strict.Keys) {
-        $agOut = ((Remove-ChatSession $strict[$k] *>&1 | Out-String) -replace '\r?\n', '')
-        Check "antigravity: $k is kept, agy is not run" ($agOut -like '*KEPT*strict probe*' -and $agOut -like '*not in a folder agy keeps its chats in - nothing deleted*' -and $agOut -notlike '*deleted  *') $agOut
-    }
-    $agOut = ((Remove-ChatSession (New-AgHit $pathL $idE) *>&1 | Out-String) -replace '\r?\n', '')
-    Check 'antigravity: a brain folder that is a link is kept' ($agOut -like '*KEPT*strict probe*' -and $agOut -like '*reached through a link*' -and $agOut -notlike '*deleted  *') $agOut
-    Check 'antigravity: and not one of them touched a file, or ran agy' (
-        (Test-Path -LiteralPath $pathA) -and (Test-Path -LiteralPath $pathE) -and (Test-Path -LiteralPath $pathL) -and (Test-Path -LiteralPath $t11.Path) -and (Test-Path -LiteralPath $t11.Db) -and
-        -not (Test-Path -LiteralPath (Join-Path $r 'argv.txt')))
 }
 finally {
     foreach ($n in 'FAKE_RECORD', 'FAKE_AGY_CLEAN_EXIT', 'FAKE_AGY_CLEAN_ERR') { Remove-Item "env:$n" -EA SilentlyContinue }
     Set-CliCode @()
-    if ($idE -and (Test-Path -LiteralPath (Join-Path $agRoot "brain\$idE"))) { [System.IO.Directory]::Delete((Join-Path $agRoot "brain\$idE")) }
     foreach ($m in $agMade) {
-        Remove-ChatTombstone $m.Path
+        Remove-TestTombstone $m.Path
         foreach ($f in $m.Brain, $m.Db, $m.Lock) { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Recurse -Force -EA SilentlyContinue } }
     }
     $presence = Join-Path $agRoot 'presence'
@@ -430,22 +401,6 @@ Check 'a chat with a prompt queued for it is kept' ((Test-Path -LiteralPath $pDo
 chatrm 'Doomed chat two' -Force -DropJobs -NoWait *> $null
 Check '-DropJobs drops the prompt, then deletes' (-not (Test-Path -LiteralPath $pDoom2) -and -not (Find-ChatqJob $j.id))
 Check 'a plan file another chat in the project shares is kept' (Test-Path -LiteralPath $left.Shared)
-# the other chats are read at their two ends only (Get-ClaudeLeftovers): one
-# past Read-ChatChunk's halves, its slug only in its last record, still holds
-# the plan; with no plan file, nothing of the folder is read
-$idBigA = 'b16b16b1-0000-4000-8000-0000000000a1'
-$idBigB = 'b16b16b1-0000-4000-8000-0000000000b2'
-$pBigA = New-FakeChat $projA $idBigA 'Big slug one' 1 @('one')
-$pBigB = New-FakeChat $projA $idBigB 'Big slug two' 1 @('two')
-Add-Slug $pBigA 'big-slug'
-[System.IO.File]::AppendAllText($pBigB, ('{"type":"system","subtype":"pad","text":"' + ('x' * 1500000) + '"}' + "`n"), $utf8)
-Add-Slug $pBigB 'big-slug'
-$bigPlan = Join-Path $claudeHome 'plans\big-slug.md'
-[System.IO.File]::WriteAllText($bigPlan, 'plan', $utf8)
-$bigLeft = @(Get-ClaudeLeftovers (Get-Item -LiteralPath $pBigA))
-Check 'a plan shared at the far end of a big chat stays with it' ($bigLeft -notcontains $bigPlan) ($bigLeft -join ',')
-Remove-Item -LiteralPath $bigPlan, $pBigA, $pBigB -Force -EA SilentlyContinue
-
 # held open without delete sharing, as a live window holds it: nothing goes
 $fh = [System.IO.File]::Open($pLock, 'Open', 'Read', 'Read')
 try { chatrm 'Locked open chat' -Force -NoWait *> $null } finally { $fh.Dispose() }
@@ -464,35 +419,13 @@ Check 'chatrm moves the transcript and its leftovers to the bin, and removes nei
     @(Get-ChildItem -LiteralPath $rbBin -Filter "*-$rbId.jsonl").Count -eq 1 -and
     @(Get-ChildItem -LiteralPath $rbBin -Filter "*-$rbId" -Directory).Count -eq 1) $rbOut
 
-# the overlay's delete chip: one chat by its id, kept while it works or a
-# terminal has it, and said in one sentence either way
-$idRm = 'e1e1e1e1-0000-4000-8000-0000000000e1'
-$pRm = New-FakeChat $projA $idRm 'Chip delete chat' 1 @('bye now')
-$rmLive = { param($st, $ep) @([pscustomobject]@{ SessionId = $idRm; Status = $st; Entrypoint = $ep; Kind = 'interactive' }) }
-$rmBusy = Remove-ChatSessionById $idRm $projA 'Chip delete chat' $claudeHome (& $rmLive 'busy' 'claude-vscode')
-$rmTerm = Remove-ChatSessionById $idRm $projA 'Chip delete chat' $claudeHome (& $rmLive 'idle' 'cli')
-# a queued run: claude -p, which 2.1.283 registers interactive, idle or busy
-$rmRun = Remove-ChatSessionById $idRm $projA 'Chip delete chat' $claudeHome (& $rmLive 'idle' 'sdk-cli')
-$rmRunB = Remove-ChatSessionById $idRm $projA 'Chip delete chat' $claudeHome (& $rmLive 'busy' 'sdk-ts')
-Check 'the delete chip on a chat a queued prompt is running in: kept, in those words - not a terminal''s' (
-    -not $rmRun.Done -and $rmRun.Say -eq '"Chip delete chat" has a queued prompt running in it - delete it once that ends.' -and
-    -not $rmRunB.Done -and $rmRunB.Say -eq $rmRun.Say) "$($rmRun.Say) | $($rmRunB.Say)"
-$rmKept = Test-Path -LiteralPath $pRm
-$rmOk = Remove-ChatSessionById $idRm $projA 'Chip delete chat' $claudeHome (& $rmLive 'idle' 'claude-vscode')
-$rmTwice = Remove-ChatSessionById $idRm $projA 'Chip delete chat' $claudeHome @()
-Check 'the delete chip: kept while working or in a terminal; else deleted, row and all; then not on disk' (
-    -not $rmBusy.Done -and $rmBusy.Say -eq '"Chip delete chat" is working - delete it once it finishes.' -and
-    -not $rmTerm.Done -and $rmTerm.Say -like '*open in a terminal*' -and $rmKept -and
-    $rmOk.Done -and $rmOk.Say -eq 'Deleted "Chip delete chat".' -and -not (Test-Path -LiteralPath $pRm) -and -not @(Get-ChatIndex | Where-Object { $_.Id -eq $idRm }) -and
-    -not $rmTwice.Done -and $rmTwice.Say -like '*not on disk*') "$($rmBusy.Say) | $($rmTerm.Say) | $($rmOk.Say) | $($rmTwice.Say)"
-
-# A delete asks the windows that had a Claude chat as a tab to close it
-# (Get-ChatCloseTabs): closeTabs on the reload request, one entry a window
-# whose open-tabs file lists the chat, read before it goes - every window's
-# file, not one a chat; a gone window's passed by, and its file removed.
-# The request is still a plain delete's, no sessionId or hostPids. VS Code
-# is made to look up, as reload-safety does; a hidden ping is a second
-# window, alive for as long as this takes.
+# A delete asks the windows that had a Claude chat as a tab to close it:
+# closeTabs on the reload request, one entry a window whose open-tabs file
+# lists the chat, read before it goes - every window's file, not one a chat;
+# a gone window's passed by, and its file removed. The request is still a
+# plain delete's, no sessionId or hostPids. VS Code is made to look up, as
+# reload-safety does; a hidden ping is a second window, alive for as long as
+# this takes.
 $ctDir = $script:ChatOverlayOpenTabsDir
 $null = New-Item -ItemType Directory -Path $ctDir -Force
 $ctStart = [DateTimeOffset]::new((Get-Process -Id $PID).StartTime).ToUnixTimeMilliseconds()
@@ -528,7 +461,7 @@ try {
     Write-CtFile $ctGone @((& $ctTab $idT1 'Tab close one'))
     Remove-Item -LiteralPath $script:ChatReloadPath -Force -EA SilentlyContinue
     chatrm $idT1 $idT2 -Force -NoWait *> $null
-    $ctRq = [System.IO.File]::ReadAllText($script:ChatReloadPath, $utf8) | ConvertFrom-Json
+    $ctRq = if (Test-Path -LiteralPath $script:ChatReloadPath) { [System.IO.File]::ReadAllText($script:ChatReloadPath, $utf8) | ConvertFrom-Json }
     $ctAll = @($ctRq.closeTabs)
     $ctE = { param($sid, $hp) $ctAll | Where-Object { $_.sessionId -eq $sid -and $_.hostPid -eq $hp } }
     $ct1a = @(& $ctE $idT1 $PID)
@@ -544,20 +477,10 @@ try {
         @($ctRq.PSObject.Properties.Name | Where-Object { $_ -in 'sessionId', 'hostPids' }).Count -eq 0) ($ctRq | ConvertTo-Json -Compress -Depth 5)
     Remove-Item -LiteralPath $script:ChatReloadPath -Force -EA SilentlyContinue
     chatrm $idT3 -Force -NoWait *> $null
-    $ctRq3 = [System.IO.File]::ReadAllText($script:ChatReloadPath, $utf8) | ConvertFrom-Json
-    $ctCx = @(Get-ChatCloseTabs ([pscustomobject]@{ Provider = 'codex'; File = (Get-Item -LiteralPath $cxPath); Record = [pscustomobject]@{ Id = $cxId; Title = 'Codex gitignore thread' } }))
-    Check 'a chat no window has as a tab: the request carries no closeTabs; a Codex thread a window lists gets none' (
-        -not (Test-Path -LiteralPath $pT3) -and $ctRq3.kind -eq 'deleted' -and -not ($ctRq3.PSObject.Properties.Name -contains 'closeTabs') -and $ctCx.Count -eq 0) ($ctRq3 | ConvertTo-Json -Compress -Depth 5)
+    $ctRq3 = if (Test-Path -LiteralPath $script:ChatReloadPath) { [System.IO.File]::ReadAllText($script:ChatReloadPath, $utf8) | ConvertFrom-Json }
+    Check 'a chat no window has as a tab: the request carries no closeTabs' (
+        -not (Test-Path -LiteralPath $pT3) -and $ctRq3.kind -eq 'deleted' -and -not ($ctRq3.PSObject.Properties.Name -contains 'closeTabs')) ($ctRq3 | ConvertTo-Json -Compress -Depth 5)
     Remove-Item -LiteralPath $script:ChatReloadPath -Force -EA SilentlyContinue
-    $ctChip = Remove-ChatSessionById $idT4 $projA 'Tab close chip' $claudeHome @()
-    $ctRq4 = [System.IO.File]::ReadAllText($script:ChatReloadPath, $utf8) | ConvertFrom-Json
-    # one entry still goes out as a list, which is what the window reads
-    $ct4Arr = $ctRq4.closeTabs -is [array]
-    $ct4 = @($ctRq4.closeTabs)
-    Check 'the delete chip asks the same: the one window that had it, as a list of one, its home the one it was asked under' (
-        $ctChip.Done -and -not (Test-Path -LiteralPath $pT4) -and $ctRq4.cwd -eq $projA -and $ct4Arr -and $ct4.Count -eq 1 -and $ct4[0].hostPid -eq $ctPing.Id -and
-        $ct4[0].sessionId -eq $idT4 -and $ct4[0].label -eq 'Tab close chip' -and $ct4[0].title -eq 'Tab close chip' -and $ct4[0].home -eq $claudeHome -and
-        -not ($ctRq4.PSObject.Properties.Name -contains 'sessionId')) ($ctRq4 | ConvertTo-Json -Compress -Depth 5)
     # chatclean asks too, for a ghost it removed. -Force takes every ghost the
     # sandbox has, so the others are put back after
     function Invoke-CtClean {
@@ -567,7 +490,7 @@ try {
         }
         $out = (chatclean -Provider claude -Force 6>&1 | Out-String)
         foreach ($p in $keep.Keys) {
-            if (-not (Test-Path -LiteralPath $p)) { [System.IO.File]::WriteAllBytes($p, $keep[$p]); Remove-ChatTombstone $p }
+            if (-not (Test-Path -LiteralPath $p)) { [System.IO.File]::WriteAllBytes($p, $keep[$p]); Remove-TestTombstone $p }
         }
         return $out
     }
@@ -592,10 +515,10 @@ try {
     $idT6 = 'f1f1f1f1-0000-4000-8000-0000000000f6'
     $idT8 = 'f1f1f1f1-0000-4000-8000-0000000000f8'
     $ctForkTitle = 'Fork label demo chat (fork copy) text'
-    $ctLabel = Get-ChatClaudeTabLabel $ctForkTitle
+    # Claude Code's tab label of a title over 25: 24 characters and an ellipsis
+    $ctLabel = $ctForkTitle.Substring(0, 24) + [char]0x2026
     $pT6 = New-FakeChat $projA $idT6 $ctForkTitle 1 @('six')
     $pT8 = New-FakeChat $projA $idT8 $ctForkTitle 1 @('eight')
-    $ctNames = (Get-ChatClaudeTabLabel 'Tab close one'), (Get-ChatClaudeTabLabel ('a' * 25)), (Get-ChatClaudeTabLabel ('a' * 26)), (Get-ChatClaudeTabLabel '')
     $ctLeftLine = "           its tab in win$($ctPing.Id) may still be open (its label is shared with another chat) - close it there"
     Write-CtFile $ctPing.Id @() $null @($ctLabel)
     Remove-Item -LiteralPath $script:ChatReloadPath -Force -EA SilentlyContinue
@@ -606,69 +529,22 @@ try {
     Write-CtFile $ctPing.Id @((& $ctTab $idT8 $ctLabel)) $null @($ctLabel)
     Remove-Item -LiteralPath $script:ChatReloadPath -Force -EA SilentlyContinue
     $ctOut8 = (chatrm $idT8 -Force -NoWait 6>&1 | Out-String)
-    $ctRq8 = [System.IO.File]::ReadAllText($script:ChatReloadPath, $utf8) | ConvertFrom-Json
+    $ctRq8 = if (Test-Path -LiteralPath $script:ChatReloadPath) { [System.IO.File]::ReadAllText($script:ChatReloadPath, $utf8) | ConvertFrom-Json }
     Check 'a window that lists the chat as a tab: closeTabs is enough, no yellow line' (
         -not (Test-Path -LiteralPath $pT8) -and @($ctRq8.closeTabs).Count -eq 1 -and $ctOut8 -notlike '*may still be open*') $ctOut8
     # chatclean: a ghost
     $null = New-FakeChat $projA $idT9 'Ghost with a long title for a label' 1 @()
-    Write-CtFile $ctPing.Id @() $null @((Get-ChatClaudeTabLabel 'Ghost with a long title for a label'))
+    Write-CtFile $ctPing.Id @() $null @(('Ghost with a long title for a label'.Substring(0, 24) + [char]0x2026))
     $null = Sync-ChatIndex -Provider claude
     $ctOut9 = Invoke-CtClean
     Check 'chatclean of a ghost whose label a window shows: the yellow line' ($ctOut9 -like "*$ctLeftLine*") $ctOut9
 
-    # the delete chip asks from here (Request-ChatTabClose): Warn, and the sentence
-    $ctAckSecWas = $script:ChatCloseAckSeconds
-    $ctPollWas = $script:ChatCloseAckPollMs
-    $ctSeamWas = $script:ChatCloseRequestSeam
-    $script:ChatCloseAckSeconds = 0.3
-    $script:ChatCloseAckPollMs = 25
-    $script:CtAsked = @()
-    $script:CtAnswer = $null
-    $script:ChatCloseRequestSeam = {
-        param($r)
-        $script:CtAsked += $r
-        if ($script:CtAnswer) {
-            $null = New-Item -ItemType Directory -Path $script:ChatCloseAckDir -Force
-            [System.IO.File]::WriteAllText((Join-Path $script:ChatCloseAckDir "$($ctPing.Id).json"), (@{ id = $r.id; answer = $script:CtAnswer; at = (Get-Date).ToString('o') } | ConvertTo-Json -Compress), $utf8)
-        }
-    }
-    try {
-        $idT10 = 'f1f1f1f1-0000-4000-8000-0000000000fa'
-        $null = New-FakeChat $projA $idT10 $ctForkTitle 1 @('ten')
-        Write-CtFile $ctPing.Id @() $null @($ctLabel)
-        $ctById = Remove-ChatSessionById $idT10 $projA $ctForkTitle $claudeHome @()
-        $ctSayWant = 'Deleted "' + (Format-ChatTitle $ctForkTitle 40) + '" - its tab in win' + $ctPing.Id + ' may still be open (its label is shared with another chat). Close it there.'
-        Check 'the delete chip: done, Warn, the exact sentence naming the window, asked once' (
-            $ctById.Done -and $ctById.Warn -eq $true -and $ctById.Say -ceq $ctSayWant -and $script:CtAsked.Count -eq 1 -and
-            $script:CtAsked[0].sessionId -eq $idT10 -and $script:CtAsked[0].label -ceq $ctLabel -and @($script:CtAsked[0].hostPids) -contains $ctPing.Id) "$($ctById.Say)"
-        $ctById2 = Remove-ChatSessionById $idRm $projA 'x' $claudeHome @()
-        Check 'a delete that is refused says no Warn' (-not $ctById2.Done -and $ctById2.Warn -eq $false)
-        $script:CtAsked = @()
-        $script:CtAnswer = 'closed'
-        $idT7 = 'f1f1f1f1-0000-4000-8000-0000000000f7'
-        $null = New-FakeChat $projA $idT7 $ctForkTitle 1 @('seven')
-        $ctById7 = Remove-ChatSessionById $idT7 $projA $ctForkTitle $claudeHome @()
-        Check 'the window closes the tab: no Warn, and the ack is tidied away' (
-            $ctById7.Done -and -not $ctById7.Warn -and $script:CtAsked.Count -eq 1 -and -not (Test-Path -LiteralPath (Join-Path $script:ChatCloseAckDir "$($ctPing.Id).json"))) "$($ctById7.Say)"
-        # a Codex hit, a chat with no title, a label only another case holds: none asked
-        $script:CtAsked = @()
-        $ctCxHit = [pscustomobject]@{ Provider = 'codex'; File = (Get-Item -LiteralPath $cxPath); Record = [pscustomobject]@{ Id = $cxId; Title = 'Codex gitignore thread that is long' } }
-        $ctNoTitle = [pscustomobject]@{ Provider = 'claude'; File = (Get-Item -LiteralPath $cxPath); Record = [pscustomobject]@{ Id = $idT9; Title = '' } }
-        Check 'a Codex hit, or a chat with no title: nothing is asked' (
-            @(Request-ChatTabClose $ctCxHit).Count -eq 0 -and @(Request-ChatTabClose $ctNoTitle).Count -eq 0 -and $script:CtAsked.Count -eq 0)
-        Check 'the label of a title: Claude Code, as is, or 24 and an ellipsis over 25' (
-            $ctNames[0] -ceq 'Tab close one' -and $ctNames[1] -ceq ('a' * 25) -and $ctNames[2] -ceq (('a' * 24) + [string][char]0x2026) -and $ctNames[3] -ceq 'Claude Code')
-    }
-    finally {
-        $script:ChatCloseAckSeconds = $ctAckSecWas
-        $script:ChatCloseAckPollMs = $ctPollWas
-        $script:ChatCloseRequestSeam = $ctSeamWas
-    }
 }
 finally {
     Set-CliCode @()
     Remove-Item function:Get-Process
     try { $ctPing.Kill() } catch {}
+    Remove-Item -LiteralPath $pT4 -Force -EA SilentlyContinue
     foreach ($p in $PID, $ctPing.Id, $ctGone) { Remove-Item -LiteralPath (Join-Path $ctDir "$p.json") -Force -EA SilentlyContinue }
     Restore-TestFile $script:ChatReloadPath $ctReloadWas
 }
@@ -903,13 +779,9 @@ foreach ($p in $gtParts) {
     $gtAst[$p] = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $root "src\$p.ps1"), [ref]$null, [ref]$null)
     foreach ($f in $gtAst[$p].FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { $gtDefs[$f.Name] = $p }
 }
-# the Rust host's start (what a headless host was: its launch sets no
-# CHATQ_ALLPARTS). The old headless host's name stays as a shim that starts
-# the Rust host.
-$gtHeadless = @($gtAst['overlay-host'].FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Start-ChatOverlayHeadlessHost' }, $true))
+# the Rust host's start: its launch sets no CHATQ_ALLPARTS
 $gtHeadlessCmd = (Get-ChatOverlayLaunch -UiExe 'C:\ui\chatq-overlay.exe').Command
-Check 'the headless host''s shim is one, and the Rust host''s start loads no every-part switch' (
-    $gtHeadless.Count -eq 1 -and
+Check 'the Rust host''s start loads no every-part switch' (
     $gtHeadlessCmd -like '*Watch-ChatOverlayRustStart $p -UiExe*' -and $gtHeadlessCmd -notlike '*CHATQ_ALLPARTS=''1''*') "$($gtParts.Count) / $gtHeadlessCmd"
 # and the load itself, in a process of its own: a shell's with cyberdeck (and
 # charlie, its alias), chatconsole and the console's folders the phone's board
@@ -921,7 +793,7 @@ $gtLoad = {
 Remove-Item env:CHATQ_OVERLAY, env:CHATQ_ALLPARTS -EA SilentlyContinue
 $Set
 . '$(Join-Path $sb 'tool\Chat-Session-Agent-Mk5.ps1')'
-((@('Start-ChatOverlayHost', 'Start-ChatOverlayMacHost', 'cyberdeck', 'chatconsole', 'Get-ChatOverlayLaunch', 'Write-ChatOverlayPrint') | ForEach-Object { [int][bool](Get-Command `$_ -CommandType Function -EA SilentlyContinue) }) -join '') + '|' + [bool]`$script:ChatConsoleStatePath + '|' + [bool](Get-Command charlie -CommandType Alias -EA SilentlyContinue)
+((@('Start-ChatOverlayHost', 'Start-ChatOverlayMacHost', 'cyberdeck', 'chatconsole', 'Get-ChatOverlayLaunch') | ForEach-Object { [int][bool](Get-Command `$_ -CommandType Function -EA SilentlyContinue) }) -join '') + '|' + [bool]`$script:ChatConsoleStatePath + '|' + [bool](Get-Command charlie -CommandType Alias -EA SilentlyContinue)
 "@
 }
 $gtPlain = & $gtLoad ''
@@ -929,150 +801,7 @@ $gtOverlay = & $gtLoad "`$env:CHATQ_OVERLAY = '1'"
 $gtAll = & $gtLoad "`$env:CHATQ_ALLPARTS = '1'"
 $gtBoth = & $gtLoad "`$env:CHATQ_OVERLAY = '1'; `$env:CHATQ_ALLPARTS = '1'"
 Check 'a shell''s load: cyberdeck, chatconsole and the console''s folders; the Mac host''s stand-in with CHATQ_OVERLAY alone or with CHATQ_ALLPARTS, never without' (
-    $gtPlain -eq '101111|True|True' -and $gtOverlay -eq '111111|True|True' -and $gtAll -eq '101111|True|True' -and $gtBoth -eq '111111|True|True') "$gtPlain $gtOverlay $gtAll $gtBoth"
-# A role's load - the permission bridge's, the question hook's - is the
-# parts its entry reaches: every function it calls, on through theirs, and
-# every part whose top level sets a variable one of them reads but never
-# sets itself, and what those parts' own top levels call and read. A list
-# in the loader that misses one fails here; the bridge and the hook the
-# other sections start load by these lists for real.
-$grRoles = @{}
-foreach ($kv in $gtRoot.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$chatRoles' }, $true).Right.Find(
-        { param($n) $n -is [System.Management.Automation.Language.HashtableAst] }, $true).KeyValuePairs) {
-    $grRoles[$kv.Item1.Value] = @($kv.Item2.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Value })
-}
-$grFn = @{}; $grFnPart = @{}; $grVarPart = @{}; $grTop = @{}
-foreach ($p in $gtParts) {
-    foreach ($f in $gtAst[$p].FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { if (-not $grFn.ContainsKey($f.Name)) { $grFn[$f.Name] = $f; $grFnPart[$f.Name] = $p } }
-    $grTop[$p] = @($gtAst[$p].EndBlock.Statements | Where-Object { $_ -isnot [System.Management.Automation.Language.FunctionDefinitionAst] })
-    foreach ($a in @($grTop[$p] | ForEach-Object { $_.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true) })) {
-        $l = $a.Left; if ($l -is [System.Management.Automation.Language.ConvertExpressionAst]) { $l = $l.Child }
-        if ($l -is [System.Management.Automation.Language.VariableExpressionAst]) { $n = $l.VariablePath.UserPath -replace '^script:', ''; if (-not $grVarPart.ContainsKey($n)) { $grVarPart[$n] = $p } }
-    }
-}
-# what a piece of code calls and reads: commands by name, ${function:...},
-# a function's name in a string, and variables it does not set itself
-$grRefs = {
-    param($asts)
-    $cmds = @{}; $vars = @{}
-    foreach ($x in $asts) {
-        $own = @{}
-        foreach ($a in $x.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true)) {
-            $l = $a.Left; if ($l -is [System.Management.Automation.Language.ConvertExpressionAst]) { $l = $l.Child }
-            if ($l -is [System.Management.Automation.Language.VariableExpressionAst] -and $l.VariablePath.UserPath -notlike '*:*') { $own[$l.VariablePath.UserPath] = 1 }
-        }
-        foreach ($a in $x.FindAll({ param($n) $n -is [System.Management.Automation.Language.ForEachStatementAst] }, $true)) { $own[$a.Variable.VariablePath.UserPath] = 1 }
-        foreach ($a in $x.FindAll({ param($n) $n -is [System.Management.Automation.Language.ParameterAst] }, $true)) { $own[$a.Name.VariablePath.UserPath] = 1 }
-        foreach ($c in $x.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true)) { $n = $c.GetCommandName(); if ($n) { $cmds[$n] = 1 } }
-        foreach ($v in $x.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] }, $true)) {
-            $up = $v.VariablePath.UserPath
-            if ($up -like 'function:*') { $cmds[$up.Substring(9)] = 1 }
-            elseif ($up -like 'script:*' -or $up -like 'global:*') { $vars[$up.Substring($up.IndexOf(':') + 1)] = 1 }
-            elseif ($up -notlike '*:*' -and -not $own.ContainsKey($up)) { $vars[$up] = 1 }
-        }
-        foreach ($t in $x.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true)) {
-            foreach ($m in [regex]::Matches($t.Value, '\b[A-Z][a-z]+-Chat[A-Za-z]+\b')) { $cmds[$m.Value] = 1 }
-        }
-    }
-    @{ Cmds = @($cmds.Keys); Vars = @($vars.Keys) }
-}
-$grReach = {
-    param([string]$Entry)
-    $fns = @{}; $parts = @{ core = 1 }; $done = @{}; $todo = [System.Collections.Generic.Queue[string]]::new(); $todo.Enqueue($Entry)
-    while ($true) {
-        while ($todo.Count) {
-            $n = $todo.Dequeue()
-            if ($fns.ContainsKey($n) -or -not $grFn.ContainsKey($n)) { continue }
-            $fns[$n] = 1; $parts[$grFnPart[$n]] = 1
-            $r = & $grRefs @($grFn[$n])
-            foreach ($c in $r.Cmds) { $todo.Enqueue($c) }
-            foreach ($v in $r.Vars) { if ($grVarPart.ContainsKey($v)) { $parts[$grVarPart[$v]] = 1 } }
-        }
-        $new = @($parts.Keys | Where-Object { -not $done.ContainsKey($_) })
-        if (-not $new) { break }
-        foreach ($p in $new) {
-            $done[$p] = 1
-            $r = & $grRefs $grTop[$p]
-            foreach ($c in $r.Cmds) { $todo.Enqueue($c) }
-            foreach ($v in $r.Vars) { if ($grVarPart.ContainsKey($v)) { $parts[$grVarPart[$v]] = 1 } }
-        }
-    }
-    @($gtParts | Where-Object { $parts.ContainsKey($_) })
-}
-$grPermit = & $grReach 'Start-ChatqPermitBridge'
-$grAsk = & $grReach 'Start-ChatqAskHook'
-$grAsk = @($grAsk + (& $grReach 'Start-ChatqCheckpointHook') | Select-Object -Unique)
-$grMiss = @(@($grPermit | Where-Object { $_ -notin $grRoles['permit'] } | ForEach-Object { "permit:$_" }) + @($grAsk | Where-Object { $_ -notin $grRoles['ask'] } | ForEach-Object { "ask:$_" }))
-Check 'the bridge''s and the hook''s parts: each list in the loader holds every part its entry reaches, by the functions it calls and the top-level variables it reads' (
-    -not $grMiss.Count -and $grPermit.Count -ge 5 -and $grAsk.Count -ge 5 -and $grRoles['permit'] -contains 'permit' -and $grRoles['ask'] -contains 'ask') "missing $($grMiss -join ',') / reached permit $($grPermit -join ',') / ask $($grAsk -join ',')"
-# the overlay's steps (src/overlay-step.ps1) the same, from their op's entry
-$grOstep = & $grReach 'Invoke-ChatOverlayStep'
-$grOMiss = @($grOstep | Where-Object { $_ -notin $grRoles['ostep'] })
-Check 'the overlay step''s parts: its list in the loader holds every part Invoke-ChatOverlayStep reaches' (
-    -not $grOMiss.Count -and $grOstep.Count -ge 5 -and $grRoles['ostep'] -contains 'overlay-data' -and $grRoles['ostep'] -contains 'host-work') "missing $($grOMiss -join ',') / reached $($grOstep -join ',')"
-# the Rust host's acting steps load ostep-act: the step's op and the act
-# entry overlay-step.ps1 hands it (-Act), each with all it reaches
-$grOact = @(@(& $grReach 'Invoke-ChatOverlayStep') + @(& $grReach 'Invoke-ChatOverlayActStep') | Select-Object -Unique)
-$grOaMiss = @($grOact | Where-Object { $_ -notin $grRoles['ostep-act'] })
-Check 'the overlay''s acting step''s parts: its list in the loader holds every part Invoke-ChatOverlayStep and Invoke-ChatOverlayActStep reach' (
-    -not $grOaMiss.Count -and $grOact -contains 'overlay-host' -and $grOact -contains 'auto-continue' -and $grRoles['ostep-act'] -notcontains 'overlay') "missing $($grOaMiss -join ',') / reached $($grOact -join ',')"
-# the Slint console's three write ops (console-send, console-job,
-# console-auto) are named in the three places that list an op, and what each
-# calls is in ostep-act
-$grCops = 'console-send', 'console-job', 'console-auto'
-$grCfiles = @{ step = 'src\overlay-step.ps1'; data = 'src\overlay-data.ps1'; host = 'src\overlay-host.ps1' }
-$grCnamed = @(foreach ($k in $grCfiles.Keys) { $t = [System.IO.File]::ReadAllText((Join-Path $root $grCfiles[$k])); foreach ($o in $grCops) { if ($t -notmatch "'$o'") { "${k}:$o" } } })
-$grCreach = @('Invoke-ChatOverlayConsoleSend', 'Invoke-ChatOverlayConsoleJob', 'Invoke-ChatOverlayConsoleAuto' | ForEach-Object { & $grReach $_ } | Select-Object -Unique)
-$grCmiss = @($grCreach | Where-Object { $_ -notin $grRoles['ostep-act'] })
-Check 'the Slint console''s write ops: console-send, console-job and console-auto named in the step, the step''s op list and the act entry, and the parts each reaches are in ostep-act' (
-    -not $grCnamed.Count -and -not $grCmiss.Count -and $grCreach.Count -ge 3) "unnamed $($grCnamed -join ',') / missing $($grCmiss -join ',') / reached $($grCreach -join ',')"
-# and a load by a role, in a process of its own: its parts and no others,
-# CHATQ_ROLE gone once read - even with CHATQ_ALLPARTS set, as the tests
-# have it - and a role it does not know loads as a shell does
-$grLoad = {
-    param([string]$Set)
-    Invoke-Sta 'role-load' @"
-Remove-Item env:CHATQ_OVERLAY, env:CHATQ_ALLPARTS, env:CHATQ_ROLE -EA SilentlyContinue
-`$env:CHATQ_OVERLAY = '1'
-$Set
-. '$(Join-Path $sb 'tool\Chat-Session-Agent-Mk5.ps1')'
-((@('Start-ChatqPermitBridge', 'Start-ChatqAskHook', 'Get-ChatqDownSettings', 'Invoke-ChatqJob', 'chatq', 'Get-ChatHostWork') | ForEach-Object { [int][bool](Get-Command `$_ -CommandType Function -EA SilentlyContinue) }) -join '') + '|' + [bool]`$env:CHATQ_ROLE
-"@
-}
-$grP = & $grLoad "`$env:CHATQ_ALLPARTS = '1'; `$env:CHATQ_ROLE = 'permit'"
-$grA = & $grLoad "`$env:CHATQ_ROLE = 'ask'"
-$grX = & $grLoad "`$env:CHATQ_ROLE = 'nosuch'"
-Check 'a role''s load: the bridge''s parts alone, CHATQ_ALLPARTS or not, the hook''s alone, CHATQ_ROLE dropped once read, and a role not known loads as a shell' (
-    $grP -eq '101000|False' -and $grA -eq '111100|False' -and $grX -eq '111111|False') "$grP $grA $grX"
-$grO = Invoke-Sta 'role-load-ostep' @"
-Remove-Item env:CHATQ_OVERLAY, env:CHATQ_ALLPARTS, env:CHATQ_ROLE -EA SilentlyContinue
-`$env:CHATQ_OVERLAY = '1'
-`$env:CHATQ_ROLE = 'ostep'
-. '$(Join-Path $sb 'tool\Chat-Session-Agent-Mk5.ps1')'
-((@('Invoke-ChatOverlayStep', 'Get-ChatRestartCutOffs', 'Start-ChatqPermitBridge', 'Start-ChatqAskHook', 'chatq') | ForEach-Object { [int][bool](Get-Command `$_ -CommandType Function -EA SilentlyContinue) }) -join '') + '|' + [bool]`$env:CHATQ_ROLE
-"@
-Check 'the overlay step''s load: its op and the restart look, not the bridge, the hook or the commands, CHATQ_ROLE dropped once read' ($grO -eq '11000|False') $grO
-$grOa = Invoke-Sta 'role-load-ostep-act' @"
-Remove-Item env:CHATQ_OVERLAY, env:CHATQ_ALLPARTS, env:CHATQ_ROLE -EA SilentlyContinue
-`$env:CHATQ_OVERLAY = '1'
-`$env:CHATQ_ROLE = 'ostep-act'
-. '$(Join-Path $sb 'tool\Chat-Session-Agent-Mk5.ps1')'
-((@('Invoke-ChatOverlayStep', 'Invoke-ChatOverlayActStep', 'Invoke-ChatOverlayAutoVerbs', 'Test-ChatOverlayAlive', 'Start-ChatOverlayHost') | ForEach-Object { [int][bool](Get-Command `$_ -CommandType Function -EA SilentlyContinue) }) -join '') + '|' + [bool]`$env:CHATQ_ROLE
-"@
-Check 'the overlay''s acting step''s load: its op, the act entry and the switch, not the overlay (nor its Start-ChatOverlayHost), CHATQ_ROLE dropped once read' ($grOa -eq '11100|False') $grOa
-# the phone setup's helper (src/phone-setup-ops.ps1) loads the default parts,
-# no role and no every-part switch: what Invoke-ChatqPhoneSetupOp reaches is
-# none of the gated one, and a load that way has the op
-$grPs = & $grReach 'Invoke-ChatqPhoneSetupOp'
-$grPsLoad = Invoke-Sta 'phone-setup-ops-load' @"
-Remove-Item env:CHATQ_OVERLAY, env:CHATQ_ALLPARTS, env:CHATQ_ROLE -EA SilentlyContinue
-`$env:CHATQ_OVERLAY = '1'
-. '$(Join-Path $sb 'tool\Chat-Session-Agent-Mk5.ps1')'
-((@('Invoke-ChatqPhoneSetupOp', 'Get-ChatqPhoneSetupChangeSet') | ForEach-Object { [int][bool](Get-Command `$_ -CommandType Function -EA SilentlyContinue) }) -join '')
-"@
-Check 'the phone setup helper''s load: Invoke-ChatqPhoneSetupOp reaches the phone-setup part, and a default load has it' (
-    $grPs -contains 'phone-setup' -and $grPsLoad -eq '11') "reached $($grPs -join ',') / load $grPsLoad"
-
+    $gtPlain -eq '10111|True|True' -and $gtOverlay -eq '11111|True|True' -and $gtAll -eq '10111|True|True' -and $gtBoth -eq '11111|True|True') "$gtPlain $gtOverlay $gtAll $gtBoth"
 # A copy from before - an overlay restarting itself onto this one, a terminal
 # opened before it - starts the overlay with CHATQ_OVERLAY and calls it by
 # name: it is started again the way this copy starts it. Why it could not
@@ -1170,7 +899,9 @@ try {
     $cdCfg = Get-ChatqConfig
     Set-ChatqProp $cdCfg 'ntfy' ([pscustomobject]@{ topic = $cdSecrets[0]; server = 'https://ntfy.sh' })
     Set-ChatqProp $cdCfg 'join' ([pscustomobject]@{ apiKey = $cdSecrets[2]; device = $cdSecrets[3] })
-    Set-ChatqProp $cdCfg 'reply' ([pscustomobject]@{ on = $true; topic = (Protect-ChatqSecret $cdSecrets[0]); key = (Protect-ChatqSecret $cdSecrets[1]) })
+    # a stored secret as config.json holds it: DPAPI, this user only
+    $cdProtect = { param($s) @{ value = (ConvertFrom-SecureString (ConvertTo-SecureString $s -AsPlainText -Force)); protected = $true } }
+    Set-ChatqProp $cdCfg 'reply' ([pscustomobject]@{ on = $true; topic = (& $cdProtect $cdSecrets[0]); key = (& $cdProtect $cdSecrets[1]) })
     Save-ChatqJson $script:ChatqConfigPath $cdCfg
     $cdAll = @(Get-ChatDoctorChecks)
     $cdOk = chatdoctor *>&1 | Out-String -Width 300
@@ -1423,10 +1154,6 @@ try {
     $dg12 = chatdigest -Since 12h *>&1 | Out-String -Width 300
     $dg2d = chatdigest -Since 2d *>&1 | Out-String -Width 300
     $dgBad = @('soon', '0', '0h', '-5h', '') | ForEach-Object { chatdigest -Since $_ *>&1 | Out-String -Width 300 }
-    $dgAll = Get-ChatDigest -Since (Get-Date).AddHours(-12) -AllProjects -Max 200
-    $dgRows = Get-ChatDigest -Since (Get-Date).AddHours(-12) -Max 200 -Live @(
-        [pscustomobject]@{ SessionId = $idDgA; Status = 'busy' }, [pscustomobject]@{ SessionId = $idDgB; Status = 'waiting' })
-    $dgOne = Get-ChatDigest -Since (Get-Date).AddHours(-12) -Max 1 -Live @()
 }
 finally { Pop-Location; Restore-TestFile $dgLog $dgWas }
 Check 'chatdigest -Since 12h: this project, the two recent chats newest first, the older one and the other project left out' (
@@ -1443,11 +1170,6 @@ Check 'chatdigest -Since 2d takes the 30 h chat in, and the header says how many
 Check 'chatdigest refuses a -Since that is 0, garbage, backwards or empty, in one line and lists nothing' (
     @($dgBad | Where-Object { $_ -match "^\s*-Since '[^']*': use 1d, 12h, 90m or a time like 09:00\s*$" }).Count -eq 5 -and
     @($dgBad | Where-Object { $_ -like '*since *chat*' -or $_ -like '*Digest*' }).Count -eq 0) ($dgBad -join '|')
-Check 'chatdigest -AllProjects widens it to the other project too' (
-    @($dgAll.Items | Where-Object { $_.Id -eq $idDgX -and $_.Leaf -eq 'projDgOther' }).Count -eq 1 -and $dgAll.Total -gt @($dgRows.Items).Count) "$($dgAll.Total) / $(@($dgRows.Items).Count)"
-Check 'chatdigest: working, waits on you or idle from the live sessions, and -Max cuts the detail but not the count' (
-    ($dgRows.Items | Where-Object { $_.Id -eq $idDgA }).State -eq 'working' -and ($dgRows.Items | Where-Object { $_.Id -eq $idDgB }).State -eq 'waits on you' -and
-    $dgOne.Total -eq 2 -and @($dgOne.Items).Count -eq 1 -and $dgOne.Items[0].Id -eq $idDgA) "$($dgOne.Total)"
 $dgTab = { param($s) @((TabExpansion2 -inputScript $s -cursorColumn $s.Length).CompletionMatches | ForEach-Object CompletionText) }
 Check 'chatdigest is on the cheat sheet, has help, completes -Provider and -AllProjects, and the lazy shell has a stand-in for it' (
     (chat *>&1 | Out-String -Width 300).Contains('chatdigest [-Since 12h]') -and (Get-Help chatdigest).Synopsis -like 'What each chat did*' -and
@@ -1539,12 +1261,12 @@ $spE1 = & $spNew $h0
 Check 'chatq -Use -Every stores the name on the job' ($spE1 -and $spE1.use -eq 'review' -and $spE1.every -eq 'daily 09:00' -and (Read-ChatqPrompt $spE1) -eq 'Third try') "$($spE1.use)"
 $null = & $spOut { chatprompts -Save review 'Fourth try' }
 $h0 = & $spHad
-Complete-ChatqJob (Find-ChatqJob $spE1.id) 'done' ([pscustomobject]@{ kind = 'done' }) 'finished'
+if ($spE1) { Complete-ChatqJob (Find-ChatqJob $spE1.id) 'done' ([pscustomobject]@{ kind = 'done' }) 'finished' }
 $spE2 = & $spNew $h0
 Check 'the repeat takes the saved prompt as it is now, and carries the name on' ($spE2 -and (Read-ChatqPrompt $spE2) -eq 'Fourth try' -and $spE2.use -eq 'review' -and $spE2.every -eq 'daily 09:00') "$($spE2.use)"
 $null = & $spOut { chatprompts -Remove REVIEW }
 $h0 = & $spHad
-Complete-ChatqJob (Find-ChatqJob $spE2.id) 'done' ([pscustomobject]@{ kind = 'done' }) 'finished'
+if ($spE2) { Complete-ChatqJob (Find-ChatqJob $spE2.id) 'done' ([pscustomobject]@{ kind = 'done' }) 'finished' }
 $spE3 = & $spNew $h0
 Check 'once the saved prompt is removed the repeat falls back to the job''s own text' ($spE3 -and (Read-ChatqPrompt $spE3) -eq 'Fourth try' -and $spE3.use -eq 'review') ''
 Check 'a second chatprompts -Remove of it finds nothing' (-not (Find-ChatqSavedPrompt 'review') -and (& $spOut { chatprompts -Remove review }) -like "*no saved prompt 'review'*") ''

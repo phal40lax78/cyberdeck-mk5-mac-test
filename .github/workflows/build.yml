@@ -138,13 +138,6 @@ jobs:
       - name: Test (arm64)
         run: cargo test --workspace --locked --no-fail-fast
 
-      # the permission guard's Mac paths: PowerShell, held to the cases the
-      # tests above held chatq-core to
-      - name: The same path rule in PowerShell
-        if: ${{ !cancelled() }}
-        shell: pwsh
-        run: ../tests/permit-path-mac.ps1
-
   native-macos-x86_64:
     if: github.repository != 'phal40lax78/cyberdeck-mk5-dev'
     runs-on: macos-latest

@@ -24,7 +24,7 @@ use chatq_core::config::read_config;
 use chatq_core::configfile::{self, ChangeError};
 use chatq_core::culture::Culture;
 use chatq_core::json::{get, to_ps_string, truthy};
-use chatq_core::launch::hooks_exe;
+use chatq_core::launch::{hooks_exe, stable_path};
 use chatq_core::paths::Paths;
 use chatq_core::permit::Where;
 use chatq_core::permitclifile;
@@ -307,16 +307,8 @@ impl Notify {
 
     /// The PermissionRequest hook `-Ask on -Manual` prints.
     fn manual_command(&self) -> String {
-        let ps = if cfg!(windows) {
-            let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
-            askplugin::windows_ps(&root).replace('\\', "/")
-        } else {
-            "pwsh".into()
-        };
-        let script = format!("{}/src/ask-hook.ps1", self.paths.root.replace('\\', "/"));
-        format!(
-            "\"{ps}\" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{script}\""
-        )
+        let exe = hooks_exe(&self.paths, VERSION, Utc::now());
+        manual_hook(exe.as_deref(), &self.paths)
     }
 
     fn cli_homes(&self) -> (PathBuf, PathBuf) {
@@ -919,4 +911,33 @@ fn list(v: &Value) -> Vec<String> {
 
 fn hh_mm(t: Instant) -> String {
     Zone::Local.wall(t).format("%H:%M").to_string()
+}
+
+/// The hook command for settings the user keeps by hand: as the one the
+/// watcher installs, at the stable copy's path where no exe passes yet.
+fn manual_hook(exe: Option<&str>, paths: &Paths) -> String {
+    let stable = stable_path(paths);
+    let exe = exe.map_or_else(|| stable.to_string_lossy().into_owned(), str::to_owned);
+    askplugin::ask_command(&exe.replace('\\', "/"), &paths.root.replace('\\', "/"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_manual_hook_runs_chatqd_and_names_no_script() {
+        let paths = Paths::new("C:\\chat");
+        let c = manual_hook(Some("C:\\x\\chatqd.exe"), &paths);
+        assert_eq!(
+            c,
+            "[ -x 'C:/x/chatqd.exe' ] && exec 'C:/x/chatqd.exe' ask-hook --root 'C:/chat'; exit 0"
+        );
+        let c = manual_hook(None, &paths);
+        assert!(
+            c.contains("/bin/current/") && c.contains(" ask-hook --root "),
+            "{c}"
+        );
+        assert!(!c.contains(".ps1"), "{c}");
+    }
 }

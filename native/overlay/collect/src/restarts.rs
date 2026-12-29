@@ -1604,4 +1604,106 @@ mod tests {
         assert!(!busy.contains_key("cc"));
         assert!(busy_sessions(&[]).is_empty());
     }
+
+    /// A workflow launched, then a stop by hand: it is still out.
+    fn stopped_with_a_workflow(f: &Path, stop: bool) {
+        let launch = json!({
+            "type": "user", "parentUuid": "p1", "timestamp": "2026-10-20T01:10:00.000Z",
+            "sessionId": "s1", "entrypoint": "claude-vscode",
+            "message": { "role": "user", "content": [
+                { "tool_use_id": "toolu_wf", "type": "tool_result", "content": "launched" }] },
+            "toolUseResult": { "status": "async_launched", "taskId": "w6",
+                "taskType": "local_workflow", "workflowName": "review", "runId": "wf_run-6" },
+        });
+        let mut lines = vec![user_at("go", "2026-10-20T01:00:00.000Z"), launch];
+        lines.push(if stop {
+            user_at("[Request interrupted by user]", "2026-10-20T01:20:00.000Z")
+        } else {
+            assistant_at("end_turn", "2026-10-20T01:20:00.000Z")
+        });
+        write_lines(f, &lines);
+    }
+
+    #[test]
+    fn a_chat_you_stopped_is_not_offered_for_the_workflow_it_left_out() {
+        for (name, stop, rows) in [("stopped", true, 0), ("answered", false, 1)] {
+            let mut r = Rig::new(&format!("stopped-workflow-{name}"));
+            let f = r.chat("c1");
+            stopped_with_a_workflow(&f, stop);
+            let mut c = Rig::chat_ref("c1", &f);
+            c["why"] = "background".into();
+            r.note(HOST, 101, AT, vec![c], json!({}));
+            assert_eq!(r.gone(now()).rows.len(), rows, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_chat_with_no_last_message_is_never_offered_and_stays_in_the_note() {
+        let mut r = Rig::new("unreadable-last");
+        let answered = r.chat("c1");
+        let bare = r.chat("c4");
+        write_lines(
+            &bare,
+            &[json!({ "type": "cost-state", "sessionId": "c4", "costUSD": 0 })],
+        );
+        r.note(
+            HOST,
+            101,
+            AT,
+            vec![Rig::chat_ref("c1", &answered), Rig::chat_ref("c4", &bare)],
+            json!({}),
+        );
+        let notes = r.notes();
+        let asked = CiSet::new();
+        let host_alive = |_: i32, _: Option<Instant>| false;
+        for at in ["2026-10-20 03:00:00", "2026-10-20 03:02:00"] {
+            let i = Inputs {
+                dir: &notes,
+                live: &[],
+                asked: &asked,
+                jobs: &[],
+                now: wall(at),
+                host_alive: &host_alive,
+                prune: true,
+            };
+            let found = cutoffs(&mut r.st, &mut r.bg, &i, &r.seams, &r.env).expect("a look");
+            let ids: Vec<&str> = found.rows.iter().map(|c| c.id.as_str()).collect();
+            assert_eq!(ids, ["c1"], "{at}");
+        }
+        let note = fs::read_to_string(notes.join(HOST)).expect("the note");
+        assert!(note.contains("\"c4\""), "{note}");
+    }
+
+    /// `lines` as VS Code's main.log, written at `mtime`.
+    fn code_log(r: &Rig, lines: &str, mtime: &str) {
+        let dir = r.root.join("code-logs").join("20261020T024900");
+        fs::create_dir_all(&dir).expect("a log folder");
+        let log = dir.join("main.log");
+        fs::write(&log, lines).expect("a log");
+        set_mtime(&log, mtime);
+    }
+
+    #[test]
+    fn a_file_watchers_crash_under_the_hosts_pid_is_not_the_hosts_cause() {
+        let r = Rig::new("cause-file-watcher");
+        code_log(
+            &r,
+            "2026-10-20 02:55:00.000 [error] [UtilityProcess id: 3, type: fileWatcher, pid: 101]: crashed with code -36861 and reason 'crashed'\n\
+             2026-10-20 02:55:01.000 [info] Extension host with pid 101 exited with code: 0, signal: unknown.\n",
+            "2026-10-20 02:59:00",
+        );
+        let from = wall("2026-10-20 02:50:00");
+        assert_eq!(end_cause(101, from, now(), &r.seams, &r.env), "");
+    }
+
+    #[test]
+    fn a_log_not_written_since_a_minute_before_the_time_asked_is_not_read() {
+        let r = Rig::new("cause-old-log");
+        let line = "2026-10-20 02:55:00.000 [info] Extension host with pid 101 exited with code: 1, signal: unknown.\n";
+        let from = wall("2026-10-20 02:50:00");
+        code_log(&r, line, "2026-10-20 02:48:00");
+        assert_eq!(end_cause(101, from, now(), &r.seams, &r.env), "pending");
+        code_log(&r, line, "2026-10-20 02:59:00");
+        assert_eq!(end_cause(101, from, now(), &r.seams, &r.env), "crash");
+    }
 }

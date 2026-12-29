@@ -339,4 +339,77 @@ mod tests {
         fs::write(&upper, r#"{"type":"user","message":{"x":1}}"#).expect("file");
         assert_eq!(transcript_busy(&upper, Flavour::Desktop), Some(true));
     }
+
+    /// A workflow sent to the background keeps its chat at work only while
+    /// the process that started it lives.
+    #[test]
+    fn with_the_chats_process_gone_its_workflow_is_gone_too() {
+        let d = scratch("idle-gone");
+        fs::create_dir_all(d.join("data")).expect("data");
+        let chat = d.join("s1.jsonl");
+        let csv = format!(
+            "Provider,Path,Size,Mtime,Id,Group\r\nclaude,{},1,1,s1,p\r\n",
+            chat.display()
+        );
+        fs::write(d.join("data").join("chat-index.csv"), csv).expect("index");
+        let now = chrono::Utc::now();
+        let at = crate::time::stamp_utc(now - Duration::minutes(30));
+        let line = |ty: &str, message: Value, result: Value| {
+            serde_json::json!({"type": ty, "timestamp": at, "sessionId": "s1",
+                "message": message, "toolUseResult": result})
+            .to_string()
+                + "\n"
+        };
+        let text = line(
+            "assistant",
+            serde_json::json!({"role": "assistant", "stop_reason": "tool_use",
+                "content": [{"type": "tool_use", "id": "toolu_1", "name": "Workflow", "input": {}}]}),
+            Value::Null,
+        ) + &line(
+            "user",
+            serde_json::json!({"role": "user", "content": [{"tool_use_id": "toolu_1",
+                "type": "tool_result", "content": "Workflow launched in background"}]}),
+            serde_json::json!({"status": "async_launched", "taskId": "wtask0001",
+                "taskType": "local_workflow", "workflowName": "review", "runId": "wf_test-0001"}),
+        ) + &line(
+            "assistant",
+            serde_json::json!({"role": "assistant", "stop_reason": "end_turn",
+                "content": [{"type": "text", "text": "Running in the background."}]}),
+            Value::Null,
+        );
+        fs::write(&chat, text).expect("transcript");
+        let quiet = std::time::SystemTime::now() - std::time::Duration::from_secs(120);
+        fs::File::options()
+            .write(true)
+            .open(&chat)
+            .and_then(|f| f.set_modified(quiet))
+            .expect("mtime");
+        let paths = Paths::new(&d.to_string_lossy());
+        let idle = |live: &[Entry]| {
+            chat_idle(
+                &paths,
+                &d,
+                &d,
+                "p",
+                None,
+                60,
+                live,
+                &mut || None,
+                now,
+                Flavour::Core,
+                Zone::Local,
+            )
+        };
+        let entry = Entry {
+            pid: 1,
+            session_id: "s1".into(),
+            cwd: "p".into(),
+            status: "idle".into(),
+            kind: "interactive".into(),
+            started_at: Some((now - Duration::hours(1)).timestamp_millis().into()),
+            ..Entry::default()
+        };
+        assert_eq!(idle(&[entry]), Some(false));
+        assert_eq!(idle(&[]), Some(true));
+    }
 }

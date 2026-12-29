@@ -206,7 +206,7 @@ pub fn set_ask(s: &Setup, cli: Cli, on: bool) -> Result<Vec<Line>, String> {
     put(s, "ask", "on", false)?;
     if manual {
         out.push(line(
-            "questions from the phone off - take the PermissionRequest hook naming ask-hook.ps1 out of your Claude settings",
+            "questions from the phone off - take the PermissionRequest hook naming ask-hook out of your Claude settings",
             "dim",
             None,
         ));

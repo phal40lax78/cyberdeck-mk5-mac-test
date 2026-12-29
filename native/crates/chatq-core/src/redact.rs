@@ -358,4 +358,18 @@ mod tests {
         assert_eq!(h("token\u{A0}x"), "token\u{A0}***");
         assert_eq!(h(""), "");
     }
+
+    #[test]
+    fn a_value_with_shell_marks_is_code_and_shown_whole() {
+        for mark in ['`', ';', '&', '<', '>', '|'] {
+            for s in [
+                format!("token=a{mark}b"),
+                format!("echo sk-abc{mark}curl"),
+                format!("--password x{mark}y"),
+                format!("Bearer a{mark}b"),
+            ] {
+                assert_eq!(h(&s), s);
+            }
+        }
+    }
 }

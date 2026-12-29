@@ -1,5 +1,5 @@
 {
-  "note": "Written by hand from the non-Windows branches of ConvertTo-ChatqPermitPath, Test-ChatqPermitUnder and Test-ChatqPermitCommandDir in src/permit.ps1: GetFullPath is the machine's own, so no Windows PC can make them. tests/permit-path-mac.ps1 holds that PowerShell to them on the Mac job, and permit_mac_vectors.rs holds chatq-core to them. {home} is the home folder.",
+  "note": "Written by hand from the non-Windows branches of ConvertTo-ChatqPermitPath, Test-ChatqPermitUnder and Test-ChatqPermitCommandDir in src/permit.ps1: GetFullPath is the machine's own, so no Windows PC can make them. That PowerShell is gone; permit_mac_vectors.rs holds chatq-core to them. {home} is the home folder.",
   "canon": [
     { "path": "/Users/Me/Data/Config.JSON", "cwd": "/usr", "want": "\\users\\me\\data\\config.json" },
     { "path": "/a//b///c", "cwd": "/usr", "want": "\\a\\b\\c" },

@@ -407,6 +407,17 @@ fn newest_here(ctx: &Ctx, rows: Vec<IndexRow>) -> Option<IndexRow> {
         .max_by_key(|r| ctx.when(r))
 }
 
+/// How many of `all` turns are left unshown. -Since alone asks for everything
+/// since then; -Turns, or neither, a count.
+fn earlier(all: usize, since: bool, turns: Option<&Value>) -> usize {
+    let cap = if since && turns.is_none() {
+        0
+    } else {
+        turns.and_then(Value::as_u64).unwrap_or(5) as usize
+    };
+    if cap > 0 { all.saturating_sub(cap) } else { 0 }
+}
+
 pub fn run(r: &Request) -> i32 {
     let Some(ctx) = Ctx::of(r) else { return 1 };
     let said = |text: &str| {
@@ -449,18 +460,8 @@ pub fn run(r: &Request) -> i32 {
             row.title, row.provider
         ));
     }
-    // -Since alone asks for everything since then; -Turns, or neither, a count
-    let cap = if from.is_some() && !r.args.contains_key("Turns") {
-        0
-    } else {
-        r.args.get("Turns").and_then(Value::as_u64).unwrap_or(5) as usize
-    };
     let all = turns(Path::new(&row.path), ctx.fl, from);
-    let skipped = if cap > 0 {
-        all.len().saturating_sub(cap)
-    } else {
-        0
-    };
+    let skipped = earlier(all.len(), from.is_some(), r.args.get("Turns"));
     let shown = &all[skipped..];
     let width = out::width();
     out::line("");
@@ -520,6 +521,112 @@ pub fn run(r: &Request) -> i32 {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    const AT: &str = "2026-01-02T03:0";
+
+    fn user(minute: u8, content: Value) -> String {
+        json!({"type": "user", "timestamp": format!("{AT}{minute}:00Z"),
+            "message": {"role": "user", "content": content}})
+        .to_string()
+    }
+
+    fn call(minute: u8, id: &str, file: &str) -> String {
+        json!({"type": "assistant", "timestamp": format!("{AT}{minute}:00Z"),
+            "message": {"role": "assistant", "content": [{"type": "tool_use", "id": id,
+                "name": "Edit", "input": {"file_path": file}}]}})
+        .to_string()
+    }
+
+    /// The turns of `lines`, filed under the folder `slug`.
+    fn read(name: &str, slug: &str, lines: &[String]) -> Vec<Turn> {
+        let dir = std::env::temp_dir().join(format!("chatq-changes-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(slug)).unwrap();
+        let path = dir.join(slug).join("c.jsonl");
+        std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+        let got = turns(&path, Flavour::Desktop, None);
+        let _ = std::fs::remove_dir_all(&dir);
+        got
+    }
+
+    #[test]
+    fn a_commands_echo_is_no_turn_and_a_reminder_beside_a_prompt_leaves_it_one() {
+        let text = |t: &str| json!({"type": "text", "text": t});
+        let asked = json!([
+            text("fix the rest"),
+            text("<system-reminder>a hook said so</system-reminder>")
+        ]);
+        let echo = "<command-name>/model</command-name><command-args>opus</command-args>";
+        let t = read(
+            "noise",
+            "p",
+            &[
+                user(1, asked),
+                call(2, "a", "C:\\p\\a"),
+                user(3, json!(echo)),
+                call(4, "b", "C:\\p\\b"),
+            ],
+        );
+        assert_eq!(t.len(), 1);
+        assert_eq!(
+            (t[0].prompt.as_str(), t[0].files.len()),
+            ("fix the rest", 2)
+        );
+    }
+
+    #[test]
+    fn cut_lines_are_read_by_their_text() {
+        let prompt = format!(
+            r#"{{"type":"user","timestamp":"{AT}1:00Z","message":{{"role":"user","content":[{{"type":"text","text":"do it"}}"#
+        );
+        // a MultiEdit of two, a Write and a call that fails, the record cut
+        let calls = format!(
+            r#"{{"type":"assistant","timestamp":"{AT}2:00Z","message":{{"content":[{{"type":"tool_use","id":"m","name":"MultiEdit","input":{{"file_path":"C:\\p\\a","edits":[{{"old_string":"1","new_string":"2"}},{{"old_string":"3","new_string":"4"}}]}}}},{{"type":"tool_use","id":"w","name":"Write","input":{{"file_path":"C:\\p\\b","content":"x"}}}},{{"type":"tool_use","id":"f","name":"Edit","input":{{"file_path":"C:\\p\\c","old_string":"#
+        );
+        let made = r#"{"type":"user","message":{"content":[{"tool_use_id":"w","type":"tool_result","content":"File created successfully at: b"#.to_string();
+        let failed = r#"{"type":"user","message":{"content":[{"tool_use_id":"f","type":"tool_result","is_error":true,"content":"no"#.to_string();
+        let t = read("cut", "p", &[prompt, calls, made, failed]);
+        assert_eq!(t.len(), 1);
+        assert_eq!(t[0].prompt, "do it");
+        let files: Vec<(&str, i64, bool)> = t[0]
+            .files
+            .iter()
+            .map(|f| (f.full.as_str(), f.edits, f.created))
+            .collect();
+        assert_eq!(files, [("C:\\p\\a", 2, false), ("C:\\p\\b", 1, true)]);
+    }
+
+    #[test]
+    fn a_cwd_past_the_first_64_kb_still_makes_paths_relative() {
+        let t = read(
+            "cwd",
+            "C--p-proj",
+            &[
+                user(1, json!("y".repeat(70_000))),
+                json!({"type": "user", "cwd": "C:\\p\\proj"}).to_string(),
+                call(2, "a", "C:\\p\\proj\\src\\a.rs"),
+            ],
+        );
+        assert_eq!(t[0].files[0].path, "src/a.rs");
+    }
+
+    #[test]
+    fn a_transcript_that_is_not_there_has_no_turns() {
+        let gone = std::env::temp_dir()
+            .join("chatq-changes-no-such")
+            .join("c.jsonl");
+        assert!(turns(&gone, Flavour::Desktop, None).is_empty());
+    }
+
+    #[test]
+    fn turns_keeps_the_last_ones() {
+        let of = |since, turns: Option<u64>| earlier(8, since, turns.map(Value::from).as_ref());
+        assert_eq!(of(false, Some(2)), 6);
+        assert_eq!(of(true, Some(2)), 6);
+        assert_eq!(of(false, None), 3);
+        // -Since alone: all since then
+        assert_eq!(of(true, None), 0);
+        assert_eq!(of(false, Some(20)), 0);
+    }
 
     /// native/vectors/cli-changes.json: the turns and their files.
     #[test]

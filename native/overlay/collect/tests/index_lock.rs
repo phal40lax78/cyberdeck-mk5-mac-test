@@ -164,19 +164,47 @@ $lk.Dispose()",
 fn lock_powershell_waits_while_rust_holds_it() {
     let d = sandbox("rust-holds");
     let held = fsx::try_lock(&index(&d).with_file_name("index.lock")).expect("the lock");
+    // PowerShell's writer of the index is Sync-ChatIndex's save: the lock it
+    // takes there, and what the index holds once it has it
     let mut ps = powershell(
         &d,
-        &format!(
-            "Set-Content -LiteralPath (Join-Path $d 'ready') 'x'\r\nRemove-ChatIndexRow '{GONE}'"
-        ),
+        r"Set-Content -LiteralPath (Join-Path $d 'ready') 'x'
+$lk = Open-ChatIndexLock
+if (-not $lk) { exit 2 }
+Copy-Item -LiteralPath $script:ChatIndexPath -Destination (Join-Path $d 'seen')
+$lk.Dispose()",
     );
     wait_for(&d.join("ready"), &mut ps);
     std::thread::sleep(Duration::from_secs(1));
-    let early = !has(&d, GONE) || ps.try_wait().expect("the child").is_some();
+    let early = d.join("seen").exists() || ps.try_wait().expect("the child").is_some();
     add_row(&d);
     drop(held);
     assert!(ps.wait().expect("powershell").success());
-    assert!(!early, "PowerShell wrote while Rust held the lock");
-    assert!(!has(&d, GONE));
-    assert!(has(&d, ADDED), "PowerShell read before it had the lock");
+    assert!(!early, "PowerShell had the lock while Rust held it");
+    let seen = fs::read_to_string(d.join("seen")).expect("what PowerShell saw");
+    assert!(
+        seen.contains(ADDED),
+        "PowerShell read before it had the lock"
+    );
+}
+
+/// A lock held for good delays a removal about 3 s and does not stop it;
+/// the removal leaves the lock free after.
+#[test]
+fn a_removal_waits_for_the_lock_then_goes_all_the_same_and_frees_it() {
+    let d = sandbox("held-over");
+    let lock = index(&d).with_file_name("index.lock");
+    let held = fsx::try_lock(&lock).expect("the lock");
+    let t = Instant::now();
+    drop_index_row(&index(&d), Path::new(GONE));
+    assert!(
+        t.elapsed() >= Duration::from_millis(2900),
+        "{:?}",
+        t.elapsed()
+    );
+    assert!(!has(&d, GONE) && has(&d, KEPT));
+    drop(held);
+    drop_index_row(&index(&d), Path::new(KEPT));
+    assert!(!has(&d, KEPT));
+    drop(fsx::try_lock(&lock).expect("the lock is left free"));
 }

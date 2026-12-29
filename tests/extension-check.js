@@ -6607,6 +6607,39 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
         old1 === 'update' && old2 === 'none' && steps[0] === 'update' && fs.readFileSync(path.join(toolOld, su.LOADER), 'latin1').includes("'0.7.1'") &&
         su._readVersion(stubNow) === '0.7.1' && stubNow.includes("Combine($PSScriptRoot, '" + su.LOADER + "')") &&
         su._findLoader(toolOld) === path.join(toolOld, su.LOADER) && !fs.existsSync(path.join(tool, su.OLD_LOADER)), old1 + ' ' + old2 + ' ' + steps.join() + ' ' + stubNow);
+    // src/ files of releases before (b7 D1)
+    {
+        const over = path.join(sbx, 'retire'), fresh = path.join(sbx, 'retire-new');
+        const put = (root, rel, text) => { fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), text || 'x'); };
+        const has = (rel) => fs.existsSync(path.join(over, rel));
+        for (const n of ['core', 'overlay-host', 'native-step', 'mine']) put(over, 'src/' + n + '.ps1');
+        put(over, 'data/overlay-host.ps1');
+        put(fresh, 'src/core.ps1');
+        put(over, 'data/watcher.pid', '4242');
+        const realIs = su._isPowerShell;
+        let alive = true;
+        su._isPowerShell = (pid) => pid === 4242 && alive;
+        const stuck = await su._retire(fresh, over, () => { }, { waitMs: 60, pollMs: 10 });
+        check('retire: while the old PowerShell watcher runs on, it is asked to stop and its files stay',
+            stuck.length === 0 && has('src/overlay-host.ps1') && has('src/native-step.ps1') && fs.readFileSync(path.join(over, 'data', 'stop'), 'utf8') === 'stop', stuck.join());
+        let thereWhenEnded = false;
+        setTimeout(() => { thereWhenEnded = has('src/overlay-host.ps1'); alive = false; }, 80);
+        const gone = await su._retire(fresh, over, () => { }, { waitMs: 5000, pollMs: 10 });
+        check('retire: once it has ended, the retired parts go - never an unknown file, a listed one or anything in data/',
+            thereWhenEnded && gone.slice().sort().join() === 'native-step,overlay-host' && !has('src/overlay-host.ps1') && !has('src/native-step.ps1') &&
+            has('src/core.ps1') && has('src/mine.ps1') && has('data/overlay-host.ps1'), thereWhenEnded + ' ' + gone.join());
+        su._isPowerShell = realIs;
+        check('retire: this process, which is node, is no PowerShell', su._isPowerShell(process.pid) === false);
+    }
+    {
+        const where = path.join(sbx, 'on-linux');
+        warned.length = 0;
+        const on = () => su.setUp({ extensionPath: ext70, folder: where, log: () => { }, platform: 'linux' });
+        const got = [await on(), await on()];
+        check('setUp: on Linux nothing is installed, and one line says Windows and Mac only for now',
+            got.join() === 'none,none' && !fs.existsSync(where) && warned.length === 1 && /Windows and Mac only for now/.test(warned[0]), got.join() + ' ' + warned.join(' / '));
+        warned.length = 0;
+    }
     // onReady: once the loader is in place, before the profile step, which
     // waits on a question nobody may ever answer
     const tool3 = path.join(sbx, 'tool3');
@@ -7255,18 +7288,16 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
         bj._svgImages('![a](x/demo.svg) ![b](y.png) [c](z.svg) <img alt="w" src="w.SVG">').join() === 'x/demo.svg,w.SVG');
     const realLoader = fs.readFileSync(path.join(__dirname, '..', su.LOADER), 'latin1');
     const realParts = bj._partsOf(realLoader);
-    check('build: the real loader lists 25 parts, each one in src/', realParts.length === 25 &&
+    check('build: the real loader lists 21 parts, each one in src/', realParts.length === 21 &&
         realParts.every(p => fs.existsSync(path.join(__dirname, '..', 'src', p + '.ps1'))), realParts.join());
-    // the VSIX once left out src/phone-setup-ops.ps1, which the native phone
-    // window starts by path (the loader does not load it): a script in src/
-    // that is neither a loader part nor in build.js's EXTRAS is not packed
+    // the VSIX once left out a script a native window starts by path (the
+    // loader does not load it): a script in src/ that is neither a loader part
+    // nor in build.js's EXTRAS is not packed
     const srcNames = fs.readdirSync(path.join(__dirname, '..', 'src')).filter(n => /\.ps1$/i.test(n)).map(n => n.slice(0, -4)).sort();
     const packedNames = realParts.concat(bj._extras);
     check('build: every script in src/ is in the package - a loader part or one of build.js\'s extras',
         srcNames.filter(n => !packedNames.includes(n)).length === 0 && new Set(packedNames).size === packedNames.length &&
         packedNames.every(n => srcNames.includes(n)), 'not packed: ' + srcNames.filter(n => !packedNames.includes(n)).join() + ' / extras ' + bj._extras.join());
-    check('build: the scripts a native exe starts by path are among the extras (ask-hook, agy-hub-run, codex-sidebar-run, native-step, overlay-step, phone-setup-ops)',
-        ['ask-hook', 'agy-hub-run', 'codex-sidebar-run', 'native-step', 'overlay-step', 'phone-setup-ops'].every(n => bj._extras.includes(n) && !realParts.includes(n)), bj._extras.join());
     const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'extension', 'package.json'), 'utf8'));
     check('build: the extension\'s version is the script\'s', pkg.version === su._readVersion(realLoader), pkg.version + ' / ' + su._readVersion(realLoader));
     check('build: the public changelog keeps each version\'s heading and first paragraph only',
@@ -7384,7 +7415,7 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
         /CHATQ_REQUIRE_BIN/.test(sb2.err || '') && /not there/.test(sb3.err || '') && !fs.existsSync(path.join(sb2.p, 'bin')), sb2.err + ' / ' + sb3.err);
     const sb4 = stage('local', {});
     check('build: a local build with no exe warns, naming the panel and the watcher, and packs none',
-        !sb4.err && sb4.r === null && sb4.facts.watcher === undefined && stgWarn.length === 1 && /will not start on Windows/.test(stgWarn[0]) && /script watcher stays/.test(stgWarn[0]) &&
+        !sb4.err && sb4.r === null && sb4.facts.watcher === undefined && stgWarn.length === 1 && /will not start on Windows/.test(stgWarn[0]) && /there is no watcher/.test(stgWarn[0]) &&
         !fs.existsSync(path.join(sb4.p, 'bin')), sb4.err + ' / ' + stgWarn.join(' | '));
     // stageMac: the Mac's exe from the artifact mac-exe, checked against the build.json beside it
     const fat = (cpus, cut) => {

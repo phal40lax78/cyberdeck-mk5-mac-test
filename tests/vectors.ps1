@@ -28,6 +28,9 @@ is the engine, and says what a generator keeps to. They run against a copy of
 the script and its src/, loaded as tests/run-tests.ps1 loads it, with the same
 seams: nothing real is reached.
 
+A file whose header says frozen has no generator: the functions it was
+made from are gone. cargo replays it, and nothing writes it again.
+
 This file is ASCII, and so is every generator: other text is written as
 \uXXXX and decoded by U, for the reason tests/run-tests.ps1 gives.
 #>
@@ -113,17 +116,15 @@ try {
 
     if ($Live) {
         . (Join-Path $here 'vectors\live.ps1')
-        . (Join-Path $here 'vectors\live-run.ps1')
-        foreach ($c in @(Invoke-NvLiveChecks $Live) + @(Invoke-NvLiveRunChecks $Live)) {
+        foreach ($c in @(Invoke-NvLiveChecks $Live)) {
             "  $(if ($c.ok) { 'ok  ' } else { 'FAIL' })  $($c.name): $($c.detail)"
             if (-not $c.ok) { $nvFailed++ }
         }
     }
     else {
         . (Join-Path $here 'vectors\common.ps1')
-        # live.ps1 and live-run.ps1 ask a real chatqd, under -Live and tests/sections/native.ps1;
-        # live-sums.ps1 the overlay's walk, run by hand
-        foreach ($nvGen in @(Get-ChildItem -LiteralPath (Join-Path $here 'vectors') -Filter '*.ps1' | Where-Object { 'common.ps1', 'live.ps1', 'live-run.ps1', 'live-sums.ps1' -notcontains $_.Name } | Sort-Object Name)) { . $nvGen.FullName }
+        # live.ps1 asks a real chatqd, under -Live and tests/sections/native.ps1
+        foreach ($nvGen in @(Get-ChildItem -LiteralPath (Join-Path $here 'vectors') -Filter '*.ps1' | Where-Object { 'common.ps1', 'live.ps1' -notcontains $_.Name } | Sort-Object Name)) { . $nvGen.FullName }
         $nvFailed = Invoke-NvVectors -Write:$Write -Only $Only -Report $Report -Shard $Shard
     }
 }

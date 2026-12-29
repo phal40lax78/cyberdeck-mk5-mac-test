@@ -9,65 +9,11 @@ function Get-ChatqConfig {
     return $c
 }
 
-<#
-One lock, data/config.lock, around every read-change-save of config.json,
-as Use-ChatqReplyState holds data/replies.lock: chatnotify, the setup
-window, a pairing confirmed from the phone, the overlay's settings, the
-ask and auto-continue switches each read the file, change their part and
-save the whole. Two of them at once - a pairing confirmed while the setup
-window saved - and the one saving last put back what the other had just
-changed: the key a phone was paired with, gone. Taken, the file is read
-again under it, so each writes over what the other saved, not what it read
-before. No caller takes it inside itself today - Set-ChatqNotifyConfig
-lets go before Set-ChatqAskChanges takes it - but one that did would not
-wait 3 s on its own handle and fail: taken again it only counts, and lets
-go with the outer one. Up to 3 s of tries, each wait a random length; then it throws. Never
-held across anything that sends or waits on the network.
-#>
-$script:ChatqConfigLockDepth = 0
-$script:ChatqConfigLockHandle = $null
-
-function Lock-ChatqConfig {
-    if ($script:ChatqConfigLockDepth -gt 0 -and $script:ChatqConfigLockHandle) { $script:ChatqConfigLockDepth++; return }
-    $h = Open-ChatqLock $script:ChatqConfigLockPath
-    if (-not $h) { throw 'data/config.lock is held by another process' }
-    $script:ChatqConfigLockHandle = $h
-    $script:ChatqConfigLockDepth = 1
-}
-
-function Unlock-ChatqConfig {
-    if ($script:ChatqConfigLockDepth -le 0) { return }
-    $script:ChatqConfigLockDepth--
-    if ($script:ChatqConfigLockDepth -gt 0) { return }
-    if ($script:ChatqConfigLockHandle) { $script:ChatqConfigLockHandle.Dispose() }
-    $script:ChatqConfigLockHandle = $null
-}
-
-function Save-ChatqConfig {
-    # config.json saved whole; off Windows it holds the keys unprotected, so
-    # the owner's alone, as every save of it keeps it. The caller holds
-    # Lock-ChatqConfig and read what it changes under it.
-    param($Cfg)
-    Save-ChatqJson $script:ChatqConfigPath $Cfg -Private
-}
-
 function Set-ChatqProp {
     # ConvertFrom-Json objects only take assignment to properties they have
     param($Object, [string]$Name, $Value)
     if ($Object.PSObject.Properties[$Name]) { $Object.$Name = $Value }
     else { $Object | Add-Member -NotePropertyName $Name -NotePropertyValue $Value -Force }
-}
-
-function Protect-ChatqSecret {
-    # DPAPI on Windows: only this user on this machine can read it back, which
-    # is exactly who the watcher runs as. Elsewhere there is no DPAPI, so it is
-    # stored as given and the file is made owner-only.
-    param([string]$Plain)
-    if ($script:ChatqIsWindows) {
-        $ss = ConvertTo-SecureString $Plain -AsPlainText -Force
-        return @{ value = (ConvertFrom-SecureString $ss); protected = $true }
-    }
-    return @{ value = $Plain; protected = $false }
 }
 
 function Unprotect-ChatqSecret {
@@ -480,18 +426,6 @@ function Test-ChatqPushReady {
     return [bool]($Cfg.push.on -eq $true -and $Cfg.push.key -and $Cfg.push.key.value -and @(Get-ChatqPushSubs $Cfg).Count)
 }
 
-function Clear-ChatqPushSubs {
-    # Forget every phone push goes to, in $Cfg - the caller holds the config
-    # lock and saves. The key stays. True when there was anything to forget.
-    param($Cfg)
-    Set-StrictMode -Off
-    if (-not ($Cfg.PSObject.Properties['push'] -and $Cfg.push)) { return $false }
-    $had = [bool]($Cfg.push.on -eq $true -or $Cfg.push.PSObject.Properties['subs'])
-    if ($Cfg.push.PSObject.Properties['subs']) { $Cfg.push.PSObject.Properties.Remove('subs') }
-    if ($had) { Set-ChatqProp $Cfg.push 'on' $false }
-    return $had
-}
-
 function Send-ChatqPush {
     # The alert to the phone's browser (Web Push, native/SPEC.md 2.13). Only
     # chatqd encrypts, so the finished alert goes to `chatqd push` on stdin,
@@ -788,34 +722,11 @@ function Test-ChatqPhoneWhilePresent {
     return [bool]($Cfg -and $Cfg.PSObject.Properties['phoneWhilePresent'] -and $Cfg.phoneWhilePresent)
 }
 
-function Test-ChatqPhoneAway {
-    # away as far as the phone is concerned (Update-ChatqLiveAlerts,
-    # Send-ChatqResetAskAlert): away, or phoneWhilePresent on
-    param($Cfg)
-    if (Test-ChatqPhoneWhilePresent $Cfg) { return $true }
-    return [bool](Test-ChatqUserAway $Cfg)
-}
-
 function Get-ChatqQuietMinutes {
     # config quietMinutes, 5 when unset; 0 turns presence off
     param($Cfg)
     if ($Cfg -and $Cfg.PSObject.Properties['quietMinutes']) { return [double]$Cfg.quietMinutes }
     return 5
-}
-
-# Deferred: DEFERRED.md "Live alerts without the Windows overlay"
-function Test-ChatqUserAway {
-    # Nobody at the PC for quietMinutes - known, not assumed. The reverse of
-    # present for the phone's sake, except where it counts: an idle clock that
-    # cannot be read, or quietMinutes 0, never reads as away, because away is
-    # what lets a window reload under someone's hands. Only this PC's own
-    # keyboard and mouse count - a chat driven from the phone is caught by the
-    # transcripts instead (see Invoke-ChatqJob).
-    param($Cfg)
-    $m = Get-ChatqQuietMinutes $Cfg
-    if ($m -le 0) { return $false }
-    $s = Get-ChatqIdleSeconds
-    return ($null -ne $s -and $s -ge $m * 60)
 }
 
 #endregion
@@ -835,19 +746,6 @@ function Get-ChatqSlots {
     $n = (Get-ChatqState).PSObject.Properties['slots']
     if ($n -and ($n.Value -is [int] -or $n.Value -is [long])) { return [int][Math]::Min(999, [Math]::Max(1, [long]$n.Value)) }
     return 1
-}
-
-function Format-ChatqGoWords {
-    # How $Queued jobs of $Chats different chats go when the watcher runs
-    # $Slots at once, one per chat: 'one at a time' where one goes at a time
-    # (N = 1's words), 'k at once' where all of them can, 'k at a time' where
-    # more are queued than k, k the smaller of the slots and the chats
-    # (board::go_words). Pure.
-    param([int]$Slots, [int]$Queued, [int]$Chats)
-    $k = [Math]::Min([Math]::Max($Slots, 1), [Math]::Max($Chats, 1))
-    if ($k -eq 1) { return 'one at a time' }
-    if ($Queued -gt $k) { return "$k at a time" }
-    return "$k at once"
 }
 
 function Get-ChatqChatKey {

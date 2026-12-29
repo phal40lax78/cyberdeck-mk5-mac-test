@@ -848,4 +848,85 @@ mod fake_tests {
         assert_eq!(a.why.as_deref(), Some("timed out"));
         assert!(!marker.exists(), "a server was started");
     }
+
+    #[test]
+    fn a_server_that_answered_is_gone_once_the_reply_is_in() {
+        let r = root("gone");
+        let home = r.join("codex-home");
+        fs::create_dir_all(&home).unwrap();
+        let (dir, _) = server(&r);
+        let a = ask(
+            &r,
+            &home,
+            &[("FAKE_APPSERVER", dir.to_str().unwrap())],
+            ROOMY,
+            &mut versions(&r),
+        );
+        assert_eq!(a.why, None, "{a:?}");
+        assert!(
+            !crate::sys::alive(a.pid.unwrap()),
+            "the server outlived the session"
+        );
+    }
+
+    #[test]
+    fn a_codex_that_will_not_start_is_said() {
+        let r = root("no-start");
+        let home = r.join("codex-home");
+        fs::create_dir_all(&home).unwrap();
+        let exe = r.join("nowhere.exe").to_str().unwrap().to_string();
+        let parent = parent(&[]);
+        let a = read(
+            &Session {
+                codex_home: home.to_str().unwrap(),
+                cwd: r.to_str().unwrap(),
+                fl: Flavour::Core,
+                parent: &parent,
+                client_version: "9.9.9",
+                limits: ROOMY,
+            },
+            &mut || Some(exe.clone()),
+            &mut versions(&r),
+        );
+        assert!(
+            a.why
+                .as_deref()
+                .is_some_and(|w| w.starts_with("did not start: ")),
+            "{a:?}"
+        );
+        assert_eq!(a.pid, None);
+    }
+
+    #[test]
+    fn a_codex_upgraded_in_place_is_read_again_before_it_is_refused() {
+        let r = root("upgraded");
+        let home = r.join("codex-home");
+        fs::create_dir_all(&home).unwrap();
+        let said = r.join("version.txt");
+        fs::write(&said, "codex-cli 0.150.0\r\n").unwrap();
+        let exe = script(
+            &r,
+            &format!("if \"%1\"==\"--version\" type \"{}\"", said.display()),
+            "",
+        );
+        let mut v = versions(&r);
+        assert_eq!(v.get(&exe, false).as_deref(), Some("0.150.0"));
+        fs::write(&said, "codex-cli 0.159.2\r\n").unwrap();
+        let parent = parent(&[]);
+        let a = read(
+            &Session {
+                codex_home: home.to_str().unwrap(),
+                cwd: r.to_str().unwrap(),
+                fl: Flavour::Core,
+                parent: &parent,
+                client_version: "9.9.9",
+                limits: ROOMY,
+            },
+            &mut || Some(exe.clone()),
+            &mut v,
+        );
+        // the stand-in serves no app-server: started, then gone
+        assert!(a.pid.is_some(), "not started: {a:?}");
+        assert_eq!(v.get(&exe, false).as_deref(), Some("0.159.2"));
+    }
 }

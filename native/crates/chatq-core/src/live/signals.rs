@@ -513,4 +513,56 @@ mod tests {
         let v: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert!(v.get("earlier").is_none());
     }
+
+    #[test]
+    fn past_the_carry_the_oldest_go_first_and_the_files_own_is_read_last() {
+        let d = dir("order");
+        let (path, lock) = (d.join("reload.json"), d.join("signal.lock"));
+        let q = Request {
+            kind: "ran",
+            ..Request::default()
+        };
+        let mut written = Vec::new();
+        for _ in 0..CARRY_MAX + 4 {
+            write_request(&path, &lock, &q, Utc::now(), zone(), Flavour::Core);
+            let v: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+            written.push(v["id"].clone());
+        }
+        let read: Vec<Value> = read_requests(&path)
+            .iter()
+            .map(|e| e["id"].clone())
+            .collect();
+        assert_eq!(read, written[3..]);
+    }
+
+    fn asked(id: &str, kind: &str) -> Map<String, Value> {
+        let mut m = Map::new();
+        m.insert("id".into(), id.into());
+        m.insert("kind".into(), kind.into());
+        m.insert("sessionId".into(), "s-1".into());
+        m.insert("at".into(), crate::time::stamp_utc(Utc::now()).into());
+        m
+    }
+
+    #[test]
+    fn a_writer_that_finds_the_lock_held_waits_and_keeps_the_holders_request() {
+        let d = dir("waits");
+        let (path, lock) = (d.join("open-request"), d.join("signal.lock"));
+        let held = fsx::try_lock(&lock).unwrap();
+        let first = asked("first", "open");
+        let text = Value::Object(first.clone()).to_string();
+        let theirs = path.clone();
+        let holder = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            fs::write(theirs, text).unwrap();
+            drop(held);
+        });
+        let second = asked("second", "watch");
+        save_request(&path, &lock, second, Utc::now(), zone(), Flavour::Core);
+        holder.join().unwrap();
+        let v: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        // the watch is the file, the open carried whole under earlier
+        assert_eq!((&v["id"], &v["kind"]), (&"second".into(), &"watch".into()));
+        assert_eq!(v["earlier"], Value::Array(vec![Value::Object(first)]));
+    }
 }

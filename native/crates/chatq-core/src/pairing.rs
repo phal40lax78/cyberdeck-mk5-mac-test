@@ -746,4 +746,36 @@ mod tests {
             assert!(!shown.contains(a.d.as_str()), "{shown}");
         }
     }
+
+    /// tests/fixtures/pair-vector.json is sealed by Node's RSA-OAEP-SHA256:
+    /// its payload comes out as written, also with the key's numbers stripped
+    /// of their leading zero bytes.
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn the_node_made_pairing_opens_byte_for_byte_with_short_key_numbers_too() {
+        use base64::Engine;
+        use base64::engine::general_purpose::STANDARD;
+        let fx: Value =
+            serde_json::from_str(include_str!("../../../../tests/fixtures/pair-vector.json"))
+                .unwrap();
+        let mut key = fx["private"].clone();
+        let (message, pid) = (fx["message"].as_str().unwrap(), fx["pid"].as_str().unwrap());
+        let want: Value = serde_json::from_str(fx["payload"].as_str().unwrap()).unwrap();
+        let open = |key: &Value| open_answer(message, &key.to_string(), pid).expect("it opens");
+        assert_eq!(open(&key), want);
+        for (_, v) in key.as_object_mut().unwrap() {
+            let bytes = STANDARD.decode(v.as_str().unwrap()).unwrap();
+            let zeros = bytes.iter().take_while(|b| **b == 0).count();
+            let lean = &bytes[zeros.min(bytes.len() - 1)..];
+            *v = STANDARD.encode(lean).into();
+        }
+        assert_eq!(open(&key), want);
+        // and longer than their length: the zeros in front go again
+        for (_, v) in key.as_object_mut().unwrap() {
+            let mut long = vec![0u8, 0];
+            long.extend(STANDARD.decode(v.as_str().unwrap()).unwrap());
+            *v = STANDARD.encode(long).into();
+        }
+        assert_eq!(open(&key), want);
+    }
 }

@@ -226,4 +226,20 @@ mod tests {
         seen.insert("7:R2", t);
         assert!(reload_json_seen(&[ask("r2")], &seen, zone)[0]["seenAt"].is_number());
     }
+
+    /// No data/reload-pending at all: nothing asked, and nothing said of it.
+    #[test]
+    fn no_pending_folder_is_no_asks_and_no_error() {
+        let dir = std::env::temp_dir().join(format!("chatq-no-pending-{}", std::process::id()));
+        assert!(!dir.exists());
+        let mut st = ReloadState::default();
+        let t = NaiveDateTime::parse_from_str("2026-03-01 09:00:00", "%Y-%m-%d %H:%M:%S").unwrap();
+        let log = select_reloads(&mut st, t, |files| {
+            let zone = Zone::Fixed(FixedOffset::east_opt(0).unwrap());
+            let seams = Seams::real();
+            read_reload_pending(&dir, files, t, Flavour::Core, zone, &seams)
+        });
+        assert_eq!(log, None);
+        assert!(st.shown.is_empty() && st.would_remove.is_empty());
+    }
 }

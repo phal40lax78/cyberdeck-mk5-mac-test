@@ -178,14 +178,9 @@ Set-StrictMode -Off
 # The sandbox, then every section, from tests/sections/ in this order: one
 # scope, as the one file had, so a later section uses what an earlier one
 # built - the sandbox's chats, the script it loaded, helpers and seams.
-$testSections = 'sandbox', 'bigrams', 'resolver', 'metadata', 'limits', 'classifier', 'overload', 'review-regressions', 'process-runner', 'codex-appserver', 'watcher', 'native', 'native-serial', 'native-step', 'overlay-step', 'overlay-act', 'job-core', 'new-chats', 'find-delete', 'id-pick', 'no-ask', 'index-lock', 'index-sync-exe', 'board-scan-exe', 'job-exe', 'agy-hub', 'codex-sidebar', 'lazy-shell', 'retries', 'model-order', 'attachments', 'handoff', 'alert-channels', 'usage', 'archive', 'reload-safety', 'background', 'status-alerts', 'overlay', 'overlay-host', 'reset-ask', 'show-fresh', 'hover-card', 'phone', 'phone-extras', 'permit', 'phone-board', 'ask', 'phone-setup-ops', 'pair-exe', 'auto-continue', 'host-work', 'reload-ask', 'handover', 'ultracode', 'public-split', 'runs', 'copilot-cli', 'deploy', 'versions', 'thin', 'words'
+$testSections = 'sandbox', 'bigrams', 'resolver', 'metadata', 'limits', 'overload', 'review-regressions', 'process-runner', 'codex-appserver', 'watcher', 'native', 'native-step', 'job-core', 'new-chats', 'find-delete', 'id-pick', 'no-ask', 'index-lock', 'index-sync-exe', 'board-scan-exe', 'job-exe', 'agy-hub', 'codex-sidebar', 'lazy-shell', 'retries', 'model-order', 'attachments', 'alert-channels', 'usage', 'archive', 'reload-safety', 'background', 'status-alerts', 'overlay', 'overlay-host', 'reset-ask', 'show-fresh', 'phone', 'phone-extras', 'permit', 'phone-board', 'ask', 'auto-continue', 'host-work', 'handover', 'ultracode', 'public-split', 'runs', 'copilot-cli', 'deploy', 'versions', 'thin', 'words'
 # Each one's time goes out after it, so a slow or hung section shows by name.
 $suiteClock = [Diagnostics.Stopwatch]::StartNew()
-# Pairing by chatqd sends from the exe, past the seams the sections catch
-# sends in: PowerShell's for the whole run. Only section pair-exe lifts it,
-# with every send of the exe captured.
-$suitePairEngine = $env:CHATQ_ENGINE_PAIR
-$env:CHATQ_ENGINE_PAIR = 'ps'
 # Under -Chatqd, the sections after which the staged chatqd was no longer the
 # one picked: one that took it away would leave the rest passing on the
 # PowerShell engine. Asked of both choices: the hooks' looks at no strike and
@@ -213,7 +208,6 @@ Write-Host ("  [all: {0:n0} min]" -f $suiteClock.Elapsed.TotalMinutes) -Foregrou
 Write-Host "  $($script:Pass) passed, $($script:Fail) failed" -ForegroundColor $color
 # its own folder only: another run's, or extension-check.js's, may be in use
 if (-not $Keep) { Remove-Item -LiteralPath $sb -Recurse -Force -EA SilentlyContinue }
-$env:CHATQ_ENGINE_PAIR = $suitePairEngine
 $env:CHATQ_CLI = $suiteCliEnv[0]
 $env:CHATQ_CLI_TEST_ROOT = $suiteCliEnv[1]
 exit $script:Fail

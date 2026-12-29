@@ -137,55 +137,6 @@ function Compress-ChatqBytes {
     return , $ms.ToArray()
 }
 
-function Expand-ChatqBytes {
-    # Raw deflate opened, or $null: bytes that are not raw deflate, or that
-    # would come to more than -MaxBytes - a few kilobytes can inflate to
-    # gigabytes, so the output is counted as it comes
-    param([byte[]]$Bytes, [int]$MaxBytes = 4MB)
-    try {
-        $in = [System.IO.MemoryStream]::new($Bytes)
-        $z = [System.IO.Compression.DeflateStream]::new($in, [System.IO.Compression.CompressionMode]::Decompress)
-        $out = [System.IO.MemoryStream]::new()
-        $buf = New-Object byte[] 65536
-        try {
-            while ($true) {
-                $n = $z.Read($buf, 0, $buf.Length)
-                if ($n -le 0) { break }
-                if ($out.Length + $n -gt $MaxBytes) { return $null }
-                $out.Write($buf, 0, $n)
-            }
-        }
-        finally { $z.Dispose() }
-        return , $out.ToArray()
-    }
-    catch { return $null }
-}
-
-function Open-ChatqSealed {
-    <#
-    The checks every sealed message from the phone or for it is opened with,
-    up to the MAC: the parts and -Prefix (else -NotText), the id -OnlyId
-    when given, the encoding, the phone's key, then the MAC in constant time
-    under -Label's keys for the id (Get-ChatqLabelKeys). Says how far it got
-    on $R - Stage, Error, and the id as $R.<-IdField> - and decrypts nothing.
-    @{ Iv; Ct; Keys } once the MAC checks out, else $null.
-    #>
-    param($R, [string]$Message, [byte[]]$Master, [string]$Prefix, [string]$NotText, [string]$Label, [string]$IdField, [string]$OnlyId)
-    $p = @(([string]$Message).Trim() -split '\.')
-    if ($p.Count -ne 5 -or $p[0] -cne $Prefix -or $p[1] -cnotmatch '^[a-z2-7]{10}$') { $R.Error = $NotText; return $null }
-    if ($OnlyId -and $p[1] -cne $OnlyId) { $R.Error = 'for another request'; return $null }
-    $iv = ConvertFrom-ChatqB64Url $p[2]
-    $ct = ConvertFrom-ChatqB64Url $p[3]
-    $mac = ConvertFrom-ChatqB64Url $p[4]
-    if ($null -eq $iv -or $iv.Length -ne 16 -or $null -eq $ct -or $ct.Length -eq 0 -or ($ct.Length % 16) -or $null -eq $mac -or $mac.Length -ne 32) { $R.Error = 'bad encoding'; return $null }
-    if ($null -eq $Master -or $Master.Length -ne 32) { $R.Error = 'no phone paired'; return $null }
-    $R.$IdField = $p[1]
-    $R.Stage = 'mac'
-    $ks = Get-ChatqLabelKeys $Master $Label $p[1]
-    if (-not (Test-ChatqSameBytes (Get-ChatqHmac $ks.Mac ((New-Object System.Text.UTF8Encoding $false).GetBytes(($p[0..3] -join '.')))) $mac)) { $R.Error = 'the MAC does not match'; return $null }
-    return [pscustomobject]@{ Iv = $iv; Ct = $ct; Keys = $ks }
-}
-
 function Protect-ChatqDownMessage {
     <#
     Seal a PC -> phone message: -Payload is the JSON, raw-deflated and then
@@ -201,76 +152,6 @@ function Protect-ChatqDownMessage {
     $ks = Get-ChatqLabelKeys $Master 'chatq-down:' $Did
     [byte[]]$z = if ($Deflated) { $Deflated } else { Compress-ChatqBytes ($u.GetBytes($Payload)) }
     return (Protect-ChatqSealed $ks 'chatq3d' $Did $z $Iv)
-}
-
-function Unprotect-ChatqDownMessage {
-    <#
-    Open a PC -> phone message as the page does, for the tests: the parts,
-    the prefix and -Did, the MAC in constant time, then decrypt, inflate
-    (-MaxBytes at most) and the JSON, whose v is 3 and ref its did. Returns
-    @{ Ok; Stage; Error; Did; Payload; Json }, never a throw.
-    #>
-    param([string]$Message, [byte[]]$Master, [string]$Did, [int]$MaxBytes = 4MB)
-    $r = [pscustomobject]@{ Ok = $false; Stage = 'format'; Error = $null; Did = $null; Payload = $null; Json = $null }
-    $s = Open-ChatqSealed $r $Message $Master 'chatq3d' 'not a chatq down message' 'chatq-down:' 'Did' $Did
-    if (-not $s) { return $r }
-    $r.Stage = 'decrypt'
-    $z = $null
-    try { $z = Invoke-ChatqAes $s.Keys.Enc $s.Iv $s.Ct } catch { $r.Error = "could not be decrypted: $($_.Exception.Message)"; return $r }
-    $r.Stage = 'inflate'
-    $plain = Expand-ChatqBytes $z $MaxBytes
-    if ($null -eq $plain) { $r.Error = 'not raw deflate, or over the size allowed'; return $r }
-    $r.Stage = 'json'
-    try {
-        $r.Json = (New-Object System.Text.UTF8Encoding $false, $true).GetString($plain)
-        $o = $r.Json | ConvertFrom-Json
-    }
-    catch { $r.Error = "could not be read: $($_.Exception.Message)"; return $r }
-    if (-not $o -or [string]$o.v -ne '3' -or [string]$o.ref -cne $r.Did) { $r.Error = 'not a version 3 message for this id'; return $r }
-    $r.Payload = $o
-    $r.Ok = $true
-    $r.Stage = 'ok'
-    return $r
-}
-
-function Protect-ChatqComposeMessage {
-    <#
-    Seal a phone -> PC message that is about no alert ("chatq3c.") as the
-    page does. The page is what sends them; this is for the tests. -Key is
-    the phone's key D as base64url, -Cid the message's id, -Payload the JSON
-    sealed exactly as given.
-    #>
-    param([string]$Key, [string]$Cid, [string]$Payload, [byte[]]$Iv)
-    $u = New-Object System.Text.UTF8Encoding $false
-    $master = ConvertFrom-ChatqB64Url $Key
-    if ($null -eq $master -or $master.Length -ne 32) { throw 'the reply key must be 32 bytes, base64url' }
-    if (-not $Cid) { $Cid = New-ChatqRandomName 10 }
-    $ks = Get-ChatqLabelKeys $master 'chatq-phone:' $Cid
-    return (Protect-ChatqSealed $ks 'chatq3c' $Cid ($u.GetBytes($Payload)) $Iv)
-}
-
-function Unprotect-ChatqComposeMessage {
-    <#
-    Open a phone -> PC message about no alert with the phone's key as it is
-    now. The stages and the constant-time MAC of Unprotect-ChatqReplyMessage:
-    nothing is decrypted before the MAC checks out. The payload's v must be
-    3, or 1 for a push act (native/SPEC.md 2.13). Returns @{ Ok; Stage; Error; Cid; Payload }.
-    #>
-    param([string]$Message, [byte[]]$Master)
-    $r = [pscustomobject]@{ Ok = $false; Stage = 'format'; Error = $null; Cid = $null; Payload = $null }
-    $s = Open-ChatqSealed $r $Message $Master 'chatq3c' 'not a chatq message from the phone' 'chatq-phone:' 'Cid'
-    if (-not $s) { return $r }
-    $r.Stage = 'decrypt'
-    try {
-        $pt = Invoke-ChatqAes $s.Keys.Enc $s.Iv $s.Ct
-        $o = (New-Object System.Text.UTF8Encoding $false, $true).GetString($pt) | ConvertFrom-Json
-    }
-    catch { $r.Error = "could not be read: $($_.Exception.Message)"; return $r }
-    if (-not $o -or -not $o.act -or -not ([string]$o.v -eq '3' -or ([string]$o.v -eq '1' -and [string]$o.act -eq 'push'))) { $r.Error = 'not a version 3 payload'; return $r }
-    $r.Payload = $o
-    $r.Ok = $true
-    $r.Stage = 'ok'
-    return $r
 }
 
 function Invoke-ChatqDownRequest {
@@ -475,17 +356,6 @@ function Add-ChatqDownCount {
         return [bool](Use-ChatqReplyState { param($st) Add-ChatqDownSpent $st $downKind $downCap (Get-Date) } $Rc.Hours)
     }
     catch { return $false }
-}
-
-function Get-ChatqDownLeft {
-    # how many lists, boards and acks today still has, for the board's
-    # "few refreshes left today"
-    param($Rc, $State)
-    $cap = if ($Rc -and [int]$Rc.DownPerDay -gt 0) { [int]$Rc.DownPerDay } else { 150 }
-    $day = (Get-Date).ToString('yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture)
-    $d = if ($State) { $State.down } else { $null }
-    if (-not $d -or [string]$d.day -ne $day) { return $cap + 50 }
-    return [Math]::Max(0, $cap + 50 - [int]$d.full - [int]$d.other)
 }
 
 function Test-ChatqRealPrompt {
@@ -882,72 +752,6 @@ function Get-ChatqEarlierLineParts {
     return @()
 }
 
-function Get-ChatqEarlierText {
-    <#
-    The talk before a line start, for the phone's "earlier messages": whole
-    lines back from -Before (a line start, so the byte before it is \n) until
-    their text reaches -Max characters, or the window's lines are used up -
-    8 MB of transcript, grown x4 up to -Cap while it holds no whole line.
-    A line longer than that is skipped unread, its place found by walking the
-    bytes back to the \n before it, and said in a note part. Returns @{ Parts;
-    Cut; From; Top }: parts @{ t = you|text|tool|note|cmp; s } oldest first,
-    From the line start of the earliest line looked at (Before for the next
-    page), Top when that is the file's start. $null when there is no file,
-    Before is not a line start inside it, or it cannot be read. The edge
-    always moves back, so a page that shows nothing is not a loop.
-    -Provider: whose transcript it is, any case; what a line shows is
-    Get-ChatqTalkLine's (claude: Get-ChatqEarlierLineParts, as it was).
-    #>
-    param([string]$Path, [int64]$Before, [int]$Max = 30000, [int64]$Window = 8MB, [int64]$Cap = 16MB, [string]$Provider = 'claude')
-    if (-not $Path -or -not (Test-Path -LiteralPath $Path) -or $Before -lt 1) { return $null }
-    try { $fs = Open-ChatRead $Path } catch { return $null }
-    try {
-        if ($Before -gt $fs.Length) { return $null }
-        $last = Read-ChatqBytesAt $fs ($Before - 1) 1
-        if ($last.Length -ne 1 -or $last[0] -ne 10) { return $null }
-        $size = [Math]::Max([int64]1, $Window)
-        $Cap = [Math]::Max($Cap, $size)
-        while ($true) {
-            $start = [Math]::Max([int64]0, $Before - $size)
-            $buf = Read-ChatqBytesAt $fs $start ([int]($Before - $start))
-            $ix = Get-ChatqLineIndex $buf -DropFirst:($start -gt 0)
-            if ($ix.S.Count -or $start -eq 0) { break }
-            if ($size -ge $Cap) {
-                # one line longer than the cap: past it, unread
-                $at = $start
-                $found = -1
-                while ($at -gt 0 -and $found -lt 0) {
-                    $n = [int][Math]::Min([int64]1MB, $at)
-                    $at -= $n
-                    $chunk = Read-ChatqBytesAt $fs $at $n
-                    $k = [Array]::LastIndexOf($chunk, [byte]10)
-                    if ($k -ge 0) { $found = $at + $k }
-                }
-                $edge = $found + 1
-                return [pscustomobject]@{ Parts = @([ordered]@{ t = 'note'; s = 'a line too long to read was left out' }); Cut = 0; From = [int64]$edge; Top = ($edge -eq 0) }
-            }
-            $size = [Math]::Min($size * 4, $Cap)
-        }
-        $groups = [System.Collections.Generic.List[object]]::new()
-        $total = 0
-        $edge = $Before
-        for ($i = $ix.S.Count - 1; $i -ge 0; $i--) {
-            $edge = $start + $ix.S[$i]
-            $lp = @((Get-ChatqTalkLine $Provider (Get-ChatqLineText $buf $ix $i)).Parts)
-            if ($lp.Count) {
-                $groups.Add($lp)
-                foreach ($p in $lp) { $total += ([string]$p.s).Length }
-            }
-            if ($total -ge $Max) { break }
-        }
-        $parts = [System.Collections.Generic.List[object]]::new()
-        for ($g = $groups.Count - 1; $g -ge 0; $g--) { foreach ($p in $groups[$g]) { $parts.Add($p) } }
-        $sel = Select-ChatqPartsTail $parts.ToArray() $Max
-        return [pscustomobject]@{ Parts = @($sel.Parts); Cut = $sel.Cut; From = [int64]$edge; Top = ($edge -eq 0) }
-    }
-    finally { $fs.Dispose() }
-}
-
 function Get-ChatqJobTurnText {
     <#
     The last turn of a job chatq ran, from its own log: the entries after the
@@ -1088,49 +892,6 @@ function Update-ChatqReplyFull {
     catch {}
 }
 
-# Deferred: DEFERRED.md "The phone board answers in seconds, not at once"
-function Get-ChatqReplyPollSeconds {
-    <#
-    How long between two looks at the reply topic. ntfy.sh lets an address
-    burst 60 requests and then refills one per 5 s - one per 10 s by its
-    FAQ, which is what this is built for: 15 s while an alert is out, 20 s
-    when only listening all the time, and 6 s for the 2 minutes after the
-    phone asked for something (hotUntil) - a board or a list is usually
-    followed by a send. That runs over the refill and lives off the burst,
-    the one place that does. -InRun: the poll from inside a run, 30 s, and
-    10 s while hot.
-    #>
-    param([switch]$InRun)
-    $hot = $false
-    $open = $false
-    try {
-        $st = Read-ChatqJson $script:ChatqReplyPath
-        if ($st) {
-            $h = ConvertTo-ChatqDate (Get-ChatField $st 'hotUntil')
-            $hot = [bool]($h -and $h -gt (Get-Date))
-            $u = ConvertTo-ChatqDate (Get-ChatField $st 'openUntil')
-            $open = [bool]($u -and $u -gt (Get-Date))
-        }
-    }
-    catch {}
-    if ($InRun) { if ($hot) { return 10 } else { return 30 } }
-    if ($hot) { return 6 }
-    if ($open) { return 15 }
-    return 20
-}
-
-function Get-ChatqReplyListenText {
-    # the watcher's log line as it starts to listen: until when, or all the time
-    try {
-        $st = Get-ChatqReplyState
-        $u = ConvertTo-ChatqDate $st.openUntil
-        if ($u -and $u -gt (Get-Date)) { return "until $($u.ToString('HH:mm'))" }
-        if ($st.standing) { return 'all the time' }
-    }
-    catch {}
-    return 'until'
-}
-
 # Deferred: DEFERRED.md "Listening all the time off Windows"
 function Start-ChatqReplyStanding {
     <#
@@ -1162,12 +923,6 @@ function Start-ChatqReplyStanding {
         }
         return $true
     }
-    catch { return $false }
-}
-
-function Stop-ChatqReplyStanding {
-    # listening all the time ends: -Listen alerts; a stop clears it too
-    try { if (Test-Path -LiteralPath $script:ChatqReplyPath) { $null = Use-ChatqReplyState { param($st) $st.standing = $false } }; return $true }
     catch { return $false }
 }
 

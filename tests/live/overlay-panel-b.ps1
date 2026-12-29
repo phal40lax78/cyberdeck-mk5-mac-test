@@ -996,7 +996,7 @@ $sc['panel-tiles.3'] = @{ What = 'S23.22: each state draws its own colour (green
         $used = $p.TotalProcessorTime.TotalSeconds - $c0
         $share = 100.0 * $used / 15.0
         Check $id ($share -lt 25) ("the panel used {0:N2} s of CPU in 15 s: {1:N1}% of one core" -f $used, $share)
-        Hand $id 'S23.22 by hand: the clock texts as read (m:ss, 1h00, -1h30, --:--) are model::format_row_clock''s, in the overlay-text vector (tests/vectors/overlay-text.ps1) and its cargo twin; the compact style and the Maximize list are the console''s, not the panel''s; a second skipped or shown twice over real minutes by eye; the one-minute CPU share on a loaded PC'
+        Hand $id 'S23.22 by hand: the clock texts as read (m:ss, 1h00, -1h30, --:--) are model::format_row_clock''s, in the overlay-text vector (native/vectors/overlay-text.json); the compact style and the Maximize list are the console''s, not the panel''s; a second skipped or shown twice over real minutes by eye; the one-minute CPU share on a loaded PC'
         $null = Stop-LiveOverlay $ov } }
 
 # S23.23: the dark look
@@ -1144,7 +1144,7 @@ $sc['panel-tiles.8'] = @{ What = 'S30.19: a rest at the bar''s place shows the b
         $null = Send-PbDrive $ov 'hover bar' -SettleMs 0
         $null = Send-PbDrive $ov 'hover -' -SettleMs 2500
         Check $id (-not (Test-PbEdges $ov)) 'a sweep across the bar''s place and off: nothing shown'
-        Hand $id 'S30.19 by hand: a tab or file dragged across by a real OLE drag with the button held shows nothing (the drive never reads the real button, so the held-button rule is the controlsShown cases of the overlay-panel vector, tests/vectors/overlay-panel.ps1 and its cargo twin)'
+        Hand $id 'S30.19 by hand: a tab or file dragged across by a real OLE drag with the button held shows nothing (the drive never reads the real button, so the held-button rule is the controlsShown cases of the overlay-panel vector, native/vectors/overlay-panel.json)'
         $null = Stop-LiveOverlay $ov } }
 
 # S33.20: where a chat runs, at the tile's left

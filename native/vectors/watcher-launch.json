@@ -1,4 +1,5 @@
 {
+  "frozen": "1.6.48",
   "about": "The cases with outbox: true are Get-ChatqOutboxLaunch (src/phone.ps1) instead, {script, logDir, env} -> {exe, args, command}, env the variables that go along; only pwsh begins the command with the PSModulePath of Windows PowerShell. The rest: Get-ChatqWatcherLaunch (src/watcher.ps1), PowerShell branch: {psExe, script, logDir, claude, codex, and antigravity and copilotcli when the case has them} -> {exe, args, command}; args end with -EncodedCommand base64(UTF-16LE(command)). claude, codex, antigravity and copilotcli are CHATQ_CLAUDE, CHATQ_CODEX, CHATQ_ANTIGRAVITY and CHATQ_COPILOTCLI, null for unset, the last two absent when unset; the log file is Join-Path logDir watcher.log, as Windows PowerShell joins",
   "cases": [
     {

@@ -508,4 +508,17 @@ mod tests {
             "x says so"
         );
     }
+
+    #[test]
+    fn an_apply_patch_push_says_an_edit() {
+        let job = json!({"title": "t", "seq": 1});
+        let say = push_text(
+            "apply_patch",
+            &job,
+            chrono::Utc::now(),
+            Zone::Local,
+            &Culture::invariant(),
+        );
+        assert!(say.contains("#1 asks to edit a file"), "{say}");
+    }
 }

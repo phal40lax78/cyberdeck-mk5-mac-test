@@ -178,3 +178,57 @@ fn scripted(i: &Value, dir: &Path) -> Value {
     let code = sidebarrun::run(&mut io, &ask, &Waits::default());
     json!({"code": code, "lines": io.lines, "rpc": io.calls, "slept": io.slept})
 }
+
+/// The sidebar takes the item just as it is deleted: the delete says false,
+/// and the turn that then shows is followed to its end, never run headless.
+#[test]
+fn a_delete_that_says_false_and_whose_turn_then_shows_is_followed_to_the_end() {
+    let line = |kind: &str, payload: Value| {
+        json!({"timestamp": "2020-01-01T00:00:00.000Z", "type": kind, "payload": payload})
+            .to_string()
+    };
+    let turn = [
+        line(
+            "event_msg",
+            json!({"type": "task_started", "turn_id": "u1"}),
+        ),
+        line(
+            "response_item",
+            json!({"type": "message", "role": "user",
+                "content": [{"type": "input_text", "text": "Fix the build."}]}),
+        ),
+        line(
+            "event_msg",
+            json!({"type": "task_complete", "turn_id": "u1", "last_agent_message": "done"}),
+        ),
+    ];
+    // the wait for a take is 20 polls of a second; the turn shows after it
+    let mut ticks = vec![json!({"append": []}); 30];
+    ticks.push(json!({"append": turn}));
+    let input = json!({"kind": "run", "prompt": "Fix the build.", "rollout": [],
+        "ticks": ticks, "headless": 7,
+        "rpc": [{"result": {}},
+            {"result": {"data": [{"id": "q9", "clientUserMessageId": "chatq-j1-1"}]}},
+            {"result": {"deleted": false}}]});
+    let dir = std::env::current_exe()
+        .expect("exe")
+        .with_file_name("codex-sidebar-late-take");
+    let got = scripted(&input, &dir);
+    assert_eq!(got["code"], 0, "{got}");
+    let calls: Vec<&str> = got["rpc"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["method"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            "thread/queue/add",
+            "thread/queue/list",
+            "thread/queue/delete"
+        ]
+    );
+    let last = got["lines"].as_array().unwrap().last().unwrap();
+    assert_eq!(last["type"], "turn.completed", "{got}");
+}

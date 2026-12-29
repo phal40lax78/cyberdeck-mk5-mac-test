@@ -440,3 +440,147 @@ fn the_lock_is_let_go_after_a_kill() {
     assert!(!lock_held(&lock));
     assert_eq!(lock.exists(), cfg!(not(windows)));
 }
+
+/// The answer the overlay leaves for `rid`, sealed under the phone's key of
+/// `world`, picking the second option.
+fn overlay_answer(w: &World, rid: &str) {
+    let req = request(&w.paths, rid);
+    let payload = json!({"v": 1, "act": "answer", "rid": rid, "qh": req["qh"],
+        "a": [[1]], "o": [""], "nonce": "n2",
+        "ts": chrono::Utc::now().timestamp_millis()});
+    let keys = label_keys(&[0u8; 32], Sealed::Reply.label(), rid);
+    let raw = seal(
+        &keys,
+        "chatq1",
+        rid,
+        payload.to_string().as_bytes(),
+        &[9; 16],
+    );
+    leave(w, rid, "overlay", &raw);
+}
+
+fn leave(w: &World, rid: &str, via: &str, raw: &str) {
+    let ans = json!({"v": 1, "rid": rid, "via": via, "raw": raw});
+    fs::write(
+        w.paths.ask_dir().join(format!("{rid}.ans.json")),
+        ans.to_string(),
+    )
+    .unwrap();
+}
+
+/// The request once it says why an answer was not taken.
+fn wait_bad(paths: &Paths, rid: &str) -> Value {
+    let until = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < until {
+        let text = fs::read_to_string(paths.ask_dir().join(format!("{rid}.req.json")));
+        let req: Option<Value> = text
+            .ok()
+            .and_then(|t| serde_json::from_str(t.trim_start_matches('\u{feff}')).ok());
+        if let Some(r) = req.filter(|r| r["badAnswer"].is_string()) {
+            return r;
+        }
+        sleep(Duration::from_millis(50));
+    }
+    panic!("no answer was refused: {}", ask_log(paths));
+}
+
+#[test]
+fn a_forged_answer_changes_nothing_and_the_hook_waits_on() {
+    let w = world("forged");
+    let mut hook = start(Some(&w), Some(&w.dir), &w.stdin, 60);
+    let (rid, _) = wait_open(&w.paths);
+    leave(&w, &rid, "alert", r#"{"act":"answer"}"#);
+    let req = wait_bad(&w.paths, &rid);
+    assert_eq!(req["state"], "open");
+    assert!(hook.try_wait().unwrap().is_none(), "still waiting");
+    // then answered at the PC
+    let mut t = fs::OpenOptions::new()
+        .append(true)
+        .open(&w.transcript)
+        .unwrap();
+    let result = json!({"type": "user", "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "toolu_it", "content": "A"}]}});
+    writeln!(t, "{result}").unwrap();
+    drop(t);
+    let (code, out, _) = finish(hook);
+    assert_eq!((code, out.as_str()), (0, ""));
+    let done = request(&w.paths, &rid);
+    assert_eq!(done["state"], "pc");
+    assert!(done["badAnswer"].is_string());
+}
+
+#[test]
+fn a_device_key_that_goes_while_it_waits_is_only_dropped() {
+    let w = world("device-gone");
+    let key = [5u8; 32];
+    let plain = fs::read_to_string(w.paths.config()).unwrap();
+    let mut cfg: Value = serde_json::from_str(&plain).unwrap();
+    cfg["device"] = json!({"on": true, "answerKey": {"value": b64url_encode(&key)}});
+    fs::write(w.paths.config(), cfg.to_string()).unwrap();
+    let mut hook = start(Some(&w), Some(&w.dir), &w.stdin, 60);
+    let (rid, _) = wait_open(&w.paths);
+    fs::write(w.paths.config(), &plain).unwrap();
+    // the hook looks at the config every 10 s
+    sleep(Duration::from_secs(12));
+    let req = request(&w.paths, &rid);
+    let payload = json!({"v": 3, "act": "answer", "h": "", "id": "1a2b3c4d", "rid": rid,
+        "qh": req["qh"], "a": [[1]], "o": [""], "nonce": "n1",
+        "ts": chrono::Utc::now().timestamp_millis()});
+    let mid = "klmnopqrst";
+    let keys = label_keys(&key, Sealed::Compose.label(), mid);
+    let raw = seal(
+        &keys,
+        "chatq3c",
+        mid,
+        payload.to_string().as_bytes(),
+        &[9; 16],
+    );
+    leave(&w, &rid, "device", &raw);
+    assert_eq!(wait_bad(&w.paths, &rid)["state"], "open");
+    assert!(hook.try_wait().unwrap().is_none(), "the question stays");
+    // the phone's answer is still taken
+    overlay_answer(&w, &rid);
+    let (code, out, _) = finish(hook);
+    assert_eq!(code, 0);
+    assert!(out.contains("\"Q?\":\"B\""), "{out}");
+}
+
+#[test]
+fn a_declined_question_prints_nothing_and_says_why_in_its_request() {
+    for (name, why) in [("over-mode", "mode"), ("in-terminal", "term")] {
+        let mut w = world(name);
+        if why == "mode" {
+            // a cap, so the mode gate has one to decline by
+            let text = fs::read_to_string(w.paths.config()).unwrap();
+            let mut cfg: Value = serde_json::from_str(&text).unwrap();
+            cfg["reply"]["maxMode"] = json!("acceptEdits");
+            fs::write(w.paths.config(), cfg.to_string()).unwrap();
+            w.stdin = w.stdin.replace(
+                r#""permission_mode":"default""#,
+                r#""permission_mode":"bypassPermissions""#,
+            );
+        } else {
+            let sessions = w.dir.join("claude").join("sessions");
+            let file = sessions.join(format!("{}.json", w.claude.id()));
+            let entry = fs::read_to_string(&file).unwrap();
+            fs::write(&file, entry.replace("claude-vscode", "cli")).unwrap();
+        }
+        let (code, out, err) = finish(start(Some(&w), Some(&w.dir), &w.stdin, 60));
+        assert_eq!((code, out.as_str(), err.as_str()), (0, "", ""), "{name}");
+        let names: Vec<String> = fs::read_dir(w.paths.ask_dir())
+            .unwrap()
+            .flatten()
+            .filter_map(|e| {
+                let n = e.file_name().to_string_lossy().into_owned();
+                n.strip_suffix(".req.json").map(str::to_string)
+            })
+            .collect();
+        assert_eq!(names.len(), 1, "{name}");
+        let req = request(&w.paths, &names[0]);
+        assert_eq!(req["state"], "declined", "{name}");
+        assert_eq!(req["why"], why, "{name}");
+        if why == "mode" {
+            assert_eq!(req["mode"], "bypassPermissions");
+        }
+    }
+}

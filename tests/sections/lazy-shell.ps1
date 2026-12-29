@@ -264,15 +264,15 @@ Out-Lz after (& $lzState)
     Check 'under StrictMode the profile''s load is lazy, and the first command loads the tool' (
         $lzStrict.before -eq 'True|False|False' -and $lzStrict.after -eq 'False|True|True') (Get-LzDetail $lzStrict)
 
-    # every other load is the whole tool, as it was: the five names, and a
+    # every other load is the whole tool, as it was: the four names, and a
     # dot-source that is not a profile's (the eager child above, the same
     # way: $lzEager.state)
-    $lzEnv = @(foreach ($lzSet in "`$env:CHATQ_WATCHER = '1'", "`$env:CHATQ_OVERLAY = '1'", "`$env:CHATQ_ALLPARTS = '1'", "`$env:CLAUDECODE = '1'", "`$env:CHATQ_ROLE = 'permit'") {
+    $lzEnv = @(foreach ($lzSet in "`$env:CHATQ_WATCHER = '1'", "`$env:CHATQ_OVERLAY = '1'", "`$env:CHATQ_ALLPARTS = '1'", "`$env:CLAUDECODE = '1'") {
             $lzE = Invoke-Lz $lzEagerDir "$lzSet`n. `$PROFILE`nOut-Lz state (& `$lzState)"
             "$($lzSet -replace '^\$env:(\w+).*$', '$1')=$(($lzE.state -split '\|')[0..1] -join '|')"
         })
-    Check 'a profile''s load with CHATQ_WATCHER, CHATQ_OVERLAY, CHATQ_ALLPARTS, CLAUDECODE or CHATQ_ROLE set, or a dot-source at the prompt, loads the whole tool' (
-        ($lzEnv -join ',') -eq 'CHATQ_WATCHER=False|True,CHATQ_OVERLAY=False|True,CHATQ_ALLPARTS=False|True,CLAUDECODE=False|True,CHATQ_ROLE=False|True' -and
+    Check 'a profile''s load with CHATQ_WATCHER, CHATQ_OVERLAY, CHATQ_ALLPARTS or CLAUDECODE set, or a dot-source at the prompt, loads the whole tool' (
+        ($lzEnv -join ',') -eq 'CHATQ_WATCHER=False|True,CHATQ_OVERLAY=False|True,CHATQ_ALLPARTS=False|True,CLAUDECODE=False|True' -and
         $lzEager.state -eq 'False|True|True') "$($lzEnv -join ',') / $($lzEager.state)"
 
     # The duties a shell's start runs (Start-ChatShellDuties), each against
@@ -287,6 +287,8 @@ $env:CHATQ_WATCHER = '1'
 . $lzTool
 [Environment]::SetEnvironmentVariable('CHATQ_WATCHER', $null)
 Set-StrictMode -Off
+# no chatqd in this copy: the watcher's launch is taken as far as its seam
+function Get-ChatqWatcherEngine { @{ Engine = 'native'; Exe = 'chatqd'; Version = '0.0.0'; Why = '' } }
 $global:lzP = Get-ChatShellPaths
 $global:lzHold = @()
 $global:lzDid = @()

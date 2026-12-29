@@ -248,3 +248,40 @@ fn a_repaired_task_file_is_read_and_only_a_bad_config_refuses() {
     // nothing was written by asking
     assert!(!root.join("data").join("outbox").exists() && file.exists());
 }
+
+#[test]
+fn a_new_window_at_90_percent_alerts_once_more_and_no_task_folder_is_nothing() {
+    let root = fresh("new-window");
+    let starts = Arc::new(Mutex::new(0));
+    let env = env_of(&root, Flavour::Desktop, &starts);
+    put(
+        &root.join("data").join("config.json"),
+        br#"{"ntfy":"made-up-topic"}"#,
+    );
+    let at = pinned().timestamp_millis();
+    let step = |resets: i64| {
+        let args = json!({ "claudeHome": "", "usage": [{ "provider": "Claude",
+            "stale": false, "at": at,
+            "windows": [{ "label": "5h", "percent": 90, "resetsAt": resets, "limited": false }] }] });
+        let mut said = Vec::new();
+        let mut always = |l: String| said.push(l);
+        let mut quiet = |l: String| panic!("{l}");
+        phonesteps::extras(
+            &env,
+            &args,
+            &mut Out {
+                always: &mut always,
+                quiet: &mut quiet,
+            },
+        )
+        .unwrap();
+        said.iter()
+            .filter(|l| l.starts_with("phone: usage heads-up handed to the outbox"))
+            .count()
+    };
+    // no data/task-alerts at all: each step above and below says nothing of it
+    assert!(!root.join("data").join("task-alerts").exists());
+    assert_eq!(step(at + 3_600_000), 1);
+    assert_eq!(step(at + 3_600_000), 0, "the same window");
+    assert_eq!(step(at + 7_200_000), 1, "a new window");
+}

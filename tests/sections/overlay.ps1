@@ -2,18 +2,11 @@
 # never on its own - it uses what the runner and the sections before it set.
 
 Section 'overlay'
-# Nothing reaches the network or the real process list: a stand-in for the
-# usage endpoint, and one for "is that process still the session".
-$script:OvFetches = 0
-# the windows reset 90 minutes from here, not from sandbox.ps1's $now: a run
-# that reached this section that long after it began read them as reset
+# Nothing reaches the real process list: a stand-in for "is that process still
+# the session". The clock is read here, not taken from sandbox.ps1's $now: a run
+# that reached this section long after it began read the rows' reset times as
+# past
 $now = [DateTimeOffset]::UtcNow
-$liveJson = '{"five_hour":{"utilization":42.0,"resets_at":"' + $now.AddMinutes(90).ToString('o') + '"},"limits":[' +
-'{"kind":"session","group":"session","percent":42,"severity":"normal","resets_at":"' + $now.AddMinutes(90).ToString('o') + '","scope":null},' +
-'{"kind":"weekly_all","group":"weekly","percent":77,"severity":"warning","resets_at":"' + $now.AddDays(3).ToString('o') + '","scope":null},' +
-'{"kind":"weekly_scoped","group":"weekly","percent":0,"severity":"normal","resets_at":null,"scope":{"model":{"display_name":"Opus"}}},' +
-'{"kind":"weekly_scoped","group":"weekly","percent":5,"severity":"normal","resets_at":null,"scope":{"model":{"display_name":"Fable"}}}]}'
-$script:ChatOverlayUsageSeam = { $script:OvFetches++; @{ Ok = $true; Status = 200; Windows = @(ConvertFrom-ChatqUtilization ($liveJson | ConvertFrom-Json)) } }
 $script:ChatqAliveSeam = { param($e) $e.Pid -ne 444 }
 
 # transcripts written the way Claude Code writes them: a last-prompt and an
@@ -234,16 +227,6 @@ $sAn3 = Find-ChatqJob $jAn3.id
 Check 'a job waiting on you whose chat was typed into since - open, or closed again - is skipped as answered in the chat; one nobody answered waits on' (
     $an0.Count -eq 0 -and $an1.Count -eq 2 -and $sAn1.state -eq 'skipped' -and $sAn1.result.reason -eq 'answered in the chat' -and
     $sAn2.state -eq 'skipped' -and $sAn3.state -eq 'needs-input') "$($an0.Count) $($an1.Count) $($sAn1.state) $($sAn2.state) $($sAn3.state)"
-# no overlay running: the phone's Status (and chatqlist) close it themselves
-# as they list - a chat that never moved since is not read, nor closed
-$null = Get-ChatqPhoneStatusReport
-$sAn3 = Find-ChatqJob $jAn3.id
-[System.IO.File]::AppendAllText($pAn3, (OvUserAt 'answered with no overlay' ((Get-Date).AddSeconds(3))) + "`n", $utf8)
-$stAn1 = Get-ChatqPhoneStatusReport
-$sAn3b = Find-ChatqJob $jAn3.id
-Check 'with no overlay, the phone''s Status skips a job answered in its chat before it lists, and leaves one nobody answered' (
-    $sAn3.state -eq 'needs-input' -and $sAn3b.state -eq 'skipped' -and $sAn3b.result.reason -eq 'answered in the chat' -and
-    $stAn1 -notmatch "(?m)^#$($jAn3.seq) .*needs you") "$($sAn3.state) $($sAn3b.state) / $stAn1"
 # a chat that moved after its job stopped - written to, a title say - with
 # nothing typed in it: read, and the job waits on
 $idAn5 = 'a0a0a0a0-0000-4000-8000-0000000000a5'
@@ -295,19 +278,23 @@ Set-OvSession 777 $idO8 'busy' 1 $null 'x' 'print'
 $keyFile = Join-Path $sessDir '111.0fb15029164cbeb453ceb405db09b1caeff7424a77491bfef6e933a8e0cc3172.key'
 [System.IO.File]::WriteAllText($keyFile, 'secret', $utf8)
 $keyLock = [System.IO.File]::Open($keyFile, 'Open', 'ReadWrite', 'None')
-try {
-    $reg = @(Read-ChatqSessionRegistry $sessDir @{})
-    $ctx = New-ChatOverlayContext
-    $snap = Invoke-ChatOverlayCycle $ctx -Peek
-}
+try { $reg = @(Read-ChatqSessionRegistry $sessDir @{}) }
 finally { $keyLock.Dispose() }
-Check 'the registry reads <pid>.json only, never the .key' ($reg.Count -eq 8 -and -not $snap.header.error) "$($reg.Count) $($snap.header.error)"
-$row = { param($id) @($snap.rows | Where-Object { $_.sessionId -eq $id -and $_.kind -eq 'session' })[0] }
+Check 'the registry reads <pid>.json only, never the .key' ($reg.Count -eq 8) "$($reg.Count)"
+# the rows the live ones make, their texts read as the transcripts stand. 444 (a
+# dead pid) and 777 (a print-mode run) are left out of what goes in
+$ctx = New-ChatOverlayContext
+$ovRows = {
+    $ovS = @(Read-ChatqSessionRegistry $sessDir @{} | Where-Object { $_.Pid -ne 444 -and $_.Pid -ne 777 })
+    foreach ($s in $ovS) { Update-ChatOverlayText $ctx $s }
+    Get-ChatOverlayRows -Sessions $ovS -Texts $ctx.Text
+}
+$rows = @(& $ovRows)
+$row = { param($id) @($rows | Where-Object { $_.sessionId -eq $id -and $_.kind -eq 'session' })[0] }
 $r1 = & $row $idO1
 Check 'a chat open in two windows is one row, at its more urgent state' ($r1 -and $r1.status -eq 'waiting' -and @($r1.pids).Count -eq 2 -and $r1.rank -eq 0) "$($r1.status) $(@($r1.pids) -join ',')"
 Check 'its row: project, title, newest prompt, what it waits on' ($r1.project -eq 'projO' -and $r1.title -eq 'Loader fixes' -and $r1.prompt -eq 'fix the loader' -and $r1.stateText -like 'permission *') "$($r1.project) | $($r1.title) | $($r1.prompt) | $($r1.stateText)"
-Check 'where it runs, from the registry''s entrypoint: a VS Code panel, in the snapshot the view key is made of' (
-    $r1.where -eq 'vscode' -and $ctx.ViewSig -like '*"where":"vscode"*') "$($r1.where)"
+Check 'where it runs, from the registry''s entrypoint: a VS Code panel' ($r1.where -eq 'vscode') "$($r1.where)"
 # a rewrite that leaves the status alone (a limit reset rewrites them all)
 # stamps statusUpdatedAt anew; the timer keeps the time the status began
 $suDir = Join-Path $claudeHome 'sessions-su'
@@ -342,70 +329,19 @@ Check 'claude-vscode is a VS Code panel, an SDK entrypoint (claude -p) a run, an
     (& $wOf 's:e-sdk') -eq 'run' -and (& $wOf 's:e-ts') -eq 'run' -and (& $wOf 's:e-both') -eq 'run' -and
     (Get-ChatOverlayWhere 'sdk-py') -eq 'run' -and (Get-ChatOverlayWhere 'SDK-CLI') -eq 'terminal') (($wR | ForEach-Object { "$($_.key)=$($_.where)" }) -join ' ')
 Check 'a rename wins over the generated title' ((& $row $idO4).title -eq $tCustom) (& $row $idO4).title
-Check 'a registry entry whose process is gone has no row' (-not (& $row $idO2))
 Check 'a working chat with no transcript yet shows the registry name' ((& $row $idO6).title -eq 'fresh-chat-1a')
 Check 'an idle one with none - a new chat tab - has no row' (-not (& $row $idO7))
-Check 'chatq''s own claude -p runs are not chats' (-not (& $row $idO8))
-$ranks = @($snap.rows | ForEach-Object { [int]$_.rank })
+$ranks = @($rows | ForEach-Object { [int]$_.rank })
 Check 'rows run most urgent first' ((($ranks | Sort-Object) -join ',') -eq ($ranks -join ',')) ($ranks -join ',')
-Check 'the snapshot counts what the rows show' ($snap.counts.waiting -eq 1 -and $snap.counts.busy -eq 2 -and $snap.counts.idle -eq 1) ($snap.counts | ConvertTo-Json -Compress)
-$u = @($snap.header.usage | Where-Object { $_.provider -eq 'Claude' })[0]
-Check 'usage live at the top: 5h, week, and one model''s week once used' ($u.source -eq 'live' -and (@($u.windows | ForEach-Object { "$($_.label) $($_.percent)" }) -join ',') -eq '5h 42,week 77,Fable week 5') (@($u.windows | ForEach-Object { "$($_.label) $($_.percent)" }) -join ',')
-Check 'with the server''s own colour for each window' (@($u.windows)[1].severity -eq 'warning' -and @($u.windows)[0].resetsAt -gt $nowMs)
-Check 'config in the snapshot is the overlay''s alone' ((@($snap.config.PSObject.Properties.Name) -notcontains 'join') -and (@($snap.config.PSObject.Properties.Name) -contains 'hotkey'))
-$fetched = $script:OvFetches
-$null = Invoke-ChatOverlayCycle $ctx -Peek
-Check 'the endpoint is not asked again on the next pass' ($script:OvFetches -eq $fetched) "$fetched -> $($script:OvFetches)"
-$ctx.Live.Windows[0].ResetsAt = (Get-Date).AddSeconds(-10)
-$ctx.Live.At = (Get-Date).AddMinutes(-2)
-$gone = ConvertTo-ChatOverlayUsage 'Claude' 'live' $ctx.Live (Get-Date) $null @{}
-$null = Invoke-ChatOverlayCycle $ctx -Peek
-Check 'a window whose reset passed reads empty, and is asked about at once' (@($gone.windows)[0].percent -eq 0 -and $null -eq @($gone.windows)[0].resetsAt -and $script:OvFetches -eq $fetched + 1) "$fetched -> $($script:OvFetches)"
-# two traps of the same kind: an if that yields an empty array assigns $null
-$cq = New-ChatOverlayContext
-$null = Invoke-ChatOverlayCycle $cq
-$sq1 = Invoke-ChatOverlayCycle $cq
-Check 'passes with no command in them queue no command' ($cq.Commands.Count -eq 0 -and @($sq1.commands).Count -eq 0) "$($cq.Commands.Count)"
-$cxWas = $script:ChatCodexHome
-$script:ChatCodexHome = Join-Path $sb 'no-codex-here'
-$un = try { @(Update-ChatOverlayUsage (New-ChatOverlayContext) $true) } catch { "threw: $($_.Exception.Message)" }
-$script:ChatCodexHome = $cxWas
-Check 'a machine with no Codex at all still gets Claude''s usage' (@($un | Where-Object { $_.provider -eq 'Claude' }).Count -eq 1 -and -not @($un | Where-Object { $_.provider -eq 'Codex' }).Count) "$un"
-# the transcript grew: only the new part is read. The slice set wide: a chat
-# read before is passed over once it runs out, and a slow machine's pass
-# could use it up before the chat's turn
+# the transcript grew: only the new part is read
 [System.IO.File]::AppendAllText($pO1, ((@((OvUser 'now the tests'), (OvReply), (OvLast 'now the tests'), (OvTitle 'Loader fixes and tests'), (OvTail)) -join "`n") + "`n"), $utf8)
 $script:ChatOverlayBytesRead = 0
-$sliceWas = $script:ChatOverlaySliceMs
-$script:ChatOverlaySliceMs = 60000
-$snap = Invoke-ChatOverlayCycle $ctx -Peek
-$script:ChatOverlaySliceMs = $sliceWas
+$rows = @(& $ovRows)
 $r1 = & $row $idO1
 Check 'a transcript that grew is read from where it was, no further' ($r1.prompt -eq 'now the tests' -and $r1.title -eq 'Loader fixes and tests' -and $script:ChatOverlayBytesRead -lt 70000) "$($r1.prompt) | $($r1.title) | $($script:ChatOverlayBytesRead)"
 Remove-Item -LiteralPath (Join-Path $sessDir '112.json')
-$ctx.AliveAt = [datetime]::MinValue
-$snap = Invoke-ChatOverlayCycle $ctx -Peek
+$rows = @(& $ovRows)
 Check 'a window closing leaves the chat''s other one' (@((& $row $idO1).pids).Count -eq 1)
-# -Print marks a chat in a terminal; one in VS Code is not marked
-Set-OvSession 889 $idO3 'idle' 30 $null 'derived-name' 'interactive' 'cli'
-Remove-Item -LiteralPath (Join-Path $sessDir '333.json')
-$prOut = (@(Write-ChatOverlayPrint 6>&1 | ForEach-Object { "$_" }) -join '')
-# and a print-mode run's - a queued prompt - with a mark of its own
-Set-OvSession 889 $idO3 'busy' 30 $null 'derived-name' 'interactive' 'sdk-cli'
-$prRun = (@(Write-ChatOverlayPrint 6>&1 | ForEach-Object { "$_" }) -join '')
-Remove-Item -LiteralPath (Join-Path $sessDir '889.json')
-Set-OvSession 333 $idO3 'idle' 30
-# a VS Code window's tasks, a line each: the running one, its queue, then
-# those that ended
-New-ChatqDir $script:ChatTasksDir
-$prTask = Join-Path $script:ChatTasksDir "$PID.json"
-[System.IO.File]::WriteAllText($prTask, '{"v":1,"window":"projO","running":[{"id":1,"name":"Package","start":1,"folder":"projO"}],"queued":[{"id":2,"name":"Install","folder":"projO"}],"held":[],"ended":[{"id":3,"name":"Lint","folder":"projO","exitCode":0},{"id":4,"name":"Test","folder":"projO","exitCode":3}]}', $utf8)
-$prT = (@(Write-ChatOverlayPrint 6>&1 | ForEach-Object { "$_" }) -join '')
-Remove-Item -LiteralPath $prTask -Force
-Check '-Print lists VS Code''s tasks, [task] before the name, and none once their file is gone' (
-    $prT -like '*`* `[task`] projO  Package running*o `[task`] projO  Install queued*Lint done*Test failed, exit 3*' -and $prOut -notlike '*`[task`]*') $prT
-Check '-Print marks a chat in a terminal >_, one in VS Code not' ($prOut -like '*>_ projO  Noisy chat*' -and $prOut -like '*projO  Loader fixes*' -and $prOut -notlike '*>_ projO  Loader*') $prOut
-Check '-Print marks a chat a queued prompt runs in |>, not >_' ($prRun -like '*|> projO  Noisy chat*' -and $prRun -notlike '*>_ projO  Noisy*') $prRun
 
 # the watcher's own reader of the registry, when claude agents cannot run
 $was = $env:CHATQ_CLAUDE
@@ -432,20 +368,14 @@ $env:CHATQ_CLAUDE = Join-Path $sb 'no-such-claude.exe'
 $swLive = @(Get-ChatqLiveSessions $claudeHome | Where-Object { $_.Pid -eq 889 })[0]
 $env:CHATQ_CLAUDE = $was
 Check 'the watcher''s fallback passes the word and the version on' ($swLive.Status -eq 'busy' -and $swLive.StatusWord -eq 'compacting') "$($swLive.Status) $($swLive.StatusWord)"
-$swDo = Resolve-ChatqLiveAction ([pscustomobject]@{ provider = 'claude'; sessionId = $idO3; path = '' }) @($swLive)
-Check 'a queued run waits for a chat whose word is not known' ($swDo.Action -eq 'defer') "$($swDo.Action)"
 $env:FAKE_AGENTS = '[{"pid":1,"sessionId":"' + $idO3 + '","kind":"interactive","status":"compacting","version":"2.1.400"}]'
 $swAg = @(Get-ChatqLiveSessions $claudeHome)[0]
 Remove-Item env:FAKE_AGENTS
 Check 'so does what claude agents answers' ($swAg.Status -eq 'busy' -and $swAg.StatusWord -eq 'compacting' -and $swAg.Version -eq '2.1.400') "$($swAg.Status) $($swAg.StatusWord) $($swAg.Version)"
-$swSnap = Invoke-ChatOverlayCycle $ctx -Peek
-$swNote = @($swSnap.header.notes | Where-Object { (Get-ChatField $_ 'kind') -eq 'state' })
-Check 'the overlay says it in one warn note' ($swNote.Count -eq 1 -and $swNote[0].tone -eq 'warn' -and $swNote[0].text -like 'Claude Code says a chat is "compacting": not known here*Taken as working*') "$($swNote.text)"
 $swDoc = @(Get-ChatDoctorChecks | Where-Object { $_.Text -like 'Claude Code says a chat is "compacting"*' })
 Check 'chatdoctor warns of it' ($swDoc.Count -eq 1 -and $swDoc[0].Tag -eq 'warn') "$($swDoc.Count)"
 Remove-Item -LiteralPath (Join-Path $sessDir '889.json')
-$swSnap = Invoke-ChatOverlayCycle $ctx -Peek
-Check 'and says nothing once no chat has such a word' (-not @($swSnap.header.notes | Where-Object { (Get-ChatField $_ 'kind') -eq 'state' }).Count -and -not @(Get-ChatDoctorChecks | Where-Object { $_.Text -like 'Claude Code says a chat is*' }).Count)
+Check 'and says nothing once no chat has such a word' (-not @(Get-ChatDoctorChecks | Where-Object { $_.Text -like 'Claude Code says a chat is*' }).Count)
 
 # the same session test, against a real process
 $node = Get-Command node -CommandType Application -EA SilentlyContinue | Select-Object -First 1
@@ -568,24 +498,11 @@ foreach ($evC in @($evVec.cases)) {
     }
 }
 Check "the rows of all $evN passes of native/vectors/overlay-events.json, a cut-off's stop among them, as the file says" ($evN -ge 20 -and -not $evBad.Count) ($evBad -join '; ')
-# the row clocks: what each counts (Get-ChatOverlayRowClock) - up from its
-# since - in minutes, at work too; down to a cut-off's reset, a 529's
-# none; down to a queued job's send time (Get-ChatqEta -SendAt)
+# rows with each queued job's send time (Get-ChatqEta -SendAt)
 $sendAt = $tnow.AddMinutes(12)
 $RS = @(Get-ChatOverlayRows -Sessions $S2 -Texts $T -Jobs $J -Eta @{ j1 = '17:10'; j2 = 'after #1'; j3 = '17:22' } -Now $tnow -CutOff $C -SendAt @{ j3 = $sendAt })
 $rsOf = { param($k) @($RS | Where-Object { $_.key -eq $k })[0] }
-$clockSays = { param($r) $c = Get-ChatOverlayRowClock $r; "$($c.From)/$($c.To)/$([int]$c.Hold)$([int][bool]$c.PSObject.Properties['Live'])" }
 $resetMs = ConvertTo-ChatOverlayMs $resetAt
-$rcWant = [ordered]@{
-    's:i-3' = "$(& $ago 60)/$resetMs/00"; 'c:gone-1' = "$(ConvertTo-ChatOverlayMs $tnow.AddMinutes(-30))/$resetMs/00"; 'c:gone-2' = "$(ConvertTo-ChatOverlayMs $tnow.AddMinutes(-20))//00"
-    'j:j3' = "/$(ConvertTo-ChatOverlayMs $sendAt)/10"; 'j:j2' = '//10'; 's:b-new' = "$(& $ago 2)//00"; 's:w-old' = "$(& $ago 30)//00"
-    'j:j5' = "$(ConvertTo-ChatOverlayMs $tnow.AddMinutes(-3))//00"
-}
-$rcBad = @(foreach ($k in $rcWant.Keys) { $got = & $clockSays (& $rsOf $k); if ($got -ne $rcWant[$k]) { "$k $got not $($rcWant[$k])" } })
-$rcIdle = & $clockSays $ri1
-$rcBusy = Format-ChatOverlayRowClock (Get-ChatOverlayRowClock (& $rsOf 's:b-new')) (ConvertTo-ChatOverlayMs $tnow)
-Check 'a row clock counts up from its since - in minutes, a chat at work too - down to a cut-off''s reset (a 529 has none) or a queued job''s send time' (
-    -not $rcBad.Count -and $rcIdle -eq "$(& $ago 60)//00" -and $rcBusy -eq ' 0h02') (($rcBad + "i-1 $rcIdle" + "b-new '$rcBusy'") -join '; ')
 # and the words beside it: the state text with no age
 $wB = & $rsOf 's:b-new'
 $wJ = & $rsOf 'j:j2'
@@ -597,21 +514,7 @@ Check 'every row carries its state words: its state text with no age, a queued p
 Check 'a cut-off''s reset for its clock: the limit''s, none for a 529 or a restart' (
     (Get-ChatOverlayCutOffReset $C[2]) -eq $resetMs -and $null -eq (Get-ChatOverlayCutOffReset $C[3]) -and
     $null -eq (Get-ChatOverlayCutOffReset ([pscustomobject]@{ Why = 'restart'; ResetsAt = $resetAt })))
-# its five characters: hours h minutes - minutes:seconds under an hour where
-# the spec says Live, as the hover card's call clock does - from a day
-# days d hours (99 at most); down, the minutes rounded up and a minus where
-# the first digit is blank; dashes for none
-$n0 = [int64]1790000000000
-$fc = { param($From, $To, [bool]$Live = $false, [bool]$Hold = $false) Format-ChatOverlayRowClock ([pscustomobject]@{ From = $From; To = $To; Live = $Live; Hold = $Hold }) $n0 }
-$fcGot = @(
-    (& $fc ($n0 - 307000) $null $true), (& $fc $n0 $null $true), (& $fc ($n0 - 3599000) $null $true), (& $fc ($n0 - 3600000) $null $true),
-    (& $fc ($n0 - 307000) $null), (& $fc ($n0 - 45240000) $null), (& $fc ($n0 - 86340000) $null), (& $fc ($n0 - 86400000) $null), (& $fc ($n0 - 360000000) $null), (& $fc ($n0 - 86400000000) $null),
-    (& $fc $null ($n0 + 5370000)), (& $fc $null ($n0 + 43200000)), (& $fc $null ($n0 + 30000)), (& $fc $null ($n0 + 500)), (& $fc $null ($n0 + 363600000)),
-    (& $fc ($n0 - 600000) ($n0 - 1000)), (& $fc $null ($n0 - 1000) -Hold $true), (& $fc $null $null -Hold $true), (& $fc $null ($n0 + 720000) -Hold $true),
-    (& $fc $null $null), (Format-ChatOverlayRowClock $null $n0)) -join ','
-Check 'a row clock''s five characters: h and minutes - m:ss under an hour for a Live spec - from a day d and hours to 99; counting down, minutes up and a minus; dashes for none' (
-    $fcGot -eq ' 5:07, 0:00,59:59, 1h00, 0h05,12h34,23h59, 1d00, 4d04,99d00,-1h30,12h00,-0h01,-0h00,-4d05, 0h10,--:--,--:--,-0h12,--:--,--:--') $fcGot
-# VS Code tabs with no process (Read-ChatOpenTabs): each a row as an idle
+# VS Code tabs with no process (the open-tabs files): each a row as an idle
 # open chat's once its transcript was found - none where a process holds its
 # chat, or with no transcript - and taking a cut-off and a job as that would
 $tbT = $T.Clone()
@@ -679,112 +582,17 @@ Check 'a Claude watch tab still needs its text and says how its job ended; a pla
     $wrCl.provider -eq 'claude' -and $wrCl.title -eq 'claude watch title' -and $wrCl.prompt -eq 'a prompt' -and $wrCl.watchJob -eq 'cj5' -and $wrCl.ended -eq 'cancelled' -and $wrCl.stateText -match '^cancelled \d+m$' -and
     -not $wrPl.PSObject.Properties['watchJob'] -and -not $wrPl.PSObject.Properties['ended'] -and $wrPl.stateText -like 'idle*' -and
     -not @(Get-ChatOverlayRows -Sessions @() -Texts @{} -Jobs @() -Eta @{} -Now $tnow -Tabs @((& $wtTab 'wt-cl' 'C:\p\cl' 'l' 'claude' 'cj5' 'done' '' $null))).Count) ($WR | ConvertTo-Json -Compress -Depth 3)
-# the files they come from, one a window, read as reload-pending's are
-$otDir = Join-Path $sb 'open-tabs-check'
-$null = New-Item -ItemType Directory -Path $otDir -Force
-$otStart = [DateTimeOffset]::new((Get-Process -Id $PID).StartTime).ToUnixTimeMilliseconds()
-function Write-OtFile([int]$HostPid, [int64]$Started, [object[]]$Tabs, [string]$Dir = $otDir, [object[]]$Folders = $null) {
-    $o = [ordered]@{ v = 1; pid = $HostPid; started = $Started; window = 'projT'; tabs = @($Tabs) }
-    if ($null -ne $Folders) { $o['folders'] = @($Folders) }
-    [System.IO.File]::WriteAllText((Join-Path $Dir "$HostPid.json"), ($o | ConvertTo-Json -Compress -Depth 5), [System.Text.UTF8Encoding]::new($true))
-}
-$otA = '0c0c0c0c-0c0c-40c0-80c0-0c0c0c0c0c01'
-$otB = '0c0c0c0c-0c0c-40c0-80c0-0c0c0c0c0c02'
-Write-OtFile $PID $otStart @([ordered]@{ sessionId = $otA; cwd = 'C:\p\tabbed'; label = 'Tab A' }, [ordered]@{ sessionId = $otB; cwd = 'C:\p\tabbed'; label = 'Tab B' },
-    [ordered]@{ sessionId = $otA; cwd = 'C:\p\other'; label = 'Tab A again' }, [ordered]@{ sessionId = 'not-a-session'; cwd = 'C:\p'; label = 'x' }, [ordered]@{ cwd = 'C:\p'; label = 'no id' })
-# a window gone: a multiple of 4 no running process has
-$otPids = @(Get-Process | ForEach-Object Id)
-$otGone = 4000
-while ($otPids -contains $otGone) { $otGone += 4 }
-Write-OtFile $otGone $otStart @([ordered]@{ sessionId = '0c0c0c0c-0c0c-40c0-80c0-0c0c0c0c0c03'; cwd = 'C:\p'; label = 'gone' })
-[System.IO.File]::WriteAllText((Join-Path $otDir 'notes.json'), '{}', $utf8)
-$ot = @(Read-ChatOpenTabs -Dir $otDir)
-Check 'open tabs: one a session id, the first kept, each with its window and host pid - a BOM let past, a gone window''s file removed, what names no pid passed by' (
-    $ot.Count -eq 2 -and $ot[0].SessionId -eq $otA -and $ot[0].Cwd -eq 'C:\p\tabbed' -and $ot[0].Label -eq 'Tab A' -and $ot[0].Window -eq 'projT' -and $ot[0].HostPid -eq $PID -and
-    $ot[1].SessionId -eq $otB -and -not (Test-Path -LiteralPath (Join-Path $otDir "$otGone.json")) -and (Test-Path -LiteralPath (Join-Path $otDir 'notes.json'))) ($ot | ConvertTo-Json -Compress)
-# caught mid-write: skipped, and kept for the next look
-[System.IO.File]::WriteAllText((Join-Path $otDir "$PID.json"), ('{"v":1,"pid":' + $PID + ',"tabs":[{"sessionId"'), $utf8)
-$otMid = @(Read-ChatOpenTabs -Dir $otDir)
-$otMidKept = Test-Path -LiteralPath (Join-Path $otDir "$PID.json")
-# a pid alive but started days before the file says: another process's now
-Write-OtFile $PID ($otStart - 3 * 86400000) @([ordered]@{ sessionId = $otA; cwd = 'C:\p\tabbed'; label = 'Tab A' })
-$otReused = @(Read-ChatOpenTabs -Dir $otDir)
-Check 'open tabs: a file caught mid-write skipped and kept; one whose pid a process started days apart has now, removed' (
-    $otMid.Count -eq 0 -and $otMidKept -and $otReused.Count -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $otDir "$PID.json"))) "$($otMid.Count) $otMidKept $($otReused.Count)"
-Check 'open tabs: no folder at all - nothing, and no error' (@(Read-ChatOpenTabs -Dir (Join-Path $sb 'no-such-open-tabs')).Count -eq 0) ''
-# a job's watch tab: provider, job, state, title and endedAt carried through; a
-# tab without them has them empty, and endedAt only a whole number
-$wtDir = Join-Path $sb 'open-tabs-watch'
-$null = New-Item -ItemType Directory -Path $wtDir -Force
-$wtS = 1..4 | ForEach-Object { "0c0c0c0c-0c0c-40c0-80c0-0c0c0c0c0d0$_" }
-Write-OtFile $PID $otStart @([ordered]@{ sessionId = $wtS[0]; cwd = 'C:\p\w'; label = 'codex'; provider = 'codex'; job = 'cj1'; state = 'done'; title = 'A title'; endedAt = 1772300000123 },
-    [ordered]@{ sessionId = $wtS[1]; label = 'str'; provider = 'claude'; job = 'cj2'; state = 'failed'; endedAt = '1772300000123' },
-    [ordered]@{ sessionId = $wtS[2]; label = 'frac'; provider = 'codex'; job = 'cj3'; endedAt = 12.5 },
-    [ordered]@{ sessionId = $wtS[3]; cwd = 'C:\p\plain'; label = 'plain' }) $wtDir
-$wt = @(Read-ChatOpenTabs -Dir $wtDir)
-Check 'open tabs: a watch tab carries provider, job, state, title and endedAt (epoch ms, a whole number only); a tab without them has them empty and no time' (
-    $wt.Count -eq 4 -and $wt[0].Provider -eq 'codex' -and $wt[0].Job -eq 'cj1' -and $wt[0].State -eq 'done' -and $wt[0].Title -eq 'A title' -and $wt[0].EndedAt -eq 1772300000123 -and $wt[0].EndedAt -is [int64] -and
-    $wt[1].Provider -eq 'claude' -and $wt[1].Job -eq 'cj2' -and $wt[1].State -eq 'failed' -and $wt[1].Title -eq '' -and $null -eq $wt[1].EndedAt -and
-    $wt[2].Job -eq 'cj3' -and $wt[2].State -eq '' -and $null -eq $wt[2].EndedAt -and
-    $wt[3].Provider -eq '' -and $wt[3].Job -eq '' -and $wt[3].State -eq '' -and $wt[3].Title -eq '' -and $null -eq $wt[3].EndedAt) ($wt | ConvertTo-Json -Compress)
-# the folders a window has open, chat or no chat (Read-ChatOpenWindows): the
-# same files, a window with no tab among them, a folder twice only once
-$owDir = Join-Path $sb 'open-windows-check'
-$null = New-Item -ItemType Directory -Path $owDir -Force
-Write-OtFile $PID $otStart @() $owDir @('C:\p\Proj', 'c:/p/PROJ/', 'D:\q')
-Write-OtFile $otGone $otStart @() $owDir @('C:\gone')
-[System.IO.File]::WriteAllText((Join-Path $owDir 'notes.json'), '{}', $utf8)
-$ow = @(Read-ChatOpenWindows -Dir $owDir)
-Check 'open windows: a window with no tab gives its folders, one a folder key - a gone window''s file removed, what names no pid passed by' (
-    $ow.Count -eq 2 -and $ow[0].Window -eq 'projT' -and $ow[0].Cwd -eq 'C:\p\Proj' -and $ow[1].Cwd -eq 'D:\q' -and
-    -not (Test-Path -LiteralPath (Join-Path $owDir "$otGone.json")) -and (Test-Path -LiteralPath (Join-Path $owDir 'notes.json'))) ($ow | ConvertTo-Json -Compress)
-Check 'open windows: no folder at all - nothing, and no error; the folder key is / for \, no trailing / and ASCII lower case' (
-    @(Read-ChatOpenWindows -Dir (Join-Path $sb 'no-such-open-windows')).Count -eq 0 -and (Get-ChatFolderKey 'D:\Proj\App\\') -eq 'd:/proj/app' -and (Get-ChatFolderKey '') -eq '') ''
-Remove-Item -LiteralPath $owDir -Recurse -Force
-# read every 2 s on the panel's thread: a file parsed again only once its
-# text changed, and its window looked for once in 10 s - so a window that
-# died is gone 10 s on at most. A hidden ping stands in for the window.
-$otPing = { Start-Process (Join-Path $env:SystemRoot 'System32\PING.EXE') -ArgumentList '-n', '60', '127.0.0.1' -WindowStyle Hidden -PassThru }
-# a ping killed, then waited for until Get-Process no longer finds it - 5 s
-# at most. On a busy runner Get-Process still found one right after
-# WaitForExit, so Read-ChatHostFiles, which asks it, kept its tab.
-$otKill = {
-    param($P)
-    Stop-Process -Id $P.Id -Force
-    $P.WaitForExit()
-    $until = (Get-Date).AddSeconds(5)
-    while ((Get-Process -Id $P.Id -EA SilentlyContinue) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 50 }
-}
-$otChild = & $otPing
-$otBack = & $otPing
-try {
-    $otCs = [DateTimeOffset]::new($otChild.StartTime).ToUnixTimeMilliseconds()
-    $otT0 = Get-Date
-    Write-OtFile $otChild.Id $otCs @([ordered]@{ sessionId = $otA; cwd = 'C:\p\tabbed'; label = 'one' })
-    $otK1 = @(Read-ChatOpenTabs -Dir $otDir -Now $otT0)
-    Write-OtFile $otChild.Id $otCs @([ordered]@{ sessionId = $otA; cwd = 'C:\p\tabbed'; label = 'two' })
-    $otK2 = @(Read-ChatOpenTabs -Dir $otDir -Now $otT0.AddSeconds(1))
-    # the same text: what was parsed, not a parse of its own
-    $otD1 = @(Read-ChatHostFiles $otDir $otT0.AddSeconds(2))[0].Data
-    $otD2 = @(Read-ChatHostFiles $otDir $otT0.AddSeconds(3))[0].Data
-    & $otKill $otChild
-    $otK9 = @(Read-ChatOpenTabs -Dir $otDir -Now $otT0.AddSeconds(9))
-    $otK11 = @(Read-ChatOpenTabs -Dir $otDir -Now $otT0.AddSeconds(11))
-    # the clock set back: a look taken "later" than now counts for nothing,
-    # so a window gone since is let go at once, not an hour on
-    Write-OtFile $otBack.Id ([DateTimeOffset]::new($otBack.StartTime).ToUnixTimeMilliseconds()) @([ordered]@{ sessionId = $otB; cwd = 'C:\p\tabbed'; label = 'back' })
-    $otB1 = @(Read-ChatOpenTabs -Dir $otDir -Now $otT0.AddHours(1))
-    & $otKill $otBack
-    $otB2 = @(Read-ChatOpenTabs -Dir $otDir -Now $otT0)
-}
-finally { Stop-Process -Id $otChild.Id, $otBack.Id -Force -EA SilentlyContinue }
-Check 'open tabs: a file parsed again once its text changed, and its window looked for once in 10 s - one that died listed 10 s more at most, then its file removed' (
-    $otK1.Count -eq 1 -and $otK1[0].Label -eq 'one' -and $otK1[0].HostPid -eq $otChild.Id -and $otK2.Count -eq 1 -and $otK2[0].Label -eq 'two' -and
-    $otD1 -and [object]::ReferenceEquals($otD1, $otD2) -and
-    $otK9.Count -eq 1 -and $otK11.Count -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $otDir "$($otChild.Id).json"))) "$($otK1.Count) $($otK2.Count) $([object]::ReferenceEquals($otD1, $otD2)) $($otK9.Count) $($otK11.Count)"
-Check 'open tabs: a clock set back looks for the window again - one gone since is let go at once' (
-    $otB1.Count -eq 1 -and $otB1[0].Label -eq 'back' -and $otB2.Count -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $otDir "$($otBack.Id).json"))) "$($otB1.Count) $($otB2.Count)"
-Remove-Item -LiteralPath $otDir -Recurse -Force
+# a chat a limit cut, in a folder of its own; its limit record has no cwd
+$ovCutDir = Join-Path $work 'cut project'
+$null = New-Item -ItemType Directory -Path $ovCutDir -Force
+$nlId = [guid]::NewGuid().ToString()
+$nlUser = [ordered]@{ type = 'user'; message = [ordered]@{ role = 'user'; content = 'a limited one' }; uuid = [guid]::NewGuid().ToString()
+    timestamp = (Get-Date).ToUniversalTime().ToString('o'); cwd = $ovCutDir; sessionId = $nlId } | ConvertTo-Json -Compress -Depth 5
+$nlLimit = [ordered]@{ type = 'assistant'; uuid = [guid]::NewGuid().ToString(); timestamp = (Get-Date).ToUniversalTime().ToString('o'); sessionId = $nlId
+    message = [ordered]@{ model = '<synthetic>'; role = 'assistant'; content = @([ordered]@{ type = 'text'; text = "You've hit your session limit" }) }
+    quotaLimits = [ordered]@{ status = 'rejected'; resetsAt = [DateTimeOffset]::UtcNow.AddHours(2).ToUnixTimeSeconds(); rateLimitType = 'five_hour' }
+    error = 'rate_limit'; isApiErrorMessage = $true } | ConvertTo-Json -Compress -Depth 6
+$nl = @{ sessionId = $nlId; path = (New-OverlayChat $nlId @($nlUser, $nlLimit) $ovCutDir) }
 # the scan the overlay runs every minute reads a transcript again only once it moved
 $cutCache = @{}
 $script:ChatqCutOffReads = 0
@@ -792,10 +600,9 @@ $cut1 = @(Get-ChatqCutOffChats @() -Cache $cutCache)
 $reads1 = $script:ChatqCutOffReads
 $cut2 = @(Get-ChatqCutOffChats @() -Cache $cutCache)
 $reads2 = $script:ChatqCutOffReads - $reads1
-# the new chat the limit cut above: its limit record has no cwd of its own
 $cutNl = @($cut1 | Where-Object { $_.Id -eq $nl.sessionId })[0]
 Check 'the cut-off scan reads what moved and nothing else, and says where each chat ran' (
-    $cut1.Count -ge 1 -and $cut2.Count -eq $cut1.Count -and $reads1 -ge 1 -and $reads2 -eq 0 -and $cutNl.Path -eq $nl.path -and $cutNl.Cwd -eq $newDir) "$($cut1.Count) chats, $reads1 then $reads2 reads, $($cutNl.Cwd)"
+    $cut1.Count -ge 1 -and $cut2.Count -eq $cut1.Count -and $reads1 -ge 1 -and $reads2 -eq 0 -and $cutNl.Path -eq $nl.path -and $cutNl.Cwd -eq $ovCutDir) "$($cut1.Count) chats, $reads1 then $reads2 reads, $($cutNl.Cwd)"
 # one working now is neither read nor listed - and, forgotten by the cache,
 # is read on the next pass that does not skip it
 $r0 = $script:ChatqCutOffReads
@@ -826,20 +633,27 @@ try {
     Check 'chatinstall and chatuninstall each tell it' ($cmds -match ' restart\n' -and $cmds -match ' stop\n') ($cmds -replace "`n", ' | ')
 }
 finally { $ovLock.Dispose() }
-[System.IO.File]::AppendAllText($script:ChatOverlayCmdPath, "$((Get-Date).ToUniversalTime().AddMinutes(-10).ToString('o')) hide`n", $utf8)
-$verbs = @(Receive-ChatOverlayCommands)
-Check 'commands are taken once, and a stale one is dropped' (($verbs -join ',') -eq 'restart,stop' -and -not (Test-Path -LiteralPath $script:ChatOverlayCmdPath)) ($verbs -join ',')
+Remove-Item -LiteralPath $script:ChatOverlayCmdPath -Force -EA SilentlyContinue
 $launchC = Get-ChatOverlayLaunch -Open console -UiExe 'C:\x\chatq-overlay.exe'
 Check 'a start with the console open passes it on, to the exe and to the watch of the start' (
     $launchC.Command -like '*--open console*' -and $launchC.Command -like "*Watch-ChatOverlayRustStart `$p *-Open 'console'*") "$($launchC.Command)"
-Check 'and the snapshot it saves has no BOM and keeps Hangul' ((Test-Path -LiteralPath $script:ChatOverlayPath) -and
-    ([System.IO.File]::ReadAllBytes($script:ChatOverlayPath)[0] -eq [byte][char]'{') -and
-    ([System.IO.File]::ReadAllText($script:ChatOverlayPath, $utf8).Contains($tCustom)))
-$saved = [System.IO.File]::ReadAllText($script:ChatOverlayPath, $utf8) | ConvertFrom-Json
-Check 'schema 1, times as epoch milliseconds' ($saved.schema -eq 1 -and [double]$saved.at -gt 1.7e12 -and @($saved.rows | Where-Object { $_.since -and [double]$_.since -gt 1.7e12 }).Count)
-Set-ChatOverlayConfig @{ autoStart = $true }
+# config.json's overlay block written
+function Set-OvConfig([hashtable]$Values) {
+    $cfg = Get-ChatqConfig
+    $o = if ($cfg.PSObject.Properties['overlay'] -and $cfg.overlay) { $cfg.overlay } else { [pscustomobject]@{} }
+    foreach ($k in $Values.Keys) { Set-ChatqProp $o $k $Values[$k] }
+    Set-ChatqProp $cfg 'overlay' $o
+    Save-ChatqJson $script:ChatqConfigPath $cfg -Private
+}
+# a close by hand as the Rust host keeps it: overlay-state.json, this sign-in
+function Set-OvClosed {
+    $st = Read-ChatOverlayState
+    Set-ChatqProp $st 'closedSignIn' (Get-ChatqSignInAt)
+    Save-ChatOverlayState $st
+}
+Set-OvConfig @{ autoStart = $true }
 Check 'autoStart true in config.json is read at shell start' ((Get-ChatqConfig).overlay.autoStart -eq $true -and (Test-ChatOverlayAutoStart))
-Set-ChatOverlayConfig @{ autoStart = $false }
+Set-OvConfig @{ autoStart = $false }
 $offKept = (Get-ChatqConfig).overlay.autoStart -eq $false -and -not (Test-ChatOverlayAutoStart)
 # Start-ChatOverlayAuto, what a shell and each VS Code window run: one line,
 # and the launch's own words kept off it
@@ -852,13 +666,13 @@ Check 'autoStart false is honoured: off, nothing started' ($offKept -and ($auOff
 # window's Start-ChatOverlayAuto starts it - but a shell's start, which asks
 # Test-ChatOverlayVsCodeOnly first (the duty gate's cases are in
 # tests/sections/lazy-shell.ps1)
-Set-ChatOverlayConfig @{ autoStart = 'vscode' }
+Set-OvConfig @{ autoStart = 'vscode' }
 $vsKept = (Get-ChatqConfig).overlay.autoStart
 $vsOnly = Test-ChatOverlayVsCodeOnly
 $vsOn = (Get-ChatOverlayConfig).autoStart -eq $true -and (Test-ChatOverlayAutoStart)
 $vsGo = @(Start-ChatOverlayAuto *>&1 | ForEach-Object { "$_" })
 $vsGoN = $script:OvSpawned
-Set-ChatOverlayConfig @{ autoStart = $true }
+Set-OvConfig @{ autoStart = $true }
 $vsOnAgain = Test-ChatOverlayVsCodeOnly
 Check 'autoStart vscode reads as on, and a VS Code window starts it; true lifts it' (
     $vsKept -eq 'vscode' -and $vsOnly -and $vsOn -and
@@ -877,7 +691,7 @@ $scr = [ordered]@{
 $scrWant = 'none=False,-NoLogo=False,-Command=True,-command lower=True,-c=True,/Command=True,-com=True,-File=True,-f=True,-EncodedCommand=True,-ec=True,-e=True,-enc=True,--command=True,-NoProfile -Command=True,-NoExit -Command=False,-noe -c=False,-Command then -NoExit=True,-ExecutionPolicy=False,-ex=False,-config=False,-no=False,-fi=True,-en=True,-co=False,-NonInteractive=False'
 $scrGot = @($scr.Keys | ForEach-Object { "$_=$(Test-ChatShellScripted -Arguments $scr[$_])" }) -join ','
 Check 'Test-ChatShellScripted: -Command, -File, -EncodedCommand and their short forms are a script, -NoExit before them a shell' ($scrGot -eq $scrWant) $scrGot
-Set-ChatOverlayConfig @{ autoStart = $true }
+Set-OvConfig @{ autoStart = $true }
 $ovLock = [System.IO.File]::Open($script:ChatOverlayLockPath, 'OpenOrCreate', 'ReadWrite', 'None')
 try { $auRun = @(Start-ChatOverlayAuto *>&1 | ForEach-Object { "$_" }) } finally { $ovLock.Dispose() }
 $auRunN = $script:OvSpawned
@@ -929,7 +743,7 @@ Check 'a config.json that does not read: off, not the default - nothing started'
 # the auto start - off, as -AutoStart off is - but not by the next sign-in
 $script:ChatqSignInSeam = { 1700000000000 }
 $script:OvSpawned = 0
-[void](Set-ChatOverlayClosed)
+Set-OvClosed
 $chMark = (Read-ChatOverlayState).closedSignIn
 $chAuto = @(Start-ChatOverlayAuto *>&1 | ForEach-Object { "$_" })
 $chAutoN = $script:OvSpawned
@@ -939,19 +753,12 @@ $chNextN = $script:OvSpawned
 Check 'closed by hand: kept against this sign-in; the auto start says off and starts nothing - the next sign-in starts it' (
     [int64]$chMark -eq 1700000000000 -and
     ($chAuto -join '|') -eq 'off' -and $chAutoN -eq 0 -and ($chNext -join '|') -eq 'started' -and $chNextN -eq 1) "$chMark / $($chAuto -join '|') $chAutoN / $($chNext -join '|') $chNextN"
-# where no sign-in can be told, nothing is kept (what lifts a close is the
-# Rust command's: native/overlay/cli/tests/deck.rs)
 [void](Clear-ChatOverlayClosed)
-$script:ChatqSignInSeam = { $null }
-[void](Set-ChatOverlayClosed)
-$chNoneMark = (Read-ChatOverlayState).closedSignIn
-$chNoneHeld = Test-ChatOverlayClosedByHand
 $script:ChatqSignInSeam = $null
-Check 'no sign-in known: a close by hand keeps nothing' ($null -eq $chNoneMark -and -not $chNoneHeld) "$chNoneMark $chNoneHeld"
 # chatuninstall's stop is no close: a chatinstall after it in the same
 # sign-in starts the overlay again
 $script:ChatqSignInSeam = { 1700000000000 }
-[void](Set-ChatOverlayClosed)
+Set-OvClosed
 $chUnWas = Test-ChatOverlayClosedByHand
 chatuninstall *> $null
 $chUn = (Read-ChatOverlayState).closedSignIn
@@ -999,7 +806,7 @@ if ($script:ChatqIsWindows) {
     }
     else { Check 'Get-ChatqSignInAt in a session with no desktop: no sign-in, both times' ($null -eq $siA -and $null -eq $siB) "$siA $siB" }
 }
-Set-ChatOverlayConfig @{ autoStart = $false }
+Set-OvConfig @{ autoStart = $false }
 # the overlay log: a line once in 5 minutes, unless it is something clicked
 $olTag = "open: t$([guid]::NewGuid().ToString('N').Substring(0, 8))"
 Write-ChatOverlayLog $olTag
@@ -1031,11 +838,11 @@ Check 'overlay.log: past 500 lines held back, those 5 minutes old let go - a new
 $chkKeys = Get-ChatOverlayConfig
 Check 'the hotkeys unless set: Ctrl+Alt+Shift+O, +Q for the console, +U for the next chat' (
     $chkKeys.hotkey -eq 'Ctrl+Alt+Shift+O' -and $chkKeys.consoleHotkey -eq 'Ctrl+Alt+Shift+Q' -and $chkKeys.nextHotkey -eq 'Ctrl+Alt+Shift+U') "$($chkKeys.hotkey) $($chkKeys.consoleHotkey) $($chkKeys.nextHotkey)"
-Set-ChatOverlayConfig @{ theme = 'purple' }
+Set-OvConfig @{ theme = 'purple' }
 Check 'a theme it does not know draws dark' ((Get-ChatOverlayConfig).theme -eq 'dark')
-Set-ChatOverlayConfig @{ theme = 'vscode' }
+Set-OvConfig @{ theme = 'vscode' }
 Check 'theme vscode is read in its own word' ((Get-ChatOverlayConfig).theme -ceq 'vscode') (Get-ChatOverlayConfig).theme
-Set-ChatOverlayConfig @{ theme = 'dark'; opacity = 0.94 }
+Set-OvConfig @{ theme = 'dark'; opacity = 0.94 }
 # charlie is cyberdeck's name from 0.10.11 to 0.11.10, and a profile, a
 # habit or a script may still type it: an alias, the same command
 $alCmd = Get-Command charlie -EA SilentlyContinue
@@ -1062,22 +869,22 @@ $oldLeft = @(foreach ($oldFile in @(Get-ChildItem -LiteralPath (Join-Path $root 
     })
 Check 'the code says charlie only in the alias and the help''s note' (
     -not $oldLeft.Count -and $oldSeen.Count -eq $oldKept.Count) "left in $($oldLeft -join ', ') / $($oldSeen.Count) of $($oldKept.Count) kept"
-Set-ChatOverlayConfig @{ width = 5000; maxRows = 0 }
+Set-OvConfig @{ width = 5000; maxRows = 0 }
 $wrHeld = Get-ChatOverlayConfig
-Set-ChatOverlayConfig @{ width = -3; maxRows = 99 }
+Set-OvConfig @{ width = -3; maxRows = 99 }
 $wrHeld2 = Get-ChatOverlayConfig
 Check 'a width or row count out of range in config.json is held to it: 260 to 800, 1 to 30' (
     $wrHeld.width -eq 800 -and $wrHeld.maxRows -eq 1 -and $wrHeld2.width -eq 260 -and $wrHeld2.maxRows -eq 30) "$($wrHeld.width) $($wrHeld.maxRows) $($wrHeld2.width) $($wrHeld2.maxRows)"
-Set-ChatOverlayConfig @{ width = 380; maxRows = 8 }
+Set-OvConfig @{ width = 380; maxRows = 8 }
 $uvDefault = (Get-ChatOverlayConfig).usageView
 $cxuDefault = (Get-ChatOverlayConfig).codexUsage
-Set-ChatOverlayConfig @{ usageView = 'bars'; copilotUsage = $false; codexUsage = $false }
+Set-OvConfig @{ usageView = 'bars'; copilotUsage = $false; codexUsage = $false }
 $uvSet = Get-ChatOverlayConfig
-Set-ChatOverlayConfig @{ usageView = 'sideways' }
+Set-OvConfig @{ usageView = 'sideways' }
 Check 'usage as lines unless usageView is bars; copilotUsage and codexUsage false read; a view it does not know draws lines' (
     $uvDefault -eq 'lines' -and $uvSet.usageView -eq 'bars' -and -not $uvSet.copilotUsage -and $cxuDefault -and -not $uvSet.codexUsage -and
     (Get-ChatOverlayConfig).usageView -eq 'lines') "$uvDefault $($uvSet.usageView) $($uvSet.copilotUsage) $cxuDefault $($uvSet.codexUsage)"
-Set-ChatOverlayConfig @{ usageView = 'lines'; copilotUsage = $true; codexUsage = $true }
+Set-OvConfig @{ usageView = 'lines'; copilotUsage = $true; codexUsage = $true }
 # 0.12.0: Windows has one host and one panel, the Rust ones - cyberdeck has
 # no -Panel and no -Host, and what config.json and the shell's environment say
 # of PowerShell's host or the WPF panel is read and ignored there (said once a
@@ -1093,9 +900,10 @@ Check 'cyberdeck has no -Panel and no -Host: both refused, no parameter of eithe
 # saves and says is native/overlay/cli/tests/deck.rs)
 $ssHelp = (Get-Help cyberdeck -Parameter ServiceStatus | Out-String)
 $ssEx = (Get-Help cyberdeck -Examples | Out-String)
+if (-not $suiteCli) { Write-Host '  skip  overlay: chat''s cheat sheet is chatq-cli''s - no -Cli <exe> given' -ForegroundColor Yellow }
 Check '-ServiceStatus has help and an example, and a line on the cheat sheet' (
     $ssHelp -like '*status.claude.com*' -and $ssEx -like '*cyberdeck -ServiceStatus off*' -and
-    (chat *>&1 | Out-String) -like '*cyberdeck -ServiceStatus on|off*') "$ssHelp"
+    (-not $suiteCli -or (chat *>&1 | Out-String) -like '*cyberdeck -ServiceStatus on|off*')) "$ssHelp"
 # chatqlist's status line, after the usage line: only while the overlay runs and
 # a fresh reading in its header.service has a component not operational; red for
 # an outage (the error tone), yellow for degraded or partial, grey for
@@ -1172,7 +980,7 @@ try {
     $script:ChatOverlaySpawn = { param($Open, $UiExe, $Kind) $script:ChKind = "$Kind|$UiExe|$Open"; $true }
     $ch = {
         param([string]$Name, [hashtable]$Cfg, [string]$EnvV, [scriptblock]$Call, [string]$Hand = '')
-        Set-ChatOverlayConfig $Cfg
+        Set-OvConfig $Cfg
         $env:CHATQ_RUST_HOST = $EnvV
         $env:CHATQ_RUST_HOST_HANDOVER = $Hand
         $script:ChKind = $null
@@ -1200,9 +1008,6 @@ try {
     # the Rust host's hand-over, which an older exe sets: ignored, this version's or not
     & $ch 'handover this version' $rp '' { Start-ChatOverlayProcess } (Get-ChatOverlayPanelVersion)
     & $ch 'handover other version' $rp '' { Start-ChatOverlayProcess } '0.0.1'
-    # the old headless host's name: a shim that starts the Rust host, -UiExe ignored
-    & $ch 'headless shim' $rp '' { Start-ChatOverlayHeadlessHost -UiExe 'C:\old\chatq-overlay.exe' -Open console }
-    & $ch 'headless shim, no open' $rp '' { Start-ChatOverlayHeadlessHost -UiExe 'C:\old\chatq-overlay.exe' }
     # none staged: the seam is told no exe, and this is the Rust host's start still
     $script:ChatRoot = Join-Path $script:ChatqData 'chooser-empty-root'
     & $ch 'none staged' $rp '1' { Start-ChatOverlayProcess }
@@ -1224,16 +1029,15 @@ finally {
 $chWant = [ordered]@{
     'all' = "rust|$chExe|"; 'unset' = "rust|$chExe|"; 'env 0' = "rust|$chExe|"; 'no host word' = "rust|$chExe|"; 'host ps' = "rust|$chExe|"; 'host shadow' = "rust|$chExe|"; 'panel ps' = "rust|$chExe|"
     'console' = "rust|$chExe|console"; 'wpf' = "rust|$chExe|"; 'given' = "rust|$chExe|console"; 'fuses' = "rust|$chExe|"
-    'handover this version' = "rust|$chExe|"; 'handover other version' = "rust|$chExe|"; 'headless shim' = "rust|$chExe|console"; 'headless shim, no open' = "rust|$chExe|"
+    'handover this version' = "rust|$chExe|"; 'handover other version' = "rust|$chExe|"
     'none staged' = 'rust||'; 'not Windows' = 'rust||'
 }
 $chOff = @($chWant.Keys | Where-Object { $chGot[$_] -ne $chWant[$_] } | ForEach-Object { "$_ = $($chGot[$_])" })
 $chFn = "${function:Get-ChatOverlayRustArgs}"
 $chArgs = Get-ChatOverlayRustArgs 'console'
-Check 'Windows always starts the Rust host: the version''s exe given --host and the data folder, and --open console, hidden - whatever host or panel config.json says, CHATQ_RUST_HOST, a hand-over, a fuse file left behind, -Wpf or a -UiExe say; the old headless host''s name is a shim for the same start' (
+Check 'Windows always starts the Rust host: the version''s exe given --host and the data folder, and --open console - whatever host or panel config.json says, CHATQ_RUST_HOST, a hand-over, a fuse file left behind, -Wpf or a -UiExe say' (
     -not $chOff -and $chFn.Contains('''--host "'' + ([string]$script:ChatqData).TrimEnd(''\'') + ''"''') -and $chFn.Contains('" --open $Open"') -and
-    $chArgs -eq ('--host "' + ([string]$script:ChatqData).TrimEnd('\') + '" --open console') -and (Get-ChatOverlayRustArgs) -notlike '*--open*' -and
-    "${function:Start-ChatOverlayRustExe}".Contains('-WindowStyle Hidden')) "$($chOff -join '; ')"
+    $chArgs -eq ('--host "' + ([string]$script:ChatqData).TrimEnd('\') + '" --open console') -and (Get-ChatOverlayRustArgs) -notlike '*--open*') "$($chOff -join '; ')"
 # the old WPF host's name (a copy older than 0.12.0 restarting onto this code, with
 # CHATQ_ALLPARTS set): Start-ChatOverlayHost starts the Rust host, throwing what a
 # start that starts nothing said
@@ -1266,7 +1070,7 @@ try {
     $script:ChatqIsWindows = $true
     $script:ChatOverlaySpawn = $null
     $env:CHATQ_RUST_HOST = $null
-    Set-ChatOverlayConfig @{ host = 'ps'; autoStart = $true }
+    Set-OvConfig @{ host = 'ps'; autoStart = $true }
     Clear-ChatOverlayClosed
     Remove-Item -LiteralPath (Get-ChatqNativeFile 'panel-missing.json'), (Get-ChatqNativeFile 'host-ps-said.json') -Force -EA SilentlyContinue
     $neVer = Get-ChatOverlayPanelVersion
@@ -1321,12 +1125,12 @@ try {
     $saidFile = Get-ChatqNativeFile 'host-ps-said.json'
     $pnCount = { (& $ovLogLike '*is ignored on Windows since 0.12.0*').Count }
     Remove-Item -LiteralPath $saidFile -Force -EA SilentlyContinue
-    Set-ChatOverlayConfig @{ host = 'rust'; panel = 'native' }
+    Set-OvConfig @{ host = 'rust'; panel = 'native' }
     $pnA = & $pnCount
     Write-ChatOverlayPsHostNote
     $pnDefault = (& $pnCount) - $pnA
     $pnNoFile = -not [System.IO.File]::Exists($saidFile)
-    Set-ChatOverlayConfig @{ host = 'shadow'; panel = 'ps' }
+    Set-OvConfig @{ host = 'shadow'; panel = 'ps' }
     $pnB = & $pnCount
     Write-ChatOverlayPsHostNote
     Write-ChatOverlayPsHostNote
@@ -1337,7 +1141,7 @@ try {
     Write-ChatOverlayPsHostNote
     $pnNext = (& $pnCount) - $pnC
     Remove-Item -LiteralPath $saidFile -Force -EA SilentlyContinue
-    Set-ChatOverlayConfig @{ host = 'rust'; panel = 'native' }
+    Set-OvConfig @{ host = 'rust'; panel = 'native' }
     $env:CHATQ_RUST_HOST = '0'
     $pnD = & $pnCount
     Write-ChatOverlayPsHostNote
@@ -1372,7 +1176,7 @@ Check 'overlay.host ps or shadow, overlay.panel ps and CHATQ_RUST_HOST=0 are ign
 # not - a line in overlay.log, and nothing else: no fuse, no hand-over, no
 # other host started, -Fallback or not.
 $rwKeep = @{ Root = $script:ChatRoot; Env = $env:CHATQ_RUST_HOST; Hand = $env:CHATQ_RUST_HOST_HANDOVER; Win = $script:ChatqIsWindows; Spawn = $script:ChatOverlaySpawn
-    Ms = $script:ChatOverlayRustWatchMs; RSeam = $script:ChatOverlayRustSpawnSeam; Cfg = Read-TestFile $script:ChatqConfigPath
+    Ms = $script:ChatOverlayRustWatchMs; Cfg = Read-TestFile $script:ChatqConfigPath
     PFuse = Read-TestFile (Get-ChatqNativeFile 'panel-fuse.json'); HFuse = Read-TestFile (Get-ChatqNativeFile 'host-fuse.json'); Starts = Read-TestFile (Get-ChatqNativeFile 'host-starts.json') }
 $rwRoot = Join-Path $script:ChatqData 'watch-root'
 $rwGot = [ordered]@{}
@@ -1386,7 +1190,7 @@ try {
     $env:CHATQ_RUST_HOST = $null
     $env:CHATQ_RUST_HOST_HANDOVER = $null
     Remove-Item -LiteralPath (Get-ChatqNativeFile 'panel-fuse.json'), (Get-ChatqNativeFile 'host-fuse.json') -Force -EA SilentlyContinue
-    Set-ChatOverlayConfig @{ host = 'rust'; panel = 'native' }
+    Set-OvConfig @{ host = 'rust'; panel = 'native' }
     $rwProc = { param($Exited, $Code, $ProcId = 1) [pscustomobject]@{ HasExited = $Exited; ExitCode = $Code; Id = $ProcId } }
     # a start that is good
     $rwLock = [System.IO.File]::Open($script:ChatOverlayLockPath, 'OpenOrCreate', 'ReadWrite', 'None')
@@ -1399,7 +1203,7 @@ try {
     $rwGot.late = Wait-ChatOverlayRustStart (& $rwProc $false $null)
     $rwLateMs = ((Get-Date) - $rwT).TotalMilliseconds
     if ($rwKeep.Win) {
-        # a real process: the handle taken, as Start-ChatOverlayRustExe takes it
+        # a real process: the handle taken, as the launcher takes it
         $rwP3 = Start-Process -FilePath 'cmd.exe' -ArgumentList '/c exit 3' -WindowStyle Hidden -PassThru
         $null = $rwP3.Handle
         $rwGot.real3 = Wait-ChatOverlayRustStart $rwP3 -Ms 10000
@@ -1419,11 +1223,6 @@ try {
     $rwGot.watchNoFb = Watch-ChatOverlayRustStart 'boom' -UiExe $rwExe -Open ''
     $rwNoFbLog = @(& $ovLogLike '*the Rust host did not start (it would not start: boom) - cyberdeck tries again')
     $rwNothing = $script:RwSpawn.Count -eq 0 -and -not [System.IO.File]::Exists((Get-ChatqNativeFile 'host-fuse.json')) -and -not [System.IO.File]::Exists((Get-ChatqNativeFile 'panel-fuse.json')) -and -not $env:CHATQ_RUST_HOST_HANDOVER
-    # the exe's own start: through the seam, and a start that throws is a message
-    $script:ChatOverlayRustSpawnSeam = { param($Exe, $Open) "seam $Exe|$Open" }
-    $rwSeam = Start-ChatOverlayRustExe 'X.exe' 'console'
-    $script:ChatOverlayRustSpawnSeam = $null
-    $rwThrows = Start-ChatOverlayRustExe (Join-Path $rwRoot 'no-such.exe') ''
 }
 finally {
     $script:ChatRoot = $rwKeep.Root
@@ -1432,7 +1231,6 @@ finally {
     $script:ChatqIsWindows = $rwKeep.Win
     $script:ChatOverlaySpawn = $rwKeep.Spawn
     $script:ChatOverlayRustWatchMs = $rwKeep.Ms
-    $script:ChatOverlayRustSpawnSeam = $rwKeep.RSeam
     Restore-TestFile $script:ChatqConfigPath $rwKeep.Cfg
     Restore-TestFile (Get-ChatqNativeFile 'panel-fuse.json') $rwKeep.PFuse
     Restore-TestFile (Get-ChatqNativeFile 'host-fuse.json') $rwKeep.HFuse
@@ -1442,8 +1240,7 @@ finally {
 Check 'a Rust start is watched: the lock held, or an exit 0, is a start; an exit before the lock, an exe that would not start, or no lock in time is not' (
     $rwGot.held -eq '' -and $rwGot.exit0 -eq '' -and $rwGot.exit3 -eq 'it exited (3) before it took the lock' -and $rwGot.string -eq 'it would not start: Access is denied' -and
     $rwGot.late -eq 'it took no lock in 0.3 s' -and $rwLateMs -ge 250 -and $rwLateMs -lt 5000 -and
-    (-not $rwKeep.Win -or ($rwGot.real3 -eq 'it exited (3) before it took the lock' -and $rwGot.real0 -eq '')) -and
-    $rwSeam -eq 'seam X.exe|console' -and $rwThrows -is [string] -and $rwThrows) "$($rwGot | ConvertTo-Json -Compress) $rwLateMs / $rwSeam / $rwThrows"
+    (-not $rwKeep.Win -or ($rwGot.real3 -eq 'it exited (3) before it took the lock' -and $rwGot.real0 -eq ''))) "$($rwGot | ConvertTo-Json -Compress) $rwLateMs"
 Check 'a failed Rust start is a line in overlay.log with its why and nothing else - no fuse file, no hand-over, no other host started, with -Fallback or without; a good one says nothing' (
     $rwGot.watchGood -eq $true -and $rwQuiet -and $rwGot.watchBad -eq $false -and $rwBadLog.Count -ge 1 -and $rwGot.watchNoFb -eq $false -and $rwNoFbLog.Count -ge 1 -and $rwNothing) "$($rwGot | ConvertTo-Json -Compress) $rwQuiet $($rwBadLog.Count) $($rwNoFbLog.Count) $rwNothing"
 # The exe's own launcher (Start-ChatOverlayLauncher): 0, 4, 5 and one still
@@ -1489,7 +1286,7 @@ if ($script:ChatqIsWindows) {
 
     # which way Start-ChatOverlayProcess goes, the same answer and words either
     # way: a stand-in Start-Process for the hidden PowerShell's
-    $lrKeep = @{ Root = $script:ChatRoot; Spawn = $script:ChatOverlaySpawn; Seam = $script:ChatOverlayLauncherSeam; Engine = $env:CHATQ_ENGINE_LAUNCH; Cfg = Read-TestFile $script:ChatqConfigPath }
+    $lrKeep = @{ Root = $script:ChatRoot; Spawn = $script:ChatOverlaySpawn; Seam = $script:ChatOverlayLauncherSeam; Cfg = Read-TestFile $script:ChatqConfigPath }
     $lrRoot = Join-Path $script:ChatqData 'launcher-root'
     $lrGot = [ordered]@{}
     try {
@@ -1500,8 +1297,7 @@ if ($script:ChatqIsWindows) {
         $script:ChatOverlaySpawn = $null
         function Start-Process { param($FilePath, $ArgumentList, $WindowStyle, $WorkingDirectory) $script:LrPs += @([IO.Path]::GetFileName($FilePath)); if ($script:LrThrow) { throw 'no room' } }
         $lrRun = {
-            param([string]$Name, [bool]$Takes, [string]$Engine = '', [bool]$Throw = $false)
-            $env:CHATQ_ENGINE_LAUNCH = $Engine
+            param([string]$Name, [bool]$Takes, [bool]$Throw = $false)
             $script:LrAsked = 0; $script:LrPs = @(); $script:LrThrow = $Throw; $script:LrTakes = $Takes
             $script:ChatOverlayLauncherSeam = { param($Exe, $Open) $script:LrAsked++; $script:LrTakes }
             $out = @(Start-ChatOverlayProcess -Open console *>&1)
@@ -1509,22 +1305,19 @@ if ($script:ChatqIsWindows) {
         }
         & $lrRun 'exe' $true
         & $lrRun 'back' $false
-        & $lrRun 'ps' $true ' PS '
-        & $lrRun 'broke' $false '' $true
-        & $lrRun 'brokePs' $true 'ps' $true
+        & $lrRun 'broke' $false $true
     }
     finally {
         Remove-Item function:Start-Process -EA SilentlyContinue
         $script:ChatRoot = $lrKeep.Root
         $script:ChatOverlaySpawn = $lrKeep.Spawn
         $script:ChatOverlayLauncherSeam = $lrKeep.Seam
-        $env:CHATQ_ENGINE_LAUNCH = $lrKeep.Engine
         Restore-TestFile $script:ChatqConfigPath $lrKeep.Cfg
         Remove-Item -LiteralPath $lrRoot -Recurse -Force -EA SilentlyContinue
     }
-    Check 'a start goes through the exe''s launcher, else the hidden PowerShell''s - which CHATQ_ENGINE_LAUNCH=ps keeps to - with the same answer and the same words' (
-        $lrGot.exe -eq '1||True' -and $lrGot.back -eq '1|powershell.exe|True' -and $lrGot.ps -eq '0|powershell.exe|True' -and
-        $lrGot.broke -eq '1|powershell.exe|cannot start the overlay: no room/False' -and $lrGot.brokePs -eq '0|powershell.exe|cannot start the overlay: no room/False') "$($lrGot | ConvertTo-Json -Compress)"
+    Check 'a start goes through the exe''s launcher, else the hidden PowerShell''s, with the same answer and the same words' (
+        $lrGot.exe -eq '1||True' -and $lrGot.back -eq '1|powershell.exe|True' -and
+        $lrGot.broke -eq '1|powershell.exe|cannot start the overlay: no room/False') "$($lrGot | ConvertTo-Json -Compress)"
 }
 # A Mac's host is the Rust one and no other: whatever config.json or
 # CHATQ_ENGINE_LAUNCH says, and where there is no exe, or one that does not
@@ -1722,15 +1515,6 @@ Check 'the Rust launch is a hidden PowerShell that starts the exe first with --h
     -not $rlDec.Contains('Start-ChatOverlayHost') -and -not $rlDec.Contains('Start-ChatOverlayHeadlessHost') -and
     $rlDec.IndexOf('-PassThru') -lt $rlDec.IndexOf('Watch-ChatOverlayRustStart')) $rlDec
 
-# the pure parts
-$hk = ConvertFrom-ChatOverlayHotkey 'Ctrl+Alt+Shift+O'
-$hk2 = ConvertFrom-ChatOverlayHotkey 'ctrl+win+F9'
-$bad = @('O', 'Ctrl+Alt', 'Ctrl+Hyper+O') | Where-Object { try { $null = ConvertFrom-ChatOverlayHotkey $_; $true } catch { $false } }
-Check 'hotkeys: modifiers and key read, none is none, nonsense refused' ($hk.Mods -eq 7 -and $hk.Vk -eq 0x4F -and $hk2.Mods -eq 10 -and $hk2.Vk -eq 0x78 -and
-    $null -eq (ConvertFrom-ChatOverlayHotkey 'none') -and -not $bad) "$($hk.Mods)/$($hk.Vk) $($hk2.Mods)/$($hk2.Vk) $bad"
-$scr = @([pscustomobject]@{ X = 0; Y = 0; Width = 1920; Height = 1040; Primary = $true }, [pscustomobject]@{ X = 1920; Y = 0; Width = 1920; Height = 1040; Primary = $false })
-$launch = Get-ChatOverlayLaunch -Console -HostPid 42
-$decoded = [System.Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($launch.Args[-1]))
 # and where it starts: your home folder, never the folder of the shell that
 # started it, which it would hold for as long as the overlay is open. Started
 # for real, from a folder whose [1] Windows PowerShell 5.1 reads as a
@@ -1774,13 +1558,6 @@ if ($script:ChatqIsWindows) {
         $ocwEnv -eq '||1') "'$ocwEnv'"
 }
 Remove-Item -LiteralPath $ocwStub, $ocwOut, $ocwFrom, $ocwRoot -Recurse -Force -EA SilentlyContinue
-# a screen's work area, as a stand-in for the window-picking checks below
-$work = [pscustomobject]@{ X = 0; Y = 0; Width = 1920; Height = 1040 }
-
-$tn = Get-Date '2026-09-24T12:00:00'
-# the limit the preview names, from what the collector holds - nothing read
-$soon = (Get-Date).AddMinutes(40)
-$later = (Get-Date).AddMinutes(95)
 # a job the watcher held back for a reason of its own says that reason, in
 # the words every reader shares - while the hold stands, and for a queued
 # job only; any other wait is the ETA's
@@ -1812,615 +1589,11 @@ $dfWeekSays = Format-ChatqDeferWhy (& $dfJob 'background' 5 'queued' $dfWeek) $d
 $dfBusy = @((Format-ChatqDeferWhy (& $dfJob 'busy' 5) $dfNow), (Format-ChatOverlayDeferral (& $dfJob 'busy' 5) $dfNow)) | Where-Object { $_ }
 Check 'a wait''s words come from one formatter: the lists'' and the panel''s the same, a week-old start as its date; busy has none' (
     -not $dfSame.Count -and $dfWeekSays -eq 'waits for a background command (since Sep 19)' -and -not @($dfBusy).Count) "$($dfSame -join ',') | $dfWeekSays | $(@($dfBusy) -join ',')"
-$in90 = [DateTimeOffset]::Now.AddMinutes(90.5).ToUnixTimeMilliseconds()
-Check 'reset countdowns' ((Format-ChatOverlayReset $in90) -eq '1h 30m' -and (Format-ChatOverlayReset ($nowMs - 1000)) -eq 'reset' -and
-    (Format-ChatOverlayReset ([DateTimeOffset]::Now.AddDays(3).ToUnixTimeMilliseconds())) -match '^[A-Z][a-z]{2} \d\d:\d\d$') (Format-ChatOverlayReset $in90)
-
-# the endpoint refusing: Claude Code's own cached figure, marked, and a wait
-$cu = New-ChatOverlayContext
-$script:ChatOverlayUsageSeam = { $script:OvFetches++; @{ Ok = $false; Status = 401; Why = 'the usage endpoint answered 401'; Auth = $true } }
-$uu = @(Update-ChatOverlayUsage $cu $true)
-$uc = @($uu | Where-Object { $_.provider -eq 'Claude' })[0]
-Check 'refused for the login: the cached figure, and no asking for 10 minutes' ($uc.source -eq 'cache' -and $uc.why -like '*401*' -and $cu.HoldUntil -gt (Get-Date).AddMinutes(9)) "$($uc.source) $($uc.why) $($cu.HoldUntil)"
-$cu = New-ChatOverlayContext
-$script:ChatOverlayUsageSeam = { @{ Ok = $false; Status = 429; Why = 'the usage endpoint answered 429' } }
-$null = Update-ChatOverlayUsage $cu $true
-Check 'a 429 with no Retry-After backs off 5 minutes' ($cu.HoldUntil -gt (Get-Date).AddMinutes(4.5) -and $cu.HoldUntil -lt (Get-Date).AddMinutes(5.5) -and $cu.LiveWhy -like 'rate-limited - asking again at *') "$($cu.HoldUntil) $($cu.LiveWhy)"
-Request-ChatOverlayUsageRefresh $cu
-$tooSoon = $cu.HoldUntil -gt (Get-Date)
-$cu.LiveTriedAt = (Get-Date).AddSeconds(-30)
-Request-ChatOverlayUsageRefresh $cu
-Check 'the refresh button asks at once after a guessed wait, but not twice in 20 s' ($tooSoon -and $cu.HoldUntil -le (Get-Date) -and $null -eq $cu.LiveTriedAt)
-# what a click did, said on the panel - an answer that moves no figure
-# otherwise looks like a click that did nothing
-$script:ChatOverlayUsageSeam = { @{ Ok = $true; Status = 200; Windows = @([pscustomobject]@{ Label = '5h'; Percent = 39; ResetsAt = $null; Severity = 'normal' }) } }
-$cq = New-ChatOverlayContext
-$cq.LiveTriedAt = (Get-Date).AddMinutes(-1)
-$cq.HoldUntil = Get-Date
-Request-ChatOverlayUsageRefresh $cq
-$asking = Get-ChatOverlayRefreshNote $cq.Refresh $cq.Live (Get-Date)
-$null = Update-ChatOverlayUsage $cq $false
-$checked = Get-ChatOverlayRefreshNote $cq.Refresh $cq.Live (Get-Date)
-$gone = Get-ChatOverlayRefreshNote $cq.Refresh $cq.Live (Get-Date).AddSeconds(11)
-Request-ChatOverlayUsageRefresh $cq
-$again = Get-ChatOverlayRefreshNote $cq.Refresh $cq.Live (Get-Date)
-Check 'a refresh says it is asking, then when Claude answered, then goes; a second click says why it waits' (
-    $asking -eq 'asking...' -and $checked -match '^checked \d\d:\d\d:\d\d$' -and $null -eq $gone -and $again -eq 'just asked') "$asking | $checked | $gone | $again"
-$held = Get-ChatOverlayRefreshNote @{ Kind = 'held'; At = (Get-Date); Done = $null; Ok = $false } $null (Get-Date)
-$null = Invoke-ChatOverlayCycle $cq
-$cq.Refresh = @{ Kind = 'held'; At = (Get-Date); Done = $null; Ok = $false }
-$snapR = Invoke-ChatOverlayCycle $cq -Peek
-# the pass after a -Peek one saves what the -Peek one saw first
-$null = Invoke-ChatOverlayCycle $cq
-$savedR = Read-ChatqJson $script:ChatOverlayPath
-$clOf = { param($s) @($s.header.usage | Where-Object { $_.provider -eq 'Claude' })[0].status }
-Check 'inside a named wait it says it did not ask - at the end of Claude''s line, and in overlay.json on the next pass' (
-    $held -like '*not asked*' -and (& $clOf $snapR) -eq 'not asked - wait' -and (& $clOf $savedR) -eq 'not asked - wait') "$held | $(& $clOf $snapR) | $(& $clOf $savedR)"
-$cq.Config.usageView = 'bars'
-$snapB = Invoke-ChatOverlayCycle $cq -Peek
-$cq.Config.usageView = 'lines'
-# the sandbox's own cut-offs may bring the reset ask's note: that is no usage note
-$usageNotes = @($snapB.header.notes | Where-Object { -not ($_.PSObject.Properties['kind'] -and $_.kind -eq 'ask') })
-Check 'as bars too: the same few words by the name, and no row of their own' ((& $clOf $snapB) -eq 'not asked - wait' -and -not $usageNotes.Count) "$(& $clOf $snapB) | $(@($usageNotes | ForEach-Object { $_.text }) -join ' / ')"
-# each usage line's end, and when a time needs its date
+# when a time needs its date
 $nowS = Get-Date '2026-09-23T22:30:00'
-$msOf = { param($d) [DateTimeOffset]::new($d).ToUnixTimeMilliseconds() }
 $march = Get-Date '2026-03-13T16:38:00'
-$stLive = [pscustomobject]@{ provider = 'Claude'; source = 'live'; at = (& $msOf $nowS.AddMinutes(-3)); why = $null }
-$stCache = [pscustomobject]@{ provider = 'Claude'; source = 'cache'; at = (& $msOf $march); why = $null }
-$stCodex = [pscustomobject]@{ provider = 'Codex'; source = 'rollout'; at = (& $msOf $march); why = $null }
-$stHeld = [pscustomobject]@{ provider = 'Claude'; source = 'live'; at = (& $msOf $nowS.AddMinutes(-20)); why = 'rate-limited until 22:40' }
-Check 'a usage line ends in when its figure is from, or what is happening to it' (
-    (Get-ChatOverlayUsageStatus $stLive $false $null $null $nowS) -eq '22:27' -and
-    (Get-ChatOverlayUsageStatus $stLive $true $null $null $nowS) -eq 'asking...' -and
-    (Get-ChatOverlayUsageStatus $stLive $false 'checked 22:29:59' $null $nowS) -eq 'checked 22:29:59' -and
-    (Get-ChatOverlayUsageStatus $stCache $false $null $null $nowS) -eq 'cached Mar 13' -and
-    (Get-ChatOverlayUsageStatus $stCodex $false $null $null $nowS) -eq 'last run Mar 13' -and
-    (Get-ChatOverlayUsageStatus $stHeld $false $null $nowS.AddMinutes(10) $nowS) -eq '22:10, retry 22:40') (Get-ChatOverlayUsageStatus $stHeld $false $null $nowS.AddMinutes(10) $nowS)
 Check 'a time six months back shows its date, not a weekday that reads as last week' (
     (Format-ChatOverlayWhen $march $nowS) -eq 'Mar 13' -and (Format-ChatOverlayWhen $nowS.AddDays(-3) $nowS) -eq 'Sun 22:30' -and (Format-ChatOverlayWhen $nowS.AddHours(-1) $nowS) -eq '21:30')
-$codexOld = ConvertTo-ChatOverlayUsage 'Codex' 'rollout' ([pscustomobject]@{ Windows = @([pscustomobject]@{ Label = 'week'; Percent = 5; ResetsAt = $null; Severity = $null }); At = (Get-Date).AddDays(-2) }) (Get-Date) $null @{}
-$codexSt = Get-ChatOverlayUsageStatus $codexOld $false $null $null (Get-Date)
-Check 'Codex''s old figure says it is from Codex''s last run, not when anything refreshed' ($codexSt -like 'last run *') "$codexSt"
-$inlN = @(Get-ChatOverlayNotes ([pscustomobject]@{ usage = @($codexOld); watcher = 'none'; next = '17:10'; error = $null }))
-Check 'no usage figure takes a row of its own under the usage; the next queued prompt still does' ($inlN.Count -eq 1 -and $inlN[0].text -like 'next queued prompt*') (($inlN | ForEach-Object { $_.text }) -join ' | ')
-# Copilot through gh: GitHub's answer on Copilot Free (ids left out), and on a paid plan
-$freeJson = '{"copilot_plan":"individual","access_type_sku":"free_limited_copilot","quota_reset_date":"2026-10-01","quota_snapshots":{"chat":{"entitlement":200,"percent_remaining":100,"remaining":200,"unlimited":false,"has_quota":true},"completions":{"entitlement":2000,"percent_remaining":99.9,"remaining":1999,"unlimited":false,"has_quota":true},"premium_interactions":{"entitlement":0,"percent_remaining":0,"remaining":0,"unlimited":false,"has_quota":false}}}'
-$proJson = '{"quota_reset_date":"2026-10-01","quota_snapshots":{"chat":{"entitlement":0,"percent_remaining":100,"unlimited":true},"completions":{"entitlement":0,"percent_remaining":100,"unlimited":true},"premium_interactions":{"entitlement":300,"percent_remaining":25,"unlimited":false}}}'
-$cpFree = @(ConvertFrom-ChatqCopilotQuota ($freeJson | ConvertFrom-Json))
-$cpPro = @(ConvertFrom-ChatqCopilotQuota ($proJson | ConvertFrom-Json))
-Check 'Copilot: chat and code on the free plan, premium alone on a paid one, and the month''s reset' (
-    ($cpFree.Label -join ',') -eq 'chat,code' -and $cpFree[0].Percent -eq 0 -and [Math]::Abs($cpFree[1].Percent - 0.1) -lt 0.01 -and
-    ($cpPro.Label -join ',') -eq 'premium' -and $cpPro[0].Percent -eq 75 -and $cpFree[0].ResetsAt.ToUniversalTime().Date -eq [datetime]'2026-10-01') "$($cpFree.Label -join ',') / $($cpPro.Label -join ',') $($cpPro[0].Percent)"
-$script:ChatOverlayCopilotSeam = { @{ Ok = $true; Windows = @(ConvertFrom-ChatqCopilotQuota ($freeJson | ConvertFrom-Json)) } }
-$cc = New-ChatOverlayContext
-$cc.Config.liveUsage = $false
-$ccCop = @(@(Update-ChatOverlayUsage $cc $false) | Where-Object { $_.provider -eq 'Copilot' })[0]
-$script:ChatOverlayCopilotSeam = { @{ Ok = $false; Status = 4; Why = 'gh: To get started with GitHub CLI, please run:  gh auth login'; Quiet = $true } }
-$cc.CopilotTriedAt = $null
-$ccOut = @(@(Update-ChatOverlayUsage $cc $false) | Where-Object { $_.provider -eq 'Copilot' })
-$script:ChatOverlayCopilotSeam = $null
-# CHATQ_GH points at nothing: the real path, with no gh to run
-$cc2 = New-ChatOverlayContext
-$cc2.Config.liveUsage = $false
-$ccNone = @(@(Update-ChatOverlayUsage $cc2 $false) | Where-Object { $_.provider -eq 'Copilot' })
-$olPath = Join-Path $script:ChatqLogDir 'overlay.log'
-$quietLog = -not (Test-Path -LiteralPath $olPath) -or -not (Select-String -LiteralPath $olPath -SimpleMatch 'copilot usage' -Quiet)
-Check 'a Copilot line from gh''s answer; none when gh is not logged in or not there - and nothing logged' (
-    $ccCop -and ($ccCop.windows.label -join ',') -eq 'chat,code' -and -not $ccOut.Count -and -not $ccNone.Count -and $cc2.CopilotWhy -eq 'no GitHub CLI' -and $quietLog) "$($ccCop.windows.label -join ',') $($ccOut.Count) $($ccNone.Count) $($cc2.CopilotWhy)"
-# Codex asked live (Start-ChatqCodexUsageFetch), through the seam: the
-# account's answer against the rollout's snapshot, the newer shown. Each
-# context gets a rollout figure of its own and no files, so nothing on
-# disk moves it and no rollout reads as busy.
-$cxSeamWas = $script:ChatOverlayCodexUsageSeam
-$script:CxAsked = [System.Collections.Generic.List[string]]::new()
-$cxMonth = @([pscustomobject]@{ Label = 'month'; Type = 'monthly'; Minutes = 43200; Percent = 7; ResetsAt = (Get-Date).AddDays(20); Severity = '' })
-$cxOkSeam = { param($h) $script:CxAsked.Add([string]$h); @{ Ok = $true; Windows = $cxMonth; PlanType = 'free'; Reached = $null } }
-$newCx = {
-    $c = New-ChatOverlayContext
-    $c.Config.liveUsage = $false
-    $c.Config.copilotUsage = $false
-    $c.CodexListAt = Get-Date
-    $c.CodexAt = Get-Date
-    $c.CodexFiles = @()
-    $c.Codex = [pscustomobject]@{ Windows = @([pscustomobject]@{ Label = 'week'; Percent = 55; ResetsAt = $null; Severity = '' }); At = (Get-Date).AddHours(-5) }
-    $c
-}
-$cxOf = { param($c, [bool]$busy) @(@(Update-ChatOverlayUsage $c $false -CodexBusy $busy) | Where-Object { $_.provider -eq 'Codex' })[0] }
-try {
-    $script:ChatOverlayCodexUsageSeam = $cxOkSeam
-    $cl = & $newCx
-    $clU = & $cxOf $cl $false
-    $clSt = Get-ChatOverlayUsageStatus $clU $false $null $null (Get-Date)
-    Check 'codex usage live: the account''s answer over an older rollout - its month, its plan, and the time it was asked, not "last run"' (
-        $clU.source -eq 'live' -and (@($clU.windows | ForEach-Object label) -join ',') -eq 'month' -and @($clU.windows)[0].percent -eq 7 -and $clU.plan -eq 'free' -and
-        $clSt -match '^\d\d:\d\d$' -and $script:CxAsked.Count -eq 1 -and $script:CxAsked[0] -eq $cl.CodexHome) "$($clU.source) $($clU.plan) $clSt / $($script:CxAsked -join ',')"
-    # a turn since: the rollout is newer, and shown; not asked again so soon
-    $cl.CodexLive.At = (Get-Date).AddHours(-6)
-    $clR = & $cxOf $cl $false
-    Check 'codex usage live: a rollout newer than the last answer wins, and an idle Codex is not asked again within 3 x usageSeconds' (
-        $clR.source -eq 'rollout' -and @($clR.windows)[0].label -eq 'week' -and $script:CxAsked.Count -eq 1) "$($clR.source) $($script:CxAsked.Count)"
-    # every usageSeconds while a Codex job works, three times that while idle
-    $cl.CodexTriedAt = (Get-Date).AddSeconds( - ($cl.Config.usageSeconds + 5))
-    $null = & $cxOf $cl $false
-    $idleAsked = $script:CxAsked.Count
-    $null = & $cxOf $cl $true
-    Check 'codex usage live: asked every usageSeconds while a Codex job works, not while idle' ($idleAsked -eq 1 -and $script:CxAsked.Count -eq 2) "$idleAsked $($script:CxAsked.Count)"
-    # and again once a window's reset passes
-    $cl.CodexTriedAt = Get-Date
-    $cl.CodexLive = [pscustomobject]@{ Windows = @([pscustomobject]@{ Label = '5h'; Percent = 100; ResetsAt = (Get-Date).AddSeconds(-10); Severity = '' }); At = (Get-Date).AddMinutes(-3); Plan = 'plus' }
-    $null = & $cxOf $cl $false
-    Check 'codex usage live: asked again once a window''s reset passes' ($script:CxAsked.Count -eq 3) "$($script:CxAsked.Count)"
-
-    # no codex, no home, too old: no news - the rollout kept, nothing
-    # logged, nothing said, and not asked again for half an hour
-    $script:ChatOverlayCodexUsageSeam = { param($h) $script:CxAsked.Add([string]$h); @{ Ok = $false; Why = 'codex app-server: no codex CLI'; Quiet = $true } }
-    $cq2 = & $newCx
-    $cq2U = & $cxOf $cq2 $false
-    $cxLog = Join-Path $script:ChatqLogDir 'overlay.log'
-    $cxQuiet = -not (Test-Path -LiteralPath $cxLog) -or -not (Select-String -LiteralPath $cxLog -SimpleMatch 'codex usage' -Quiet)
-    $cqHold = ($cq2.CodexHoldUntil - (Get-Date)).TotalMinutes
-    Check 'codex usage live: a quiet failure keeps the rollout''s figure, logs and says nothing, and waits 30 minutes' (
-        $cq2U.source -eq 'rollout' -and -not $cq2.CodexWhy -and $cxQuiet -and $cqHold -gt 29 -and $cqHold -le 30) "$($cq2U.source) $($cq2.CodexWhy) $cqHold"
-
-    # any other failure: logged, said with the last answer, 2 then 4 minutes
-    $script:ChatOverlayCodexUsageSeam = $cxOkSeam
-    $cf2 = & $newCx
-    $null = & $cxOf $cf2 $false
-    $script:ChatOverlayCodexUsageSeam = { param($h) $script:CxAsked.Add([string]$h); @{ Ok = $false; Why = 'codex app-server: timed out'; Quiet = $false } }
-    $cf2.CodexTriedAt = $null
-    $cf2U = & $cxOf $cf2 $false
-    $cfH1 = ($cf2.CodexHoldUntil - (Get-Date)).TotalMinutes
-    $cfSt = Get-ChatOverlayUsageStatus $cf2U $false $null $cf2.CodexHoldUntil (Get-Date)
-    $cf2.CodexHoldUntil = (Get-Date).AddSeconds(-1)
-    $cf2.CodexTriedAt = $null
-    $null = & $cxOf $cf2 $false
-    $cfH2 = ($cf2.CodexHoldUntil - (Get-Date)).TotalMinutes
-    $cxLogged = (Test-Path -LiteralPath $cxLog) -and (Select-String -LiteralPath $cxLog -SimpleMatch 'codex usage: codex app-server: timed out' -Quiet)
-    Check 'codex usage live: a failure is logged, said after the last answer with its retry, and waits 2 then 4 minutes' (
-        $cf2U.source -eq 'live' -and $cf2.CodexWhy -like '*timed out' -and $cfSt -match '^\d\d:\d\d, retry \d\d:\d\d$' -and $cxLogged -and
-        $cfH1 -gt 1.9 -and $cfH1 -le 2 -and $cfH2 -gt 3.9 -and $cfH2 -le 4 -and $cf2.CodexFails -eq 2) "$($cf2U.source) $cfSt $cfH1 $cfH2 $($cf2.CodexFails)"
-    # the refresh button lifts that wait: a click is how to say codex is there now
-    $cf2.CodexTriedAt = (Get-Date).AddMinutes(-1)
-    Request-ChatOverlayUsageRefresh $cf2
-    Check 'codex usage live: the refresh button clears the wait and asks on the next pass' (
-        $cf2.CodexHoldUntil -eq [datetime]::MinValue -and $null -eq $cf2.CodexTriedAt) "$($cf2.CodexHoldUntil) $($cf2.CodexTriedAt)"
-
-    # -CodexUsage off: never asked, and a live figure from before not shown
-    $script:ChatOverlayCodexUsageSeam = $cxOkSeam
-    $cOffX = & $newCx
-    $cOffX.Config.codexUsage = $false
-    $cOffX.CodexLive = [pscustomobject]@{ Windows = $cxMonth; At = (Get-Date); Plan = 'free' }
-    $askedBefore = $script:CxAsked.Count
-    $cOffU = & $cxOf $cOffX $true
-    Check 'codex usage live off: never asked, the rollout alone' ($script:CxAsked.Count -eq $askedBefore -and $cOffU.source -eq 'rollout') "$($script:CxAsked.Count) $($cOffU.source)"
-
-    # a restart keeps the last answer, and does not ask again at once
-    $cxKeep = & $newCx
-    $cxKeepU = @(Update-ChatOverlayUsage $cxKeep $false)
-    [System.IO.File]::WriteAllText($script:ChatOverlayPath, ([pscustomobject]@{ header = [pscustomobject]@{ usage = $cxKeepU } } | ConvertTo-Json -Depth 6 -Compress), $utf8)
-    $cxR = New-ChatOverlayContext
-    $cxR.Config.liveUsage = $false
-    Restore-ChatOverlayUsage $cxR
-    # one started under another CODEX_HOME: that account's figure is not its own
-    $cxROther = New-ChatOverlayContext -CodexHome (Join-Path $sb 'codex-restore-other')
-    $cxROther.Config.liveUsage = $false
-    Restore-ChatOverlayUsage $cxROther
-    # ... and with both live flags off, the figures held are still taken back
-    $cxBoth = New-ChatOverlayContext
-    $cxBoth.Config.liveUsage = $false
-    $cxBoth.Config.codexUsage = $false
-    Restore-ChatOverlayUsage $cxBoth
-    # a snapshot of 1.6.8 (entries with no spentAt) holds no figure
-    $cxOld = @($cxKeepU | ForEach-Object { $e = $_ | ConvertTo-Json -Depth 6 -Compress | ConvertFrom-Json; $e.PSObject.Properties.Remove('spentAt'); $e })
-    [System.IO.File]::WriteAllText($script:ChatOverlayPath, ([pscustomobject]@{ header = [pscustomobject]@{ usage = $cxOld } } | ConvertTo-Json -Depth 6 -Compress), $utf8)
-    $cxOldR = New-ChatOverlayContext
-    Restore-ChatOverlayUsage $cxOldR
-    Remove-Item -LiteralPath $script:ChatOverlayPath -Force -EA SilentlyContinue
-    $cxKeepLive = @($cxKeepU | Where-Object { $_.provider -eq 'Codex' })[0]
-    Check 'codex usage live: a restart keeps the last answer and its plan, and counts it as asked' (
-        $cxR.CodexLive -and @($cxR.CodexLive.Windows)[0].Label -eq 'month' -and @($cxR.CodexLive.Windows)[0].Percent -eq 7 -and $cxR.CodexLive.Plan -eq 'free' -and
-        $cxR.CodexTriedAt -and [Math]::Abs(($cxR.CodexTriedAt - $cxKeep.CodexLive.At).TotalSeconds) -lt 1) "$($cxR.CodexLive | ConvertTo-Json -Depth 4 -Compress)"
-    Check 'usage spentAt: every entry carries it, and a restart takes the saved entries as the figures held (also with both live flags off; not Codex''s of another home, nor an entry with no spentAt)' (
-        $cxKeepLive.PSObject.Properties['spentAt'] -and $cxR.Spent.ContainsKey('Codex') -and [int64]$cxR.Spent['Codex'].at -eq [int64]$cxKeepLive.at -and
-        $cxBoth.Spent.ContainsKey('Codex') -and -not $cxROther.Spent.ContainsKey('Codex') -and $cxOldR.Spent.Count -eq 0) "$($cxR.Spent.Keys -join ',') / $($cxBoth.Spent.Keys -join ',') / $($cxOldR.Spent.Keys -join ',')"
-    Check 'codex usage live: the answer names the home it was asked under, and a restart under another home leaves it' (
-        $cxKeepLive.source -eq 'live' -and $cxKeepLive.home -eq $cxKeep.CodexHome -and $null -eq $cxROther.CodexLive -and $null -eq $cxROther.CodexTriedAt) (
-        "$($cxKeepLive.home) / $($cxROther.CodexLive | ConvertTo-Json -Depth 4 -Compress)")
-}
-finally { $script:ChatOverlayCodexUsageSeam = $cxSeamWas }
-# the real answer carried Retry-After: 2867, read as $null through .Delta.Value
-Add-Type -AssemblyName System.Net.Http
-# 429 has no name in .NET Framework's HttpStatusCode, and PowerShell will not cast to it
-$s429 = [Enum]::ToObject([System.Net.HttpStatusCode], 429)
-$resp = [System.Net.Http.HttpResponseMessage]::new($s429)
-$resp.Headers.RetryAfter = [System.Net.Http.Headers.RetryConditionHeaderValue]::new([TimeSpan]::FromSeconds(2867))
-$resp2 = [System.Net.Http.HttpResponseMessage]::new($s429)
-$resp2.Headers.RetryAfter = [System.Net.Http.Headers.RetryConditionHeaderValue]::new([DateTimeOffset]::UtcNow.AddSeconds(600))
-$raD = Get-ChatqRetryAfter $resp
-$raT = Get-ChatqRetryAfter $resp2
-Check 'Retry-After read, as seconds or as a date' ($raD -eq 2867 -and $raT -gt 590 -and $raT -le 600 -and $null -eq (Get-ChatqRetryAfter ([System.Net.Http.HttpResponseMessage]::new($s429)))) "$raD $raT"
-$cu = New-ChatOverlayContext
-$script:ChatOverlayUsageSeam = { @{ Ok = $false; Status = 429; Why = 'the usage endpoint answered 429'; RetryAfter = 2867 } }
-$null = Update-ChatOverlayUsage $cu $true
-$heldTo = $cu.HoldUntil
-Request-ChatOverlayUsageRefresh $cu
-Check 'a named wait is kept, refresh button or not, and shown with its end' ($heldTo -gt (Get-Date).AddMinutes(47) -and $cu.HoldUntil -eq $heldTo -and $cu.HoldKind -eq 'server' -and $cu.LiveWhy -like 'rate-limited until *') "$heldTo $($cu.LiveWhy)"
-# shown on the panel with the last live figure up, not only over the cached one
-$liveU = ConvertTo-ChatOverlayUsage 'Claude' 'live' ([pscustomobject]@{ Windows = @([pscustomobject]@{ Label = '5h'; Percent = 60; ResetsAt = $null; Severity = 'normal' }); At = (Get-Date).AddMinutes(-2) }) (Get-Date) $cu.LiveWhy @{}
-$liveSt = Get-ChatOverlayUsageStatus $liveU $false $null $cu.HoldUntil (Get-Date)
-Check 'the panel says so over the last live figure too: its time, and when it asks again' ($liveSt -match '^\d\d:\d\d, retry \d\d:\d\d$') "$liveSt"
-$liveOld = [pscustomobject]@{ Windows = @([pscustomobject]@{ Label = '5h'; Percent = 60; ResetsAt = $null; Severity = 'normal' }); At = (Get-Date).AddMinutes(-16) }
-Check 'a live figure 16 minutes old is not stale while idle asks are 15 apart' (-not (ConvertTo-ChatOverlayUsage 'Claude' 'live' $liveOld (Get-Date) $null @{} 20).stale -and (ConvertTo-ChatOverlayUsage 'Claude' 'cache' $liveOld (Get-Date) $null @{}).stale)
-$cOff = New-ChatOverlayContext
-$cOff.Config.liveUsage = $false
-$cOff.Live = [pscustomobject]@{ Windows = @([pscustomobject]@{ Label = '5h'; Percent = 99; ResetsAt = $null; Severity = 'normal' }); At = (Get-Date) }
-$offU = @(@(Update-ChatOverlayUsage $cOff $true) | Where-Object { $_.provider -eq 'Claude' })[0]
-Check 'live usage off: the cache only, never a live figure from before' (-not $offU -or $offU.source -eq 'cache') "$($offU.source)"
-# a restart keeps the last live figure and the named wait
-$cu.Live = [pscustomobject]@{ Windows = @([pscustomobject]@{ Label = '5h'; Percent = 81; ResetsAt = (Get-Date).AddMinutes(70); Severity = 'warning' }); At = (Get-Date).AddMinutes(-3) }
-$cu.Cache = $null
-$script:ChatOverlayUsageSeam = $null
-$cuSnap = [pscustomobject]@{ header = [pscustomobject]@{ usage = @(Update-ChatOverlayUsage $cu $true); usageWhy = $cu.LiveWhy; liveHold = (ConvertTo-ChatOverlayMs $cu.HoldUntil) } }
-[System.IO.File]::WriteAllText($script:ChatOverlayPath, ($cuSnap | ConvertTo-Json -Depth 6 -Compress), $utf8)
-$cr = New-ChatOverlayContext
-Restore-ChatOverlayUsage $cr
-$crU = @(@(Update-ChatOverlayUsage $cr $true) | Where-Object { $_.provider -eq 'Claude' })[0]
-Check 'a restart keeps the last live figure and the wait the endpoint named' ($crU.source -eq 'live' -and @($crU.windows)[0].percent -eq 81 -and $cr.HoldKind -eq 'server' -and
-    [Math]::Abs(($cr.HoldUntil - $heldTo).TotalSeconds) -lt 2 -and -not $cr.Fetch) "$($crU.source) $(@($crU.windows)[0].percent) $($cr.HoldUntil)"
-Remove-Item -LiteralPath $script:ChatOverlayPath -Force -EA SilentlyContinue
-# the token: read, never written anywhere - not even into the log of a failure
-$cred = Join-Path $claudeHome '.credentials.json'
-$tokSecret = 'sk-ant-oat01-must-never-be-logged'
-[System.IO.File]::WriteAllText($cred, ('{"claudeAiOauth":{"accessToken":"' + $tokSecret + '","expiresAt":' + $nowMs + '}}'), $utf8)
-$tk = Get-ChatqClaudeToken $claudeHome
-Check 'an expired login is not used' (-not $tk.Token -and $tk.Auth)
-[System.IO.File]::WriteAllText($cred, ('{"claudeAiOauth":{"accessToken":"' + $tokSecret + '","expiresAt":' + ($nowMs + 3600000) + '}}'), $utf8)
-$script:ChatOverlayUsageSeam = $null
-$urlWas = $script:ChatOverlayUsageUrl
-$script:ChatOverlayUsageUrl = 'http://127.0.0.1:9/api/oauth/usage'
-$cu = New-ChatOverlayContext
-$null = Update-ChatOverlayUsage $cu $true -WaitMs 15000
-$script:ChatOverlayUsageUrl = $urlWas
-$olog = [System.IO.File]::ReadAllText((Join-Path $script:ChatqLogDir 'overlay.log'), $utf8)
-Check 'a failed ask is logged, the token never' ($cu.LiveWhy -and $olog -like '*usage:*' -and $olog -notlike "*$tokSecret*" -and -not (Select-String -LiteralPath (Get-ChildItem -LiteralPath $script:ChatqData -Recurse -File).FullName -SimpleMatch $tokSecret -List)) $cu.LiveWhy
-Remove-Item -LiteralPath $cred -Force
-
-# the Recent list: the newest chats not open, from a Claude home of its own -
-# a side transcript, an empty one, one with no folder and one whose folder is
-# gone among them, and files that are not chats. The slice set wide, so a
-# slow machine never cuts a build short but where that is the point.
-$sliceWas = $script:ChatOverlaySliceMs
-$script:ChatOverlaySliceMs = 60000
-$rcHome = Join-Path $sb 'recent-home'
-# $sb, not $work: $work names a test screen by now
-$rcProj = Join-Path $sb 'projR'
-$null = New-Item -ItemType Directory -Path $rcProj -Force
-$rcDir = Join-Path (Join-Path $rcHome 'projects') (Get-Slug $rcProj)
-$null = New-Item -ItemType Directory -Path $rcDir -Force
-$rcCwd = ',"cwd":' + (ConvertTo-Json $rcProj)
-function RcUser([string]$Text, [string]$Extra = '', [string]$Cwd = $rcCwd) { '{"type":"user"' + $Extra + $Cwd + ',"message":{"role":"user","content":"' + $Text + '"}}' }
-function New-RecentChat([string]$Id, [string[]]$Lines, [double]$MinutesAgo, [string]$Dir = $rcDir) {
-    $null = New-Item -ItemType Directory -Path $Dir -Force
-    $p = Join-Path $Dir "$Id.jsonl"
-    [System.IO.File]::WriteAllText($p, ($Lines -join "`n") + "`n", $utf8)
-    [System.IO.File]::SetLastWriteTime($p, (Get-Date).AddMinutes(-$MinutesAgo))
-    return $p
-}
-$idR1 = '0b0b0b0b-0b0b-40b0-80b0-0b0b0b0b0b01'
-$idR2 = '0b0b0b0b-0b0b-40b0-80b0-0b0b0b0b0b02'
-$idR3 = '0b0b0b0b-0b0b-40b0-80b0-0b0b0b0b0b03'
-$idR4 = '0b0b0b0b-0b0b-40b0-80b0-0b0b0b0b0b04'
-$idRLive = '0b0b0b0b-0b0b-40b0-80b0-0b0b0b0b0b05'
-$idRSide = '0b0b0b0b-0b0b-40b0-80b0-0b0b0b0b0b06'
-$idREmpty = '0b0b0b0b-0b0b-40b0-80b0-0b0b0b0b0b07'
-$idRNoCwd = '0b0b0b0b-0b0b-40b0-80b0-0b0b0b0b0b08'
-$idRGone = '0b0b0b0b-0b0b-40b0-80b0-0b0b0b0b0b09'
-$null = New-RecentChat $idRLive @((RcUser 'open right now'), (OvReply)) 0.5
-$pR1 = New-RecentChat $idR1 @((RcUser 'ask one'), (OvReply), (OvLast 'ask one'), (OvTitle 'Newest recent'), (OvTail)) 1
-$null = New-RecentChat $idRSide @((RcUser 'a subagent''s ask' ',"isSidechain":true'), (OvReply)) 2
-$null = New-RecentChat $idREmpty @((OvTitle 'A ghost'), ('{"type":"mode","mode":"default"' + $rcCwd + '}')) 3
-$null = New-RecentChat $idRNoCwd @((OvUser 'no folder named'), (OvReply)) 4
-$null = New-RecentChat $idR2 @((RcUser 'rename ask'), (OvReply), (OvTitle 'Auto title'),
-    ([ordered]@{ type = 'custom-title'; customTitle = 'Renamed recent'; sessionId = $idR2 } | ConvertTo-Json -Compress)) 5
-$null = New-RecentChat $idRGone @((RcUser 'its folder went' '' (',"cwd":' + (ConvertTo-Json (Join-Path $sb 'no-such-folder')))), (OvReply)) 6
-$pR3 = New-RecentChat $idR3 @((RcUser '<command-name>/clear</command-name>'), (RcUser 'the first real ask'), (OvReply)) 10
-$null = New-RecentChat $idR4 @((RcUser 'oldest ask'), (OvReply), (OvTitle 'Oldest recent')) 20
-# not chats: a name that is no session id, and one a folder down
-[System.IO.File]::WriteAllText((Join-Path $rcDir 'notes.jsonl'), ((RcUser 'notes') + "`n"), $utf8)
-$null = New-RecentChat '0b0b0b0b-0b0b-40b0-80b0-0b0b0b0b0b10' @((RcUser 'a subagent file'), (OvReply)) 0 (Join-Path $rcDir "$idR1\subagents")
-$rc = New-ChatOverlayContext $rcHome
-$script:ChatOverlayRecentReads = 0
-Update-ChatOverlayRecent $rc @($idRLive)
-$rcL = @($rc.Recent)
-$rcOf = { param($l, $id) @($l | Where-Object { $_.sessionId -eq $id })[0] }
-Check 'recent: newest first, the open one, a side transcript, an empty one and ones with no folder left out' (
-    (@($rcL | ForEach-Object { $_.sessionId }) -join ',') -eq "$idR1,$idR2,$idR3,$idR4") (@($rcL | ForEach-Object { $_.sessionId }) -join ',')
-$r1r = & $rcOf $rcL $idR1
-Check 'recent: titled as an open row is - a rename, Claude''s own title, else the first real prompt - and its folder from the head' (
-    $r1r.title -eq 'Newest recent' -and (& $rcOf $rcL $idR2).title -eq 'Renamed recent' -and (& $rcOf $rcL $idR3).title -eq 'the first real ask' -and
-    $r1r.cwd -eq $rcProj -and $r1r.project -eq 'projR' -and $r1r.key -eq "recent:$idR1" -and $r1r.kind -eq 'recent' -and $r1r.provider -eq 'claude' -and
-    $r1r.status -eq 'recent' -and [Math]::Abs([int64]$r1r.since - [DateTimeOffset]::new((Get-Item -LiteralPath $pR1).LastWriteTime).ToUnixTimeMilliseconds()) -lt 1000) (
-    ($rcL | ForEach-Object { "$($_.title) @ $($_.cwd)" }) -join ' | ')
-# a chat opened and closed again: written a minute ago, by records with no
-# time, but it last said anything 30 minutes ago - its time that, and below
-# one that said something 5 minutes ago
-$rsHome = Join-Path $sb 'recent-said-home'
-$rsDir = Join-Path (Join-Path $rsHome 'projects') (Get-Slug $rcProj)
-$idRS1 = '0b0b0b0b-0b0b-40b0-80b0-0b0b0b0b0b11'
-$idRS2 = '0b0b0b0b-0b0b-40b0-80b0-0b0b0b0b0b12'
-$tRS = (Get-Date).AddMinutes(-30)
-$null = New-RecentChat $idRS1 @((RcUser 'reopened ask' (OvStamp $tRS)), ('{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}' + (OvStamp $tRS) + '}'),
-    (OvLast 'reopened ask'), '{"type":"cost-state","sessionId":"x"}') 1 $rsDir
-$null = New-RecentChat $idRS2 @((RcUser 'recent ask' (OvStamp (Get-Date).AddMinutes(-5))), (OvReply)) 5 $rsDir
-$rs = New-ChatOverlayContext $rsHome
-Update-ChatOverlayRecent $rs @()
-$rsL = @($rs.Recent)
-$rs1 = & $rcOf $rsL $idRS1
-Check 'recent: a chat only opened since is as old as what it last said, and listed by that' (
-    (@($rsL | ForEach-Object { $_.sessionId }) -join ',') -eq "$idRS2,$idRS1" -and [Math]::Abs([int64]$rs1.since - [DateTimeOffset]::new($tRS).ToUnixTimeMilliseconds()) -lt 1000) (
-    "$(@($rsL | ForEach-Object { $_.sessionId }) -join ',') / $($rs1.since)")
-$reads1 = $script:ChatOverlayRecentReads
-$rcAt1 = $rc.RecentAt
-Update-ChatOverlayRecent $rc @($idRLive)
-$sameMinute = $rc.RecentAt -eq $rcAt1 -and $script:ChatOverlayRecentReads -eq $reads1
-# a minute on: built, and listed, again
-$rc.RecentAt = [datetime]::MinValue
-$rc.RecentListAt = [datetime]::MinValue
-Update-ChatOverlayRecent $rc @($idRLive)
-$reads2 = $script:ChatOverlayRecentReads - $reads1
-[System.IO.File]::AppendAllText($pR3, ((OvTitle 'Now titled') + "`n"), $utf8)
-[System.IO.File]::SetLastWriteTime($pR3, (Get-Date).AddMinutes(-10))
-$rc.RecentAt = [datetime]::MinValue
-$rc.RecentListAt = [datetime]::MinValue
-Update-ChatOverlayRecent $rc @($idRLive)
-$reads3 = $script:ChatOverlayRecentReads - $reads1 - $reads2
-Check 'recent: not built again within the minute; after it, only a transcript that moved is read again' (
-    $sameMinute -and $reads2 -eq 0 -and $reads3 -eq 1 -and (& $rcOf @($rc.Recent) $idR3).title -eq 'Now titled' -and @($rc.Recent).Count -eq 4) "$sameMinute $reads1 $reads2 $reads3"
-# a build that goes on before the minute is out - one a slice cut short -
-# works from the listing it has; a changed set of open chats lists again
-$lists0 = $script:ChatOverlayRecentLists
-$rc.RecentAt = [datetime]::MinValue
-Update-ChatOverlayRecent $rc @($idRLive)
-$listKept = $script:ChatOverlayRecentLists -eq $lists0
-$rc.RecentAt = [datetime]::MinValue
-$rc.RecentListAt = (Get-Date).AddSeconds(-61)
-Update-ChatOverlayRecent $rc @($idRLive)
-$listAged = $script:ChatOverlayRecentLists -eq $lists0 + 1
-Update-ChatOverlayRecent $rc @($idRLive, $idR4)
-$listLive = $script:ChatOverlayRecentLists -eq $lists0 + 2
-Check 'recent: the listing kept between builds - taken again a minute on, or when the open chats change' ($listKept -and $listAged -and $listLive) "$listKept $listAged $listLive"
-Update-ChatOverlayRecent $rc @()
-Check 'recent: a chat that closes is in it at once, not a minute on' (@($rc.Recent)[0].sessionId -eq $idRLive -and @($rc.Recent).Count -eq 5) (@($rc.Recent | ForEach-Object { $_.sessionId }) -join ',')
-$rcCap = New-ChatOverlayContext $rcHome
-$rcCap.Config.recent = 2
-Update-ChatOverlayRecent $rcCap @($idRLive)
-$rcOff = New-ChatOverlayContext $rcHome
-$rcOff.Config.recent = 0
-$readsOff = $script:ChatOverlayRecentReads
-Update-ChatOverlayRecent $rcOff @()
-Check 'recent: as many as overlay.recent says; 0 is off, nothing read' (
-    (@($rcCap.Recent | ForEach-Object { $_.sessionId }) -join ',') -eq "$idR1,$idR2" -and -not @($rcOff.Recent).Count -and $script:ChatOverlayRecentReads -eq $readsOff) (@($rcCap.Recent | ForEach-Object { $_.sessionId }) -join ',')
-# the Windows panel's pool (RecentPool): the most overlay.recent takes built
-# whatever it says, 0 too - the first overlay.recent Recent, the rest
-# RecentMore - and split again at a count changed, nothing read for it.
-# Without the pool there is no more.
-$rcIds = { param($l) @($l | ForEach-Object { $_.sessionId }) -join ',' }
-$rcPool = New-ChatOverlayContext $rcHome
-$rcPool.RecentPool = $true
-$rcPool.Config.recent = 2
-Update-ChatOverlayRecent $rcPool @($idRLive)
-$poolA = (& $rcIds $rcPool.Recent) -eq "$idR1,$idR2" -and (& $rcIds $rcPool.RecentMore) -eq "$idR3,$idR4"
-$readsPool = $script:ChatOverlayRecentReads
-$listsPool = $script:ChatOverlayRecentLists
-$rcPool.Config.recent = 3
-Update-ChatOverlayRecent $rcPool @($idRLive)
-$poolB = (& $rcIds $rcPool.Recent) -eq "$idR1,$idR2,$idR3" -and (& $rcIds $rcPool.RecentMore) -eq $idR4
-$rcPool.Config.recent = 0
-Update-ChatOverlayRecent $rcPool @($idRLive)
-$poolC = -not @($rcPool.Recent).Count -and (& $rcIds $rcPool.RecentMore) -eq "$idR1,$idR2,$idR3,$idR4" -and
-    $script:ChatOverlayRecentReads -eq $readsPool -and $script:ChatOverlayRecentLists -eq $listsPool
-$rcPool0 = New-ChatOverlayContext $rcHome
-$rcPool0.RecentPool = $true
-$rcPool0.Config.recent = 0
-Update-ChatOverlayRecent $rcPool0 @($idRLive)
-$poolD = -not @($rcPool0.Recent).Count -and (& $rcIds $rcPool0.RecentMore) -eq "$idR1,$idR2,$idR3,$idR4" -and $rcPool0.RecentSig -like '20|*'
-Check 'recent: with the pool, 20 built - overlay.recent of them Recent, the rest RecentMore - split again as the count changes with nothing read; 0 too' (
-    $poolA -and $poolB -and $poolC -and $poolD) "$poolA $poolB $poolC $poolD / $(& $rcIds $rcPool.Recent) | $(& $rcIds $rcPool.RecentMore) / $($rcPool0.RecentSig)"
-Check 'recent: without the pool, no more past overlay.recent' (-not @($rcCap.RecentMore).Count -and -not @($rcOff.RecentMore).Count -and @($rcCap.Recent).Count -eq 2) ''
-# a slice spent before any transcript is read - by the listing, say: each
-# build still reads one, and the next pass goes on at once from the same
-# listing, until the list is whole
-$script:ChatOverlaySliceMs = -1
-$rcCut = New-ChatOverlayContext $rcHome
-$readsCut = $script:ChatOverlayRecentReads
-$listsCut = $script:ChatOverlayRecentLists
-Update-ChatOverlayRecent $rcCut @($idRLive)
-$cutShort = (@($rcCut.Recent | ForEach-Object { $_.sessionId }) -join ',') -eq $idR1 -and $rcCut.RecentAt -eq [datetime]::MinValue -and
-    $script:ChatOverlayRecentReads - $readsCut -eq 1
-$cutPasses = 1
-while ($rcCut.RecentAt -eq [datetime]::MinValue -and $cutPasses -lt 20) { Update-ChatOverlayRecent $rcCut @($idRLive); $cutPasses++ }
-$script:ChatOverlaySliceMs = 60000
-$cutOn = (@($rcCut.Recent | ForEach-Object { $_.sessionId }) -join ',') -eq "$idR1,$idR2,$idR3,$idR4" -and $script:ChatOverlayRecentLists - $listsCut -eq 1 -and
-    $cutPasses -eq $script:ChatOverlayRecentReads - $readsCut
-Check 'recent: a build past its slice stops with one transcript read, and each pass goes on from the same listing' ($cutShort -and $cutOn) (
-    "$cutShort $cutOn passes $cutPasses reads $($script:ChatOverlayRecentReads - $readsCut) lists $($script:ChatOverlayRecentLists - $listsCut) / " + (@($rcCut.Recent | ForEach-Object { $_.sessionId }) -join ','))
-# a chat's folder deleted after it was read: out at the first build once
-# what was known of it is old, and back once the folder is made again -
-# neither reading the transcript again. Within that time a folder is asked
-# no more: every build had asked every one, on the panel's thread.
-$rcLater = Join-Path $sb 'projLater'
-$null = New-Item -ItemType Directory -Path $rcLater -Force
-$idRL = '0b0b0b0b-0b0b-40b0-80b0-0b0b0b0b0b12'
-$pRL = New-RecentChat $idRL @((RcUser 'its folder goes later' '' (',"cwd":' + (ConvertTo-Json $rcLater))), (OvReply)) 0.8
-$script:FolderAsks = [System.Collections.Generic.List[string]]::new()
-$script:ChatOverlayFolderSeam = { param($p) $script:FolderAsks.Add($p); Test-Path -LiteralPath $p -PathType Container }
-$fT0 = Get-Date
-$ttl = $script:ChatOverlayFolderTtlSeconds
-$rcF = New-ChatOverlayContext $rcHome
-Update-ChatOverlayRecent $rcF @($idRLive) $fT0
-$fIn = @($rcF.Recent)[0].sessionId -eq $idRL
-$asks0 = $script:FolderAsks.Count
-$readsF = $script:ChatOverlayRecentReads
-Remove-Item -LiteralPath $rcLater -Recurse -Force
-$rcF.RecentAt = [datetime]::MinValue
-Update-ChatOverlayRecent $rcF @($idRLive) $fT0.AddSeconds(30)
-$fHeld = @($rcF.Recent)[0].sessionId -eq $idRL -and $script:FolderAsks.Count -eq $asks0
-$rcF.RecentAt = [datetime]::MinValue
-Update-ChatOverlayRecent $rcF @($idRLive) $fT0.AddSeconds($ttl + 1)
-$fOut = -not @($rcF.Recent | Where-Object { $_.sessionId -eq $idRL }).Count -and @($rcF.Recent).Count -eq 4 -and $script:FolderAsks.Count -gt $asks0
-$null = New-Item -ItemType Directory -Path $rcLater -Force
-$rcF.RecentAt = [datetime]::MinValue
-Update-ChatOverlayRecent $rcF @($idRLive) $fT0.AddSeconds(2 * $ttl + 2)
-$fBack = @($rcF.Recent)[0].sessionId -eq $idRL -and $script:ChatOverlayRecentReads -eq $readsF
-Check 'recent: a folder asked once in a few minutes; one deleted since goes once that is up, and comes back with the folder' ($fIn -and $fHeld -and $fOut -and $fBack) "$fIn $fHeld $fOut $fBack asks $asks0/$($script:FolderAsks.Count)"
-Remove-Item -LiteralPath $pRL, $rcLater -Recurse -Force
-# a folder on another machine - a UNC path, a mapped network drive - is
-# never asked on the panel's thread: taken as there, Show-ChatFresh says if
-# it is not. Nor is a folder asked past the slice, where a read would stop.
-$idRU = '0b0b0b0b-0b0b-40b0-80b0-0b0b0b0b0b13'
-$idRQ = '0b0b0b0b-0b0b-40b0-80b0-0b0b0b0b0b14'
-$pRU = New-RecentChat $idRU @((RcUser 'on a share' '' (',"cwd":' + (ConvertTo-Json '\\nas\share\projU'))), (OvReply)) 0.7
-$pRQ = New-RecentChat $idRQ @((RcUser 'on a mapped drive' '' (',"cwd":' + (ConvertTo-Json 'Q:\projQ'))), (OvReply)) 0.75
-$script:ChatOverlayNetDriveSeam = { param($l) $l -eq 'Q' }
-$script:FolderAsks.Clear()
-$rcU = New-ChatOverlayContext $rcHome
-Update-ChatOverlayRecent $rcU @($idRLive)
-$uIds = @($rcU.Recent | ForEach-Object { $_.sessionId })
-$netOk = $uIds[0] -eq $idRU -and $uIds[1] -eq $idRQ -and -not @($script:FolderAsks | Where-Object { $_ -like '\\*' -or $_ -like 'Q:*' }).Count -and
-    (Test-ChatOverlayNetworkPath '//nas/share') -and -not (Test-ChatOverlayNetworkPath 'C:\x') -and -not (Test-ChatOverlayNetworkPath '/Users/x')
-# the slice spent: each build asks one folder or reads one transcript, and
-# the next goes on - the folders' asks counted as reads are
-$script:ChatOverlaySliceMs = -1
-$rcS = New-ChatOverlayContext $rcHome
-foreach ($f in @($rcU.RecentCache.Keys)) { $rcS.RecentCache[$f] = $rcU.RecentCache[$f] }
-Update-ChatOverlayRecent $rcS @($idRLive)
-$sliceAsk = $rcS.Folders -and $rcS.Folders.Count -eq 1 -and @($rcS.Recent).Count -eq 1 -and $rcS.RecentAt -eq [datetime]::MinValue
-$sPasses = 1
-while ($rcS.RecentAt -eq [datetime]::MinValue -and $sPasses -lt 20) { Update-ChatOverlayRecent $rcS @($idRLive); $sPasses++ }
-$sliceAsk = $sliceAsk -and @($rcS.Recent).Count -eq 5 -and $sPasses -eq 4
-$script:ChatOverlaySliceMs = 60000
-Remove-Item -LiteralPath $pRU, $pRQ -Force
-$script:ChatOverlayNetDriveSeam = $null
-$script:ChatOverlayFolderSeam = $null
-Check 'recent: a folder on a share or a mapped network drive never asked, and taken as there; folder asks counted against the slice' ($netOk -and $sliceAsk) "$netOk $sliceAsk / $($uIds -join ',') / $($script:FolderAsks -join ',')"
-# a build's time in the log only a quarter second past its slice, not past
-# 250 ms: one that spends its slice is past it as it stops, so every start
-# had a line. A folder that held one there still has it said, and a whole
-# build - cyberdeck -Print's, the phone board's - has no slice: 250 ms.
-# The first folder asked holds each build; the slice is 400 ms, so the one
-# that spent it has 200 ms to spare on a busy PC before it is logged.
-$tkLog = Join-Path $script:ChatqLogDir 'overlay.log'
-$tkLines = { @(if (Test-Path -LiteralPath $tkLog) { [System.IO.File]::ReadAllLines($tkLog, $utf8) | Where-Object { $_ -like '*the recent list: reading the transcripts and asking after their folders took over*' } }).Count }
-$tkRun = {
-    param([int]$HoldMs, [bool]$Whole)
-    foreach ($k in @($script:ChatOverlayLogSeen.Keys)) { if ($k -like 'the recent list: reading*') { $script:ChatOverlayLogSeen.Remove($k) } }
-    $script:TkAsks = 0
-    $script:TkHold = $HoldMs
-    $n0 = & $tkLines
-    $c = New-ChatOverlayContext $rcHome
-    $c.RecentWhole = $Whole
-    $sw = [System.Diagnostics.Stopwatch]::StartNew()
-    Update-ChatOverlayRecent $c @($idRLive)
-    [pscustomobject]@{ Ms = $sw.ElapsedMilliseconds; Lines = (& $tkLines) - $n0; Cut = $c.RecentAt -eq [datetime]::MinValue }
-}
-$script:ChatOverlayFolderSeam = { param($p) if (-not $script:TkAsks++) { Start-Sleep -Milliseconds $script:TkHold }; Test-Path -LiteralPath $p -PathType Container }
-$script:ChatOverlaySliceMs = 400
-$tkSpent = & $tkRun 450 $false   # past its slice as it stops, not 250 ms past it
-$tkHeld = & $tkRun 900 $false    # held 500 ms past it
-$tkWhole = & $tkRun 300 $true
-$script:ChatOverlaySliceMs = 60000
-$script:ChatOverlayFolderSeam = $null
-Check 'recent: a build''s time logged only a quarter second past its slice - one that spent its slice is not, past 250 ms; one a folder held there is - and a whole build''s past 250 ms' (
-    $tkSpent.Cut -and $tkSpent.Ms -gt 250 -and $tkSpent.Lines -eq 0 -and $tkHeld.Cut -and $tkHeld.Lines -eq 1 -and -not $tkWhole.Cut -and $tkWhole.Lines -eq 1) (
-    @($tkSpent, $tkHeld, $tkWhole | ForEach-Object { "cut $($_.Cut) $($_.Ms) ms lines $($_.Lines)" }) -join ' / ')
-# in the snapshot, beside the rows: a chat just closed at its head, and no open one
-$idRS = '0b0b0b0b-0b0b-40b0-80b0-0b0b0b0b0b11'
-$slugO = Join-Path (Join-Path $claudeHome 'projects') (Get-Slug $projO)
-$cwdO = ',"cwd":' + (ConvertTo-Json $projO)
-$null = New-RecentChat $idRS @((RcUser 'closed ask' '' $cwdO), (OvReply), (OvTitle 'Closed a moment ago')) 0 $slugO
-$ctx.RecentAt = [datetime]::MinValue
-$ctx.RecentListAt = [datetime]::MinValue
-$snapR = Invoke-ChatOverlayCycle $ctx -Peek
-$openIds = @($snapR.rows | ForEach-Object { [string]$_.sessionId })
-Check 'the snapshot carries recent beside rows, not in them - its head the chat just closed, none that is open - and the view key has it' (
-    @($snapR.recent)[0].sessionId -eq $idRS -and @($snapR.recent)[0].stateText -eq 'now' -and -not @($snapR.rows | Where-Object { $_.kind -eq 'recent' }).Count -and
-    -not @($snapR.recent | Where-Object { $openIds -contains $_.sessionId }).Count -and $ctx.ViewSig -like "*`"recent`":*$idRS*") (@($snapR.recent | ForEach-Object { "$($_.sessionId) $($_.stateText)" }) -join ' | ')
-$prR = (@(Write-ChatOverlayPrint 6>&1 | ForEach-Object { "$_" }) -join '')
-Check '-Print lists them under the rows, as Recent' ($prR -like '*Recent*- projO  Closed a moment ago*') $prR
-# -Print is one pass with nothing drawn meanwhile: its Recent build keeps to
-# no slice, so the whole count is listed where a panel's pass stops at one
-$pS2 = New-RecentChat '0b0b0b0b-0b0b-40b0-80b0-0b0b0b0b0b15' @((RcUser 'closed two' '' $cwdO), (OvReply), (OvTitle 'Closed second')) 0 $slugO
-$pS3 = New-RecentChat '0b0b0b0b-0b0b-40b0-80b0-0b0b0b0b0b16' @((RcUser 'closed three' '' $cwdO), (OvReply), (OvTitle 'Closed third')) 0 $slugO
-$script:ChatOverlaySliceMs = -1
-$prW = (@(Write-ChatOverlayPrint 6>&1 | ForEach-Object { "$_" }) -join '')
-$script:ChatOverlaySliceMs = 60000
-Remove-Item -LiteralPath $pS2, $pS3 -Force
-Check '-Print lists the whole Recent count, past the slice a panel''s pass keeps to' (
-    $prW -like '*Closed second*' -and $prW -like '*Closed third*' -and $prW -like '*Closed a moment ago*') $prW
-# the Windows panel's pass (RecentPool): recentMore beside recent in the
-# snapshot, each aged as Recent's are
-$ctx.RecentPool = $true
-$recentWas = $ctx.Config.recent
-$ctx.Config.recent = 1
-$ctx.RecentAt = [datetime]::MinValue
-$ctx.RecentListAt = [datetime]::MinValue
-$snapP = Invoke-ChatOverlayCycle $ctx -Peek
-Check 'the snapshot carries recentMore beside recent - the pool past overlay.recent, each aged as Recent''s are' (
-    @($snapP.recent).Count -eq 1 -and @($snapP.recent)[0].sessionId -eq $idRS -and @($snapP.recentMore).Count -ge 1 -and @($snapP.recentMore).Count -le 19 -and
-    -not @($snapP.recentMore | Where-Object { -not $_.stateText -or $_.sessionId -eq $idRS }).Count -and $ctx.ViewSig -like '*"recentMore":*') (
-    @(@($snapP.recent) + @($snapP.recentMore) | ForEach-Object { "$($_.sessionId) $($_.stateText)" }) -join ' | ')
-# a VS Code tab with no process (extension.js writeTabs): a row of the pass,
-# its title from its transcript, and out of Recent at once
-$null = New-Item -ItemType Directory -Path $script:ChatOverlayOpenTabsDir -Force
-Write-OtFile $PID $otStart @([ordered]@{ sessionId = $idRS; cwd = $projO; label = 'tab label only' }) $script:ChatOverlayOpenTabsDir
-$ctx.TabsAt = [datetime]::MinValue
-$snapT = Invoke-ChatOverlayCycle $ctx -Peek
-$tabRow = @($snapT.rows | Where-Object { $_.key -eq "s:$idRS" })[0]
-Check 'a VS Code tab with no process: a row of the pass, titled from its transcript, with no pids - and out of Recent at once' (
-    $tabRow -and $tabRow.tab -and $tabRow.status -eq 'idle' -and $tabRow.where -eq 'vscode' -and $tabRow.title -eq 'Closed a moment ago' -and @($tabRow.pids).Count -eq 0 -and
-    $tabRow.project -eq 'projO' -and -not @(@($snapT.recent) + @($snapT.recentMore) | Where-Object { $_.sessionId -eq $idRS }).Count) (
-    "$($tabRow | ConvertTo-Json -Compress -Depth 4) / $(@(@($snapT.recent) + @($snapT.recentMore) | ForEach-Object { $_.sessionId }) -join ',')")
-# a Codex job's watch tab beside it: a row of the pass with no transcript
-# looked for - no text kept, nothing marked missing - and idle in the job's words
-$idCx = '0c0c0c0c-0c0c-40c0-80c0-0c0c0c0c0e01'
-Write-OtFile $PID $otStart @([ordered]@{ sessionId = $idRS; cwd = $projO; label = 'tab label only' },
-    [ordered]@{ sessionId = $idCx; cwd = $projO; label = 'codex tab'; provider = 'codex'; job = 'cxjob1'; state = 'failed'; title = 'Codex job title'; endedAt = ([DateTimeOffset]::UtcNow.AddMinutes(-4).ToUnixTimeMilliseconds()) }) $script:ChatOverlayOpenTabsDir
-$ctx.TabsAt = [datetime]::MinValue
-$snapCx = Invoke-ChatOverlayCycle $ctx -Peek
-$cxRow = @($snapCx.rows | Where-Object { $_.key -eq "s:$idCx" })[0]
-Check 'a Codex job''s watch tab in the pass: a row with its title and the job''s word, no transcript read for it - no text, no missing mark, and the Claude tab beside it unchanged' (
-    $cxRow -and $cxRow.provider -eq 'codex' -and $cxRow.tab -and $cxRow.title -eq 'Codex job title' -and $cxRow.watchJob -eq 'cxjob1' -and $cxRow.ended -eq 'failed' -and
-    $cxRow.stateText -match '^failed \d+m$' -and -not $ctx.Text.ContainsKey($idCx) -and -not $ctx.Missing.ContainsKey($idCx) -and
-    @($snapCx.rows | Where-Object { $_.key -eq "s:$idRS" }).Count -eq 1) ($cxRow | ConvertTo-Json -Compress -Depth 4)
-# the panel in a process of its own (Events set) is told the folders too,
-# as ui.windows beside ui.tabs - a window with no tab at all among them
-Write-OtFile $PID $otStart @() $script:ChatOverlayOpenTabsDir @($projO, 'C:\no\chat')
-$ctx.Events = [System.Collections.Generic.List[object]]::new()
-$ctx.TabsAt = [datetime]::MinValue
-$snapW = Invoke-ChatOverlayCycle $ctx -Peek
-$ctx.Events = $null
-Check 'ui.windows: every folder an open window holds, tab or none - always a list' (
-    $snapW.ui.windows -is [array] -and @($snapW.ui.windows).Count -eq 2 -and $snapW.ui.windows[0].window -eq 'projT' -and $snapW.ui.windows[0].cwd -eq $projO -and
-    $snapW.ui.windows[1].cwd -eq 'C:\no\chat' -and $snapW.ui.tabs -is [array] -and @($snapW.ui.tabs).Count -eq 0) ($snapW.ui | ConvertTo-Json -Compress -Depth 4)
-Remove-Item -LiteralPath (Join-Path $script:ChatOverlayOpenTabsDir "$PID.json") -Force
-$ctx.TabsAt = [datetime]::MinValue
-$ctx.RecentPool = $false
-$ctx.Config.recent = $recentWas
-$snapG = Invoke-ChatOverlayCycle $ctx -Peek
-Check 'the tab closed: its row goes and the chat is back in Recent; the pool off, no recentMore' (
-    -not @($snapG.rows | Where-Object { $_.sessionId -eq $idRS }).Count -and @($snapG.recent)[0].sessionId -eq $idRS -and -not @($snapG.recentMore).Count -and
-    -not $ctx.Text.ContainsKey($idRS)) (@($snapG.recent | ForEach-Object { $_.sessionId }) -join ',')
-# the macOS panel's collector: no Recent built - nothing there draws it -
-# while -Print, from a context of its own, still has it (just above)
-$cMac = New-ChatOverlayContext
-$cMac.WantRecent = $false
-$readsMac = $script:ChatOverlayRecentReads
-$listsMac = $script:ChatOverlayRecentLists
-$snapMac = Invoke-ChatOverlayCycle $cMac -Peek
-Check 'a collector that wants no Recent builds none: nothing listed or read, none in its snapshot' (
-    -not @($snapMac.recent).Count -and $script:ChatOverlayRecentReads -eq $readsMac -and $script:ChatOverlayRecentLists -eq $listsMac) "$(@($snapMac.recent).Count)"
-$script:ChatOverlaySliceMs = $sliceWas
 # an open chat nothing has titled shows its first real prompt - read line by
 # line, where every line had been read as one and none taken
 $idUT = '0a0a0a0a-0a0a-40a0-80a0-0a0a0a0a0a11'
@@ -2429,235 +1602,22 @@ $cxUT = New-ChatOverlayContext
 Update-ChatOverlayText $cxUT ([pscustomobject]@{ SessionId = $idUT; Cwd = $projO })
 Check 'an open chat nothing has titled shows its first real prompt, past a noisy one' ($cxUT.Text[$idUT].First -eq 'untitled first ask') "$($cxUT.Text[$idUT].First)"
 # recent: 5 unless set, 0 is off, held to 0 to 20
-Set-ChatOverlayConfig @{ recent = 0 }
+Set-OvConfig @{ recent = 0 }
 $rcOff = (Get-ChatOverlayConfig).recent
-Set-ChatOverlayConfig @{ recent = 50 }
+Set-OvConfig @{ recent = 50 }
 $rcHeld = (Get-ChatOverlayConfig).recent
-Set-ChatOverlayConfig @{ recent = 5 }
+Set-OvConfig @{ recent = 5 }
 Check 'recent: 0 is off, and held to 0 to 20 in config.json' ($rcOff -eq 0 -and $rcHeld -eq 20 -and (Get-ChatOverlayConfig).recent -eq 5) "$rcOff $rcHeld"
 
-# unread: a chat that finished a turn since it was last opened
+# unread: a row carries its chat's mark
 $uA = '0c0c0c0c-0c0c-40c0-80c0-0c0c0c0c0c01'
 $uB = '0c0c0c0c-0c0c-40c0-80c0-0c0c0c0c0c02'
-$uD = '0c0c0c0c-0c0c-40c0-80c0-0c0c0c0c0c03'
-$uE = { param($sid, $st) [pscustomobject]@{ SessionId = $sid; Pid = 1; Status = $st; Cwd = $projO; StatusUpdatedAt = 1 } }
-$cu8 = New-ChatOverlayContext
-Update-ChatOverlayUnread $cu8 @((& $uE $uA 'busy'), (& $uE $uB 'busy'), (& $uE $uD 'waiting'))
-$u1 = @($cu8.Unread.Keys).Count
-Update-ChatOverlayUnread $cu8 @((& $uE $uA 'idle'), (& $uE $uB 'idle'), (& $uE $uD 'idle'))
-$u2 = (@($cu8.Unread.Keys | Sort-Object) -join ',')
+$uE = { param($sid) [pscustomobject]@{ SessionId = $sid; Pid = 1; Status = 'idle'; Cwd = $projO; StatusUpdatedAt = 1 } }
 $uT = @{}
-foreach ($k in $uA, $uB, $uD) { $uT[$k] = @{ Path = 'x'; AiTitle = "t $k" } }
-$uR = @(Get-ChatOverlayRows -Sessions @((& $uE $uA 'idle'), (& $uE $uB 'idle')) -Texts $uT -Unread $cu8.Unread)
-$uRowsOk = @($uR | Where-Object { $_.unread }).Count -eq 2 -and -not @(Get-ChatOverlayRows -Sessions @((& $uE $uA 'idle')) -Texts $uT)[0].unread
-Check 'unread: working or waiting to idle marks a chat, and its row carries it; idle all along does not' (
-    $u1 -eq 0 -and $u2 -eq (@($uA, $uB, $uD | Sort-Object) -join ',') -and $uRowsOk) "$u1 / $u2 / $uRowsOk"
-Check 'the tray for a run''s live view asked for (16), and a print-mode run no job is (15) as before' (
-    (Get-ChatOverlayOpenBalloon 16) -eq 'A queued prompt is running in that chat - its live view opens in VS Code.' -and
-    (Get-ChatOverlayOpenBalloon 15) -eq 'A queued prompt is running in that chat - open it once it finishes.') "$(Get-ChatOverlayOpenBalloon 16)"
-# The open's end brings the chat's VS Code window to the front: picked from
-# VS Code's windows by title - its folder's name, or for a window with other
-# folders the name its tab file gives - and only ever one. Every window call
-# below is a stand-in, a desktop of handles; none here is real.
-$fw = { param($h, $t) [pscustomobject]@{ Handle = [int64]$h; Title = $t } }
-$fwA = & $fw 11 'notes.md - projO - Visual Studio Code'
-$fwP = & $fw 12 'a.ps1 - projP - Work - Visual Studio Code'
-$fwW = & $fw 13 'x - team (Workspace) - Visual Studio Code'
-$fwO = & $fw 14 'other - Visual Studio Code'
-$fwA2 = & $fw 15 'b.md - projO - Visual Studio Code'
-$projP = Join-Path $work 'projP'
-$selH = { param($w) if ($w) { [string]$w.Handle } else { '-' } }
-$sel = @(
-    (& $selH (Select-ChatCodeWindow -Cwd $projO -Windows @($fwO, $fwA, $fwW)))
-    (& $selH (Select-ChatCodeWindow -Cwd $projP -Windows @($fwP, $fwA) -Profiles @('Work')))
-    (& $selH (Select-ChatCodeWindow -Cwd $projP -Windows @($fwP, $fwA)))
-    (& $selH (Select-ChatCodeWindow -Cwd $projO -Windows @($fwA, $fwA2)))
-    (& $selH (Select-ChatCodeWindow -Cwd $projO -Windows @($fwA, $fwW) -Name 'team'))
-    (& $selH (Select-ChatCodeWindow -Cwd $projO -Windows @($fwA) -Name 'team'))
-    (& $selH (Select-ChatCodeWindow -Cwd $projO -Windows @($fwO, $fwW)))
-    (& $selH (Select-ChatCodeWindow -Cwd '' -Windows @($fwA)))) -join ','
-Check 'to the front: the one VS Code window on the chat''s folder, a profile''s name taken off; by its tab''s window name for one with other folders; two on folders of one name, or none, is none' (
-    $sel -eq '11,12,-,-,13,-,-,-') $sel
-$planT = @(foreach ($c in 0, 10, 15, 16, 20, 21, 25, 26, 30, 40, 41, 42, 43, 50, 1, -1) {
-        $pl = Get-ChatOverlayRaisePlan $c
-        if ($pl) { "$c=$($pl.By)/$($pl.Seconds)/$($pl.Words)" } else { "$c=-" }
-    }) -join ' '
-Check 'to the front: only the ends that showed the chat ask for its window - 15, 20, 30, 50 and a crash never; 25 and 26 by their tab''s name; 40-43 only a window there now; in front, each says what it did' (
-    $planT -eq '0=folder/5/0 10=folder/5/10 15=- 16=folder/5/16 20=- 21=folder/5/21 25=name/0/0 26=name/0/21 30=- 40=folder/0/0 41=folder/0/0 42=folder/0/21 43=folder/0/21 50=- 1=- -1=-') $planT
-$cu8.Unread.Remove($uA)
-Update-ChatOverlayUnread $cu8 @((& $uE $uA 'idle'), (& $uE $uB 'busy'), (& $uE $uD 'idle'))
-$uBusy = -not $cu8.Unread.ContainsKey($uA) -and -not $cu8.Unread.ContainsKey($uB) -and $cu8.Unread.ContainsKey($uD)
-Update-ChatOverlayUnread $cu8 @((& $uE $uA 'idle'), (& $uE $uB 'busy'))
-$uGone = @($cu8.Unread.Keys).Count -eq 0
-Check 'unread: cleared by working again, and by its session going' ($uBusy -and $uGone) "$uBusy $uGone"
-# not the chat in front as it finishes: its claude's chain of parents - the
-# VS Code window's extension host, then the Code.exe that owns the window;
-# a terminal's shell, then what draws it - against the window in front,
-# walked in one process snapshot a pass, taken only as a chat goes idle and
-# a chain is not known yet
-$uV = '0c0c0c0c-0c0c-40c0-80c0-0c0c0c0c0c04'
-$uW = '0c0c0c0c-0c0c-40c0-80c0-0c0c0c0c0c05'
-$uX = '0c0c0c0c-0c0c-40c0-80c0-0c0c0c0c0c06'
-$uY = '0c0c0c0c-0c0c-40c0-80c0-0c0c0c0c0c07'
-$uF = { param($sid, $procId, $st) [pscustomobject]@{ SessionId = $sid; Pid = $procId; ProcStart = 1; Status = $st; Cwd = $projO; StatusUpdatedAt = 1 } }
-# as Win32_Process has them: names with .exe, Explorer's in its own case
-$tP = { param($id, $par, $name, $start = $null) [pscustomobject]@{ ProcessId = $id; ParentProcessId = $par; Name = $name; CreationDate = $start } }
-$tAt = [datetime]'2026-01-01T10:00:00'
-$script:ProcList = @(
-    (& $tP 71 72 'claude.exe'), (& $tP 72 73 'Code.exe'), (& $tP 73 74 'Code.exe'), (& $tP 74 4 'pwsh.exe')
-    (& $tP 81 82 'claude.exe'), (& $tP 82 83 'pwsh.exe'), (& $tP 83 84 'WindowsTerminal.exe'), (& $tP 84 4 'Explorer.EXE')
-    # five hops up to what draws it: three was one short
-    (& $tP 91 92 'claude.exe'), (& $tP 92 93 'node.exe'), (& $tP 93 94 'bash.exe'), (& $tP 94 95 'bash.exe'), (& $tP 95 96 'tmux.exe')
-    (& $tP 96 97 'wsl.exe'), (& $tP 97 4 'WindowsTerminal.exe')
-    # a parent younger than its child: its pid used again
-    (& $tP 101 102 'claude.exe' $tAt), (& $tP 102 4 'pwsh.exe' $tAt.AddHours(1))
-)
-$script:TableAsks = [System.Collections.Generic.List[int]]::new()
-$script:TableFail = $false
-$script:TableSlowMs = 0
-$script:ChatProcessTableSeam = {
-    $script:TableAsks.Add(1)
-    if ($script:TableSlowMs) { Start-Sleep -Milliseconds $script:TableSlowMs }
-    if ($script:TableFail) { $null } else { $script:ProcList }
-}
-# no lookup one at a time any more: the old way's seam fails the test if asked
-$script:ChatParentSeam = { param($e) $script:TableAsks.Add(100); $null }
-$fg = 73
-$script:ChatForegroundSeam = { $fg }
-$all4 = { param($v, $w, $x, $y) @((& $uF $uV 71 $v), (& $uF $uW 81 $w), (& $uF $uX 91 $x), (& $uF $uY 101 $y)) }
-$cf = New-ChatOverlayContext
-Update-ChatOverlayUnread $cf (& $all4 'busy' 'busy' 'busy' 'busy')
-$fAsk0 = $script:TableAsks.Count
-Update-ChatOverlayUnread $cf (& $all4 'idle' 'idle' 'idle' 'idle')
-$fVs = -not $cf.Unread.ContainsKey($uV) -and $cf.Unread.ContainsKey($uW) -and $cf.Unread.ContainsKey($uX) -and $cf.Unread.ContainsKey($uY)
-$fChains = ($cf.Chains.Values | ForEach-Object { $_ -join '>' } | Sort-Object) -join ' '
-# four chains wanted, one snapshot taken
-$fAsk1 = $script:TableAsks.Count
-# again, with the terminal in front: nothing looked up twice
-$fg = 83
-Update-ChatOverlayUnread $cf (& $all4 'waiting' 'busy' 'busy' 'busy')
-Update-ChatOverlayUnread $cf (& $all4 'idle' 'idle' 'idle' 'idle')
-$fTerm = $cf.Unread.ContainsKey($uV) -and -not $cf.Unread.ContainsKey($uW) -and $script:TableAsks.Count -eq $fAsk1
-# the window five hops up in front
-$fg = 96
-Update-ChatOverlayUnread $cf (& $all4 'idle' 'idle' 'busy' 'idle')
-Update-ChatOverlayUnread $cf (& $all4 'idle' 'idle' 'idle' 'idle')
-$fFive = -not $cf.Unread.ContainsKey($uX) -and $script:TableAsks.Count -eq $fAsk1
-# nothing known in front: marked, as before this was asked; a process gone
-# takes its chain with it
-$fg = 0
-Update-ChatOverlayUnread $cf (& $all4 'busy' 'busy' 'busy' 'busy')
-Update-ChatOverlayUnread $cf (& $all4 'idle' 'idle' 'idle' 'idle')
-$fNone = @($cf.Unread.Keys).Count -eq 4 -and $script:TableAsks.Count -eq $fAsk1
-Update-ChatOverlayUnread $cf @((& $uF $uV 71 'idle'))
-$fPruned = @($cf.Chains.Keys).Count -eq 1
-# a snapshot that failed: marked, the chain not kept, and asked again the
-# next time - where a chain cut short by it had been kept for good
-$fg = 73
-$script:TableFail = $true
-$cg = New-ChatOverlayContext
-$gAsk = $script:TableAsks.Count
-Update-ChatOverlayUnread $cg @((& $uF $uV 71 'busy'))
-Update-ChatOverlayUnread $cg @((& $uF $uV 71 'idle'))
-$gFail = $cg.Unread.ContainsKey($uV) -and @($cg.Chains.Keys).Count -eq 0
-$script:TableFail = $false
-Update-ChatOverlayUnread $cg @((& $uF $uV 71 'busy'))
-Update-ChatOverlayUnread $cg @((& $uF $uV 71 'idle'))
-$gFail = $gFail -and -not $cg.Unread.ContainsKey($uV) -and @($cg.Chains.Keys).Count -eq 1 -and $script:TableAsks.Count -eq $gAsk + 2
-# a slow snapshot is logged, its time rounded down to a quarter second
-$script:TableSlowMs = 300
-$ch = New-ChatOverlayContext
-Update-ChatOverlayUnread $ch @((& $uF $uV 71 'busy'))
-Update-ChatOverlayUnread $ch @((& $uF $uV 71 'idle'))
-$script:TableSlowMs = 0
-$slowLog = [System.IO.File]::ReadAllText((Join-Path $script:ChatqLogDir 'overlay.log'), $utf8)
-$slowM = [regex]::Match($slowLog, 'the unread check: listing the processes took over (\d+) ms')
-$fSlow = $slowM.Success -and [int]$slowM.Groups[1].Value -ge 250 -and [int]$slowM.Groups[1].Value % 250 -eq 0
-$script:ChatProcessTableSeam = $null
-$script:ChatParentSeam = $script:SeamsAtStart.Parent
-$script:ChatForegroundSeam = { 0 }
-Check 'unread: not for a chat whose window is in front as it finishes - VS Code by its window''s Code.exe, a terminal by what draws it, five hops up' (
-    $fAsk0 -eq 0 -and $fVs -and $fChains -eq '101 71>72>73 81>82>83 91>92>93>94>95>96' -and $fAsk1 -eq 1 -and $fTerm -and $fFive -and $fNone -and $fPruned) "$fAsk0 $fVs '$fChains' $fAsk1 $fTerm $fFive $fNone $fPruned"
-Check 'unread: a chain not kept when its snapshot failed, and a slow snapshot logged in overlay.log' ($gFail -and $fSlow) "$gFail $fSlow '$($slowM.Value)'"
-# the foreground grant: the overlay's own pid (overlay.pid) let
-# take the foreground, none when the file is missing or no pid
-$cgPidWas = $script:ChatOverlayPidPath
-$cgSeamWas = $script:ChatForegroundGrantSeam
-$script:ChatOverlayPidPath = Join-Path $script:ChatqData 'cg-overlay.pid'
-$script:CgAsked = [System.Collections.Generic.List[int]]::new()
-$script:ChatForegroundGrantSeam = { param($t) $script:CgAsked.Add($t); $true }
-$cgNone = Grant-ChatOverlayHostFront
-[System.IO.File]::WriteAllText($script:ChatOverlayPidPath, "not a pid`n")
-$cgJunk = Grant-ChatOverlayHostFront
-[System.IO.File]::WriteAllText($script:ChatOverlayPidPath, "4242`n")
-$cgGot = Grant-ChatOverlayHostFront
-$script:ChatForegroundGrantSeam = { param($t) $script:CgAsked.Add($t); $false }
-$cgRefused = Grant-ChatOverlayHostFront
-Remove-Item -LiteralPath $script:ChatOverlayPidPath -Force -EA SilentlyContinue
-$script:ChatOverlayPidPath = $cgPidWas
-$script:ChatForegroundGrantSeam = $cgSeamWas
-Check 'the overlay''s pid let take the foreground, none for no or a bad pid file' (
-    $cgNone -eq 0 -and $cgJunk -eq 0 -and $cgGot -eq 4242 -and $cgRefused -eq 0 -and ($script:CgAsked -join ',') -eq '4242,4242') "$cgNone $cgJunk $cgGot $cgRefused '$($script:CgAsked -join ',')'"
-# and with no seam, as for real: Windows' own list, not the Win32_Process
-# query it stands in for - this process in it with its name, parent and
-# start, as Get-Process and that query have them
-$ptReal = Get-ChatProcessTable
-$ptMe = if ($ptReal) { $ptReal[$PID] } else { $null }
-$ptGp = Get-Process -Id $PID
-$ptCim = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $PID"
-# the list itself, so a table that came from the query instead fails here
-$ptNat = if ('ChatProcTable' -as [type]) { @([ChatProcTable]::List()) } else { @() }
-$ptNatMe = @($ptNat | Where-Object { $_ -and $_.ProcessId -eq $PID -and $_.ParentProcessId -eq [int]$ptCim.ParentProcessId })
-Check 'the process table: Windows'' own list - this process in it by its name, parent and start, as Get-Process and Win32_Process have them' (
-    $ptNat.Count -gt 10 -and $ptNatMe.Count -eq 1 -and $ptReal.Count -gt 10 -and $ptMe -and $ptMe.Name -eq $ptGp.ProcessName -and $ptMe.Parent -eq [int]$ptCim.ParentProcessId -and
-    $ptMe.Start -is [datetime] -and [Math]::Abs(($ptMe.Start - $ptGp.StartTime).TotalSeconds) -lt 1) "$($ptNat.Count) $($ptNatMe.Count) $(if ($ptReal) { $ptReal.Count }) $($ptMe | ConvertTo-Json -Compress)"
-# through a pass: counted
-$ctx.LastStatus[$idO3] = 'busy'
-$snapU = Invoke-ChatOverlayCycle $ctx -Peek
-Check 'a pass counts the unread, its row marked' (
-    $snapU.counts.unread -eq 1 -and @($snapU.rows | Where-Object { $_.sessionId -eq $idO3 -and $_.kind -eq 'session' })[0].unread) "$($snapU.counts.unread)"
-$ctx.Unread.Clear()
-# off Windows - the macOS panel's collector - no chat is marked: no chip
-# there clears a dot, and no window in front spares one
-$winWas = $script:ChatqIsWindows
-$script:ChatqIsWindows = $false
-try { $cOff = New-ChatOverlayContext } finally { $script:ChatqIsWindows = $winWas }
-$cOff.LastStatus[$idO3] = 'busy'
-$snapOff = Invoke-ChatOverlayCycle $cOff -Peek
-Check 'unread: none off Windows - the pass skips it, nothing counted or marked' (
-    -not $cOff.WantUnread -and $ctx.WantUnread -and [int]$snapOff.counts.unread -eq 0 -and -not @($snapOff.rows | Where-Object { $_.unread }).Count -and
-    -not @($cOff.Unread.Keys).Count) "$($cOff.WantUnread) $($snapOff.counts.unread)"
-
-# The compaction itself, on a heap like the one a start leaves: big buffers
-# freed between ones still held, which a collection never moves. What was
-# freed is given back, and the log says how much. In a process of its own,
-# its heap the test's alone.
-$heapTest = @"
-$staLoad
-`$log = Join-Path `$script:ChatqLogDir 'overlay.log'
-`$said = { @(if (Test-Path -LiteralPath `$log) { [System.IO.File]::ReadAllLines(`$log) | Where-Object { `$_ -match '  the heap compacted in \d+ ms: private \d+ MB, then \d+, the heap \d+`$' } }).Count }
-`$n0 = & `$said
-`$held = [System.Collections.Generic.List[object]]::new()
-`$gone = [System.Collections.Generic.List[object]]::new()
-foreach (`$i in 1..64) { `$gone.Add([byte[]]::new(1MB)); `$held.Add([byte[]]::new(100KB)) }
-`$gone.Clear()
-try { throw 'kept in `$Error' } catch {}
-`$errs = `$global:Error.Count
-[System.GC]::Collect()
-`$p = [System.Diagnostics.Process]::GetCurrentProcess()
-`$was = `$p.PrivateMemorySize64
-# what it gives back is the private MB after, alone: the figure
-# Update-ChatOverlayRestartDue weighs
-`$back = @(Invoke-ChatOverlayHeapCompact)
-`$p.Refresh()
-`$drop = [Math]::Round((`$was - `$p.PrivateMemorySize64) / 1MB)
-`$n1 = & `$said
-`$mine = `$back.Count -eq 1 -and `$back[0] -is [ValueType] -and [Math]::Abs([double]`$back[0] - `$p.PrivateMemorySize64 / 1MB) -lt 8
-'{0}|{1}' -f (`$drop -ge 32 -and `$n1 -eq `$n0 + 1 -and `$held.Count -eq 64 -and `$errs -ge 1 -and `$global:Error.Count -eq 0 -and `$mine), "given back `$drop MB, logged `$n0 > `$n1, `$Error `$errs > `$(`$global:Error.Count), returned `$(`$back -join ',')"
-"@
-$heapOut = Invoke-Sta 'heap-test' $heapTest
-Check 'the heap compacted: 64 MB of big buffers freed between ones held, given back, said in the log with the heap left, $Error emptied, the private MB after returned' ("$heapOut" -like 'True|*') "$heapOut"
-
+foreach ($k in $uA, $uB) { $uT[$k] = @{ Path = 'x'; AiTitle = "t $k" } }
+$uR = @(Get-ChatOverlayRows -Sessions @((& $uE $uA), (& $uE $uB)) -Texts $uT -Unread @{ $uA = $true })
+Check 'unread: a marked chat''s row carries it, one not marked does not' (
+    @($uR | Where-Object { $_.unread }).Count -eq 1 -and @($uR | Where-Object { $_.unread })[0].sessionId -eq $uA) (($uR | ForEach-Object { "$($_.sessionId)=$($_.unread)" }) -join ' ')
 # config.json's overlay.host, as Get-ChatOverlayConfig reads it
 $shH = { param($v) (Get-ChatOverlayConfig ([pscustomobject]@{ overlay = [pscustomobject]@{ host = $v } })).host }
 $shWin = $script:ChatqIsWindows
@@ -2675,6 +1635,5 @@ try {
 finally { $script:ChatqIsWindows = $shWin }
 Check 'config: overlay.host rust on Windows and a Mac unless ps or shadow is chosen, any case; a word it does not know the default; ps on Linux' (
     ($shW -join ',') -eq 'rust,shadow,ps,rust,rust,rust,rust' -and ($shL -join ',') -eq 'ps,rust,ps' -and ($shM -join ',') -eq 'rust,ps,rust') "$($shW -join ',') / $($shL -join ',') / $($shM -join ',')"
-$script:ChatOverlayUsageSeam = $null
 $script:ChatqAliveSeam = $null
 Remove-Item -LiteralPath $sessDir -Recurse -Force -EA SilentlyContinue

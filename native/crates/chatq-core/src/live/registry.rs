@@ -698,4 +698,20 @@ mod tests {
         // a folder with no registry: no entry names the pid
         assert!(ask(&[5]).is_empty());
     }
+
+    /// The hook's own children under a claude - its shell and chatqd - are
+    /// not taken for a claude.
+    #[test]
+    fn a_hooks_shell_and_chatqd_are_no_claude() {
+        let p = |name: &str| Proc {
+            pid: 2,
+            parent: 1,
+            name: name.into(),
+            created: None,
+        };
+        assert!(is_claude_process(Some(&p("claude")), None));
+        for child in ["bash", "chatqd", "cmd", "pwsh"] {
+            assert!(!is_claude_process(Some(&p(child)), None), "{child}");
+        }
+    }
 }

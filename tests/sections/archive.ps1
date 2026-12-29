@@ -100,11 +100,10 @@ foreach ($i in $hd) {
 }
 $null = Sync-ChatIndex -Provider claude
 
-# The row menu's archive (Remove-ChatSessionById -Archive) and chatarchive on
-# a chat open in a window: kept while working or in a terminal, kept when no
-# window names its tab, else archived and the tab asked to close, with the
-# reload request of kind archived. VS Code is made to look up, as find-delete
-# does; this process stands for the window that holds the tab.
+# chatarchive on a chat open in a window: kept while it works or in print
+# mode, else archived and the tab asked to close, with the reload request
+# of kind archived. VS Code is made to look up, as find-delete does; this
+# process stands for the window that holds the tab.
 $aoDir = $script:ChatOverlayOpenTabsDir
 $null = New-Item -ItemType Directory -Path $aoDir -Force
 $aoStart = [DateTimeOffset]::new((Get-Process -Id $PID).StartTime).ToUnixTimeMilliseconds()
@@ -115,11 +114,8 @@ $aoWrite = {
     [System.IO.File]::WriteAllText((Join-Path $aoDir "$PID.json"), ($o | ConvertTo-Json -Compress -Depth 5), $utf8)
 }
 $aoTab = { param($sid, $label) [ordered]@{ sessionId = $sid; cwd = $projA; label = $label } }
-$aoLive = { param($sid, $st, $ep) @([pscustomobject]@{ SessionId = $sid; Status = $st; Entrypoint = $ep; Kind = 'interactive' }) }
-$idA1 = 'a1a1a1a1-0000-4000-8000-0000000000a1'
 $idA2 = 'a1a1a1a1-0000-4000-8000-0000000000a2'
 $idA3 = 'a1a1a1a1-0000-4000-8000-0000000000a3'
-$pA1 = New-FakeChat $projA $idA1 'Row archive one' 1 @('one')
 $pA2 = New-FakeChat $projA $idA2 'Row archive cli' 1 @('two')
 $pA3 = New-FakeChat $projA $idA3 'Row archive held' 1 @('three')
 function Get-Process {
@@ -130,70 +126,8 @@ function Get-Process {
 $aoReloadWas = Read-TestFile $script:ChatReloadPath
 Set-CliCode @($PID)
 try {
-    & $aoWrite @()
-    $aoBusy = Remove-ChatSessionById $idA1 $projA 'Row archive one' $claudeHome (& $aoLive $idA1 'busy' 'claude-vscode') -Archive
-    $aoTerm = Remove-ChatSessionById $idA1 $projA 'Row archive one' $claudeHome (& $aoLive $idA1 'idle' 'cli') -Archive
-    $aoRun = Remove-ChatSessionById $idA1 $projA 'Row archive one' $claudeHome (& $aoLive $idA1 'idle' 'sdk-cli') -Archive
-    $aoNoTab = Remove-ChatSessionById $idA1 $projA 'Row archive one' $claudeHome (& $aoLive $idA1 'idle' 'claude-vscode') -Archive
-    Check 'the row menu''s archive: kept while it works, in a terminal or running a queued prompt, and when open in a window that names no tab - in archive''s words, nothing moved' (
-        -not $aoBusy.Done -and $aoBusy.Say -eq '"Row archive one" is working - archive it once it finishes.' -and
-        -not $aoTerm.Done -and $aoTerm.Say -like '*open in a terminal*' -and
-        -not $aoRun.Done -and $aoRun.Say -eq '"Row archive one" has a queued prompt running in it - archive it once that ends.' -and
-        -not $aoNoTab.Done -and $aoNoTab.Say -eq '"Row archive one" is open in a VS Code window where its tab cannot be told apart - close it there, then archive it.' -and
-        (Test-Path -LiteralPath $pA1) -and -not (Test-Path -LiteralPath (Join-Path $script:ChatArchiveDir "claude\$idA1"))) "$($aoBusy.Say) | $($aoTerm.Say) | $($aoRun.Say) | $($aoNoTab.Say)"
-    & $aoWrite @((& $aoTab $idA1 'Row archive one'))
-    Remove-Item -LiteralPath $script:ChatReloadPath -Force -EA SilentlyContinue
-    $aoOk = Remove-ChatSessionById $idA1 $projA 'Row archive one' $claudeHome (& $aoLive $idA1 'idle' 'claude-vscode') -Archive
-    $aoRq = [System.IO.File]::ReadAllText($script:ChatReloadPath, $utf8) | ConvertFrom-Json
-    $aoTomb = if (Test-Path -LiteralPath $script:ChatTombPath) { [System.IO.File]::ReadAllText($script:ChatTombPath, $utf8) } else { '' }
-    $aoTabs = @($aoRq.closeTabs)
-    Check 'the row menu''s archive of an idle chat open in a window that names its tab: archived with manifest, tombstone and no index row, and the reload request of kind archived asks that tab to close' (
-        $aoOk.Done -and $aoOk.Say -eq 'Archived "Row archive one".' -and -not (Test-Path -LiteralPath $pA1) -and
-        (Test-Path -LiteralPath (Join-Path $script:ChatArchiveDir "claude\$idA1\manifest.json")) -and $aoTomb -like "*$idA1*" -and
-        -not @(Get-ChatIndex | Where-Object { $_.Id -eq $idA1 }) -and
-        $aoRq.kind -eq 'archived' -and $aoRq.cwd -eq $projA -and $aoTabs.Count -eq 1 -and $aoTabs[0].hostPid -eq $PID -and
-        $aoTabs[0].sessionId -eq $idA1 -and $aoTabs[0].label -eq 'Row archive one' -and -not ($aoRq.PSObject.Properties.Name -contains 'sessionId')) ($aoRq | ConvertTo-Json -Compress -Depth 5)
-    $aoTwice = Remove-ChatSessionById $idA1 $projA 'Row archive one' $claudeHome @() -Archive
-    Check 'and archived again: not on disk any more' (-not $aoTwice.Done -and $aoTwice.Say -like '*not on disk*') $aoTwice.Say
-    # a chat nobody has open and no window has as a tab: archived, no closeTabs
-    & $aoWrite @()
-    Remove-Item -LiteralPath $script:ChatReloadPath -Force -EA SilentlyContinue
-    $aoPlain = Remove-ChatSessionById $idA2 $projA 'Row archive cli' $claudeHome @() -Archive
-    $aoRq2 = [System.IO.File]::ReadAllText($script:ChatReloadPath, $utf8) | ConvertFrom-Json
-    Check 'the row menu''s archive of a chat that is not open: archived, a request of kind archived with no closeTabs' (
-        $aoPlain.Done -and $aoPlain.Say -eq 'Archived "Row archive cli".' -and -not (Test-Path -LiteralPath $pA2) -and
-        $aoRq2.kind -eq 'archived' -and -not ($aoRq2.PSObject.Properties.Name -contains 'closeTabs')) ($aoRq2 | ConvertTo-Json -Compress -Depth 5)
-    chatrestore 'Row archive cli' *> $null
     # a queued prompt holds it: kept, chatarchive's -DropJobs named
     $jA = New-TestJob 'Row archive held' 'keep me'
-    $aoHeld = Remove-ChatSessionById $idA3 $projA 'Row archive held' $claudeHome @() -Archive
-    Check 'the row menu''s archive of a chat a queued prompt is for: kept, and chatarchive -DropJobs named' (
-        -not $aoHeld.Done -and $aoHeld.Say -like '*queued for it - kept. chatarchive -DropJobs drops them first.' -and (Test-Path -LiteralPath $pA3)) $aoHeld.Say
-    # a label another chat shares: no window names the chat, one shows its
-    # label (Request-ChatTabClose). Asked before the archive; none answers,
-    # so it is archived all the same, with Warn and the tab named. A chat
-    # kept for being open in a window with no tab named asks nothing.
-    $idA4 = 'a1a1a1a1-0000-4000-8000-0000000000a4'
-    $pA4 = New-FakeChat $projA $idA4 'Row archive label' 1 @('four')
-    $aoAckWas = $script:ChatCloseAckSeconds, $script:ChatCloseAckPollMs, $script:ChatCloseRequestSeam
-    $script:ChatCloseAckSeconds = 0.3
-    $script:ChatCloseAckPollMs = 25
-    $script:AoAsked = 0
-    $script:ChatCloseRequestSeam = { param($r) $script:AoAsked++ }
-    try {
-        & $aoWrite @() @('Row archive label')
-        $aoKeptLive = Remove-ChatSessionById $idA4 $projA 'Row archive label' $claudeHome (& $aoLive $idA4 'idle' 'claude-vscode') -Archive
-        $aoKeptAsked = $script:AoAsked
-        Remove-Item -LiteralPath $script:ChatReloadPath -Force -EA SilentlyContinue
-        $aoLabel = Remove-ChatSessionById $idA4 $projA 'Row archive label' $claudeHome @() -Archive
-        Check 'the row menu''s archive of a chat whose label a window shows: archived all the same, Warn, the window named; a chat refused for being open asks nothing' (
-            -not $aoKeptLive.Done -and $aoKeptAsked -eq 0 -and $aoLabel.Done -and $aoLabel.Warn -eq $true -and $script:AoAsked -eq 1 -and -not (Test-Path -LiteralPath $pA4) -and
-            $aoLabel.Say -ceq ('Archived "Row archive label" - its tab in win' + $PID + ' may still be open (its label is shared with another chat). Close it there.') -and
-            (Test-Path -LiteralPath (Join-Path $script:ChatArchiveDir "claude\$idA4\manifest.json"))) "$($aoLabel.Say) | $($aoKeptLive.Say)"
-    }
-    finally {
-        $script:ChatCloseAckSeconds, $script:ChatCloseAckPollMs, $script:ChatCloseRequestSeam = $aoAckWas
-    }
     # chatarchive: a window names the tab of an idle chat it has open, so it goes, and its request closes the tab
     & $aoWrite @((& $aoTab $idA2 'Row archive cli'))
     Remove-Item -LiteralPath $script:ChatReloadPath -Force -EA SilentlyContinue
@@ -217,20 +151,6 @@ try {
     try { chatarchive $idA2 -Force -NoWait *> $null } finally { Clear-CliChat }
     Check 'chatarchive of a chat a print-mode run has open, a window naming its tab: kept, nothing moved' (
         (Test-Path -LiteralPath $pA2) -and -not (Test-Path -LiteralPath (Join-Path $script:ChatArchiveDir "claude\$idA2"))) ''
-    # Save-ChatArchive -Live: the registry the caller passes, not one it asks for
-    $aoHit = [pscustomobject]@{ Provider = 'claude'; File = (Get-Item -LiteralPath $pA2); Record = (& $script:ChatProviders['claude'].Describe (Get-Item -LiteralPath $pA2)) }
-    $aoPrint = @([pscustomobject]@{ SessionId = $idA2; Status = 'idle'; Entrypoint = ''; Kind = 'print' })
-    $aoL1 = Save-ChatArchive $aoHit -Live (& $aoLive $idA2 'idle' 'claude-vscode') 6>$null
-    $aoL2 = Save-ChatArchive $aoHit -Live $aoPrint -Closing 6>$null
-    Check 'Save-ChatArchive -Live: an idle chat open in a window is kept without -Closing, and a print-mode run of it is kept with it' (
-        -not $aoL1 -and -not $aoL2 -and (Test-Path -LiteralPath $pA2)) "$aoL1 $aoL2"
-    $env:FAKE_AGENTS = '[{"pid":1,"sessionId":"' + $idA2 + '","kind":"interactive","status":"idle","entrypoint":"claude-vscode"}]'
-    try { $aoL3 = Save-ChatArchive $aoHit -Live @() 6>$null } finally { Remove-Item env:FAKE_AGENTS }
-    Check 'Save-ChatArchive -Live @(): the bound empty registry wins over the one FAKE_AGENTS shows open' ($aoL3 -and -not (Test-Path -LiteralPath $pA2)) "$aoL3"
-    chatrestore 'Row archive cli' *> $null
-    $aoL4 = Save-ChatArchive $aoHit -Live (& $aoLive $idA2 'idle' 'claude-vscode') -Closing 6>$null
-    Check 'Save-ChatArchive -Live ... -Closing: an idle chat open in a window goes' ($aoL4 -and -not (Test-Path -LiteralPath $pA2)) "$aoL4"
-    chatrestore 'Row archive cli' *> $null
     chatarchive 'Row archive held' -Force -DropJobs -NoWait *> $null
     Check 'chatarchive -DropJobs drops the prompt, then archives' (-not (Test-Path -LiteralPath $pA3) -and -not (Find-ChatqJob $jA.id) -and (Test-Path -LiteralPath (Join-Path $script:ChatArchiveDir "claude\$idA3\manifest.json")))
 }
@@ -250,10 +170,6 @@ Check 'codex unarchive brings it back' ((Test-Path -LiteralPath $cxPath) -and -n
 # One home per thread (F4): codex archive and unarchive are told the home
 # the rollout is under, and the manifest keeps it - never a CODEX_HOME the
 # shell set since chatq loaded, where codex would find no such thread
-Check 'Get-ChatCodexHomeOf: the folder over sessions/ or archived_sessions/, else none' (
-    (Get-ChatCodexHomeOf 'D:\acct2\.codex\sessions\2026\09\20\rollout-x.jsonl') -eq 'D:\acct2\.codex' -and
-    (Get-ChatCodexHomeOf 'D:\acct2\.codex\archived_sessions\2026\09\20\rollout-x.jsonl') -eq 'D:\acct2\.codex' -and
-    $null -eq (Get-ChatCodexHomeOf 'D:\acct2\.codex\rollout-x.jsonl') -and $null -eq (Get-ChatCodexHomeOf '')) ''
 $cxEnvWas = $env:CODEX_HOME
 $cxElse = Join-Path $sb 'codex-elsewhere'
 $cxMan = $null; $cxRow = $null; $cxGone = $false; $cxBack = $false

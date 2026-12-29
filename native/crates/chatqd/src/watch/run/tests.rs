@@ -2191,3 +2191,163 @@ fn a_failed_cancel_is_one_line_of_the_log() {
         .collect();
     assert_eq!(said, [&format!("run #{SEQ}: its cancel did not start")]);
 }
+
+/// The end of a run as its windows read it: a job still running is said
+/// failed, the handover's id stays only where a window closed the chat's tab,
+/// and the run's own record is left as it was.
+#[test]
+fn the_ended_state_says_failed_and_keeps_the_handover_id_only_for_a_closed_tab() {
+    let c = ctx("ended");
+    let mut h = StubHost::new(&c);
+    let mut io = RunWorld::new(&mut h, &c);
+    let job = json!({"id": "j1", "seq": 7, "state": "running", "sessionId": "s1"});
+    let mut run = chatq_core::runstate::Run {
+        host_pids: vec![4242],
+        handover_id: Some("h-13".into()),
+        ..Default::default()
+    };
+    let ended = || chatq_core::runstate::read(&c.p, c.fl, "j1").expect("a run-state");
+    chatq_core::runpost::PostIo::write_ended(&mut io, &job, &run);
+    let a = ended();
+    assert_eq!(a["phase"], "ended");
+    assert_eq!(a["state"], "failed");
+    assert!(a["handoverId"].is_null(), "no tab closed: {a}");
+    run.tab_closed = true;
+    chatq_core::runpost::PostIo::write_ended(&mut io, &job, &run);
+    assert_eq!(ended()["handoverId"], "h-13");
+    assert!(run.tab_closed && run.handover_id.as_deref() == Some("h-13"));
+    assert_eq!(job["state"], "running", "the caller's job is left to it");
+    let queued = json!({"id": "j1", "seq": 7, "state": "queued", "sessionId": "s1"});
+    chatq_core::runpost::PostIo::write_ended(&mut io, &queued, &run);
+    assert_eq!(ended()["state"], "queued");
+}
+
+#[test]
+fn no_reset_alert_for_a_job_no_longer_queued_as_its_run_starts() {
+    let c = ctx("gate-gone");
+    queue_job(&c, "say hi");
+    edit_job(&c, |j| j["state"] = json!("removed"));
+    queue_job_as(&c, ("j2", "8"), "one");
+    queue_job_as(&c, ("j3", "9"), "two");
+    let events = Log::default();
+    let asked = Rc::default();
+    let mut spawn = once(Scripted::new(7030, &[], false, &events), &asked);
+    let mut h = StubHost::new(&c);
+    let was = Blocked {
+        until: Utc::now(),
+        kind: json!("limit"),
+        source: Value::Null,
+        at: None,
+    };
+    go(&c, &mut h, &mut spawn, &[], Some(&was));
+    assert!(h.seen.resets.is_empty(), "{:?}", h.seen.resets);
+}
+
+#[test]
+fn a_refused_launch_leaves_no_permit_folder() {
+    let c = ctx("refused-permit");
+    queue_job(&c, "say hi");
+    let events = Log::default();
+    let asked = Rc::default();
+    let mut spawn = once(Scripted::new(7031, &[], false, &events), &asked);
+    let mut h = StubHost::new(&c);
+    let mut w = WatchState::default();
+    let mut io = RunWorld::new(&mut h, &c);
+    io.set_seq(SEQ);
+    let Pre::Go(plan) = runpre::plan(&mut io, &mut w, ID) else {
+        panic!("the job goes");
+    };
+    let mut plan = *plan;
+    let dir = c.p.permit_dir().join(ID);
+    fs::create_dir_all(&dir).unwrap();
+    plan.permit = Some(PermitPlan {
+        run_id: "runR".into(),
+        dir: dir.clone(),
+        mcp_path: dir.join("mcp.json"),
+        settings_path: dir.join("settings.json"),
+        wait_minutes: 10,
+        timeout_ms: 780_000,
+    });
+    plan.launch.out = Some(json!({"kind": "failed", "reason": "cannot be handed a quote"}));
+    let a = Pick {
+        id: ID,
+        seq: SEQ,
+        was: None,
+        alerts: &[],
+    };
+    let got = launch(
+        &mut io,
+        &Events::new(),
+        &mut spawn,
+        &Disk,
+        &mut w,
+        &a,
+        plan,
+        RunSeams::default(),
+    );
+    assert!(matches!(got, Started::Done));
+    assert!(asked.borrow().is_empty(), "no process");
+    assert!(!dir.exists(), "the permit's folder is gone");
+}
+
+#[test]
+fn a_run_whose_process_does_not_start_takes_its_settings_file_with_it() {
+    let c = ctx("ownset-nostart");
+    queue_job(&c, "say hi");
+    let mut h = StubHost::new(&c);
+    let mut w = WatchState::default();
+    let mut io = RunWorld::new(&mut h, &c);
+    io.set_seq(SEQ);
+    let Pre::Go(plan) = runpre::plan(&mut io, &mut w, ID) else {
+        panic!("the job goes");
+    };
+    let mut plan = *plan;
+    let own = Path::new(&c.p.data)
+        .join("run-settings")
+        .join(format!("{ID}.json"));
+    fs::create_dir_all(own.parent().unwrap()).unwrap();
+    fs::write(&own, "{}").unwrap();
+    plan.launch.own_set = Some(own.clone());
+    let there = own.clone();
+    let mut spawn = move |_: &SpawnAt| -> io::Result<Box<dyn RunProc>> {
+        assert!(there.exists(), "it was there for the process");
+        Err(io::Error::other("no such program"))
+    };
+    let a = Pick {
+        id: ID,
+        seq: SEQ,
+        was: None,
+        alerts: &[],
+    };
+    launch(
+        &mut io,
+        &Events::new(),
+        &mut spawn,
+        &Disk,
+        &mut w,
+        &a,
+        plan,
+        RunSeams::default(),
+    );
+    assert!(!own.exists());
+}
+
+#[test]
+fn the_deadline_ends_a_codex_run_too() {
+    let c = ctx("deadline-codex");
+    queue_job(&c, "say hi");
+    edit_job(&c, |j| j["provider"] = json!("codex"));
+    let events = Log::default();
+    let asked = Rc::default();
+    let mut spawn = once(Scripted::new(7032, &[], true, &events), &asked);
+    let mut h = StubHost::new(&c);
+    h.timeout = Some(Duration::from_secs(3600));
+    h.late = Some(TimeDelta::days(30));
+    go(&c, &mut h, &mut spawn, &[], None);
+    assert!(
+        h.logged("stopped timeout, byStop false"),
+        "{:?}",
+        h.seen.dlog
+    );
+    assert_ne!(job_file(&c)["state"], "running");
+}

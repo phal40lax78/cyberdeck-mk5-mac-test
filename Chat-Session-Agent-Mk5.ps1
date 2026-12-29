@@ -39,7 +39,11 @@ if (-not $PSScriptRoot) {
     Write-Host '  be loaded from its file:  . "C:\path\to\Chat-Session-Agent-Mk5.ps1"' -ForegroundColor DarkGray
     return
 }
-$chatParts = 'core', 'shell', 'providers', 'agyhub', 'chatrm', 'discoverability', 'queue', 'codex-appserver', 'live-chats', 'alerts', 'phone', 'phone-extras', 'permit', 'ask', 'phone-down', 'phone-board', 'watcher', 'commands', 'phone-setup', 'overlay-data', 'overlay', 'overlay-host', 'auto-continue', 'host-work', 'thin'
+# Said, and the load goes on: the commands are there to say it too
+if ($ExecutionContext.SessionState.PSVariable.GetValue('IsLinux')) {
+    Write-Host '  Cyberdeck Mk.5 runs on Windows and Mac only for now - not on Linux.' -ForegroundColor Yellow
+}
+$chatParts = 'core', 'shell', 'providers', 'chatrm', 'discoverability', 'queue', 'live-chats', 'alerts', 'phone', 'phone-extras', 'permit', 'ask', 'phone-down', 'phone-board', 'watcher', 'commands', 'overlay-data', 'overlay', 'auto-continue', 'host-work', 'thin'
 # .NET's own file test, not Test-Path: the cmdlet loads a module of its
 # own, a few MB a profile's load (below) would not otherwise spend
 $chatMissing = @($chatParts | Where-Object { -not [System.IO.File]::Exists([System.IO.Path]::Combine($PSScriptRoot, 'src', "$_.ps1")) })
@@ -47,7 +51,7 @@ if ($chatMissing) {
     # before any part loads: half the commands would fail in ways that
     # point nowhere near a missing file
     Write-Host "  Cyberdeck Mk.5: missing from $(Join-Path $PSScriptRoot 'src'): $(@($chatMissing | ForEach-Object { "$_.ps1" }) -join ', ')" -ForegroundColor Yellow
-    Write-Host '  the script is this file and the src folder beside it - copy both, or run the installer again' -ForegroundColor DarkGray
+    Write-Host '  the script is this file and the src folder beside it - copy both, or run the installer again, then open a new terminal' -ForegroundColor DarkGray
     Remove-Variable chatParts, chatMissing -EA SilentlyContinue
     return
 }
@@ -56,10 +60,10 @@ if ($chatMissing) {
 # command, the aliases, the key handlers and the checks a shell makes as it
 # opens - and the rest loads the first time one is used (Enter-ChatShell,
 # Import-ChatTool). The same tests as the shell-start duties below, and the
-# processes that set CHATQ_ROLE or CHATQ_ALLPARTS load as before. A profile's
+# processes that set CHATQ_ALLPARTS load as before. A profile's
 # dot-source only: one at the prompt asks for the tool now, and a profile
 # dot-sourcing it into a shell that has it already reloads it whole.
-if ($MyInvocation.InvocationName -eq '.' -and -not $env:CHATQ_WATCHER -and -not $env:CHATQ_OVERLAY -and -not $env:CHATQ_ROLE -and
+if ($MyInvocation.InvocationName -eq '.' -and -not $env:CHATQ_WATCHER -and -not $env:CHATQ_OVERLAY -and
     -not $env:CHATQ_ALLPARTS -and -not $env:CLAUDECODE -and [Environment]::UserInteractive -and
     $Host.Name -in 'ConsoleHost', 'Visual Studio Code Host' -and
     -not $ExecutionContext.SessionState.InvokeProvider.Item.Exists('function:\Get-ChatqJobs')) {
@@ -80,48 +84,9 @@ if ($MyInvocation.InvocationName -eq '.' -and -not $env:CHATQ_WATCHER -and -not 
     }
     Remove-Variable chatLazy -EA SilentlyContinue
 }
-# All 25 are looked for above, so a broken copy still shows.
-# The Rust host's start (Watch-ChatOverlayRustStart) runs without
-# CHATQ_ALLPARTS: it draws nothing of its own. Its console is the exe's own
-# --console mode, not a PowerShell process, since the WPF console went (C5,
-# docs/console-slint-spec.md 9).
-# A process that runs one thing loads only the parts that thing reaches:
-# the permission bridge, alive as long as a queued run, and the question
-# hook, one for each question held. CHATQ_ROLE names it, ahead of
-# CHATQ_ALLPARTS, which the tests set for the whole run, so the bridge and
-# the hook they start load as they do for real. It is dropped once read, so
-# nothing they start inherits it. Each list is what its entry reaches, by
-# the functions it calls and the top-level variables of every part; the
-# self-test works that out again and fails on a list that misses a part
-# (tests/sections/find-delete.ps1). A fresh load, after a full collection,
-# median of 5, when the roles were made (its edition and date not kept):
-# 88 MB private for the bridge's 10 parts (12 now) and 94 for the hook's 16
-# (18 now), against 104 for all 23 (25 now); 317 and 387 ms to load against
-# 518. Those are not to be set beside the figures below, taken on another day.
-# The overlay's peek step (src/overlay-step.ps1, SPEC 3.9) is a third, its 9
-# parts measured the same way on 2026-10-28, with the bridge and all 23
-# measured again beside it on the same PC that hour, so these alone compare:
-# under 5.1, 120 MB against 123 and 125, 184 ms against 251 and 444; under
-# pwsh 7, 46 MB against 49 and 75, 210 ms against 244 and 431. 5.1's own
-# floor is most of its figure. Since 1.6.9 it also takes phone and
-# phone-extras: Get-ChatOverlayConfig reads the usage alert thresholds
-# (Get-ChatqUsageAlertConfig), so it is 11 parts, not measured again.
-# The Rust host's acting steps (ostep-act, SPEC 3.10) reach the headless
-# host's panel verbs (Invoke-ChatOverlayPanelVerb), whose auto-chip alone
-# brings in most of the rest: all but the phone's setup, the
-# overlay's launch.
-$chatRoles = @{
-    permit      = 'core', 'shell', 'providers', 'agyhub', 'queue', 'live-chats', 'alerts', 'phone', 'phone-extras', 'permit', 'phone-down', 'overlay-data'
-    ask         = 'core', 'shell', 'providers', 'agyhub', 'chatrm', 'discoverability', 'queue', 'live-chats', 'alerts', 'phone', 'phone-extras', 'permit', 'ask', 'phone-down', 'phone-board', 'watcher', 'commands', 'overlay-data'
-    ostep       = 'core', 'providers', 'agyhub', 'chatrm', 'queue', 'live-chats', 'alerts', 'phone', 'phone-extras', 'watcher', 'overlay-data', 'host-work'
-    'ostep-act' = 'core', 'shell', 'providers', 'agyhub', 'chatrm', 'discoverability', 'queue', 'codex-appserver', 'live-chats', 'alerts', 'phone', 'phone-extras', 'permit', 'ask', 'phone-down', 'phone-board', 'watcher', 'commands', 'overlay-data', 'overlay-host', 'auto-continue', 'host-work', 'thin'
-}
-$chatRole = [string]$env:CHATQ_ROLE
-Remove-Item -LiteralPath 'env:CHATQ_ROLE' -EA SilentlyContinue
-if (-not $chatRoles.ContainsKey($chatRole)) { $chatRole = '' }
-if ($chatRole) { $chatParts = @($chatParts | Where-Object { $_ -in $chatRoles[$chatRole] }) }
+# All 21 are looked for above, so a broken copy still shows.
 foreach ($chatPart in $chatParts) { . (Join-Path (Join-Path $PSScriptRoot 'src') "$chatPart.ps1") }
-Remove-Variable chatParts, chatMissing, chatPart, chatRoles -EA SilentlyContinue
+Remove-Variable chatParts, chatMissing, chatPart -EA SilentlyContinue
 # A copy from before - an overlay restarting itself onto this one, a terminal
 # opened before it - starts the overlay with CHATQ_OVERLAY and calls its host
 # by name: Start-ChatOverlayHost (src/overlay.ps1) starts the Rust host, and
@@ -132,6 +97,14 @@ Remove-Variable chatParts, chatMissing, chatPart, chatRoles -EA SilentlyContinue
 if ($env:CHATQ_OVERLAY) {
     function Start-ChatOverlayMacHost { Start-ChatOverlayHost }
 }
+# A PowerShell watcher from before, restarting itself onto these scripts,
+# calls its loop by name. There is none: chatqd is started in its place,
+# once, unless one holds the lock already, and this process ends.
+if ($env:CHATQ_WATCHER) {
+    function Invoke-ChatqWatchLoop {
+        if (-not (Test-ChatqWatcherAlive)) { [void](Start-ChatqWatcherProcess) }
+    }
+}
 
 $script:ChatqJobCompleter = {
     param($cmd, $param, $word)
@@ -140,11 +113,8 @@ $script:ChatqJobCompleter = {
 Register-ArgumentCompleter -CommandName chatqrm, chatqrun, chatqlog -ParameterName Ref -ScriptBlock $script:ChatqJobCompleter
 
 
-# a shell opened after the delete picks the watch back up - not a role's
-# process: it sets CHATQ_OVERLAY, so Start-ChatGhostWatch would return at
-# once, and the bridge loads no chatrm.ps1 to define it
-if (-not $chatRole -and (Test-Path -LiteralPath $script:ChatTombPath)) { Start-ChatGhostWatch }
-Remove-Variable chatRole -EA SilentlyContinue
+# a shell opened after the delete picks the watch back up
+if (Test-Path -LiteralPath $script:ChatTombPath) { Start-ChatGhostWatch }
 
 # Run instead of dot-sourced - & file.ps1, powershell -File, a double-click.
 # Everything above was defined in a scope about to be thrown away, leaving a

@@ -249,33 +249,6 @@ function Open-ChatIndexLock {
     catch { $null }
 }
 
-function Remove-ChatIndexRow {
-    # A deleted chat has to leave the index too. Without this Tab went on
-    # completing a title whose transcript was gone, and the search behind it
-    # then found nothing - so the completion led straight to "no chat titled
-    # like that". The index is what Tab reads; deleting the file is only half.
-    #
-    # Rewriting the CSV is also what drops the in-memory copy: Get-ChatIndex
-    # caches against the file's mtime and length, and Save-ChatIndex leaves the
-    # stamp alone, so the next read sees a new stamp and re-parses.
-    param([string]$Path)
-    try {
-        if (-not $Path -or -not (Test-Path -LiteralPath $script:ChatIndexPath)) { return }
-        # from the read to the write, so a sync's save does not come between
-        $lock = Open-ChatIndexLock
-        try {
-            $rows = @(Get-ChatIndex)
-            if (-not $rows) { return }
-            # -ne on paths is case-insensitive, which is what Windows needs
-            $keep = @($rows | Where-Object { $_.Path -ne $Path })
-            if ($keep.Count -eq $rows.Count) { return }
-            Save-ChatIndex $keep
-        }
-        finally { if ($lock) { $lock.Dispose() } }
-    }
-    catch {}
-}
-
 # Deferred: DEFERRED.md "Copilot chats scoped by the folder's leaf name"
 function Test-ChatIndexRowCurrent {
     # Whether an unchanged file's row can be kept as it is. A Codex row from
@@ -521,16 +494,6 @@ function Get-ChatAge {
     if ($s -lt 2592000) { return "$([math]::Floor($s / 86400))d" }
     if ($s -lt 31536000) { return "$([math]::Floor($s / 2592000))mo" }
     return "$([math]::Floor($s / 31536000))y"
-}
-
-function Format-ChatMessages {
-    param([string[]]$Messages, [int]$Width = 100, [string]$Indent = '          ')
-    if (-not $Messages) { return '' }
-    ($Messages | ForEach-Object {
-        $t = $_.Substring(0, [Math]::Min($Width, $_.Length))
-        if ($_.Length -gt $Width) { $t += '...' }
-        $t
-    }) -join "`n$Indent"
 }
 
 function Get-ChatAgyStore {

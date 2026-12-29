@@ -132,7 +132,7 @@ fn own_ask_hook(claude_home: &Path) -> Option<&'static str> {
     String::from_utf8_lossy(&settings)
         .contains("ask-hook.ps1")
         .then_some(
-            "your Claude settings have a hook of your own naming ask-hook.ps1 - left as it is",
+            "your Claude settings have a hook of your own naming ask-hook.ps1, which is gone - it does nothing",
         )
 }
 

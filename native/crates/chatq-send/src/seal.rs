@@ -5,9 +5,8 @@
 //! with the openers the tests and the round trip need
 //! ([Unprotect-ChatqDownMessage](src/phone-down.ps1),
 //! [Unprotect-ChatqPermitCard](src/permit.ps1)). Vectors:
-//! native/vectors/send-seal.json; Rust to PowerShell and the page:
-//! tests/send_seal_out.rs with tests/send-seal-check.ps1 and
-//! tests/send-seal-page-check.js.
+//! native/vectors/send-seal.json; Rust to the page: tests/send_seal_out.rs
+//! with tests/send-seal-page-check.js.
 
 use aes::Aes256;
 use cbc::cipher::block_padding::Pkcs7;
@@ -346,5 +345,19 @@ mod tests {
         assert_eq!(pick_tag(&D, "abcdefghi"), None);
         assert_eq!(pick_tag(&D[..31], "abcdefghij"), None);
         assert_eq!(pick_tag(&D, "ABCDEFGHIJ"), None);
+    }
+
+    /// tests/fixtures/down-vector.json, Node's crypto and zlib: opened here,
+    /// the JSON as written.
+    #[test]
+    fn the_node_made_down_message_opens_as_written() {
+        let v: Value =
+            serde_json::from_str(include_str!("../../../../tests/fixtures/down-vector.json"))
+                .unwrap();
+        let s = |k: &str| v[k].as_str().unwrap();
+        let d = b64url_decode(s("master")).unwrap();
+        let json = open_down(s("message"), &d, Some(s("did")), EXPAND_MAX).unwrap();
+        assert_eq!(json, s("payload"));
+        assert!(json.contains("yes, commit it \u{D55C}\u{AE00}"));
     }
 }

@@ -98,6 +98,16 @@ mod tests {
     }
 
     #[test]
+    fn a_window_that_ended_some_other_way_says_its_exit_code() {
+        let v = super::ended(3);
+        assert_eq!(v["result"], "failed");
+        assert_eq!(
+            v["why"],
+            "phone setup did not open - its process ended (exit 3) - data/logs/setup.log may say why"
+        );
+    }
+
+    #[test]
     fn a_root_with_spaces_or_a_final_backslash_reaches_the_window_whole() {
         let line = |root| command_line("o.exe", &super::window_args(root));
         assert_eq!(

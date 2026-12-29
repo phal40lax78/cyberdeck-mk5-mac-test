@@ -956,6 +956,19 @@ mod tests {
     }
 
     #[test]
+    fn a_signed_out_antigravity_job_is_told_to_sign_in_to_agy() {
+        let mut io = side_by_side();
+        let mut w = WatchState::default();
+        let job = json!({"id": "j8", "seq": 8, "title": "chat 8", "provider": "antigravity"});
+        let mut alerts = Vec::new();
+        block_login(&mut io, &mut w, &job, None, None, &mut alerts);
+        assert_eq!(alerts.len(), 1);
+        let text = &alerts[0].text;
+        assert!(text.contains("run sign in to Antigravity (agy),"), "{text}");
+        assert!(!text.contains("/login"), "{text}");
+    }
+
+    #[test]
     fn a_login_failure_replaces_a_block_that_ends_sooner_or_has_passed() {
         for held in [5, -5] {
             let mut io = side_by_side();
@@ -1081,5 +1094,26 @@ mod tests {
         assert_eq!(o.attempts, 2);
         assert!(o.auto_job.is_none(), "now a probe's fact");
         assert_eq!(alerts.len(), 1, "its alert goes once");
+    }
+
+    /// The status page as captured: the incident, all well, and only
+    /// claude.ai down.
+    #[test]
+    fn the_captured_status_pages_read_as_claude_codes_status() {
+        for (name, want) in [
+            ("claude-summary-incident", "partial_outage"),
+            ("claude-summary-ok", "operational"),
+            ("claude-summary-claudeai-only", "operational"),
+        ] {
+            let bytes = std::fs::read(format!(
+                "{}/../../../tests/fixtures/status/{name}.json",
+                env!("CARGO_MANIFEST_DIR")
+            ))
+            .unwrap();
+            match parse_status(&bytes, Flavour::Desktop) {
+                Page::Status(s) => assert_eq!(s, want, "{name}"),
+                Page::NoAnswer => panic!("{name}: no answer"),
+            }
+        }
     }
 }

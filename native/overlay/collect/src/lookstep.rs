@@ -2085,4 +2085,33 @@ mod tests {
         );
         assert!(hold_until(SID1, Some(now), &[entry(SID1, "claude-vscode", "")], now).is_some());
     }
+
+    /// A panel retries a 529 by itself: its chat waits till 5 minutes past
+    /// the 529, not past now.
+    #[test]
+    fn a_529_chat_open_in_a_panel_is_held_5_minutes_past_the_529() {
+        let r = rig("auto-529-panel");
+        auto_on(&r);
+        r.chat(SID1, "Fix the build");
+        let began = (r.now - Duration::hours(1)).timestamp_millis();
+        r.put(
+            "../claude/sessions/4100.json",
+            &format!("{{\"pid\":4100,\"sessionId\":\"{SID1}\",\"status\":\"idle\",\"kind\":\"interactive\",\"entrypoint\":\"claude-vscode\",\"startedAt\":{began}}}"),
+        );
+        let procs = json!([{ "pid": 4100, "parent": 1, "name": "claude",
+            "start": stamp_utc(r.now - Duration::hours(1)) }]);
+        let at = r.now - Duration::minutes(3);
+        let mut row = limit_row(&r, SID1, "Fix the build", "u-1");
+        row["why"] = json!("overloaded");
+        row["at"] = json!(stamp_utc(at));
+        row["resetsAt"] = Value::Null;
+        let (got, _, _) = r.run(&json!({ "procs": procs, "auto": [row] }), false);
+        assert_eq!(request(&got), (true, 0, 1));
+        let jobs = r.jobs();
+        assert_eq!(jobs[0]["deferWhy"], "vscode");
+        assert_eq!(
+            jobs[0]["deferUntil"],
+            json!(stamp_utc(at + Duration::minutes(5)))
+        );
+    }
 }

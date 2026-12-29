@@ -423,4 +423,28 @@ mod tests {
         assert!(!task_waiting(&p.task_alerts()));
         assert!(!task_waiting(&p.data().join("not-there")));
     }
+
+    /// What a step has weighed is not given to a step again - so the step's
+    /// lock is not asked for - till the window is a new one.
+    #[test]
+    fn a_figure_that_stays_over_is_no_step_again_and_a_new_window_is() {
+        let p = paths("stays-over");
+        let mut x = Extras::default();
+        let t0 = Instant::now();
+        let now = 10_000_000_i64;
+        let cfg = json!({});
+        let z = Zone::Local;
+        let u = usage(91.0, now);
+        let keys = x
+            .due(t0, Some(&u), &cfg, &p, now, wall(), z)
+            .expect("a step");
+        x.weighed(&keys);
+        assert_eq!(x.due(t0 + EVERY, Some(&u), &cfg, &p, now, wall(), z), None);
+        let mut next = u.clone();
+        next[0]["windows"][0]["resetsAt"] = json!(18_000_000);
+        assert!(
+            x.due(t0 + EVERY * 2, Some(&next), &cfg, &p, now, wall(), z)
+                .is_some()
+        );
+    }
 }

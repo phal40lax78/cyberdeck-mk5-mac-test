@@ -318,4 +318,18 @@ mod tests {
         assert!(!p.log_dir().join("jobs.log").exists());
         let _ = fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn a_job_parked_behind_a_question_continues_with_its_whole_prompt() {
+        let (root, p, mut job) = made("behind");
+        job["state"] = json!("needs-input");
+        job["result"] = json!({"kind": "needs-input", "behindAsk": true});
+        fs::write(p.queue_dir().join("j1.json"), job.to_string()).unwrap();
+        // needs-input alone would be landed: this one never went in
+        let got = reset_job(&env(&p), "j1", "", None).unwrap();
+        assert_eq!(got, Reset::Queued(false));
+        let jobs = crate::jobs::read_jobs(&p.queue_dir(), Flavour::Core);
+        assert_eq!(jobs[0]["retryAs"], "full");
+        let _ = fs::remove_dir_all(&root);
+    }
 }

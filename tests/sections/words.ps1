@@ -3,10 +3,10 @@
 
 # --- chatq-cli's words for the VS Code extension ------------------------------
 Section 'words: what the extension asks chatq-cli'
-# Each word of native/overlay/cli/src/words beside the PowerShell function it
-# replaced: on the sandbox's data, with processes this section starts and
-# ends by id. Under CHATQ_CLI_TEST_ROOT the exe starts nothing: what it would
-# start goes to data/spawned.txt. Without -Cli the section is skipped.
+# Each word of native/overlay/cli/src/words, on the sandbox's data, with
+# processes this section starts and ends by id. Under CHATQ_CLI_TEST_ROOT the
+# exe starts nothing: what it would start goes to data/spawned.txt. Without
+# -Cli the section is skipped.
 
 if (-not $suiteCli) {
     Write-Host '  skip  words: every check runs chatq-cli - no -Cli <exe> given' -ForegroundColor Yellow
@@ -75,8 +75,8 @@ try {
     $wdR = Invoke-WdWord 'job-stop', '--job', 'wd-none'
     New-WdJob 'wd-q' 'queued' ''
     $wdQ = Invoke-WdWord 'job-stop', '--job', 'wd-q'
-    Check 'job-stop: no such job, and one not running is left as it is, as Stop-ChatqJobRun says' (
-        $wdR.Json.said -eq 'no such job' -and $wdQ.Json.said -eq (Stop-ChatqJobRun (Find-ChatqJob 'wd-q' -Exact)) -and (Find-ChatqJob 'wd-q' -Exact).state -eq 'queued') "$($wdR.Out) $($wdQ.Out)"
+    Check 'job-stop: no such job, and one not running is left as it is' (
+        $wdR.Json.said -eq 'no such job' -and $wdQ.Json.said -eq 'not running' -and (Find-ChatqJob 'wd-q' -Exact).state -eq 'queued') "$($wdR.Out) $($wdQ.Out)"
     New-WdJob 'wd-r' 'running' ''
     $wdLocks = @(Lock-WdFile $script:ChatqLockPath)
     $wdR = Invoke-WdWord 'job-stop', '--job', 'wd-r'
@@ -87,13 +87,10 @@ try {
     Remove-Item -LiteralPath $wdCancel -Force -EA SilentlyContinue
     $wdR = Invoke-WdWord 'job-stop', '--job', 'wd-r'
     $wdJ = Find-ChatqJob 'wd-r' -Exact
-    New-WdJob 'wd-o' 'running' ''
-    $wdSaid = Stop-ChatqJobRun (Find-ChatqJob 'wd-o' -Exact)
-    $wdO = Find-ChatqJob 'wd-o' -Exact
-    Check 'job-stop: a run whose watcher is gone is failed, with the result Stop-ChatqJobRun writes' (
-        $wdR.Json.said -eq $wdSaid -and $wdSaid -eq 'failed' -and $wdJ.state -eq $wdO.state -and
-        [string]$wdJ.result.kind -eq [string]$wdO.result.kind -and [string]$wdJ.result.reason -eq [string]$wdO.result.reason) "$($wdR.Out) $($wdJ.result | ConvertTo-Json -Compress) / $($wdO.result | ConvertTo-Json -Compress)"
-    foreach ($wdI in 'wd-q', 'wd-r', 'wd-o') { Remove-Item -LiteralPath (Join-Path $script:ChatqQueueDir "$wdI.json") -Force -EA SilentlyContinue }
+    Check 'job-stop: a run whose watcher is gone is failed, its result saying so' (
+        $wdR.Json.said -eq 'failed' -and $wdJ.state -eq 'failed' -and [string]$wdJ.result.kind -eq 'failed' -and
+        [string]$wdJ.result.reason -eq 'cancelled - its watcher was already gone') "$($wdR.Out) $($wdJ.result | ConvertTo-Json -Compress)"
+    foreach ($wdI in 'wd-q', 'wd-r') { Remove-Item -LiteralPath (Join-Path $script:ChatqQueueDir "$wdI.json") -Force -EA SilentlyContinue }
 
     # --- auto-continue ----------------------------------------------------
     [System.IO.File]::WriteAllText($script:ChatqConfigPath, '{"kept":"yes","overlay":{"skin":"x"}}', $utf8)
@@ -142,17 +139,21 @@ try {
     $wdCfg = Get-ChatqConfig
     $wdOk = $wdR.Json.result -eq 'vscode' -and $wdCfg.overlay.autoStart -eq 'vscode' -and $null -eq (Read-ChatOverlayState).closedSignIn
     $wdBad = @()
-    foreach ($wdT in '{"overlay":""}', '{"overlay":0}', '{"overlay":[]}', '{"overlay":"x"}', '{"overlay":5}', '{"overlay":true}',
-        '{"overlay":[1,2]}', '{"overlay":[{"a":1}]}', '{"Overlay":{"AutoStart":true,"skin":"s"}}') {
-        [System.IO.File]::WriteAllText($script:ChatqConfigPath, $wdT, $utf8)
-        Set-ChatOverlayConfig @{ autoStart = 'vscode' }
+    # each config.json, and what it is to read as after the word
+    $wdSet = '{"overlay":{"autoStart":"vscode"}}'
+    foreach ($wdPair in @(@('{"overlay":""}', $wdSet), @('{"overlay":0}', $wdSet), @('{"overlay":[]}', $wdSet),
+            @('{"overlay":"x"}', '{"overlay":"x"}'), @('{"overlay":5}', '{"overlay":5}'), @('{"overlay":true}', '{"overlay":true}'),
+            @('{"overlay":[1,2]}', '{"overlay":[1,2]}'), @('{"overlay":[{"a":1}]}', '{"overlay":{"a":1,"autoStart":"vscode"}}'),
+            @('{"Overlay":{"AutoStart":true,"skin":"s"}}', '{"Overlay":{"AutoStart":"vscode","skin":"s"}}'))) {
+        $wdT = $wdPair[0]
+        [System.IO.File]::WriteAllText($script:ChatqConfigPath, $wdPair[1], $utf8)
         $wdWant = Get-ChatqConfig | ConvertTo-Json -Depth 8 -Compress
         [System.IO.File]::WriteAllText($script:ChatqConfigPath, $wdT, $utf8)
         $wdA = Invoke-WdWord 'overlay-autostart', 'vscode'
         $wdGot = Get-ChatqConfig | ConvertTo-Json -Depth 8 -Compress
-        if ($wdA.Code -ne 0 -or $wdGot -cne $wdWant) { $wdBad += "$wdT word=$wdGot ps=$wdWant $($wdA.Out)" }
+        if ($wdA.Code -ne 0 -or $wdGot -cne $wdWant) { $wdBad += "$wdT word=$wdGot want=$wdWant $($wdA.Out)" }
     }
-    Check 'overlay-autostart on a config.json whose overlay is no object: what Set-ChatOverlayConfig leaves' (-not $wdBad.Count) ($wdBad -join '; ')
+    Check 'overlay-autostart on a config.json whose overlay is no object: only an overlay that reads as false, or a list of one object, takes the value' (-not $wdBad.Count) ($wdBad -join '; ')
     [System.IO.File]::WriteAllText($script:ChatqConfigPath, '{}', $utf8)
     $wdR = Invoke-WdWord 'overlay-autostart', 'off'
     Check 'overlay-autostart: the value kept in config.json, a close by hand lifted by all but off, and off read by PowerShell too' (
@@ -242,8 +243,9 @@ try {
     $null = New-Item -ItemType Directory -Path $wdSess, $wdCwd -Force
     $wdSids = 'a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1', 'b2b2b2b2-b2b2-4b2b-8b2b-b2b2b2b2b2b2', 'c3c3c3c3-c3c3-4c3c-8c3c-c3c3c3c3c3c3'
     $wdStatus = 'busy', 'waiting', 'idle'
+    $wdFiles = @()
     for ($wdI = 0; $wdI -lt 3; $wdI++) {
-        $null = New-FakeChat $wdCwd $wdSids[$wdI] "words $wdI" 2 @('go') -HomeDir $wdHome
+        $wdFiles += New-FakeChat $wdCwd $wdSids[$wdI] "words $wdI" 2 @('go') -HomeDir $wdHome
         $wdKid = Start-Process -FilePath node -ArgumentList '-e', 'setTimeout(function(){},180000)' -PassThru -WindowStyle Hidden
         $wdMine.Add($wdKid.Id)
         $wdAt = [DateTimeOffset]::new($wdKid.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds()
@@ -251,25 +253,23 @@ try {
             pidDomain = "win32:$([Environment]::MachineName)"; status = $wdStatus[$wdI]; updatedAt = $wdAt }
         [System.IO.File]::WriteAllText((Join-Path $wdSess "$($wdKid.Id).json"), ($wdO | ConvertTo-Json -Compress), $utf8)
     }
-    $wdSeams = @{ Alive = $script:ChatqAliveSeam; Table = $script:ChatProcessTableSeam }
-    $script:ChatqAliveSeam = $null
-    $script:ChatProcessTableSeam = $null
-    try { $wdPs = Get-ChatHostWork -HostPid $PID -ConfigDir $wdHome }
-    finally { $script:ChatqAliveSeam = $wdSeams.Alive; $script:ChatProcessTableSeam = $wdSeams.Table }
-    $wdPsJson = ConvertTo-ChatHostWorkJson $wdPs | ConvertFrom-Json
     $wdStartMs = [DateTimeOffset]::new((Get-Process -Id $PID).StartTime.ToUniversalTime()).ToUnixTimeMilliseconds()
     $wdR = Invoke-WdWord 'host-work', '--host-pid', "$PID", '--host-start', "$wdStartMs", '--claude', $wdHome
     function Get-WdChats($J) { (@($J.chats | Sort-Object sessionId | ForEach-Object { "$($_.sessionId.Substring(0, 2))|$($_.why)|$($_.written)|$(@($_.pids | Sort-Object) -join ',')|$($_.file)" }) -join '; ') }
-    Check 'host-work: the window''s chats, why each works, whether written and where its transcript is, as Get-ChatHostWork''s line' (
-        $wdR.Json.known -and $wdR.Json.hostPid -eq $PID -and @($wdR.Json.chats).Count -eq 3 -and (Get-WdChats $wdR.Json) -eq (Get-WdChats $wdPsJson)) "$($wdR.Out) / $(Get-WdChats $wdPsJson)"
+    # busy is a turn, waiting a prompt, idle with nothing running nothing; the
+    # transcripts are two hours old, so none counts as written just now
+    $wdWant = (@(0..2 | ForEach-Object { "$($wdSids[$_].Substring(0, 2))|$(@('turn', 'prompt', '')[$_])|False|$($wdMine[$_])|$($wdFiles[$_])" }) -join '; ')
+    Check 'host-work: the window''s chats, why each works, whether written and where its transcript is' (
+        $wdR.Json.known -and $wdR.Json.hostPid -eq $PID -and @($wdR.Json.chats).Count -eq 3 -and (Get-WdChats $wdR.Json) -eq $wdWant) "$($wdR.Out) / $wdWant"
     $wdNote = Join-Path $script:ChatHostWorkDir "$PID.json"
     $wdA = Read-ChatqJson $wdNote
-    Remove-Item -LiteralPath $wdNote -Force -EA SilentlyContinue
-    Save-ChatHostWorkNote -Result $wdPs -HostStart $wdStartMs
-    $wdB = Read-ChatqJson $wdNote
-    function Get-WdNote($N) { "$($N.v)|$($N.hostPid)|$($N.hostStart)|" + (@($N.chats | Sort-Object sessionId | ForEach-Object { "$($_.sessionId.Substring(0, 2)) $($_.why) $($_.size) $($_.cwd) $($_.file) $($_.since)" }) -join '; ') }
-    Check 'host-work leaves the note Save-ChatHostWorkNote leaves: the chats at work, their size and oldest start' (
-        $wdA -and (Get-WdNote $wdA) -eq (Get-WdNote $wdB)) "$(Get-WdNote $wdA) / $(Get-WdNote $wdB)"
+    $wdGotNote = "$($wdA.v)|$($wdA.hostPid)|" + (@($wdA.chats | Sort-Object sessionId | ForEach-Object { "$($_.sessionId.Substring(0, 2)) $($_.why) $($_.size) $($_.cwd) $($_.file)" }) -join '; ')
+    # the idle chat, with nothing left running, is not at work
+    $wdWantNote = "1|$PID|" + (@(0, 1 | ForEach-Object { "$($wdSids[$_].Substring(0, 2)) $(@('turn', 'prompt')[$_]) $((Get-Item -LiteralPath $wdFiles[$_]).Length) $wdCwd $($wdFiles[$_])" }) -join '; ')
+    $wdTimes = $wdA -and [DateTimeOffset]::new(([datetime]$wdA.hostStart).ToUniversalTime()).ToUnixTimeMilliseconds() -eq $wdStartMs -and
+        -not @($wdA.chats | Where-Object { -not $_.since }).Count
+    Check 'host-work leaves a note of the chats at work: their size, folder, transcript and oldest start' (
+        $wdGotNote -eq $wdWantNote -and $wdTimes) "$wdGotNote / $wdWantNote / $($wdA | ConvertTo-Json -Compress -Depth 4)"
     # a snapshot that failed, or gave nothing, is not "no chats"
     $null = Invoke-WdWord 'host-work', '--host-pid', "$PID", '--host-start', "$wdStartMs", '--claude', $wdHome
     $wdWas = [string](Get-Content -LiteralPath $wdNote -Raw -EA SilentlyContinue)

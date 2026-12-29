@@ -43,8 +43,12 @@ $twins = @([pscustomobject]@{ id = '20260924-101010-abcd'; seq = 1 }, [pscustomo
 Check 'a job is found by its whole id even when another id starts with it' (
     (Find-ChatqJob '20260924-101010-abcd' $twins).seq -eq 1 -and (Find-ChatqJob '20260924-101010-abcd-2' $twins).seq -eq 2 -and
     -not (Find-ChatqJob '20260924-101010' $twins))
-$noAdd = Add-ChatqJobFiles ([pscustomobject]@{ seq = 9; state = 'done'; kind = 'prompt' }) @{ Files = @($pFw) }
-Check 'files go only to a job still waiting' ($noAdd.Error -eq '#9 is done - files added now would go nowhere')
+$over = (New-ChatqJob -Row $rowCard -Prompt 'over and done').Job
+Set-ChatqJobState $over 'done' 'by the test'
+$noAdd = (chatq "$($over.seq)" -Attach $pFw *>&1 | ForEach-Object { "$_" } | Out-String -Width 400).Trim()
+Check 'files go only to a job still waiting' ($noAdd -eq "#$($over.seq) is done - files added now would go nowhere" -and
+    -not (Test-Path -LiteralPath (Get-ChatqAttachDir $over))) $noAdd
+$null = Remove-ChatqJob $over 'test'
 $null = Remove-ChatqJob $n1.Job 'test'
 $null = Remove-ChatqJob $n2.Job 'test'
 Check 'Remove-ChatqJob takes its prompt and files too' (-not (Test-Path -LiteralPath (Get-ChatqAttachDir $n1.Job)) -and -not (Test-Path -LiteralPath (Get-ChatqPromptPath $n1.Job)))
@@ -60,25 +64,19 @@ $jlNew = [System.IO.File]::ReadAllText($jl, $utf8).Substring($jl0)
 Check 'Remove-ChatqJob refuses a job running on disk though the caller''s copy says queued, and logs no removal' ($rrKept -and $jlNew -notmatch 'removed by') "$rrKept [$jlNew]"
 Set-ChatqJobState $rrDisk 'failed' 'test'
 $null = Remove-ChatqJob $rrDisk 'test'
-# a job in a file not named <id>.json: an edit goes into that file with no
-# stray <id>.json, a remove takes that file; an id two files hold is no
-# one job, and is neither edited nor removed
+# a job in a file not named <id>.json: a remove takes that file; an id two
+# files hold is no one job, and is not removed
 $mn = (New-ChatqJob -Row $rowCard -Prompt 'in a misnamed file').Job
 $mnStrayPath = Join-Path $script:ChatqQueueDir "$($mn.id).json"
 $mnOwn = Join-Path $script:ChatqQueueDir 'copy-of-mn.json'
 Move-Item -LiteralPath $mnStrayPath -Destination $mnOwn
-$mnSay = Set-ChatqJobRunAs $mn 'mode' 'acceptEdits'
-$mnEdited = (Read-ChatqJson $mnOwn).mode -eq 'acceptEdits' -and -not (Test-Path -LiteralPath $mnStrayPath)
 $mnTwin = Join-Path $script:ChatqQueueDir 'twin-of-mn.json'
 Copy-Item -LiteralPath $mnOwn -Destination $mnTwin
-$mnDupSay = Set-ChatqJobRunAs $mn 'mode' 'plan'
 $mnDupRm = Remove-ChatqJob $mn 'test'
-$mnDupKept = -not $mnDupRm -and $mnDupSay -like '*2 job files*' -and (Test-Path -LiteralPath $mnOwn) -and (Test-Path -LiteralPath $mnTwin) -and
-    (Read-ChatqJson $mnOwn).mode -eq 'acceptEdits' -and -not (Test-Path -LiteralPath $mnStrayPath)
+$mnDupKept = -not $mnDupRm -and (Test-Path -LiteralPath $mnOwn) -and (Test-Path -LiteralPath $mnTwin) -and -not (Test-Path -LiteralPath $mnStrayPath)
 Remove-Item -LiteralPath $mnTwin -Force
 $mnRm = Remove-ChatqJob $mn 'test'
-Check 'a job in a misnamed file is edited in that file, with no stray <id>.json' ($null -eq $mnSay -and $mnEdited) "[$mnSay] $mnEdited"
-Check 'an id two job files hold is refused by the option setter and by Remove-ChatqJob, both files left as they were' $mnDupKept "$mnDupRm [$mnDupSay]"
+Check 'an id two job files hold is refused by Remove-ChatqJob, both files left as they were' $mnDupKept "$mnDupRm"
 Check 'Remove-ChatqJob takes a misnamed job''s own file and its prompt' (
     $mnRm -and -not (Test-Path -LiteralPath $mnOwn) -and -not (Test-Path -LiteralPath $mnStrayPath) -and -not (Test-Path -LiteralPath (Get-ChatqPromptPath $mn))) "$mnRm"
 # A job's number is held from the moment its slot is taken. A chatq editor
@@ -161,8 +159,14 @@ Check 'two processes making jobs for one chat at once: no number, id or prompt f
     @($raceJobs | ForEach-Object { Read-ChatqPrompt $_ } | Sort-Object -Unique).Count -eq 24) "mine $($raceMine -join ',') / theirs $($raceTheirs -join ',') / $($raceJobs.Count) jobs"
 foreach ($x in $raceJobs) { $null = Remove-ChatqJob $x 'test' }
 Remove-Item -LiteralPath $raceGo, $raceOut, $raceFile -Force -EA SilentlyContinue
-# what a run did, from its log - the plain run above
-$ran = @(Get-ChatqJobs | Where-Object { $_.state -eq 'done' -and (Test-Path -LiteralPath (Join-Path $script:ChatqLogDir "$($_.id).jsonl")) })[0]
+# what a run did, from its log: a done job's, written as claude -p streams it
+$ran = (New-ChatqJob -Row $rowCard -Prompt 'ran once' -Rule 'picked').Job
+Set-ChatqJobState $ran 'done' 'test'
+$null = New-Item -ItemType Directory -Path $script:ChatqLogDir -Force
+[System.IO.File]::WriteAllText((Join-Path $script:ChatqLogDir "$($ran.id).jsonl"), ((@(
+    '{"type":"system","subtype":"init","session_id":"s1","model":"claude-opus-5","permissionMode":"default","claude_code_version":"2.1.281"}',
+    '{"type":"assistant","message":{"content":[{"type":"text","text":"a reply long enough that a tail of two hundred bytes leaves the start of the log out"}]}}',
+    '{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"s1"}') -join "`n") + "`n"), $utf8)
 $ents = @(Get-ChatqLogEntries $ran)
 $tail = @(Get-ChatqLogEntries $ran -MaxBytes 200)
 Check 'a run''s log read as entries: its start, the reply, how it ended; a tail read reads less' (
@@ -171,26 +175,4 @@ Check 'a run''s log read as entries: its start, the reply, how it ended; a tail 
 $held = [System.IO.File]::Open((Join-Path $script:ChatqLogDir "$($ran.id).jsonl"), 'Open', 'ReadWrite', 'ReadWrite')
 try { $entsHeld = @(Get-ChatqLogEntries $ran) } finally { $held.Dispose() }
 Check 'and read while a run still holds it open to write' ($entsHeld.Count -eq $ents.Count) "$($entsHeld.Count) of $($ents.Count)"
-Check 'Stop-ChatqJobRun leaves a job that already ended as it ended' ((Stop-ChatqJobRun $ran) -eq 'not running' -and (Find-ChatqJob $ran.id).state -eq 'done')
-# the watcher asked for without a wait: the wake goes, a process only when none runs
-$spawnWas = $script:ChatqSpawn
-$script:ChatqSpawns = 0
-$script:ChatqSpawn = { $script:ChatqSpawns++; $true }
-$lk = [System.IO.File]::Open($script:ChatqLockPath, 'OpenOrCreate', 'ReadWrite', 'None')
-$sw = [System.Diagnostics.Stopwatch]::StartNew()
-$rq1 = Request-ChatqWatcher -Wake now
-$ms1 = $sw.ElapsedMilliseconds
-$sp1 = $rq1.Spawned
-$st1 = Test-ChatqWatcherRequest $rq1 $true
-$lk.Dispose()
-$rq2 = Request-ChatqWatcher
-$st2 = Test-ChatqWatcherRequest $rq2 $true
-$rq2.At = (Get-Date).AddSeconds(-11)
-$st3 = Test-ChatqWatcherRequest $rq2 $true
-# one running when poked that has gone since, with jobs waiting: started again, once
-$st4 = Test-ChatqWatcherRequest $rq1 $true
-$st5 = Test-ChatqWatcherRequest $rq1 $false
-$script:ChatqSpawn = $spawnWas
-Check 'Request-ChatqWatcher never waits: a running watcher gets the wake, none gets a start' (
-    $rq1.Alive -and -not $sp1 -and $ms1 -lt 500 -and $st1 -eq 'up' -and (Get-Content -LiteralPath $script:ChatqWakePath -Raw).Trim() -eq 'poke' -and
-    $rq2.Spawned -and $st2 -eq 'waiting' -and $st3 -eq 'failed' -and $st4 -eq 'waiting' -and $rq1.Respawned -and $st5 -eq 'up' -and $script:ChatqSpawns -eq 2) "$ms1 ms $st1 $st2 $st3 $st4 $st5 spawns=$($script:ChatqSpawns)"
+$null = Remove-ChatqJob $ran 'test'

@@ -15,6 +15,7 @@ use crate::askhook::{answers, digest};
 use crate::askpending::Pending;
 use crate::autoscan::scan::auto_title;
 use crate::culture::Culture;
+use crate::fsx;
 use crate::jobedit::Stopped;
 use crate::jobs::{ps_int, state_in};
 use crate::json::{get, ieq, to_ps_string, truthy};
@@ -612,9 +613,12 @@ pub fn permit_reply<E>(
             pe.state = Some("timeout".into());
             return said(LIVE_LATE.to_string(), Some("timeout"));
         }
-        if !rq
-            .as_ref()
-            .is_some_and(|r| permitlive::is_open(r, ask.live_dir, ask.now, ask.fl, ask.zone))
+        // with no aid saved the hook takes no answer, so none is said sent
+        let sent = fsx::read_json(&permitlive::sent_file(ask.live_dir, &rid), ask.fl);
+        if sent.as_ref().and_then(permitlive::aid_of).is_none()
+            || !rq
+                .as_ref()
+                .is_some_and(|r| permitlive::is_open(r, ask.live_dir, ask.now, ask.fl, ask.zone))
         {
             pe.state = Some("gone".into());
             return said(ended(), Some("gone"));
@@ -917,6 +921,30 @@ mod tests {
     /// the request's `request`, its hook holding the lock while `held`.
     #[cfg(windows)]
     fn live(name: &str, alert: &str, request: &str, held: bool, act: &str, note: &str) -> String {
+        tap(name, "the build", alert, request, held, act, note).say
+    }
+
+    /// What one [tap] left, and what a second one on the same alert says.
+    #[cfg(windows)]
+    struct Tapped {
+        say: String,
+        /// the answer file as written, None where none was
+        ans: Option<Value>,
+        /// the alert's permit state as replies.json keeps it
+        state: String,
+        again: String,
+    }
+
+    #[cfg(windows)]
+    fn tap(
+        name: &str,
+        title: &str,
+        alert: &str,
+        request: &str,
+        held: bool,
+        act: &str,
+        note: &str,
+    ) -> Tapped {
         use crate::paths::Paths;
         use crate::permitbridge::digest;
         use crate::replystate::try_use_state;
@@ -933,7 +961,7 @@ mod tests {
         let until = stamp_utc(now + TimeDelta::hours(1));
         let dig = digest("r", "Bash", "{}");
         let entry = json!({"at": stamp_utc(now), "expires": until, "event": "permission",
-            "uses": 0, "title": "the build", "permit": {"rid": "r", "run": "live",
+            "uses": 0, "title": title, "permit": {"rid": "r", "run": "live",
             "digest": dig, "state": alert, "tool": "Bash", "until": until}});
         std::fs::write(
             p.replies(),
@@ -951,36 +979,60 @@ mod tests {
                 .open(dir.join("r.lock"))
                 .unwrap()
         });
+        let sent = match name {
+            "no-sent" => None,
+            "no-aid" => Some(json!({"v": 1, "rid": "r"})),
+            _ => Some(json!({"v": 1, "rid": "r", "aid": "aaaaaaaaaa"})),
+        };
+        if let Some(s) = sent {
+            std::fs::write(permitlive::sent_file(&dir, "r"), s.to_string()).unwrap();
+        }
         let payload = json!({"act": act, "h": dig, "text": note});
         let culture = Culture::invariant();
-        let mut wrote = false;
-        let said = try_use_state(&p, 0.0, now, Flavour::Core, Zone::Local, |st| {
-            let entry = st.alert("aaaaaaaaaa").unwrap().clone();
-            let ask = PermitAsk {
-                aid: "aaaaaaaaaa",
-                entry: &entry,
-                payload: &payload,
-                raw: "sealed",
-                job: None,
-                now,
-                zone: Zone::Local,
-                culture: &culture,
-                fl: Flavour::Core,
-                live_dir: &dir,
-            };
-            permit_reply::<crate::replystate::Error>(
-                st,
-                &ask,
-                |_| Some(rq.clone()),
-                |_, _| {
-                    wrote = true;
-                    Ok(())
-                },
-            )
-        })
-        .unwrap();
-        assert_eq!(wrote, said.say.starts_with("sent - "), "{}", said.say);
-        said.say
+        let mut ans = None;
+        let mut tap_once = || {
+            try_use_state(&p, 0.0, now, Flavour::Core, Zone::Local, |st| {
+                let entry = st.alert("aaaaaaaaaa").unwrap().clone();
+                let ask = PermitAsk {
+                    aid: "aaaaaaaaaa",
+                    entry: &entry,
+                    payload: &payload,
+                    raw: "sealed",
+                    job: None,
+                    now,
+                    zone: Zone::Local,
+                    culture: &culture,
+                    fl: Flavour::Core,
+                    live_dir: &dir,
+                };
+                permit_reply::<crate::replystate::Error>(
+                    st,
+                    &ask,
+                    |_| Some(rq.clone()),
+                    |_, v| {
+                        ans = Some(v.clone());
+                        Ok(())
+                    },
+                )
+            })
+            .unwrap()
+            .say
+        };
+        let say = tap_once();
+        let again = tap_once();
+        let state = crate::replystate::read(&p.replies(), Flavour::Core, Zone::Local)
+            .unwrap()
+            .alert("aaaaaaaaaa")
+            .and_then(|e| e.permit.as_ref())
+            .and_then(|p| p.state.clone())
+            .unwrap_or_default();
+        assert_eq!(ans.is_some(), say.starts_with("sent - "), "{say}");
+        Tapped {
+            say,
+            ans,
+            state,
+            again,
+        }
     }
 
     #[cfg(windows)]
@@ -1091,6 +1143,59 @@ mod tests {
         }
         let said = live("done", "open", "allowed", false, "permit", "");
         assert!(said.starts_with("already answered - allowed at "), "{said}");
+    }
+
+    /// An Allow leaves the answer as posted and the entry allowed; the second
+    /// tap is told so. A chat with no title is "the chat".
+    #[cfg(windows)]
+    #[test]
+    fn a_live_answer_is_kept_as_posted_and_a_second_tap_told() {
+        let a = tap("kept", "the build", "open", "open", true, "permit", "");
+        let ans = a.ans.unwrap();
+        assert_eq!(ans["aid"], "aaaaaaaaaa");
+        assert_eq!(ans["act"], "permit");
+        assert_eq!(ans["raw"], "sealed");
+        assert_eq!(a.state, "allowed");
+        assert!(
+            a.again.starts_with("already answered - allowed at "),
+            "{}",
+            a.again
+        );
+        let d = tap("bare", "", "open", "open", true, "refuse", "not that one");
+        assert_eq!(d.say, "sent - Deny for Bash in the chat (with your note)");
+        assert_eq!(d.state, "refused");
+    }
+
+    /// A request whose sent.json is missing or names no aid: the hook could
+    /// not open an answer, so none is written and none is said sent.
+    #[cfg(windows)]
+    #[test]
+    fn a_request_with_no_aid_saved_takes_no_answer() {
+        for name in ["no-sent", "no-aid"] {
+            let t = tap(name, "the build", "open", "open", true, "permit", "");
+            assert_eq!(t.say, "that chat has ended - nothing to allow", "{name}");
+            assert_eq!(t.state, "gone", "{name}");
+            assert!(t.ans.is_none(), "{name}");
+        }
+    }
+
+    /// Answered at the PC, or gone: the state is kept in replies.json, the
+    /// second tap says the same and no answer is written.
+    #[cfg(windows)]
+    #[test]
+    fn a_request_that_is_over_keeps_its_state_and_takes_no_answer() {
+        for (name, alert, request, state) in [
+            ("k-pc", "open", "pc", "pc"),
+            ("k-back", "open", "back", "back"),
+            ("k-timeout", "open", "timeout", "timeout"),
+            ("k-off", "off", "off", "off"),
+            ("k-dead", "open", "open", "gone"),
+        ] {
+            let t = tap(name, "the build", alert, request, false, "permit", "");
+            assert_eq!(t.state, state, "{name}");
+            assert_eq!(t.again, t.say, "{name}");
+            assert!(t.ans.is_none(), "{name}");
+        }
     }
 
     #[test]

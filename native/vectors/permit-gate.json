@@ -1,4 +1,5 @@
 {
+  "frozen": "1.6.48",
   "about": "A run's permission requests over a series of ticks (Update-ChatqPermitRequests of src/permit.ps1). input: start, runId, waitMinutes, config (on or off), pushFails, askedBefore (pushes this process made ten minutes before), ticks: each {at (seconds from start), ops, quiet (the gate must say no)}. An op is write (file, and body, a JSON value, or text, as the file holds it), delete (file), tool (id, name: a tool_use the stream showed) or gone (the folder is removed). expect.ticks, one per tick: {acted (a call recorded, a sent.json that came or went, or Open's keys changed), asking, seen, open (after the tick), lines (the stubs' calls: push, entry, line, save), sent (each sent.json's text by its name)}. Rust: permitgate and permittick",
   "cases": [
     {

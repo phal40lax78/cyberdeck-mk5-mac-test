@@ -1,7 +1,7 @@
 # tests/sections/index-lock.ps1: dot-sourced by tests/run-tests.ps1 in its turn,
 # never on its own - it uses what the runner and the sections before it set.
 
-# --- data/index.lock (Sync-ChatIndex, Remove-ChatIndexRow) ------------------
+# --- data/index.lock (Sync-ChatIndex) ---------------------------------------
 Section 'the chat index''s writers'
 
 # a Claude home, an index and a tombstone file of this section's own
@@ -64,7 +64,7 @@ try {
     $script:ilPathA = New-IlChat $ilA 'To be deleted'
     $null = Sync-ChatIndex -Provider claude
     $null = New-IlChat $ilB 'The new one'
-    $script:ilBetween = { Remove-Item -LiteralPath $script:ilPathA -Force; Remove-ChatIndexRow $script:ilPathA }
+    $script:ilBetween = { Remove-Item -LiteralPath $script:ilPathA -Force; Save-ChatIndex @(Get-ChatIndex | Where-Object { $_.Path -ne $script:ilPathA }) }
     $ilGot = @(Sync-ChatIndex -Provider claude)
     Check 'a row removed during the scan stays removed' ((Get-IlTitles) -eq 'The new one' -and $ilGot.Count -eq 1) "$(Get-IlTitles) / $($ilGot.Count)"
 
@@ -114,18 +114,6 @@ try {
     finally { Stop-IlWriter $script:ilWriter }
     Check 'a sync reads the index again only once it has the lock' ((Get-IlTitles) -eq 'Other provider|Mine') (Get-IlTitles)
 
-    $ilRows = @(Get-ChatIndex)
-    Save-ChatIndex @($ilRows + [pscustomobject]@{ Provider = 'gemini'; Path = 'X:\il\added.jsonl'; Size = 1; Mtime = 1; Id = 'il-added'; Title = 'Added'; Titled = 'auto'; Group = 'g'; Hidden = $false; When = (Get-Date).ToString('o'); First = @(); Last = @() })
-    $ilText = [System.IO.File]::ReadAllText($script:ChatIndexPath)
-    Save-ChatIndex $ilRows
-    $script:ilWriter = Start-IlWriter $ilText
-    try {
-        $script:ilWriter.Go.Set()
-        Remove-ChatIndexRow $script:ilPathA
-    }
-    finally { Stop-IlWriter $script:ilWriter }
-    Check 'and a removal reads it only then' ((Get-IlTitles) -eq 'Other provider|Added') (Get-IlTitles)
-
     Reset-Il
     $script:ilPathA = New-IlChat $ilA 'Held over'
     $ilHeld = [System.IO.File]::Open($ilLock, 'OpenOrCreate', 'ReadWrite', 'None')
@@ -134,21 +122,16 @@ try {
         $null = Sync-ChatIndex -Provider claude
         $ilSync = $ilClock.Elapsed.TotalSeconds
         $ilSynced = Get-IlTitles
-        $ilClock.Restart()
-        Remove-ChatIndexRow $script:ilPathA
-        $ilRemove = $ilClock.Elapsed.TotalSeconds
     }
     finally { $ilHeld.Dispose() }
     Check 'a lock held elsewhere delays a sync''s save about 3 s and does not stop it' ($ilSync -ge 2.9 -and $ilSynced -eq 'Held over') "$ilSync s / $ilSynced"
-    Check 'and a removal the same' ($ilRemove -ge 2.9 -and -not (Get-IlTitles)) "$ilRemove s / $(Get-IlTitles)"
 
     Reset-Il
     $script:ilPathA = New-IlChat $ilA 'Free after'
     $null = Sync-ChatIndex -Provider claude
-    Remove-ChatIndexRow $script:ilPathA
     $ilFree = $false
     try { [System.IO.File]::Open($ilLock, 'OpenOrCreate', 'ReadWrite', 'None').Dispose(); $ilFree = $true } catch {}
-    Check 'both writers leave the lock free' $ilFree
+    Check 'a sync leaves the lock free' $ilFree
 }
 finally {
     $script:ChatIndexPath = $ilWasIndex

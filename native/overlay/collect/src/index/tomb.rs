@@ -543,4 +543,53 @@ mod tests {
         assert_eq!(run(&sb), 0);
         assert!(!tomb(&sb).exists());
     }
+
+    #[test]
+    fn a_deleted_chat_is_off_the_board_for_2_minutes_or_till_it_is_brought_back() {
+        use chatq_core::culture::Culture;
+        use chatq_core::paths::Paths;
+        use chatq_core::phoneboard::{Build, Source, build};
+        let sb = Sandbox::new("tomb-board");
+        let p = Paths::new(&sb.root.to_string_lossy());
+        let chat = sb
+            .claude
+            .join("projects")
+            .join("slug")
+            .join(format!("{ID}.jsonl"));
+        let listed = || {
+            let out = build(Build {
+                paths: &p,
+                snap: serde_json::json!({ "rows": [{ "key": format!("s:{ID}"), "kind": "session",
+                    "chat": "idle", "status": "idle", "sessionId": ID, "title": "Parser",
+                    "project": "proj", "cwd": r"D:\work\proj" }], "recent": [] }),
+                source: Source::Overlay,
+                jobs: &[],
+                blocks: &[],
+                reserve: &[],
+                spare: &[],
+                slots: 1,
+                claude_home: &sb.claude,
+                user_home: &sb.root,
+                links: false,
+                alive: &|_| false,
+                now: now(),
+                fl: Flavour::Desktop,
+                zone: zone(),
+                culture: &Culture::invariant(),
+            })
+            .expect("a board");
+            out.body["open"].as_array().expect("open").len()
+        };
+        let deleted = |secs: i64| {
+            let at = stamp_in(now() - Duration::seconds(secs), zone());
+            sb.put(&tomb(&sb), &format!("{at}\t{}\r\n", chat.display()));
+        };
+        deleted(30);
+        assert_eq!(listed(), 0, "just deleted");
+        deleted(150);
+        assert_eq!(listed(), 1, "past 2 minutes");
+        deleted(30);
+        assert_eq!(forget(&tomb(&sb), &chat), 1);
+        assert_eq!(listed(), 1, "brought back");
+    }
 }

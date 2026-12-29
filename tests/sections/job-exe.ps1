@@ -1,7 +1,7 @@
 # tests/sections/job-exe.ps1: dot-sourced by tests/run-tests.ps1 in its
 # turn, never on its own - it uses what the runner and the sections before it set.
 
-# --- chatq's job: chatq-cli's and PowerShell's writer -------------------------
+# --- chatq's job: chatq-cli's, against PowerShell's as recorded -----------------
 Section 'chatq''s job in chatq-cli'
 if (-not $suiteCli) { Write-Host '  skip  job-exe: chatq runs in chatq-cli - no -Cli <exe> given' -ForegroundColor Yellow; return }
 
@@ -17,8 +17,9 @@ foreach ($n in 'ChatRoot', 'ChatqData', 'ChatqQueueDir', 'ChatqLogDir', 'ChatqSe
     $jxWas[$n] = Get-Variable -Name $n -Scope Script -ValueOnly
 }
 $jxEnv = @{ Editor = $env:CHATQ_EDITOR; Clip = $env:CHATQ_CLI_CLIPBOARD; Engine = $env:CHATQ_ENGINE_JOBS; Stop = $env:CHATQ_CLI_TEST_STOP }
+# what chatq's PowerShell writer left for each case, before it was removed
+$jxFrozen = (Read-ChatqJson (Join-Path $root 'tests\vectors\job-exe-ps.json')).cases
 $jxWatch = ${function:Start-ChatqWatcher}
-$jxEditor = ${function:Invoke-ChatqEditor}
 $jxMade = [System.Collections.Generic.List[string]]::new()
 
 function Clear-JxQueue { Remove-Item -LiteralPath $script:ChatqQueueDir -Recurse -Force -EA SilentlyContinue }
@@ -29,7 +30,7 @@ function Get-JxTree([string]$Dir) {
             "$($_.FullName)|$(if (-not $_.PSIsContainer) { [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($_.FullName)) })" }) -join "`n"
 }
 
-# What a tab does, for both writers: $jxTabFile is laid over, or after, the
+# What a tab does: $jxTabFile is laid over, or after, the
 # prompt file. CHATQ_EDITOR is split at spaces, so these lie in the sandbox
 $jxTabFile = Join-Path $sb 'jx-tab.bin'
 $jxAppend = Join-Path $sb 'jx-append.cmd'
@@ -38,64 +39,15 @@ $jxReplace = Join-Path $sb 'jx-replace.cmd'
 [System.IO.File]::WriteAllText($jxReplace, "@echo off`r`ncopy /b /y `"%~dp0jx-tab.bin`" %1 > nul`r`n", $utf8)
 function Set-JxTab([string]$Text) { [System.IO.File]::WriteAllText($jxTabFile, $Text, $utf8) }
 
-# chatq as PowerShell wrote a job before chatq-cli did: the same functions, in
-# the same order. New-ChatqJob and Register-ChatqShellJob are still what the
-# console and the phone write with
-function Write-JxPs([hashtable]$A, [string]$Target) {
-    $given = $A.ContainsKey('Prompt')
-    # in chatq's order, every first
-    $set = [ordered]@{}
-    $nb = $null
-    if ($A.Every) { $rp = ConvertFrom-ChatqEvery $A.Every; $nb = Get-ChatqEveryNext $rp (Get-Date); $set.every = $rp.Text }
-    if ($A.WhenSpare) { $set.whenSpare = 30 }
-    $read = Read-ChatqPromptSources -Attach $A.Attach -Paste:([bool]$A.Paste) -Prompt $A.Prompt -Given $given
-    $given = $read.Given
-    $how = @{ Mode = $A.Mode; Model = $A.Model; NotBefore = $nb; First = [bool]$A.First }
-    $new = $A.ContainsKey('New')
-    if ($new) {
-        $prov = if ($A.Provider) { $A.Provider } else { 'claude' }
-        $nt = Get-ChatqNewChatTarget -Cwd $A.New -Title $Target -Prompt $(if ($given) { $read.Prompt } else { '' }) -Provider $prov
-        $row = $nt.Row; $info = $nt.Info
-        if ($given) { $null = New-ChatqJob -Kind new -Provider $prov -Cwd $info.Cwd -Title $Target -Prompt $read.Prompt -Sources $read.Got -Set $set @how; return }
-    }
-    else {
-        $res = Resolve-ChatqTarget $Target $(if ($given) { $read.Prompt } else { '' })
-        $row = $res.Row
-        $info = Get-ChatqJobInfo $row
-        $how.Typed = $Target
-        if ($A.Continue -or $given) {
-            $null = New-ChatqJob -Row $row -Prompt $read.Prompt -Kind $(if ($A.Continue) { 'continue' } else { 'prompt' }) -Info $info -Sources $read.Got -Resolve $res -Set $set @how
-            return
-        }
-    }
-    $slot = if ($new) { New-ChatqJobSlot $row $(if ($Target) { $Target } else { "a new chat in $(Split-Path $info.Cwd -Leaf)" }) } else { New-ChatqJobSlot $row }
-    $null = Initialize-ChatqEditorSlot $slot $read.Got
-    Invoke-ChatqEditor $slot.Path
-    $text = Read-ChatqEditorSlot $slot
-    if (-not $text) { return }
-    if ($new -and -not $Target) {
-        $row.Title = Format-ChatqNewChatTitle $text
-        $slot.File = Get-ChatqPromptFileName $slot.Seq $row.Title $slot.File
-        $to = Join-Path $script:ChatqQueueDir $slot.File
-        Move-Item -LiteralPath $slot.Path -Destination $to -Force
-        $slot.Path = $to
-    }
-    $rest = if ($new) { @{ Kind = 'new' } } else { @{ Resolve = $res } }
-    $null = Register-ChatqShellJob -Slot $slot -Row $row -Info $info -Set $set -Mine $true @how @rest
-}
-
-# what one writer left: the record with what differs by the second blanked,
+# what chatq left: the record with what differs by the second blanked,
 # the prompt's text, the files and the jobs.log line
-function Get-JxLeft([string]$By, [hashtable]$A, [string]$Target) {
+function Get-JxLeft([hashtable]$A, [string]$Target) {
     $log = Join-Path $script:ChatqLogDir 'jobs.log'
     Remove-Item -LiteralPath $log -Force -EA SilentlyContinue
     Clear-JxQueue
-    $said = if ($By -eq 'ps') { Write-JxPs $A $Target 6>&1 | Out-String -Width 4000 }
-    else {
-        # -New's name is chatq's positional word too, and may be left out
-        $words = @($Target | Where-Object { $_ })
-        (chatq @words @A 2>&1 6>&1 | Out-String -Width 4000)
-    }
+    # -New's name is chatq's positional word too, and may be left out
+    $words = @($Target | Where-Object { $_ })
+    $said = (chatq @words @A 2>&1 6>&1 | Out-String -Width 4000)
     $jobs = @(Get-JxJobs)
     $left = [pscustomobject]@{ Jobs = $jobs.Count; Said = $said; Record = ''; Prompt = ''; Files = ''; Log = '' }
     if ($jobs.Count -ne 1) { return $left }
@@ -114,12 +66,43 @@ function Get-JxLeft([string]$By, [hashtable]$A, [string]$Target) {
     $left.Record = $job | ConvertTo-Json -Depth 8
     $left
 }
+# a job as lines no PC, run or edition changes: each value by its
+# path in the record, then the prompt, the files and the jobs.log line
+function Get-JxFlat($Value, [string]$At) {
+    if ($null -eq $Value) { return "$At=null" }
+    if ($Value -is [bool]) { return "$At=$("$Value".ToLowerInvariant())" }
+    if ($Value -is [string]) { return "$At='$Value'" }
+    if ($Value -is [datetime]) { return "$At='<time>'" }
+    if ($Value -is [System.Collections.IList]) {
+        "$At=[$($Value.Count)]"
+        for ($i = 0; $i -lt $Value.Count; $i++) { Get-JxFlat $Value[$i] "$At[$i]" }
+        return
+    }
+    if ($Value -is [System.Management.Automation.PSCustomObject]) {
+        "$At={}"
+        foreach ($p in $Value.PSObject.Properties) { Get-JxFlat $p.Value "$At.$($p.Name)" }
+        return
+    }
+    "$At=$([string]::Format([cultureinfo]::InvariantCulture, '{0}', $Value))"
+}
+function Get-JxCanon($Left) {
+    $text = @(if ($Left.Record) { Get-JxFlat ($Left.Record | ConvertFrom-Json) 'job' }) + "prompt='$($Left.Prompt)'" + "files=$($Left.Files)" + "log=$($Left.Log)"
+    $text = ($text -join "`n") -replace "`r", ''
+    foreach ($pair in @(, @((Get-Slug $jxProj), '<project-slug>')) + @(, @((Get-Slug $sb), '<sb-slug>')) + @(, @($sb, '<sb>')) + @(, @($sb.Replace('\', '/'), '<sb>')) + @(, @($sb.Replace(' ', '%20'), '<sb>'))) {
+        $text = $text.Replace($pair[0], $pair[1])
+    }
+    $text = $text -replace '\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)?', '<time>'
+    # the long prompt by its length and hash, so the file stays small
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    @($text -split "`n" | ForEach-Object {
+            if ($_.Length -le 4000) { $_ } else { "long:$($_.Length):$([BitConverter]::ToString($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($_))) -replace '-')" } }) -join "`n"
+}
 function Test-JxSame([string]$Name, [hashtable]$A, [string]$Target) {
-    $ps = Get-JxLeft 'ps' $A $Target
-    $rs = Get-JxLeft 'cli' $A $Target
-    $diff = @('Record', 'Prompt', 'Files', 'Log' | Where-Object { $ps.$_ -cne $rs.$_ })
-    Check "chatq-cli's job is PowerShell's: $Name" ($ps.Jobs -eq 1 -and $rs.Jobs -eq 1 -and -not $diff) `
-        "differ: $($diff -join ','); jobs $($ps.Jobs)/$($rs.Jobs)`n$($ps.Record)`n-- against --`n$($rs.Record)`n$($ps.Log) / $($rs.Log)`n$($rs.Said)"
+    $rs = Get-JxLeft $A $Target
+    $want = @($jxFrozen.$Name) -join "`n"
+    $got = if ($rs.Jobs -eq 1) { Get-JxCanon $rs } else { '' }
+    $diff = @(Compare-Object @($want -split "`n") @($got -split "`n") -CaseSensitive | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" })
+    Check "chatq-cli's job is PowerShell's: $Name" ($want -and $got -ceq $want) "jobs $($rs.Jobs); <= recorded, => chatq-cli`n$($diff -join "`n")`n$($rs.Said)"
     $rs
 }
 
@@ -132,14 +115,9 @@ try {
     $script:ChatqHeldTitlesPath = Join-Path $script:ChatqData 'held-titles.json'
     $script:ChatqBoardPath = Join-Path $script:ChatqData 'queue.md'
     $script:ChatqStatePath = Join-Path $script:ChatqData 'state.json'
-    $env:CHATQ_ENGINE_JOBS = 'ps'
+    Remove-Item env:CHATQ_ENGINE_JOBS -EA SilentlyContinue
     Remove-Item env:CHATQ_CLI_CLIPBOARD, env:CHATQ_CLI_TEST_STOP -EA SilentlyContinue
     ${function:Start-ChatqWatcher} = { param([string]$Wake) $true }
-    ${function:Invoke-ChatqEditor} = {
-        param([string]$Path, [switch]$NoWait)
-        $cmd = if ($env:CHATQ_EDITOR) { $env:CHATQ_EDITOR } else { $jxAppend }
-        $null = & $cmd $Path
-    }
 
     # a chat with no title record, no sandbox and no model known, in a folder
     # with Hangul and a space; and one renamed by hand
@@ -191,20 +169,18 @@ try {
     $jx = $jxGot['a chat renamed by hand, a mark held for it'].Record
     Check '  its own name stays, whatever mark is held' ($jx -match '"title":\s+"named by hand"' -and $jx -notmatch 'titleHeld') $jx
 
-    # --- a pasted image and pasted files: each writer's own clipboard seam ------
+    # --- a pasted image and pasted files -----------------------------------------
     $jxPng = Join-Path $sb 'jx-clip.png'
     [System.IO.File]::WriteAllBytes($jxPng, [byte[]](0x89, 0x50, 0x4E, 0x47, 9, 9))
     foreach ($jxClip in @(
-            , @('a pasted image', @{ Image = [System.IO.File]::ReadAllBytes($jxPng); Files = @(); Text = $null }, @{ Image = [System.IO.File]::ReadAllBytes($jxPng) }, @{ Prompt = 'look'; Paste = $true })
-            , @('pasted files', @{ Image = $null; Files = @($jxAtt); Text = $null }, @{ Files = @($jxAtt) }, @{ Prompt = 'look'; Paste = $true })
-            , @('pasted text as the prompt', @{ Image = $null; Files = @(); Text = (U 'from the clipboard \uD55C') }, @{ Text = (U 'from the clipboard \uD55C') }, @{ Paste = $true })
+            , @('a pasted image', @{ Image = [System.IO.File]::ReadAllBytes($jxPng) }, @{ Prompt = 'look'; Paste = $true })
+            , @('pasted files', @{ Files = @($jxAtt) }, @{ Prompt = 'look'; Paste = $true })
+            , @('pasted text as the prompt', @{ Text = (U 'from the clipboard \uD55C') }, @{ Paste = $true })
         )) {
-        $script:jxSeam = [pscustomobject]$jxClip[1]
-        $script:ChatqClipboardSeam = { $script:jxSeam }
-        $jxSet = $jxClip[2]
+        $jxSet = $jxClip[1]
         Set-CliClipboard @jxSet
-        try { $null = Test-JxSame $jxClip[0] $jxClip[3] $jxCardTarget }
-        finally { $script:ChatqClipboardSeam = $null; Clear-CliClipboard }
+        try { $null = Test-JxSame $jxClip[0] $jxClip[2] $jxCardTarget }
+        finally { Clear-CliClipboard }
     }
 
     # --- the editor's paths -----------------------------------------------------
@@ -248,16 +224,16 @@ try {
             , @('UTF-8 with its mark', [System.Text.UTF8Encoding]::new($true))
         )) {
         [System.IO.File]::WriteAllText($jxTabFile, (U 'a tab \uD55C\uAE00'), $jxEnc[1])
-        $jx = Get-JxLeft 'cli' @{} $jxCardTarget
+        $jx = Get-JxLeft @{} $jxCardTarget
         Check "a tab saved as $($jxEnc[0]): queued as written" ($jx.Jobs -eq 1 -and $jx.Prompt -ceq (U 'a tab \uD55C\uAE00')) "jobs $($jx.Jobs): '$($jx.Prompt)' $($jx.Said)"
     }
     # a NUL is no text: refused, and nothing of the job stays behind it
     [System.IO.File]::WriteAllBytes($jxTabFile, [byte[]](0x61, 0x00, 0x62))
-    $jx = Get-JxLeft 'cli' @{} $jxCardTarget
+    $jx = Get-JxLeft @{} $jxCardTarget
     Check 'a tab holding no text: refused, no job' ($jx.Jobs -eq 0 -and $jx.Said -like '*nothing queued*') "jobs $($jx.Jobs): $($jx.Said)"
     $env:CHATQ_EDITOR = $jxAppend
     Set-JxTab ''
-    $jx = Get-JxLeft 'cli' @{} $jxCardTarget
+    $jx = Get-JxLeft @{} $jxCardTarget
     Check 'the editor cancelled: no job, no file, no folder' ($jx.Jobs -eq 0 -and $jx.Said -like '*cancelled*' -and -not (Get-JxTree $script:ChatqQueueDir)) "$($jx.Said)`n$(Get-JxTree $script:ChatqQueueDir)"
 
     # a link whose path is not surely read as PowerShell read it goes as
@@ -265,7 +241,7 @@ try {
     $jxOdd = 'see [it](con.txt)'
     Set-JxTab $jxOdd
     foreach ($A in @(@{ Prompt = $jxOdd }, @{})) {
-        $jx = Get-JxLeft 'cli' $A $jxCardTarget
+        $jx = Get-JxLeft $A $jxCardTarget
         Check "a link chatq cannot take in$(if (-not $A.Count) { ', from the editor' }): queued as written, and said" (
             $jx.Jobs -eq 1 -and $jx.Prompt -ceq $jxOdd -and $jx.Said -like '*links go as written*') "jobs $($jx.Jobs): '$($jx.Prompt)' $($jx.Said)"
     }
@@ -323,12 +299,11 @@ for ($i = 0; $p -and $i -lt 4; $i++) {
     # held open by another, it passes chatq's look and cannot be copied
     Clear-JxQueue
     $jxHeld = [System.IO.File]::Open($jxAtt, 'Open', 'Read', 'None')
-    try { $jx = Get-JxLeft 'cli' @{ Prompt = 'go'; Attach = $jxAtt } $jxCardTarget } finally { $jxHeld.Dispose() }
+    try { $jx = Get-JxLeft @{ Prompt = 'go'; Attach = $jxAtt } $jxCardTarget } finally { $jxHeld.Dispose() }
     Check 'a file that cannot be copied: said, exit 1, no job' ($jx.Jobs -eq 0 -and $LASTEXITCODE -eq 1 -and $jx.Said -like '*nothing queued*') "exit ${LASTEXITCODE}: $($jx.Said)"
 }
 finally {
     ${function:Start-ChatqWatcher} = $jxWatch
-    ${function:Invoke-ChatqEditor} = $jxEditor
     foreach ($n in $jxWas.Keys) { Set-Variable -Name $n -Value $jxWas[$n] -Scope Script }
     $env:CHATQ_EDITOR = $jxEnv.Editor
     $env:CHATQ_CLI_CLIPBOARD = $jxEnv.Clip

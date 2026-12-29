@@ -296,12 +296,11 @@ function Get-ChatDoctorChecks {
         $ver = Get-ChatqLoaderVersion $script:ChatqScriptPath
         if (-not $ver) { $ver = $script:ChatVersion }
         $bin = Get-ChatqNativePath $ver
-        if (-not (Test-ChatqNativeWanted)) { & $add 'ok' 'the engine is set to ps: the PowerShell watcher runs' $null }
-        elseif (Test-ChatqNativeFuseBlown $ver) {
-            & $add 'warn' "chatqd failed 3 times for $ver, so the PowerShell watcher runs instead" 'delete data/native/fuse.json to let chatqd try again'
+        if (Test-ChatqNativeFuseBlown $ver) {
+            & $add 'warn' "chatqd failed 3 times for $ver, so nothing is sent until it runs" 'delete data/native/fuse.json to let chatqd try again'
         }
         elseif (Test-ChatqNativeRunnable $bin) { & $add 'ok' "chatqd for $ver is there" $null }
-        else { & $add 'ok' "no chatqd for $ver here: the PowerShell watcher runs" $null }
+        else { & $add 'warn' "no chatqd for $ver here, so nothing queued is sent" 'install or update the VS Code extension, or run the installer again' }
     }
 
     & $try 'chatq-cli' {

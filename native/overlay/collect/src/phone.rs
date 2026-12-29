@@ -180,4 +180,16 @@ mod tests {
             Ok(true)
         );
     }
+
+    /// phoneWhilePresent opens the phone's gate at the PC, never the one a
+    /// window's reload and a run's end wait on.
+    #[test]
+    fn phone_while_present_sends_at_the_pc_but_nobody_is_away() {
+        let cfg = json!({ "quietMinutes": 1, "phoneWhilePresent": true });
+        let at_the_pc = || Some(30.0);
+        assert_eq!(user_away(&cfg, FL, &at_the_pc), Ok(false));
+        assert_eq!(phone_away(&cfg, FL, &at_the_pc), Ok(true));
+        let off = json!({ "quietMinutes": 1 });
+        assert_eq!(phone_away(&off, FL, &at_the_pc), Ok(false));
+    }
 }

@@ -771,4 +771,22 @@ mod tests {
         }
         let _ = fs::remove_dir_all(&d);
     }
+
+    /// A pid Windows gave another process since is no host: the start must
+    /// be the noted one, to 5 s.
+    #[test]
+    fn a_host_is_gone_when_its_pid_has_another_start_or_no_process() {
+        let me = std::process::id();
+        let started = crate::sys::procs::start_of(me)
+            .and_then(instant_of_filetime)
+            .expect("this process's start");
+        let me = me as i32;
+        assert!(alive_real(me, Some(started + chrono::Duration::seconds(2))));
+        assert!(alive_real(me, None));
+        assert!(!alive_real(
+            me,
+            Some(started - chrono::Duration::minutes(10))
+        ));
+        assert!(!alive_real(2_147_483_000, None));
+    }
 }

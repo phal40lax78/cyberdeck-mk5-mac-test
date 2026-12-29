@@ -124,4 +124,32 @@ mod tests {
         assert_eq!(no, Err(ChangeError::Edit("no".into())));
         assert_eq!(go(), Ok(()));
     }
+
+    #[test]
+    fn a_save_waits_for_the_lock_and_keeps_what_its_holder_wrote() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/test-data/configfile_wait");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("data")).expect("a scratch data/");
+        let p = Paths::new(root.to_str().expect("a UTF-8 path"));
+        std::fs::write(p.config(), b"{}").expect("written");
+        let held = fsx::try_lock(&p.config().with_file_name("config.lock")).expect("the lock");
+        let path = p.config();
+        let holder = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            std::fs::write(path, br#"{"theirs":1}"#).expect("written");
+            drop(held);
+        });
+        let got = change(&p, Flavour::Desktop, |c| {
+            c.insert("mine".into(), Value::from(2));
+            Ok(true)
+        });
+        holder.join().expect("the holder");
+        assert_eq!(got, Ok(()));
+        let cfg = fsx::read_json(&p.config(), Flavour::Desktop).expect("config.json");
+        assert_eq!(
+            (&cfg["theirs"], &cfg["mine"]),
+            (&Value::from(1), &Value::from(2))
+        );
+    }
 }

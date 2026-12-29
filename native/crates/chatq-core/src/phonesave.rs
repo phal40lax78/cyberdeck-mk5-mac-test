@@ -752,7 +752,7 @@ impl Edit<'_> {
             self.note(
                 "ok",
                 if always {
-                    "listening all the time while a phone is paired - a hidden PowerShell stays running and asks ntfy.sh every 20 s"
+                    "listening all the time while a phone is paired - the watcher stays running and asks ntfy.sh every 20 s"
                 } else {
                     "listening only while an alert is out"
                 },
@@ -1279,5 +1279,175 @@ mod tests {
         assert!(p.from_url && p.key == "KEY123");
         let text = format!("{p:?}");
         assert!(!text.contains("KEY123") && !text.contains("aaaa"));
+    }
+
+    fn saved(cfg: &mut Map<String, Value>, c: &Changes) -> Edited {
+        edit(cfg, c, Instant::UNIX_EPOCH, Flavour::Desktop, Zone::Local).expect("saved")
+    }
+
+    fn said(e: &Edited) -> Vec<&str> {
+        e.messages.iter().map(|m| m.text.as_str()).collect()
+    }
+
+    fn object(v: Value) -> Map<String, Value> {
+        v.as_object().cloned().expect("an object")
+    }
+
+    /// A made-up pairing: the key is no key of anything.
+    fn paired() -> Map<String, Value> {
+        let key = json!({"value": "A".repeat(43), "protected": false});
+        object(json!({"reply": {"on": true, "key": key}}))
+    }
+
+    #[test]
+    fn permit_on_keeps_the_wait_and_the_tools_and_off_says_so() {
+        let mut cfg = paired();
+        let e = saved(
+            &mut cfg,
+            &Changes {
+                permit: Some(true),
+                permit_wait: Some(15),
+                permit_tools: Some(vec!["Bash".into(), "mcp__github__*".into()]),
+                ..Changes::default()
+            },
+        );
+        assert_eq!(cfg["permit"]["on"], true);
+        assert_eq!(cfg["permit"]["waitMinutes"], 15);
+        assert_eq!(cfg["permit"]["tools"], json!(["Bash", "mcp__github__*"]));
+        assert!(
+            said(&e).iter().any(|t| t.contains(
+                "permissions from the phone on - a queued run that needs one asks the phone and waits 15 min"
+            )),
+            "{:?}",
+            said(&e)
+        );
+        let e = saved(
+            &mut cfg,
+            &Changes {
+                permit: Some(false),
+                ..Changes::default()
+            },
+        );
+        assert_eq!(cfg["permit"]["on"], false);
+        assert!(
+            said(&e).contains(
+                &"permissions from the phone off - a run that needs one stops as needs input"
+            ),
+            "{:?}",
+            said(&e)
+        );
+    }
+
+    #[test]
+    fn tunnel_off_takes_the_key_out_and_a_second_off_changes_nothing() {
+        let mut cfg = object(json!({"reply": {"tunnel": "my-pc_2"}}));
+        let off = Changes {
+            tunnel: Some(Hidden::new("off")),
+            ..Changes::default()
+        };
+        assert!(saved(&mut cfg, &off).changed);
+        assert!(cfg["reply"].get("tunnel").is_none());
+        assert!(!saved(&mut cfg, &off).changed);
+    }
+
+    #[test]
+    fn relay_off_takes_the_key_out() {
+        let mut cfg = object(json!({"reply": {"relay": "https://x.example"}}));
+        let off = Changes {
+            relay: Some(Hidden::new("off")),
+            ..Changes::default()
+        };
+        assert!(saved(&mut cfg, &off).changed);
+        assert!(cfg["reply"].get("relay").is_none());
+    }
+
+    #[test]
+    fn urgent_none_saves_an_empty_list_and_a_list_saves_each() {
+        let mut cfg = Map::new();
+        let e = saved(
+            &mut cfg,
+            &Changes {
+                quiet_hours: Some("00:00-07:00".into()),
+                urgent: Some(vec!["none".into()]),
+                ..Changes::default()
+            },
+        );
+        assert_eq!(cfg["quietHours"]["urgent"], json!([]));
+        assert!(
+            said(&e).iter().any(|t| t.contains("nothing comes through")),
+            "{:?}",
+            said(&e)
+        );
+        saved(
+            &mut cfg,
+            &Changes {
+                urgent: Some(vec!["failed".into(), "needs input".into()]),
+                ..Changes::default()
+            },
+        );
+        assert_eq!(
+            cfg["quietHours"]["urgent"],
+            json!(["failed", "needs input"])
+        );
+    }
+
+    #[test]
+    fn buttons_on_takes_the_key_out_and_says_so() {
+        let mut cfg = object(json!({"phoneButtons": false}));
+        let e = saved(
+            &mut cfg,
+            &Changes {
+                buttons: Some(true),
+                ..Changes::default()
+            },
+        );
+        assert!(cfg.get("phoneButtons").is_none());
+        assert!(
+            said(&e).iter().any(|t| t.contains(
+                "buttons on the ntfy notification on - a button opens the reply page with its answer ready; you tap it there"
+            )),
+            "{:?}",
+            said(&e)
+        );
+    }
+
+    #[test]
+    fn a_reply_page_on_another_site_tells_a_paired_phone_to_pair_again() {
+        let mut cfg = paired();
+        let page = "https://replies.example.org/reply.html";
+        let e = saved(
+            &mut cfg,
+            &Changes {
+                page: Some(page.into()),
+                ..Changes::default()
+            },
+        );
+        assert_eq!(cfg["reply"]["page"], page);
+        assert!(
+            said(&e).iter().any(|t| t.contains("pair it again there")),
+            "{:?}",
+            said(&e)
+        );
+    }
+
+    #[test]
+    fn push_off_forgets_the_phones_and_keeps_the_key() {
+        let mut cfg = object(json!({"push": {"on": true, "subs": [{"id": "p1"}],
+            "key": {"value": "k", "protected": false}}}));
+        let e = saved(
+            &mut cfg,
+            &Changes {
+                push_off: true,
+                ..Changes::default()
+            },
+        );
+        assert_eq!(cfg["push"]["on"], false);
+        assert!(cfg["push"].get("subs").is_none());
+        assert_eq!(cfg["push"]["key"]["value"], "k");
+        assert!(
+            said(&e).iter().any(|t| t.contains("push off")),
+            "{:?}",
+            said(&e)
+        );
     }
 }

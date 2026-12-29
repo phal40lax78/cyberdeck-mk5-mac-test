@@ -59,8 +59,23 @@ pub(super) fn run(a: &Args) -> Result<Value, String> {
     };
     let paths = a.paths();
     let now = Utc::now();
-    let look = look(&paths, &claude, host, now)?;
+    // no table, no answer: every chat would read as dead, and a reload would
+    // go ahead over one that works. Failed here, the caller takes the chats
+    // as not checked, and the window's note stays
+    let list = super::processes(procs::table).ok_or("the processes cannot be listed")?;
+    // the parents that tell one window's chats from another's: Windows alone
+    let machine = Machine {
+        list,
+        parents: cfg!(windows),
+        start_of: &procs::start_of,
+    };
+    let look = look(&paths, &claude, host, now, machine)?;
     save_note(&paths, host, start, &look, now);
+    Ok(answer(host, &look))
+}
+
+/// The line the extension reads.
+fn answer(host: i32, look: &Look) -> Value {
     let chats: Vec<Value> = look
         .chats
         .iter()
@@ -74,7 +89,7 @@ pub(super) fn run(a: &Args) -> Result<Value, String> {
             })
         })
         .collect();
-    Ok(json!({ "hostPid": host, "known": look.known, "chats": chats }))
+    json!({ "hostPid": host, "known": look.known, "chats": chats })
 }
 
 /// Whether `file` was written in the last [SECONDS], by a record of a turn.
@@ -99,11 +114,22 @@ fn transcript(claude: &Path, cwd: &str, sid: &str) -> Option<PathBuf> {
     find_transcript_in(claude, cwd, sid, FL)
 }
 
-fn look(paths: &Paths, claude: &Path, host: i32, now: DateTime<Utc>) -> Result<Look, String> {
-    // no table, no answer: every chat would read as dead, and a reload would
-    // go ahead over one that works. Failed here, the caller takes the chats
-    // as not checked, and the window's note stays
-    let list = super::processes(procs::table).ok_or("the processes cannot be listed")?;
+/// What [look] reads of the system, so that a test can stand in for it.
+struct Machine<'a> {
+    list: Vec<Proc>,
+    /// parents can be read
+    parents: bool,
+    start_of: &'a dyn Fn(u32) -> Option<u64>,
+}
+
+fn look(
+    paths: &Paths,
+    claude: &Path,
+    host: i32,
+    now: DateTime<Utc>,
+    on: Machine,
+) -> Result<Look, String> {
+    let list = on.list;
     let table: HashMap<u32, Proc> = list.iter().map(|p| (p.pid, p.clone())).collect();
     let machine = chatq_overlay_collect::sys::machine_name();
     let sessions = registry_dir(&claude.to_string_lossy(), Path::new(""));
@@ -112,8 +138,7 @@ fn look(paths: &Paths, claude: &Path, host: i32, now: DateTime<Utc>) -> Result<L
         .filter(|e| is_session_alive(e, &table, ZONE, None, &machine, FL))
         .collect();
 
-    // the parents that tell one window's chats from another's: Windows alone
-    let chain_table = cfg!(windows).then_some(&table);
+    let chain_table = on.parents.then_some(&table);
     let mut known = true;
     let mut mine: Vec<&Entry> = Vec::new();
     let seams = Seams::real();
@@ -157,7 +182,7 @@ fn look(paths: &Paths, claude: &Path, host: i32, now: DateTime<Utc>) -> Result<L
             if let Ok(pid) = u32::try_from(host)
                 && table.contains_key(&pid)
             {
-                starts.insert(host, procs::start_of(pid).and_then(instant_of_filetime));
+                starts.insert(host, (on.start_of)(pid).and_then(instant_of_filetime));
             }
             host_is_here(n, &starts)
         })
@@ -324,4 +349,402 @@ fn save_note(paths: &Paths, host: i32, start: i64, look: &Look, now: DateTime<Ut
     });
     let _ = std::fs::create_dir_all(&dir);
     let _ = fsx::save_text(&path, &to_pretty(&note));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::time::SystemTime;
+
+    // two windows' extension hosts (200, 300) under one Code, and a
+    // terminal's shell (400); each chat named by its first digit
+    const H: [&str; 8] = [
+        "00000000-0000-4000-8000-000000000000",
+        "1d1d1d1d-1d1d-4d1d-8d1d-1d1d1d1d1d1d",
+        "2d2d2d2d-2d2d-4d2d-8d2d-2d2d2d2d2d2d",
+        "3d3d3d3d-3d3d-4d3d-8d3d-3d3d3d3d3d3d",
+        "4d4d4d4d-4d4d-4d4d-8d4d-4d4d4d4d4d4d",
+        "5d5d5d5d-5d5d-4d5d-8d5d-5d5d5d5d5d5d",
+        "6d6d6d6d-6d6d-4d6d-8d6d-6d6d6d6d6d6d",
+        "7d7d7d7d-7d7d-4d7d-8d7d-7d7d7d7d7d7d",
+    ];
+    /// a folder named in Hangul
+    const HAN: &str = "\u{d55c}\u{ae00}";
+
+    fn filetime(t: DateTime<Utc>) -> u64 {
+        u64::try_from(t.timestamp()).unwrap() * 10_000_000 + 116_444_736_000_000_000
+    }
+
+    struct Home {
+        base: PathBuf,
+        now: DateTime<Utc>,
+    }
+
+    impl Drop for Home {
+        fn drop(&mut self) {
+            if !std::thread::panicking() {
+                let _ = fs::remove_dir_all(&self.base);
+            }
+        }
+    }
+
+    impl Home {
+        fn new(name: &str) -> Home {
+            let base =
+                std::env::temp_dir().join(format!("chatq-hostwork-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&base);
+            fs::create_dir_all(base.join("claude").join("sessions")).unwrap();
+            fs::create_dir_all(base.join("root").join("data").join("queue")).unwrap();
+            Home {
+                base,
+                now: Utc::now(),
+            }
+        }
+
+        fn paths(&self) -> Paths {
+            Paths::new(&self.base.join("root").to_string_lossy())
+        }
+
+        fn claude(&self) -> PathBuf {
+            self.base.join("claude")
+        }
+
+        fn ago(&self, minutes: i64) -> DateTime<Utc> {
+            self.now - Duration::minutes(minutes)
+        }
+
+        fn procs(&self) -> Vec<Proc> {
+            [
+                (10, 1, "explorer", 90),
+                (100, 10, "Code", 89),
+                (200, 100, "Code", 88),
+                (300, 100, "Code", 88),
+                (400, 10, "pwsh", 87),
+                (1001, 200, "claude", 80),
+                (1002, 200, "claude", 80),
+                (1003, 200, "claude", 80),
+                (1004, 200, "claude", 80),
+                (1005, 300, "claude", 80),
+                (1006, 400, "claude", 80),
+                (1007, 400, "claude", 79),
+                (1008, 400, "claude", 79),
+            ]
+            .into_iter()
+            .map(|(pid, parent, name, ago)| Proc {
+                pid,
+                parent,
+                name: name.into(),
+                created: Some(filetime(self.ago(ago))),
+            })
+            .collect()
+        }
+
+        fn session(&self, pid: u32, chat: usize, status: &str, entrypoint: &str, kind: &str) {
+            let cwd = if chat == 1 { HAN } else { "p" };
+            let at = self.ago(60).timestamp_millis();
+            let o = json!({"pid": pid, "sessionId": H[chat], "cwd": cwd, "startedAt": at,
+                "kind": kind, "entrypoint": entrypoint, "status": status, "updatedAt": at,
+                "pidDomain": format!("win32:{}", chatq_overlay_collect::sys::machine_name())});
+            let file = self.claude().join("sessions").join(format!("{pid}.json"));
+            fs::write(file, o.to_string()).unwrap();
+        }
+
+        fn gone(&self, pid: u32) {
+            fs::remove_file(self.claude().join("sessions").join(format!("{pid}.json"))).unwrap();
+        }
+
+        fn transcript(&self, chat: usize) -> PathBuf {
+            let dir = if chat == 1 { HAN } else { "p" };
+            self.claude()
+                .join("projects")
+                .join(dir)
+                .join(format!("{}.jsonl", H[chat]))
+        }
+
+        /// A record appended, the file then last written `minutes` ago.
+        fn write(&self, chat: usize, record: &Value, minutes: i64) {
+            let file = self.transcript(chat);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            let mut all = fs::read_to_string(&file).unwrap_or_default();
+            all.push_str(&format!("{record}\n"));
+            fs::write(&file, all).unwrap();
+            self.touched(chat, minutes);
+        }
+
+        fn touched(&self, chat: usize, minutes: i64) {
+            fs::File::options()
+                .write(true)
+                .open(self.transcript(chat))
+                .unwrap()
+                .set_modified(SystemTime::from(self.ago(minutes)))
+                .unwrap();
+        }
+
+        fn said(&self, text: &str, minutes: i64) -> Value {
+            json!({"type": "user", "timestamp": stamp_utc(self.ago(minutes)),
+                "message": {"role": "user", "content": text}})
+        }
+
+        /// Chats 1 to 6: idle, busy, waiting, idle with a workflow out,
+        /// another window's and a terminal's.
+        fn window(&self) {
+            for chat in 1..=6 {
+                self.write(chat, &self.said("go", 30), 5);
+            }
+            let launch = json!({"type": "user", "timestamp": stamp_utc(self.ago(10)),
+                "entrypoint": "claude-vscode",
+                "message": {"role": "user", "content": [
+                    {"type": "tool_result", "tool_use_id": "toolu_hw", "content": "launched"}]},
+                "toolUseResult": {"status": "async_launched", "taskId": "whw0001",
+                    "taskType": "local_workflow"}});
+            self.write(4, &launch, 5);
+            for (pid, chat, status) in [
+                (1001, 1, "idle"),
+                (1002, 2, "busy"),
+                (1003, 3, "waiting"),
+                (1004, 4, "idle"),
+                (1005, 5, "busy"),
+            ] {
+                self.session(pid, chat, status, "claude-vscode", "interactive");
+            }
+            self.session(1006, 6, "busy", "cli", "interactive");
+        }
+
+        fn job(&self, id: &str, chat: usize) {
+            let o = json!({"id": id, "seq": 1, "state": "running", "sessionId": H[chat],
+                "title": "x", "cwd": "p", "createdAt": stamp_utc(self.ago(1))});
+            fs::write(
+                self.paths().queue_dir().join(format!("{id}.json")),
+                o.to_string(),
+            )
+            .unwrap();
+        }
+
+        /// Chat `chat` noted as ended idle in the window of host `host`.
+        fn ended(&self, chat: usize, host: i32, started_ago: i64) {
+            let o = json!({"notes": [{"sessionId": H[chat], "hostPid": host,
+                "hostStart": stamp_utc(self.ago(started_ago)), "at": stamp_utc(self.ago(1))}]});
+            fs::write(
+                self.base.join("root").join("data").join("idle-ended.json"),
+                o.to_string(),
+            )
+            .unwrap();
+        }
+
+        fn look_on(&self, host: i32, list: Vec<Proc>, parents: bool) -> Look {
+            let start_of = |pid: u32| list.iter().find(|p| p.pid == pid).and_then(|p| p.created);
+            let on = Machine {
+                list: list.clone(),
+                parents,
+                start_of: &start_of,
+            };
+            look(&self.paths(), &self.claude(), host, self.now, on).unwrap()
+        }
+
+        fn look(&self, host: i32) -> Look {
+            self.look_on(host, self.procs(), true)
+        }
+
+        fn note(&self, host: i32) -> Option<Value> {
+            let file = self
+                .base
+                .join("root")
+                .join("data")
+                .join("host-work")
+                .join(format!("{host}.json"));
+            serde_json::from_slice(&fs::read(file).ok()?).ok()
+        }
+    }
+
+    /// `1= 2=turn`: each chat by its digit, why, and `+w` where written.
+    fn whys(look: &Look) -> String {
+        let mut all: Vec<String> = look
+            .chats
+            .iter()
+            .map(|c| {
+                let w = if c.written { "+w" } else { "" };
+                format!("{}={}{w}", &c.sid[..1], c.why)
+            })
+            .collect();
+        all.sort();
+        all.join(" ")
+    }
+
+    #[test]
+    fn a_window_lists_and_judges_its_own_chats_alone() {
+        let h = Home::new("window");
+        h.window();
+        let at = h.look(200);
+        assert!(at.known);
+        // neither the other window's chat nor the terminal's
+        assert_eq!(whys(&at), "1= 2=turn 3=prompt 4=background");
+        assert_eq!(whys(&h.look(300)), "5=turn");
+        // the workflow reports back: idle
+        let done = "<task-notification>\n<task-id>whw0001</task-id>\n<status>completed</status>\n</task-notification>";
+        h.write(4, &h.said(done, 4), 4);
+        assert_eq!(whys(&h.look(200)), "1= 2=turn 3=prompt 4=");
+        // a host with no chats, and a home with no registry
+        let none = h.look(999);
+        assert!(none.known && none.chats.is_empty());
+        fs::remove_dir_all(h.claude().join("sessions")).unwrap();
+        let none = h.look(200);
+        assert!(none.known && none.chats.is_empty());
+    }
+
+    #[test]
+    fn parents_not_known_lists_every_vs_code_chat() {
+        let h = Home::new("parents");
+        h.window();
+        let at = h.look_on(200, h.procs(), false);
+        assert!(!at.known);
+        // another window's too, never the terminal's
+        assert_eq!(whys(&at), "1= 2=turn 3=prompt 4=background 5=turn");
+    }
+
+    #[test]
+    fn a_queued_run_holds_its_chat() {
+        let h = Home::new("run");
+        h.window();
+        // a print-mode claude from a terminal into the idle chat
+        h.session(1007, 1, "busy", "sdk-cli", "print");
+        assert_eq!(whys(&h.look(200)), "1=run 2=turn 3=prompt 4=background");
+        h.gone(1007);
+        // a chatq job running into it, before its claude -p registers
+        h.job("a", 1);
+        assert_eq!(whys(&h.look(200)), "1=run 2=turn 3=prompt 4=background");
+        // and into a chat no process of the window holds: a run with no pids
+        h.job("a", 7);
+        let at = h.look(999);
+        assert_eq!(whys(&at), "7=run");
+        assert!(at.chats[0].pids.is_empty());
+    }
+
+    #[test]
+    fn a_print_run_into_an_ended_chat_holds_that_window_alone() {
+        let h = Home::new("ended");
+        h.window();
+        h.write(7, &h.said("go", 30), 5);
+        h.ended(7, 300, 88);
+        h.session(1008, 7, "busy", "sdk-cli", "interactive");
+        let at = h.look(300);
+        assert_eq!(whys(&at), "5=turn 7=run");
+        assert!(at.chats.iter().all(|c| c.why != "run" || c.pids.is_empty()));
+        assert!(!whys(&h.look(200)).contains("7="));
+        // another process of the host's pid
+        h.ended(7, 300, 50);
+        assert_eq!(whys(&h.look(300)), "5=turn");
+        // parents not known: the note holds by its pid alone
+        let at = h.look_on(300, h.procs(), false);
+        assert!(!at.known);
+        assert!(whys(&at).contains("7=run"), "{}", whys(&at));
+        // and with no claude -p going into it, nothing
+        h.ended(7, 300, 88);
+        h.gone(1008);
+        assert_eq!(whys(&h.look(300)), "5=turn");
+    }
+
+    #[test]
+    fn written_is_a_turn_of_the_last_minute_said_apart_from_why() {
+        let h = Home::new("written");
+        h.window();
+        // only touched: a record with no time, no turn
+        h.write(1, &json!({"type": "cost-state", "costUSD": 0}), 0);
+        assert_eq!(whys(&h.look(200)), "1= 2=turn 3=prompt 4=background");
+        h.write(1, &h.said("more", 0), 0);
+        assert_eq!(whys(&h.look(200)), "1=+w 2=turn 3=prompt 4=background");
+    }
+
+    #[test]
+    fn the_note_holds_the_chats_at_work_and_goes_when_all_are_idle() {
+        let h = Home::new("note");
+        h.window();
+        let start = h.ago(88).timestamp_millis();
+        save_note(&h.paths(), 200, start, &h.look(200), h.now);
+        let note = h.note(200).unwrap();
+        assert_eq!(note["hostPid"], 200);
+        let started = DateTime::<Utc>::from_timestamp_millis(start).unwrap();
+        assert_eq!(note["hostStart"], stamp_utc(started).as_str());
+        assert_eq!(note["at"], stamp_utc(h.now).as_str());
+        let rows: Vec<String> = note["chats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                let sid = c["sessionId"].as_str().unwrap();
+                format!("{}={}", &sid[..1], c["why"].as_str().unwrap())
+            })
+            .collect();
+        assert_eq!(rows.join(" "), "2=turn 3=prompt 4=background");
+        // every chat idle: the note goes
+        for (pid, chat) in [(1002, 2), (1003, 3), (1004, 4)] {
+            h.session(pid, chat, "idle", "claude-vscode", "interactive");
+        }
+        let done = "<task-notification>\n<task-id>whw0001</task-id>\n<status>completed</status>\n</task-notification>";
+        h.write(4, &h.said(done, 4), 4);
+        save_note(&h.paths(), 200, start, &h.look(200), h.now);
+        assert!(h.note(200).is_none());
+    }
+
+    #[test]
+    fn a_background_shell_is_no_why_but_is_noted_with_its_count() {
+        let h = Home::new("shell");
+        h.window();
+        let mut list = h.procs();
+        for (pid, parent) in [(2001, 1001), (2002, 1001), (2003, 1002), (2004, 1002)] {
+            list.push(Proc {
+                pid,
+                parent,
+                name: "bash".into(),
+                created: Some(filetime(h.ago(5))),
+            });
+        }
+        let at = h.look_on(200, list, true);
+        // on Windows alone are the shells under a chat counted
+        if !cfg!(windows) {
+            return;
+        }
+        assert_eq!(whys(&at), "1= 2=turn 3=prompt 4=background");
+        save_note(&h.paths(), 200, 1, &at, h.now);
+        let note = h.note(200).unwrap();
+        let row = |n: usize| {
+            let rows = note["chats"].as_array().unwrap();
+            rows.iter()
+                .find(|c| c["sessionId"] == H[n])
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(
+            (row(1)["why"].as_str(), &row(1)["shells"]),
+            (Some("shell"), &json!(2))
+        );
+        assert_eq!(
+            (row(2)["why"].as_str(), &row(2)["shells"]),
+            (Some("turn"), &json!(2))
+        );
+    }
+
+    #[test]
+    fn the_answer_is_json_with_a_hangul_path_whole_and_an_empty_list() {
+        let h = Home::new("answer");
+        h.window();
+        let at = h.look(200);
+        let first = at.chats.iter().find(|c| c.sid == H[1]).unwrap();
+        let line = super::super::ascii(&answer(200, &at));
+        assert!(line.is_ascii() && line.contains(r"\ud55c\uae00"), "{line}");
+        let back: Value = serde_json::from_str(&line).unwrap();
+        let row = back["chats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["sessionId"] == H[1])
+            .unwrap();
+        assert_eq!(row["file"], h.transcript(1).to_string_lossy().as_ref());
+        assert_eq!(row["pids"], json!([1001]));
+        assert!(first.file.is_some());
+        assert_eq!(
+            answer(999, &h.look(999)).to_string(),
+            r#"{"hostPid":999,"known":true,"chats":[]}"#
+        );
+    }
 }

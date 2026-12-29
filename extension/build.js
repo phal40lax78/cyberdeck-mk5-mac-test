@@ -36,15 +36,10 @@ function partsOf(loaderText) {
 }
 
 // The scripts in src/ that the loader does not load but something starts by
-// path: the question hook's launcher, which Claude Code starts on its own
-// (src/ask.ps1), the helper step chatqd starts (native/SPEC.md 3.6), the
-// overlay collector's (3.9) and the one the native phone setup window starts
-// for each action (docs/phone-setup-slint-spec.md 4.1), and the bridge a
-// hub run is started as in agy's place (src/agy-hub-run.ps1), and the one a
-// Codex sidebar run is started as in codex's (src/codex-sidebar-run.ps1). The package carries
-// these beside the loader's parts; tests/extension-check.js fails when a
-// file in src/ is in neither list.
-const EXTRAS = ['ask-hook', 'agy-hub-run', 'codex-sidebar-run', 'native-step', 'overlay-step', 'phone-setup-ops'];
+// path: none, since the hooks and the helper steps are chatqd's own. The
+// package carries these beside the loader's parts; tests/extension-check.js
+// fails when a file in src/ is in neither list.
+const EXTRAS = [];
 
 // an image in Markdown or HTML whose address ends in .svg. Pure.
 function svgImages(md) {
@@ -128,7 +123,7 @@ function exeVersion(exe, args) {
 // build.json. With
 // CHATQ_REQUIRE_BIN=1 - CI's package and publish - a missing exe, chatq-cli.exe
 // or notices fail it too; without, a local build warns and packs no exe: the panel will
-// not start on Windows, and the script watcher is the only engine. Throws what
+// not start on Windows, and there is no watcher. Throws what
 // fails; returns the folder staged, or null when nothing was.
 // The desk device's firmware, where tools/pack.ps1 put it in the folder beside
 // the exe's (bin/<version>/esp32s3-175c), goes along; without it the Desk
@@ -143,7 +138,7 @@ function stageBin(payload, version, env, o) {
     // null (warned) when the exe is missing and that is allowed
     const miss = (m) => {
         if (required) throw new Error(m + ' (CHATQ_REQUIRE_BIN=1)');
-        warn(m + ' - packing no exe; the overlay will not start on Windows, and the script watcher stays the only engine');
+        warn(m + ' - packing no exe; the overlay will not start on Windows, and there is no watcher');
         return null;
     };
     if (!exe) return miss('CHATQ_OVERLAY_EXE names no chatq-overlay.exe');

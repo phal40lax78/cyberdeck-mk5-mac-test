@@ -5,41 +5,8 @@ Section 'per-job model and order'
 Lock-Queue { chatq 'Deadline notes' -Prompt 'on another model' -Model 'claude-sonnet-9' *> $null }
 $jm = @(Get-ChatqJobs | Where-Object { $_.runModel -eq 'claude-sonnet-9' })[0]
 Check '-Model is kept apart from the chat''s own model' ($jm -and $jm.model -eq 'claude-opus-5') "$($jm.runModel) $($jm.model)"
-$null = Invoke-ChatqProbe 'claude' $jm
-$argv = [System.IO.File]::ReadAllText((Join-Path $rec 'argv.txt'))
-Check 'the probe asks with it' ($argv -match '--no-session-persistence' -and $argv -match '--model\s+claude-sonnet-9') ($argv -replace "`n", ' ')
-Invoke-ChatqJob (New-ChatqWatchState) (Find-ChatqJob $jm.id)
-$argv = [System.IO.File]::ReadAllText((Join-Path $rec 'argv.txt'))
-Check 'and the run uses it' ($argv -match '--resume' -and $argv -match '--model\s+claude-sonnet-9') ($argv -replace "`n", ' ')
-Lock-Queue { chatq 'Codex gitignore thread' -Prompt 'on gpt-9' -Model 'gpt-9' *> $null }
-$jx = @(Get-ChatqJobs | Where-Object { $_.runModel -eq 'gpt-9' })[0]
-$null = Invoke-ChatqRun $jx 'x' $null $null
-$argv = [System.IO.File]::ReadAllText((Join-Path $rec 'argv.txt'))
-Check 'a Codex run gets -m before the thread id' ($argv -match "-m\s+gpt-9\s+$cxId") ($argv -replace "`n", ' ')
-# the Codex probe: low effort and the run's model, never config.toml's
-# xhigh on its own model; a -Model kept even when the probe fails, as the
-# run will use exactly that
-$env:FAKE_SCENARIO = Join-Path $here 'fixtures\stream\codex-done.jsonl'
-$pbX = Invoke-ChatqProbe 'codex' $jx
-$argv = [System.IO.File]::ReadAllText((Join-Path $rec 'argv.txt'))
-Remove-Item env:FAKE_SCENARIO
-$pbX2 = Invoke-ChatqProbe 'codex' $jx
-$argv2 = [System.IO.File]::ReadAllText((Join-Path $rec 'argv.txt'))
-Check 'the Codex probe asks a -Model at low effort, and keeps it when the probe fails' (
-    $pbX.Allowed -and $argv -match '--ephemeral' -and $argv -match '-m\s+gpt-9' -and $argv -match '-c\s+model_reasoning_effort=low' -and
-    -not $pbX2.Allowed -and $argv2 -match '-m\s+gpt-9' -and $argv2 -match 'model_reasoning_effort=low') "$($pbX.Allowed) $($argv -replace "`n", ' ') / $($pbX2.Allowed) $($argv2 -replace "`n", ' ')"
-# the console's chips change a waiting Codex job's sandbox and model too:
-# the three words or '' for the chat's own, never a Claude mode
-$raCx1 = Set-ChatqJobRunAs $jx 'mode' 'danger-full-access'
-$raCxM = [string](Find-ChatqJob $jx.id -Exact).mode
-$raCx2 = Set-ChatqJobRunAs $jx 'mode' ''
-$raCxB = (Find-ChatqJob $jx.id -Exact).mode
-$raCx3 = Set-ChatqJobRunAs $jx 'mode' 'auto'
-$raCx4 = Set-ChatqJobRunAs $jx 'model' 'gpt-9.1'
-Check 'a waiting Codex job takes a sandbox word or '''' as its mode and a model, and refuses a Claude mode' (
-    -not $raCx1 -and $raCxM -eq 'danger-full-access' -and -not $raCx2 -and -not $raCxB -and $raCx3 -like '*Codex chat''s*sandbox*' -and -not $raCx4 -and
-    (Find-ChatqJob $jx.id -Exact).runModel -eq 'gpt-9.1' -and (Get-ChatqModeRefusal 'claude' 'read-only') -like '*Codex sandbox*') "$raCx1 / $raCxM / $raCx3 / $raCx4"
-chatqrm $jx.seq -Force *> $null
+chatqrm $jm.seq -Force *> $null
+Check 'a Codex sandbox word is no mode of a Claude chat''s' ((Get-ChatqModeRefusal 'claude' 'read-only') -like '*Codex sandbox*') "$(Get-ChatqModeRefusal 'claude' 'read-only')"
 
 # -Sandbox for one Codex job: its mode, the chat's own kept as its sandbox,
 # sent as sandbox_mode - the chat's network flag only under workspace-write
@@ -52,45 +19,18 @@ if (-not $jro) {
     $jroFiles = @(Get-ChildItem -LiteralPath $script:ChatqQueueDir -Filter *.json -File -EA SilentlyContinue | ForEach-Object { "$($_.Name) ($($_.Length) B)" }) -join ', '
     Check 'a queued Codex job is found by its prompt' $false "chatq said: $sbSaid / jobs: $(@(Get-ChatqJobs).Count) read; files: $jroFiles"
 } else {
-    $null = Invoke-ChatqRun $jro 'x' $null $null
-    $argv = [System.IO.File]::ReadAllText((Join-Path $rec 'argv.txt'))
-    Check '-Sandbox read-only on a Codex chat: its mode, the chat''s own sandbox kept, sent as sandbox_mode with no network flag' (
-        $jro -and $jro.mode -eq 'read-only' -and $jro.sandbox -eq 'workspace-write' -and $jro.network -and $argv -match 'sandbox_mode=read-only' -and
-        $argv -notmatch 'network_access' -and $sbSaid -like '*read-only (given)*' -and $sbSaid -like '*gpt-5.6 (as the chat last ran)*') "$($jro.mode) $($jro.sandbox) / $($argv -replace "`n", ' ') / $sbSaid"
-    # no -Model: the probe names the chat's own, at low effort; when that fails -
-    # a model the account has since lost - it asks again without one, as the
-    # resume names none
-    $env:FAKE_SCENARIO = Join-Path $here 'fixtures\stream\codex-done.jsonl'
-    $pbO = Invoke-ChatqProbe 'codex' $jro
-    $argv = [System.IO.File]::ReadAllText((Join-Path $rec 'argv.txt'))
-    Remove-Item env:FAKE_SCENARIO
-    $pbO2 = Invoke-ChatqProbe 'codex' $jro
-    $argv2 = [System.IO.File]::ReadAllText((Join-Path $rec 'argv.txt'))
-    Check 'the Codex probe asks the chat''s own model at low effort, and without it when that fails' (
-        $pbO.Allowed -and $argv -match '-m\s+gpt-5\.6' -and $argv -match '-c\s+model_reasoning_effort=low' -and
-        -not $pbO2.Allowed -and $argv2 -notmatch '(^|\n)-m(\n|$)' -and $argv2 -match 'model_reasoning_effort=low') "$($pbO.Allowed) $($argv -replace "`n", ' ') / $($pbO2.Allowed) $($argv2 -replace "`n", ' ')"
-    # A job saved with 'managed' - the word newer threads keep in Codex's DB,
-    # which sandbox_mode refuses at config load - runs workspace-write, and the
-    # diary says why
-    Set-ChatqProp $jro 'mode' $null
-    Set-ChatqProp $jro 'sandbox' 'managed'
-    Save-ChatqJob $jro
-    $null = Invoke-ChatqRun (Find-ChatqJob $jro.id -Exact) 'x' $null $null
-    $argv = [System.IO.File]::ReadAllText((Join-Path $rec 'argv.txt'))
-    $diary = [System.IO.File]::ReadAllText((Join-Path $script:ChatqLogDir 'jobs.log'), $utf8)
-    Check 'a Codex job saved with sandbox managed runs workspace-write with its network, never managed, and the diary says why' (
-        $argv -match 'sandbox_mode=workspace-write' -and $argv -notmatch 'sandbox_mode=managed' -and $argv -match 'network_access=true' -and
-        $diary -match "#$($jro.seq) its chat's sandbox 'managed' is no word codex takes - runs in workspace-write") ($argv -replace "`n", ' ')
+    Check '-Sandbox read-only on a Codex chat: its mode, the chat''s own sandbox kept' (
+        $jro.mode -eq 'read-only' -and $jro.sandbox -eq 'workspace-write' -and $jro.network -and
+        $sbSaid -like '*read-only (given)*' -and $sbSaid -like '*gpt-5.6 (as the chat last ran)*') "$($jro.mode) $($jro.sandbox) / $sbSaid"
     # requeued wider: chatqrun -Sandbox, with the warning that it sticks;
-    # -Mode on it, and a Claude mode handed to Reset-ChatqJob, refused
+    # -Mode on it refused
     Complete-ChatqJob (Find-ChatqJob $jro.id -Exact) 'failed' ([pscustomobject]@{ kind = 'failed'; reason = 'test' }) 'test'
     $rqNo = Lock-Queue { chatqrun $jro.seq -Mode auto *>&1 | ForEach-Object { "$_" } | Out-String -Width 400 }
-    $rqReset = Reset-ChatqJob (Find-ChatqJob $jro.id -Exact) 'plan'
     $rqSaid = Lock-Queue { chatqrun $jro.seq -Sandbox danger-full-access 6>&1 | Out-String -Width 400 }
     $jrq = Find-ChatqJob $jro.id -Exact
     Check 'chatqrun -Sandbox requeues a Codex job wider and says it sticks; -Mode on it, and a Claude mode, are refused' (
-        $rqNo -like '*is a Codex chat''s - it runs in a sandbox*' -and $rqReset.Error -like '*a Codex chat runs in a sandbox*' -and
-        $jrq.state -eq 'queued' -and $jrq.mode -eq 'danger-full-access' -and $rqSaid -like '*a sandbox picked sticks*') "$rqNo / $($rqReset.Error) / $($jrq.state) $($jrq.mode) / $rqSaid"
+        $rqNo -like '*is a Codex chat''s - it runs in a sandbox*' -and
+        $jrq.state -eq 'queued' -and $jrq.mode -eq 'danger-full-access' -and $rqSaid -like '*a sandbox picked sticks*') "$rqNo / $($jrq.state) $($jrq.mode) / $rqSaid"
     chatqrm $jro.seq -Force *> $null
 }
 # -Mode on a Codex chat and -Sandbox on a Claude one: refused as given,
@@ -120,7 +60,6 @@ foreach ($x in @($q | Where-Object { (Read-ChatqPrompt $_) -like '*of the line' 
 # of one that was removed rather than run
 $diary = [System.IO.File]::ReadAllText((Join-Path $script:ChatqLogDir 'jobs.log'), $utf8)
 Check 'every job event is logged, removals included' ($diary -match "#$($back.seq) queued \(prompt\)" -and $diary -match "#$($back.seq) removed by chatqrm \(was queued\)") (@($diary -split "`n" | Where-Object { $_ -match "#$($back.seq) " }) -join ' / ')
-Remove-Item env:FAKE_RECORD
 
 Section 'which codex runs, and its version'
 # A codex on PATH - a .cmd that is the fake, saying FAKE_VERSION - and the

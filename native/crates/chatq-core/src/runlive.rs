@@ -382,3 +382,29 @@ pub fn show_args(
         job_id: to_ps_string(get(Some(job), "id")),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The listing line is appended, so a record another process added after
+    /// the file was opened stays.
+    #[test]
+    fn a_record_added_after_the_open_is_not_written_over() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/test-data/core-runlive/append");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("chat.jsonl");
+        std::fs::write(&path, "one\n").unwrap();
+        let mut ours = open(&path, true).unwrap();
+        let mut other = open(&path, true).unwrap();
+        other.write_all(b"theirs\n").unwrap();
+        ours.write_all(b"ours\n").unwrap();
+        append_keeping_time(&path, b"listed\n").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "one\ntheirs\nours\nlisted\n"
+        );
+    }
+}

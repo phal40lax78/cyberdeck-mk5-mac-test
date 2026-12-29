@@ -13,7 +13,7 @@ use chatq_core::usagehist::format_count;
 use chrono::Duration;
 use regex::Regex;
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -198,6 +198,14 @@ pub fn state(ctx: &Ctx, rows: Vec<IndexRow>, all: bool, busy: &HashSet<String>) 
     chats
 }
 
+/// The ids of the live sessions whose status is busy.
+fn at_work(live: HashMap<String, String>) -> HashSet<String> {
+    live.into_iter()
+        .filter(|(_, s)| rows::same(s, "busy"))
+        .map(|(id, _)| id)
+        .collect()
+}
+
 pub fn run(r: &Request) -> i32 {
     let provider = r.list("Provider");
     out::line("");
@@ -212,11 +220,7 @@ pub fn run(r: &Request) -> i32 {
     let Some(ctx) = Ctx::of(r) else { return 1 };
     let all_projects = r.flag("AllProjects");
     let rows = rows::sync_said(&ctx, &["claude"], false).rows;
-    let busy = live_status(&ctx)
-        .into_iter()
-        .filter(|(_, s)| rows::same(s, "busy"))
-        .map(|(id, _)| id)
-        .collect();
+    let busy = at_work(live_status(&ctx));
     let chats = state(&ctx, rows, all_projects, &busy);
     out::say(
         "  prompt cache  ·  Claude only, Codex is not covered  ·  last 24 hours",
@@ -285,7 +289,102 @@ pub fn run(r: &Request) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chatq_core::time::Flavour;
     use serde_json::json;
+
+    const NOW: &str = "2026-11-02T03:00:00Z";
+
+    fn reply(ago: i64, read: i64, made: i64, hour: i64) -> Value {
+        let at = rows::test::instant(NOW) - Duration::minutes(ago);
+        json!({"type": "assistant", "isSidechain": false,
+            "timestamp": at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            "message": {"role": "assistant", "model": "claude-opus-5",
+                "content": [{"type": "text", "text": "x"}],
+                "usage": {"cache_creation_input_tokens": made, "cache_read_input_tokens": read,
+                    "cache_creation": {"ephemeral_1h_input_tokens": hour}}}})
+    }
+
+    /// The one chat of `lines`, its state at [NOW].
+    fn one(name: &str, lines: &[String], busy: bool, when: Option<&str>) -> Vec<Chat> {
+        let dir = std::env::temp_dir().join(format!("chatq-cache-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = rows::test::instant(NOW);
+        let ctx = rows::test::ctx(&dir, Flavour::Desktop, "C:\\p", now);
+        let chats = json!([{"at": "a.jsonl", "id": "aa", "title": "one", "lines": lines,
+            "mtimeAgo": 60, "ago": 60, "cwd": "C:\\p", "provider": "claude"}]);
+        let mut rows = rows::test::rows(&dir, &chats, now);
+        if let Some(when) = when {
+            rows[0].when = when.to_string();
+        }
+        let busy = busy.then(|| "aa".to_string()).into_iter().collect();
+        let got = state(&ctx, rows, false, &busy);
+        let _ = std::fs::remove_dir_all(&dir);
+        got
+    }
+
+    #[test]
+    fn a_reply_is_read_behind_a_long_record_and_with_keys_a_and_a() {
+        let long =
+            json!({"type": "user", "message": {"role": "user", "content": "y".repeat(700_000)}});
+        let mut said = reply(1, 60_000, 800, 0);
+        said["zz"] = json!({"a": 1, "A": 2});
+        let c = one("long", &[long.to_string(), said.to_string()], false, None);
+        assert_eq!((c[0].state, c[0].tokens), ("warm", Some(60_800)));
+        assert_eq!(c[0].remaining.num_seconds(), 240);
+    }
+
+    #[test]
+    fn a_one_hour_write_holds_past_many_replies_that_only_read() {
+        let mut lines = vec![reply(30, 10_000, 40_000, 40_000).to_string()];
+        lines.extend((0..25).map(|i| reply(29 - i / 2, 60_000, 0, 0).to_string()));
+        let c = one("hour", &lines, false, None);
+        assert_eq!(
+            (c[0].state, c[0].ttl, c[0].tokens),
+            ("warm", Some(60), Some(60_000))
+        );
+    }
+
+    #[test]
+    fn a_crlf_transcript_is_read() {
+        let lines = [format!("{}\r", reply(2, 40_000, 500, 500))];
+        let c = one("crlf", &lines, false, None);
+        assert_eq!(
+            (c[0].state, c[0].ttl, c[0].tokens),
+            ("warm", Some(60), Some(40_500))
+        );
+    }
+
+    #[test]
+    fn a_chat_at_work_with_no_reply_is_busy_with_no_size_or_cache_kind() {
+        let ask = json!({"type": "user", "message": {"role": "user", "content": "go"}});
+        let c = one("noreply", &[ask.to_string()], true, None);
+        assert_eq!((c[0].state, c[0].ttl, c[0].tokens), ("busy", None, None));
+        assert_eq!(c[0].remaining, Duration::zero());
+    }
+
+    #[test]
+    fn a_row_with_no_readable_date_is_left_out() {
+        let lines = [reply(1, 1000, 0, 0).to_string()];
+        assert_eq!(one("dated", &lines, false, None).len(), 1);
+        assert!(one("nodate", &lines, false, Some("not a date")).is_empty());
+    }
+
+    #[test]
+    fn only_a_live_session_that_is_busy_marks_a_chat_busy() {
+        let live = [("aa", "busy"), ("bb", "waiting"), ("cc", "idle")]
+            .map(|(id, s)| (id.to_string(), s.to_string()));
+        assert_eq!(at_work(live.into()), HashSet::from(["aa".to_string()]));
+        // a registry entry whose process is gone is no live session
+        let dir = std::env::temp_dir().join(format!("chatq-cache-dead-{}", std::process::id()));
+        let sessions = dir.join(".claude").join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let gone = json!({"pid": 999_999_999, "sessionId": "dd", "status": "busy",
+            "kind": "interactive", "cwd": "C:\\p"});
+        std::fs::write(sessions.join("999999999.json"), gone.to_string()).unwrap();
+        let ctx = rows::test::ctx(&dir, Flavour::Desktop, "C:\\p", rows::test::instant(NOW));
+        assert!(live_status(&ctx).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// native/vectors/cli-cache.json: each chat's state, times and tokens.
     #[test]

@@ -376,7 +376,9 @@ pub fn hook_state(s: &Setup, manual: bool, cli: Cli) -> HookState {
         return HookState {
             // the policy, read as the plugin's state reads it
             blocked: state(s, "", &mut |_| (1, String::new())).blocked,
-            installed: text.contains("ask-hook.ps1") && text.contains("\"permissionrequest\""),
+            // chatqd's own line, or the PowerShell one a user pasted before
+            installed: (text.contains("ask-hook.ps1") || text.contains("ask-hook --root"))
+                && text.contains("\"permissionrequest\""),
             stale: false,
         };
     }
@@ -1192,5 +1194,98 @@ mod tests {
         assert_eq!(fs::read_to_string(&kept).unwrap(), "{ mine");
         let second = dir.join("hooks/hooks.json.bak.2");
         assert_eq!(fs::read_to_string(second).unwrap(), "{ mine too");
+    }
+
+    /// The watcher's start with the questions off and the checkpoint on puts
+    /// the plugin in with the checkpoint hook alone and makes its gate; the
+    /// next start runs no claude, and a gate gone is made again.
+    #[cfg(windows)]
+    #[test]
+    fn the_checkpoint_alone_is_installed_once_and_its_gate_made_again() {
+        let p = root("ck-alone");
+        let mut f = Fake {
+            plugins: "[]".into(),
+            markets: "[]".into(),
+            ..Fake::default()
+        };
+        let want = Want {
+            checkpoint: true,
+            ..Want::default()
+        };
+        let said = go(&p, want, &mut f).unwrap();
+        assert!(said.contains("installed"), "{said}");
+        let file = Path::new(&p.data).join("claude-plugin/chatq-ask/hooks/hooks.json");
+        let hooks = read_json(&file, Flavour::Desktop).unwrap();
+        let text = hooks.to_string();
+        assert_eq!(hooks["hooks"].as_object().unwrap().len(), 1, "{text}");
+        assert!(text.contains("checkpoint-hook"), "{text}");
+        assert!(!text.contains("ask-hook"), "{text}");
+        let gate = Path::new(&p.data).join("checkpoint").join("gate");
+        assert_eq!(fs::read_to_string(&gate).unwrap(), "0 -\n");
+        f.ran.clear();
+        assert_eq!(go(&p, want, &mut f), None);
+        assert!(f.ran.is_empty(), "{:?}", f.ran);
+        fs::remove_file(&gate).unwrap();
+        assert_eq!(go(&p, want, &mut f), None);
+        assert_eq!(fs::read_to_string(&gate).unwrap(), "0 -\n");
+        assert!(f.ran.is_empty(), "{:?}", f.ran);
+    }
+
+    /// `-Ask on -Manual` through [crate::askchange::set_ask_manual], with a
+    /// claude of the test's own: the lines' texts, and the commands run.
+    fn manual(p: &Paths, f: &mut Fake) -> String {
+        let s = Setup {
+            paths: p,
+            version: "1.5.0",
+            want: Want::default(),
+            site: Site {
+                root: &p.root,
+                data: &p.data,
+                exe: Some("C:\\r\\bin\\chatqd.exe"),
+            },
+            claude_home: Path::new(&p.root),
+            now: Utc::now(),
+            fl: Flavour::Desktop,
+        };
+        let lines =
+            crate::askchange::set_ask_manual(&s, &mut |a: &[&str]| f.cli(a), "my-ask-hook-line")
+                .unwrap();
+        lines
+            .iter()
+            .map(|l| l.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Nothing is run for the question's hook: the block to paste is said and
+    /// ask.on is set. With only the token saver wanting the plugin, the line
+    /// names its hook, not the checkpoint's.
+    #[test]
+    fn manual_questions_print_the_block_and_name_the_hooks_installed() {
+        for saver in [false, true] {
+            let p = root(&format!("manual-{saver}"));
+            fs::create_dir_all(p.setup_dir()).unwrap();
+            let choice = if saver { "warn" } else { "off" };
+            let choices = json!({"tokenSaver": choice}).to_string();
+            fs::write(p.setup_dir().join("choices.json"), choices).unwrap();
+            assert_eq!(saver_on(&p), saver);
+            let mut f = Fake {
+                plugins: "[]".into(),
+                markets: "[]".into(),
+                ..Fake::default()
+            };
+            let said = manual(&p, &mut f);
+            assert!(said.contains("\"PermissionRequest\""), "{said}");
+            assert!(said.contains("my-ask-hook-line"), "{said}");
+            let cfg = read_json(&p.config(), Flavour::Desktop).unwrap();
+            assert_eq!(cfg["ask"]["on"], true);
+            assert_eq!(cfg["ask"]["manual"], true);
+            if saver && cfg!(windows) {
+                assert!(said.contains("the token saver hook is"), "{said}");
+                assert!(!said.contains("checkpoint"), "{said}");
+            } else if !saver {
+                assert!(f.ran.is_empty(), "{:?}", f.ran);
+            }
+        }
     }
 }

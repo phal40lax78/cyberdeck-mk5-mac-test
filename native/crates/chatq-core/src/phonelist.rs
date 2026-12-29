@@ -636,4 +636,94 @@ mod tests {
         assert_eq!(built.items[0].1.home, Some(None));
         fs::remove_dir_all(&root).unwrap();
     }
+
+    /// A list's surroundings, every home under `root`.
+    fn list_in<'a>(p: &'a Paths, claude_home: &'a Path, root: &'a Path) -> ListIn<'a> {
+        ListIn {
+            paths: p,
+            claude_home,
+            user_home: root,
+            gemini_home: root,
+            live: &[],
+            fl: Flavour::Desktop,
+            zone: Zone::Local,
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_on_another_machine_is_offered_without_a_look_at_it() {
+        let root = std::env::temp_dir().join(format!("phonelist-{}", guid()));
+        let p = Paths::new(root.to_str().unwrap());
+        fs::create_dir_all(p.queue_dir()).unwrap();
+        // no such host: a look at it would not find it
+        let job = json!({"id": "j1", "seq": 1, "state": "queued",
+            "cwd": "\\\\nohost.invalid\\share\\farproj"});
+        fs::write(p.queue_dir().join("j1.json"), job.to_string()).unwrap();
+        let i = list_in(&p, &root, &root);
+        let built = build_list(&i, &mut Metas::default(), true).expect("a list");
+        assert_eq!(built.body["folders"][0]["n"], "farproj");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_list_is_ordered_by_when_each_chat_was_last_at_work() {
+        let root = std::env::temp_dir().join(format!("phonelist-{}", guid()));
+        let p = Paths::new(root.to_str().unwrap());
+        let data = PathBuf::from(&p.data);
+        fs::create_dir_all(&data).unwrap();
+        let file = |name: &str| {
+            let f = root.join(name);
+            fs::write(&f, "{}\n").unwrap();
+            f.to_str().unwrap().to_string()
+        };
+        // the one only opened since has the later write time
+        let text = format!(
+            "Provider,Path,Size,Mtime,Id,When\r\n\
+             claude,{},1,638950000000000000,opened,2026-10-15T10:00:00.0000000Z\r\n\
+             claude,{},1,638900000000000000,said,2026-10-15T11:00:00.0000000Z\r\n",
+            file("opened.jsonl"),
+            file("said.jsonl")
+        );
+        fs::write(data.join("chat-index.csv"), text).unwrap();
+        let i = list_in(&p, &root, &root);
+        let built = build_list(&i, &mut Metas::default(), true).expect("a list");
+        let chats = &built.body["chats"];
+        assert_eq!(chats[0]["id"], "said", "{chats}");
+        assert_eq!(chats[1]["id"], "opened", "{chats}");
+        let at = chats[1]["a"].as_str().unwrap();
+        assert!(at.starts_with("2026-10-15T10:00:00"), "{at}");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_chat_that_moved_with_its_folders_rename_is_found_where_it_is_now() {
+        let root = std::env::temp_dir().join(format!("phonelist-{}", guid()));
+        let p = Paths::new(root.to_str().unwrap());
+        let data = PathBuf::from(&p.data);
+        fs::create_dir_all(&data).unwrap();
+        let id = "7c7c7c7c-7c7c-47c7-87c7-7c7c7c7c7c03";
+        let claude_home = root.join(".claude");
+        let old = claude_home.join("projects").join("projBoard");
+        let new = claude_home.join("projects").join("renamed-projBoard");
+        fs::create_dir_all(&new).unwrap();
+        let cwd = root.join("app");
+        let line = json!({"type": "user", "permissionMode": "plan", "cwd": cwd,
+            "sessionId": id, "timestamp": "2026-10-15T10:00:00.000Z",
+            "message": {"role": "user", "content": "hi"}});
+        let moved = new.join(format!("{id}.jsonl"));
+        fs::write(&moved, format!("{line}\n")).unwrap();
+        // the index not synced since
+        let gone = old.join(format!("{id}.jsonl"));
+        index(&data, &[["claude", gone.to_str().unwrap(), id]]);
+        let i = list_in(&p, &claude_home, &root);
+        let built = build_list(&i, &mut Metas::default(), true).expect("a list");
+        let chat = &built.body["chats"][0];
+        assert_eq!(chat["f"], "app", "{chat}");
+        assert_eq!(chat["m"], "plan", "{chat}");
+        assert_eq!(chat["known"], true, "{chat}");
+        let pick = &built.items[0].1;
+        assert_eq!(pick.path.as_deref(), moved.to_str());
+        fs::remove_dir_all(&root).unwrap();
+    }
 }

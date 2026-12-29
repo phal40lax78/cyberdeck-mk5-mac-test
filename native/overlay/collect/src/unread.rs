@@ -244,3 +244,85 @@ mod tests {
         assert!(!is_code("Codex"));
     }
 }
+
+#[cfg(test)]
+mod hook_and_slow_tests {
+    use super::*;
+    use chatq_core::live::registry::is_claude_process;
+
+    fn p(pid: u32, parent: u32, name: &str) -> Proc {
+        Proc {
+            pid,
+            parent,
+            name: name.into(),
+            ..Proc::default()
+        }
+    }
+
+    fn entry(pid: i32) -> Entry {
+        Entry {
+            session_id: "s".into(),
+            pid,
+            status: "busy".into(),
+            ..Entry::default()
+        }
+    }
+
+    /// The question and permission hooks run as children of a claude: bash,
+    /// then chatqd. They change no chat's chain and are no claude.
+    #[test]
+    fn hook_children_leave_the_claudes_chain_and_are_no_claude() {
+        let base = vec![p(1, 0, "Code"), p(2, 1, "Code"), p(2001, 2, "claude")];
+        let kids = [
+            p(950, 2001, "bash"),
+            p(951, 950, "chatqd"),
+            p(952, 2001, "chatqd"),
+        ];
+        let chain = |table: Vec<Proc>| {
+            let seams = Seams {
+                procs: Box::new(move || Some(table.clone())),
+                ..Seams::real()
+            };
+            process_chain(
+                &mut HashMap::new(),
+                &entry(2001),
+                &mut PassProcs::default(),
+                &seams,
+            )
+        };
+        let without = chain(base.clone());
+        assert_eq!(without, [2001, 2, 1]);
+        assert_eq!(chain([base.clone(), kids.to_vec()].concat()), without);
+        assert!(is_claude_process(Some(&base[2]), None));
+        for k in &kids {
+            assert!(!is_claude_process(Some(k), None), "{}", k.name);
+        }
+    }
+
+    #[test]
+    fn a_slow_process_listing_is_said_in_quarter_seconds() {
+        let seams = Seams {
+            procs: Box::new(|| {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                Some(vec![p(71, 0, "claude")])
+            }),
+            foreground: Box::new(|| 71),
+            ..Seams::real()
+        };
+        let mut st = UnreadState::default();
+        let mut e = entry(71);
+        assert_eq!(update_unread(&mut st, &[e.clone()], &[], &seams), None);
+        e.status = "idle".into();
+        let line = update_unread(&mut st, &[e], &[], &seams).expect("a line");
+        let ms: i64 = line
+            .split_once("took over ")
+            .and_then(|(_, r)| r.split_once(" ms"))
+            .and_then(|(n, _)| n.parse().ok())
+            .unwrap_or_else(|| panic!("{line}"));
+        assert!(
+            line.starts_with("the unread check: listing the processes"),
+            "{line}"
+        );
+        assert!(ms >= 250 && ms % 250 == 0, "{line}");
+    }
+}

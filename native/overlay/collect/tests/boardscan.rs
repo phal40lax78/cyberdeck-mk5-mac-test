@@ -4,6 +4,7 @@
 //! data folder as it found it.
 
 use chatq_core::culture::Culture;
+use chatq_core::phoneboard::{Convert, Source, convert};
 use chatq_core::time::{Flavour, Instant, Zone};
 use chatq_overlay_collect::boardscan::scan;
 use chatq_overlay_collect::paths::OverlayPaths;
@@ -281,4 +282,195 @@ fn an_agent_started_past_one_passes_8_mb_shows_in_the_one_pass() {
     let r = row(&snap, &id);
     assert_eq!(r["status"], "busy", "{r}");
     assert_eq!(r["background"]["agents"], json!(1), "{r}");
+}
+
+/// The phone board of a scan's snapshot, as chatqd builds it.
+fn board(snap: &Value) -> Value {
+    let cut_info = snap["cutInfo"].as_object().cloned().unwrap_or_default();
+    convert(&Convert {
+        snap,
+        source: Source::Scan {
+            cut_info: &cut_info,
+        },
+        jobs: &[],
+        eta: &[],
+        now: instant(NOW),
+        home: None,
+        folders: &[],
+        asks: &[],
+        cap: "",
+        fl: Flavour::Desktop,
+        zone: Zone::Fixed(FixedOffset::east_opt(9 * 3600).unwrap()),
+    })
+    .expect("a board")
+    .body
+}
+
+/// `data/open-tabs/4242.json`, and seams whose process list has its host.
+fn open_tabs(fx: &Fixture, file: Value) -> Seams {
+    let dir = fx.data().join("open-tabs");
+    fs::create_dir_all(&dir).expect("data/open-tabs");
+    fs::write(dir.join("4242.json"), file.to_string()).expect("an open-tabs file");
+    Seams {
+        procs: Box::new(|| {
+            Some(vec![chatq_overlay_collect::types::Proc {
+                pid: 4242,
+                ..Default::default()
+            }])
+        }),
+        ..seams()
+    }
+}
+
+#[test]
+fn a_tab_with_no_process_is_an_idle_row_titled_from_its_transcript() {
+    let fx = Fixture::new("tab-row");
+    let id = sid(1);
+    touched(&fx.transcript(&id, &[user_line(&id, "Parser work")], 0));
+    fs::write(
+        fx.data().join("config.json"),
+        json!({ "overlay": { "recent": 5 } }).to_string(),
+    )
+    .expect("config.json");
+    let with = open_tabs(
+        &fx,
+        json!({ "v": 1, "pid": 4242, "window": "projBoard",
+            "tabs": [{ "sessionId": id, "cwd": CWD, "label": "tab label only" }] }),
+    );
+
+    let snap = scan(&fx.data().to_string_lossy(), &fx.env(), &with);
+    let r = row(&snap, &id);
+    assert_eq!(r["tab"], json!(true), "{r}");
+    assert_eq!(r["status"], "idle", "{r}");
+    assert_eq!(r["where"], "vscode", "{r}");
+    assert_eq!(r["pids"], json!([]), "{r}");
+    assert_eq!(r["project"], "proj", "{r}");
+    assert!(r["title"].as_str().unwrap().starts_with("Parser"), "{r}");
+    for list in ["recent", "recentMore"] {
+        assert!(
+            !snap[list]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|x| x["sessionId"] == id.as_str()),
+            "{}",
+            snap[list]
+        );
+    }
+}
+
+#[test]
+fn the_boards_figure_is_stale_at_11_minutes_old_and_not_at_9() {
+    for (minutes, stale) in [(9, false), (11, true)] {
+        let fx = Fixture::new(&format!("usage-age-{minutes}"));
+        let at = (instant(NOW) - TimeDelta::minutes(minutes)).timestamp_millis();
+        fs::write(
+            fx.home().join(".claude.json"),
+            json!({ "cachedUsageUtilization": { "fetchedAtMs": at,
+                "utilization": { "limits": [{ "kind": "session", "percent": 37 }] } } })
+            .to_string(),
+        )
+        .expect(".claude.json");
+        let body = board(&scanned(&fx));
+        assert_eq!(body["usage"][0]["p"], "Claude", "{body}");
+        assert_eq!(body["usage"][0]["stale"], json!(stale), "{minutes}: {body}");
+    }
+}
+
+#[test]
+fn each_window_keeps_its_reset_colour_and_the_watchers_limit() {
+    let fx = Fixture::new("usage-windows");
+    let ahead = "2026-10-23T00:00:00Z";
+    fs::write(
+        fx.home().join(".claude.json"),
+        json!({ "cachedUsageUtilization": {
+            "fetchedAtMs": (instant(NOW) - TimeDelta::minutes(1)).timestamp_millis(),
+            "utilization": { "limits": [
+                { "kind": "session", "percent": 80, "resets_at": ahead, "severity": "warning" },
+                { "kind": "weekly_all", "percent": 42, "resets_at": ahead, "severity": "normal" },
+                { "kind": "weekly_scoped", "percent": 100, "resets_at": "2026-10-20T02:00:00Z",
+                    "severity": "critical", "scope": { "model": { "display_name": "Opus" } } },
+            ] } } })
+        .to_string(),
+    )
+    .expect(".claude.json");
+    // the watcher's limit, read while a job is queued and its lock is held
+    let queue = fx.data().join("queue");
+    fs::create_dir_all(&queue).expect("the queue folder");
+    let job = json!({ "id": "j1", "kind": "continue", "sessionId": sid(9), "state": "queued",
+        "createdAt": "2026-10-20T02:30:00Z" });
+    fs::write(queue.join("j1.json"), job.to_string()).expect("a job");
+    fs::write(
+        fx.data().join("state.json"),
+        json!({ "listening": false, "blocked": { "claude":
+            { "until": "2026-10-22T03:00:00Z", "type": "weekly_all" } } })
+        .to_string(),
+    )
+    .expect("state.json");
+    let _watcher = chatq_core::fsx::try_lock(&fx.paths().core.lock()).expect("the lock");
+
+    let body = board(&scanned(&fx));
+    let parts = body["usage"][0]["parts"].as_array().expect("parts");
+    let said: Vec<String> = parts
+        .iter()
+        .map(|p| {
+            format!(
+                "{} {} {} {} {}",
+                p["w"].as_str().unwrap_or_default(),
+                p["pct"],
+                p["reset"].as_str().is_some_and(|r| !r.is_empty()),
+                p["sev"].as_str().unwrap_or_default(),
+                p["limited"]
+            )
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "5h 80 true warning false",
+            "week 42 true critical true",
+            "Opus week 0 false normal false",
+        ],
+        "{body}"
+    );
+    let reset = parts[0]["reset"].as_str().unwrap();
+    assert!(reset.starts_with("2026-10-23T00:00:00"), "{reset}");
+}
+
+#[test]
+fn an_empty_windows_folders_are_the_boards_windows() {
+    let fx = Fixture::new("tab-folders");
+    let with = open_tabs(
+        &fx,
+        json!({ "v": 1, "pid": 4242, "window": "projEmpty",
+            "folders": [r"D:\work\projEmpty", r"D:\work\projOther"], "tabs": [] }),
+    );
+
+    let snap = scan(&fx.data().to_string_lossy(), &fx.env(), &with);
+    let ui = snap["ui"]["windows"].as_array().expect("ui.windows");
+    assert_eq!(ui.len(), 2, "{}", snap["ui"]);
+    assert_eq!(ui[0]["window"], "projEmpty", "{}", snap["ui"]);
+
+    let body = board(&snap);
+    let windows = body["windows"].as_array().expect("windows");
+    assert_eq!(windows.len(), 2, "{body}");
+    assert_eq!(windows[0]["n"], "projEmpty", "{body}");
+    assert_eq!(windows[0]["g"], "d:/work/projempty", "{body}");
+    assert_eq!(windows[1]["n"], "projOther", "{body}");
+    assert_eq!(windows[1]["g"], "d:/work/projother", "{body}");
+    assert_eq!(
+        body["dirs"]["d:/work/projother"], "D:/work/projOther",
+        "{body}"
+    );
+
+    // a row with no folder says g ''
+    let bare = board(
+        &json!({ "rows": [{ "key": "s:x", "kind": "session", "chat": "idle",
+        "sessionId": sid(2), "title": "No folder", "prompt": "no folder here", "project": "",
+        "cwd": null, "since": 0 }], "recent": [] }),
+    );
+    assert_eq!(bare["open"].as_array().expect("open").len(), 1, "{bare}");
+    assert_eq!(bare["open"][0]["g"], "", "{bare}");
+    assert_eq!(bare["windows"], json!([]), "{bare}");
+    assert_eq!(bare["dirs"], json!({}), "{bare}");
 }

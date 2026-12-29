@@ -636,7 +636,7 @@ fn pair_push(n: &Notify) -> Result<(), i32> {
         );
     }
     if can_ask() {
-        wait(n);
+        wait(n, &ask_code);
     } else if !done.trusted {
         confirm_hint();
     }
@@ -677,10 +677,7 @@ fn pair_qr(n: &Notify) -> Result<(), i32> {
         Colour::Green,
     );
     if let Some(code) = &done.qr {
-        for l in qr_lines(code.size, &code.rows()) {
-            out::part("  ", Colour::Plain);
-            out::say(&l, Colour::BlackOnWhite);
-        }
+        say_qr(code.size, &code.rows());
     }
     out::say(
         &format!(
@@ -695,21 +692,37 @@ fn pair_qr(n: &Notify) -> Result<(), i32> {
             Colour::DarkGray,
         );
     }
-    if height < plan.rows + 4 {
-        out::say(
-            &format!(
-                "  the code is {} rows and the window shows {height} - zoom out (Ctrl+minus) until all of it shows",
-                plan.rows
-            ),
-            Colour::Yellow,
-        );
+    if let Some(note) = short_window(height, plan.rows) {
+        out::say(&note, Colour::Yellow);
     }
     if can_ask() {
-        wait(n);
+        wait(n, &ask_code);
     } else {
         confirm_hint();
     }
     Ok(())
+}
+
+fn say_qr(size: usize, rows: &[String]) {
+    for l in qr_lines(size, rows) {
+        out::part("  ", Colour::Plain);
+        out::say(&l, Colour::BlackOnWhite);
+    }
+}
+
+/// What a window too short for the code is told; the code is shown all the
+/// same.
+fn short_window(height: usize, rows: usize) -> Option<String> {
+    (height < rows + 4).then(|| {
+        format!(
+            "  the code is {rows} rows and the window shows {height} - zoom out (Ctrl+minus) until all of it shows"
+        )
+    })
+}
+
+/// The question of an answer's code, at the keyboard.
+fn ask_code(question: &str) -> bool {
+    crate::ask::confirm(question, false)
 }
 
 /// [Format-ChatqQrLines](src/phone.ps1): two module rows to a line in half
@@ -740,7 +753,7 @@ fn qr_lines(size: usize, rows: &[String]) -> Vec<String> {
 
 /// After a pairing started: each answer that comes in, with its code, to
 /// confirm or not, until a phone is paired or the pairing is over.
-fn wait(n: &Notify) {
+fn wait(n: &Notify, ask: &dyn Fn(&str) -> bool) {
     out::say(
         "  waiting for the phone (Ctrl+C stops waiting; the pairing stays open)",
         Colour::DarkGray,
@@ -781,7 +794,7 @@ fn wait(n: &Notify) {
                     &format!("  {} answered - code {}", c.label, c.code),
                     Colour::Cyan,
                 );
-                if !crate::ask::confirm("  same code on the phone?", false) {
+                if !ask("  same code on the phone?") {
                     out::say(
                         "  not that one - still waiting (an answer you do not recognise is someone else's)",
                         Colour::DarkGray,
@@ -921,5 +934,111 @@ mod tests {
         assert_eq!(got[0], blank);
         assert_eq!(got[2], "    \u{2588}\u{2584}    ");
         assert_eq!(got[4], blank);
+    }
+
+    #[test]
+    fn the_qr_code_goes_black_on_white_behind_two_plain_spaces() {
+        let rows = ["101".to_string(), "010".to_string(), "101".to_string()];
+        out::capture::start();
+        out::capture::colours();
+        say_qr(3, &rows);
+        let said = out::capture::take();
+        let pieces = out::capture::colours();
+        let lines = qr_lines(3, &rows);
+        assert_eq!(pieces.len(), 2 * lines.len());
+        for (two, line) in pieces.chunks(2).zip(&lines) {
+            assert_eq!(two[0], ("  ".to_string(), None));
+            assert_eq!(two[1], (line.clone(), Some("30;107")));
+        }
+        assert_eq!(said.lines().count(), lines.len());
+    }
+
+    #[test]
+    fn a_window_too_short_for_the_code_is_told_to_zoom_out() {
+        let note = short_window(23, 20).unwrap();
+        assert!(
+            note.contains("the code is 20 rows and the window shows 23"),
+            "{note}"
+        );
+        assert_eq!(short_window(24, 20), None);
+    }
+
+    /// A scratch root with a pairing that waits, one answer to it in, and no
+    /// channel to push anything through.
+    fn pairing(name: &str, trusted: bool, seconds: i64) -> (std::path::PathBuf, Notify) {
+        let dir = std::env::temp_dir().join(format!("chatq-wait-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        let until = (chrono::Utc::now() + chrono::Duration::seconds(seconds)).to_rfc3339();
+        let plain = |v: &str| serde_json::json!({"value": v, "protected": false});
+        let cfg = serde_json::json!({"toast": false, "reply": {"on": true,
+            "topic": plain("scratch-topic-of-no-one"), "trustJoin": trusted,
+            "pairing": {"id": "p1", "expires": until, "joinOnly": trusted}}});
+        std::fs::write(dir.join("data").join("config.json"), cfg.to_string()).unwrap();
+        let answer = serde_json::json!({"pairCandidates": [{"id": "c1", "pid": "p1",
+            "label": "Test phone", "code": "123 456",
+            "d": plain("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"),
+            "at": "2999-01-01T00:00:00Z", "expires": "2999-01-01T00:00:00Z"}]});
+        std::fs::write(dir.join("data").join("replies.json"), answer.to_string()).unwrap();
+        let n = Notify::new(
+            &dir.to_string_lossy(),
+            chatq_core::time::Flavour::Core,
+            None,
+        );
+        (dir, n)
+    }
+
+    #[test]
+    fn waiting_asks_about_the_answers_code_and_a_yes_pairs_it() {
+        let (dir, n) = pairing("yes", false, 120);
+        let asked = std::cell::RefCell::new(Vec::new());
+        out::capture::start();
+        wait(&n, &|q| {
+            asked.borrow_mut().push(q.to_string());
+            true
+        });
+        let said = out::capture::take();
+        assert_eq!(*asked.borrow(), ["  same code on the phone?"]);
+        assert!(
+            said.contains("Test phone answered - code 123 456"),
+            "{said}"
+        );
+        assert!(said.contains("paired - Test phone"), "{said}");
+        assert!(n.waiting().paired);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_question_that_cannot_be_asked_is_a_no_and_pairs_nothing() {
+        let (dir, n) = pairing("no", false, 4);
+        out::capture::start();
+        wait(&n, &|q| crate::ask::confirm_on(None, q, false));
+        let said = out::capture::take();
+        assert!(
+            said.contains("not asked: no console to ask on, so it is no"),
+            "{said}"
+        );
+        assert!(said.contains("not that one - still waiting"), "{said}");
+        assert!(!n.waiting().paired);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn waiting_on_a_trusted_pairing_asks_nothing_and_says_paired() {
+        let (dir, n) = pairing("trusted", true, 120);
+        let root = dir.to_string_lossy().into_owned();
+        // the watcher's poll takes the first answer while this waits
+        let poll = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(2));
+            let other = Notify::new(&root, chatq_core::time::Flavour::Core, None);
+            assert!(other.confirm_trusted().is_some_and(|r| r.is_ok()));
+        });
+        out::capture::start();
+        wait(&n, &|_| panic!("a trusted pairing asked"));
+        let said = out::capture::take();
+        poll.join().unwrap();
+        assert!(!said.contains("answered - code"), "{said}");
+        assert!(said.contains("paired - Test phone"), "{said}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

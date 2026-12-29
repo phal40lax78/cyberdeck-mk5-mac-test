@@ -1512,4 +1512,115 @@ mod tests {
         assert_eq!(u.claude.hold_until, Some(add(now, WAIT_MAX)));
         assert!(u.shown(now, ON, kst()).hold.is_i64());
     }
+
+    /// The answer's `codex` part alone.
+    fn codex_answer() -> Value {
+        json!({ "codex": { "ok": true, "status": 200, "planType": "free",
+            "windows": [{ "label": "month", "percent": 7.0, "resetsAt": null, "severity": "" }] } })
+    }
+
+    /// The snapshot `u` leaves at `now`, as its `header`.
+    fn snapshot_of(u: &UsageAsk, now: NaiveDateTime) -> Value {
+        let s = u.shown(now, ON, kst());
+        json!({ "header": { "usage": s.adopted.live, "usageWhy": s.why, "liveHold": s.hold } })
+    }
+
+    #[test]
+    fn a_restart_keeps_codexs_answer_and_plan_as_asked_but_not_under_another_home() {
+        let mut u = UsageAsk::default();
+        let now = at("2026-10-20 12:00:00");
+        let codex_only = Ask {
+            codex: true,
+            ..Ask::default()
+        };
+        u.take(
+            now,
+            ON,
+            codex_only,
+            &Ok(codex_answer()),
+            "C:/cx",
+            || 0,
+            kst(),
+        );
+        let snap = snapshot_of(&u, now);
+        assert_eq!(snap["header"]["usage"][0]["home"], "C:/cx");
+
+        let now_ms = kst().instant_of(&now).timestamp_millis();
+        let mut r = UsageAsk::default();
+        r.restore(Some(&snap), ON, "C:/cx", now_ms, kst());
+        let live = r.codex.lane.live.as_ref().expect("the figure");
+        assert_eq!(live.windows[0].label, "month");
+        assert_eq!(live.windows[0].percent, 7.0);
+        assert_eq!(r.codex.plan.as_deref(), Some("free"));
+        assert_eq!(r.codex.lane.tried_at, Some(now), "counted as asked");
+
+        let mut other = UsageAsk::default();
+        other.restore(Some(&snap), ON, "C:/other", now_ms, kst());
+        assert!(other.codex.lane.live.is_none());
+        assert_eq!(other.codex.lane.tried_at, None);
+    }
+
+    #[test]
+    fn a_restart_keeps_the_last_live_figure_and_the_wait_the_endpoint_named() {
+        let mut u = UsageAsk::default();
+        let now = at("2026-10-20 12:00:00");
+        let claude_only = Ask {
+            claude: true,
+            ..Ask::default()
+        };
+        u.take(now, ON, claude_only, &Ok(answer(81.0)), "C:/x", || 0, kst());
+        let limited = Ok(
+            json!({ "claude": { "ok": false, "status": 429, "windows": [],
+            "why": "answered 429", "retryAfter": 2867.0, "auth": false } }),
+        );
+        u.take(now, ON, claude_only, &limited, "C:/x", || 0, kst());
+        let snap = snapshot_of(&u, now);
+
+        let mut r = UsageAsk::default();
+        let now_ms = kst().instant_of(&now).timestamp_millis();
+        r.restore(Some(&snap), ON, "", now_ms, kst());
+        let live = r.claude.live.as_ref().expect("the figure");
+        assert_eq!(live.windows[0].percent, 81.0);
+        assert_eq!(r.claude.hold_kind, Some(Hold::Server));
+        assert_eq!(r.claude.hold_until, u.claude.hold_until);
+        assert_eq!(r.claude.why, u.claude.why);
+        assert!(!r.claude.out);
+        assert_eq!(r.shown(now, ON, kst()).adopted.live[0]["source"], "live");
+    }
+
+    #[test]
+    fn a_live_figure_16_minutes_old_is_not_stale_with_idle_asks_15_apart() {
+        let mut u = UsageAsk::default();
+        let now = at("2026-10-20 12:00:00");
+        let claude_only = Ask {
+            claude: true,
+            ..Ask::default()
+        };
+        u.take(now, ON, claude_only, &Ok(answer(40.0)), "C:/x", || 0, kst());
+        let stale = |t: &str| u.shown(at(t), ON, kst()).adopted.live[0]["stale"].clone();
+        assert_eq!(stale("2026-10-20 12:16:00"), json!(false));
+        assert_eq!(stale("2026-10-20 12:21:00"), json!(true));
+    }
+
+    #[test]
+    fn an_agy_answer_that_comes_after_it_was_switched_off_is_dropped() {
+        let mut u = UsageAsk::default();
+        let now = at("2026-10-20 12:00:00");
+        let ask = u.due(now, ON, false, false, None, kst());
+        assert!(ask.antigravity);
+        let off = Cfg {
+            antigravity: false,
+            ..ON
+        };
+        let got = Ok(json!({ "antigravity": { "ok": true, "status": 200,
+            "windows": [{ "label": "5h", "percent": 50.0, "resetsAt": null, "severity": "" }] } }));
+        u.take(now, off, ask, &got, "C:/x", || 0, kst());
+        assert!(!u.antigravity.out);
+        assert!(u.antigravity.live.is_none());
+        let shown = u.shown(now, off, kst()).adopted.live;
+        assert!(
+            !shown.iter().any(|e| e["provider"] == "Antigravity"),
+            "{shown:?}"
+        );
+    }
 }

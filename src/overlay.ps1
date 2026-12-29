@@ -72,32 +72,6 @@ function Start-ChatOverlayAuto {
     Write-Output $say
 }
 
-function ConvertFrom-ChatOverlayHotkey {
-    <#
-    'Ctrl+Alt+Shift+O' -> @{ Mods; Vk; Text } for RegisterHotKey, and 'none'
-    -> $null. Throws on anything it cannot read, so a typo shows when it is
-    set rather than when the overlay next starts.
-    #>
-    param([string]$Text)
-    $t = ([string]$Text).Trim()
-    if (-not $t -or $t -eq 'none') { return $null }
-    $mods = 0
-    $vk = $null
-    foreach ($p in @($t -split '\+' | ForEach-Object { $_.Trim() })) {
-        if ($p -match '^(ctrl|control)$') { $mods = $mods -bor 2 }
-        elseif ($p -eq 'alt') { $mods = $mods -bor 1 }
-        elseif ($p -eq 'shift') { $mods = $mods -bor 4 }
-        elseif ($p -match '^win(dows)?$') { $mods = $mods -bor 8 }
-        elseif ($p -match '^f([1-9]|1[0-9]|2[0-4])$') { $vk = 0x6F + [int]$Matches[1] }
-        elseif ($p -match '^[a-z]$') { $vk = [int][char]$p.ToUpperInvariant() }
-        elseif ($p -match '^[0-9]$') { $vk = 0x30 + [int]$p }
-        else { throw "cannot read '$p' in hotkey '$t' - use e.g. Ctrl+Alt+Shift+O, Ctrl+Win+F9 or none" }
-    }
-    if ($null -eq $vk) { throw "hotkey '$t' names no key - e.g. Ctrl+Alt+Shift+O" }
-    if (-not $mods) { throw "hotkey '$t' needs Ctrl, Alt, Shift or Win with the key" }
-    return @{ Mods = $mods; Vk = $vk; Text = $t }
-}
-
 function Get-ChatOverlayLaunch {
     <#
     How a hidden PowerShell starts the Rust host where the exe cannot be its
@@ -242,13 +216,6 @@ function Get-ChatOverlayPanelMissing {
     }
 }
 
-function Clear-ChatOverlayHostFuse {
-    # cyberdeck started by name: the Rust host's unclean starts forgotten
-    # (host-starts.json), so a start asked for always tries - it would
-    # otherwise give up at once on the 3 it counted (native/overlay/collect/src/host)
-    Remove-Item -LiteralPath (Get-ChatqNativeFile 'host-starts.json') -Force -EA SilentlyContinue
-}
-
 function Write-ChatOverlayPsHostNote {
     # Once a version, on Windows and a Mac: config.json's overlay.host ps or
     # shadow, its overlay.panel ps, or CHATQ_RUST_HOST=0 in the shell asks for
@@ -281,10 +248,8 @@ function Write-ChatOverlayPsHostNote {
 }
 
 function Test-ChatOverlayLaunchNative {
-    # whether the exe is the launcher: always on a Mac, which has no other
-    # start, and on Windows unless CHATQ_ENGINE_LAUNCH=ps
-    if (-not $script:ChatqIsWindows) { return [bool]$script:ChatIsMac }
-    return (([string]$env:CHATQ_ENGINE_LAUNCH).Trim() -ne 'ps')
+    # whether the exe is the launcher: on Windows and on a Mac
+    return [bool]($script:ChatqIsWindows -or $script:ChatIsMac)
 }
 
 function Start-ChatOverlayLauncher {
@@ -444,19 +409,6 @@ function Get-ChatOverlayRustArgs {
     # as --open console. A trailing \ would escape the closing quote.
     param([string]$Open = '')
     return '--host "' + ([string]$script:ChatqData).TrimEnd('\') + '"' + $(if ($Open) { " --open $Open" })
-}
-
-function Start-ChatOverlayRustExe {
-    # the Rust host's exe, hidden, in your home folder (as Start-ChatOverlayProcess
-    # starts a host): its process, or the message of a start that failed. Never throws.
-    param([string]$UiExe, [string]$Open = '')
-    if ($script:ChatOverlayRustSpawnSeam) { return (& $script:ChatOverlayRustSpawnSeam $UiExe $Open) }   # tests
-    try {
-        $p = Start-Process -FilePath $UiExe -ArgumentList (Get-ChatOverlayRustArgs $Open) -WindowStyle Hidden -WorkingDirectory ([WildcardPattern]::Escape($HOME)) -PassThru -EA Stop
-        $null = $p.Handle   # Windows PowerShell 5.1 keeps ExitCode only once the handle is taken
-        return $p
-    }
-    catch { return $_.Exception.Message }
 }
 
 function Wait-ChatOverlayRustStart {

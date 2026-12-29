@@ -574,4 +574,31 @@ mod tests {
         assert!(matches!(never(true, &home, &user), Login::None));
         std::fs::remove_dir_all(&user).expect("removed");
     }
+
+    /// The lines a failed ask leaves for the log say why and hold nothing of
+    /// the login.
+    #[test]
+    fn a_failed_ask_is_logged_and_the_token_is_not() {
+        use crate::host::usage::{Ask, Cfg, UsageAsk};
+        let (v, _, sent) = ask(latch(), || ran(Some(0), &whole()));
+        assert!(sent.is_some(), "the token was used");
+        let cfg = Cfg {
+            live: true,
+            codex: false,
+            copilot: false,
+            antigravity: false,
+            seconds: 300.0,
+        };
+        let claude = Ask {
+            claude: true,
+            ..Ask::default()
+        };
+        let mut u = UsageAsk::default();
+        let got = Ok(json!({ "claude": v }));
+        let now = Utc::now().naive_utc();
+        let logs = u.take(now, cfg, claude, &got, "", || 0, Zone::Local);
+        assert_eq!(logs, ["usage: the usage endpoint answered 401"]);
+        holds_nothing(&json!(logs));
+        holds_nothing(&json!(u.claude.why));
+    }
 }

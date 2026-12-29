@@ -782,4 +782,44 @@ mod tests {
         assert_eq!(job["ultracode"], Value::Null);
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// The repair of a job left running ends its own file, keeping the pids,
+    /// `beside` and the handover's id, and leaves the slot alone where it
+    /// names another job.
+    #[test]
+    fn a_repair_keeps_what_the_run_state_said_and_leaves_another_jobs_slot() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/test-data/core-runstate/repair");
+        let _ = fs::remove_dir_all(&dir);
+        let p = Paths::new(&dir.to_string_lossy());
+        fs::create_dir_all(p.run_states_dir()).unwrap();
+        let fl = Flavour::Desktop;
+        let at = |id: &str| Stamp {
+            id: id.into(),
+            runner_pid: 1,
+            now: Instant::UNIX_EPOCH,
+            zone: Zone::Local,
+            job_path: String::new(),
+            read: false,
+        };
+        let job = |id: &str| json!({"id": id, "state": "running", "sessionId": id});
+        let run = |pid: i32| Run {
+            host_pids: vec![pid],
+            old_process: "live".into(),
+            handover_id: Some(format!("h-{pid}")),
+            beside: Some("unsure".into()),
+            ..Run::default()
+        };
+        write(&p, fl, &job("ja"), Phase::Running, &run(4242), &at("w1"));
+        write(&p, fl, &job("jb"), Phase::Running, &run(4343), &at("w2"));
+        assert!(end_left(&p, fl, &job("ja"), Ok(false), &at("w3")));
+        let ja = read(&p, fl, "ja").unwrap();
+        assert_eq!(ja["phase"], "ended");
+        assert_eq!(ja["handoverId"], "h-4242");
+        assert_eq!(ja["beside"], "unsure");
+        assert_eq!(ja["hostPids"], json!([4242]));
+        let slot = read_file(&p.run_state(), fl).unwrap();
+        assert_eq!(slot["jobId"], "jb");
+        assert_eq!(slot["phase"], "running");
+    }
 }

@@ -2,7 +2,6 @@
 # never on its own - it uses what the runner and the sections before it set.
 
 Section 'attachments'
-$env:FAKE_RECORD = $rec
 $af = Join-Path $sb 'attach-src'
 $null = New-Item -ItemType Directory -Path $af -Force
 $png = Join-Path $af 'mock up.png'          # the space comes out of the copy's name
@@ -27,23 +26,6 @@ Check 'the files are copied into the job, in order, the space out of the name' (
 Check 'a copy, not a link: the original changing later changes nothing' ([System.IO.File]::ReadAllText($fa[1].FullName, $utf8) -eq 'the notes')
 $shown = (Write-ChatqList 6>&1 | Out-String -Width 400)
 Check 'chatqlist counts a job''s files' ($shown -like '*+2 files*') ''
-Invoke-ChatqJob (New-ChatqWatchState) (Find-ChatqJob $ja.id)
-$argv = [System.IO.File]::ReadAllText((Join-Path $rec 'argv.txt'))
-$stdin = [System.IO.File]::ReadAllText((Join-Path $rec 'stdin.bin'), $utf8)
-Check 'Claude gets every file named under the prompt' ($stdin.StartsWith('compare these') -and
-    $stdin -like "*Attached files - read each one:*- $($fa[0].FullName)*- $($fa[1].FullName)*") $stdin
-Check 'and the job''s folder allowed with --add-dir' ($argv -like "*--add-dir`n$(Get-ChatqAttachDir $ja)*") ($argv -replace "`n", ' ')
-
-Lock-Queue { chatq 'Codex gitignore thread' -Prompt 'look at this' -Attach $png, $txt *> $null }
-$jc = @(Get-ChatqJobs | Where-Object { (Read-ChatqPrompt $_) -eq 'look at this' })[0]
-$fc = @(Get-ChatqAttachments $jc)
-$null = Invoke-ChatqRun $jc 'look at this' $null $null -Files $fc
-$argv = [System.IO.File]::ReadAllText((Join-Path $rec 'argv.txt'))
-$stdin = [System.IO.File]::ReadAllText((Join-Path $rec 'stdin.bin'), $utf8)
-Check 'Codex gets the image with -i, and -- before the thread id' ($argv -like "*-i`n$($fc[0].FullName)`n--`n$cxId`n-*") ($argv -replace "`n", ' ')
-Check 'and the rest only named in the prompt, the image only said to be there' ($argv -notlike "*$($fc[1].FullName)*" -and $stdin -like "*- $($fc[1].FullName)*" -and
-    $stdin -notlike "*$($fc[0].FullName)*" -and $stdin -like '*(1 image is attached to this message.)*') $stdin
-
 # the same file twice is one copy; a wildcard is expanded; a file locked since
 # it was checked stops the job instead of going without
 $png2 = Join-Path $af 'second.png'
@@ -70,7 +52,9 @@ Check 'chatq <n> -Paste with only text says where text goes, and adds nothing' (
 Clear-CliClipboard
 # a number of its own first: a done job's goes to the next one queued, and
 # chatq <n> takes the open job of the two
-$jaSent = Find-ChatqJob $ja.id -Exact   # read again: $ja is from before its run
+$jaSent = Find-ChatqJob $ja.id -Exact
+Complete-ChatqJob $jaSent 'done' ([pscustomobject]@{ kind = 'done'; reason = 'test' }) 'test'
+$jaSent = Find-ChatqJob $ja.id -Exact
 Set-ChatqProp $jaSent 'seq' 9999; Save-ChatqJob $jaSent
 $said = (chatq 9999 -Attach $txt *>&1 | ForEach-Object { "$_" } | Out-String -Width 400)
 Check 'and nothing is added to one already sent' ($said -like '*would go nowhere*' -and @(Get-ChatqAttachments $ja).Count -eq 2) $said
@@ -140,11 +124,13 @@ chatqrm $j2.seq *> $null
 $dl = Get-ChatqAttachDir $jl
 chatqrm $jl.seq *> $null
 Check 'chatqrm takes the job''s files with it' (-not (Test-Path -LiteralPath $dl))
-foreach ($x in @(Get-ChatqJobs | Where-Object { $_.id -in @($ja.id, $jc.id, $jp.id, $jf.id, $jt.id, $jt2.id, $jd.id, $jw.id) })) { chatqrm $x.seq -Force *> $null }
+foreach ($x in @(Get-ChatqJobs | Where-Object { $_.id -in @($ja.id, $jp.id, $jf.id, $jt.id, $jt2.id, $jd.id, $jw.id) })) { chatqrm $x.seq -Force *> $null }
 
 # chatq -New: a prompt for a chat not made yet, from the shell - its folder
 # relative to the shell's own, named or named by its first line, with the
 # files, the time and the mode a prompt for any chat takes
+$newDir = Join-Path $sb 'work\fresh project'
+$null = New-Item -ItemType Directory -Path $newDir -Force
 $nwSaid = Lock-Queue { chatq -New $newDir 'Docs pass' -Prompt "write the docs`nall of them" -Attach $png -Mode acceptEdits -In 2h -First *>&1 | ForEach-Object { "$_" } | Out-String -Width 400 }
 $nw = @(Get-ChatqJobs | Where-Object { $_.kind -eq 'new' -and $_.title -eq 'Docs pass' })[0]
 Check 'chatq -New queues a new chat''s job: named, in that folder, with its file, mode, time and place' (
@@ -177,11 +163,16 @@ Check '-WhatIf, a folder not there, -Continue, Codex, no prompt and no folder qu
     @(Get-ChatqJobs).Count -eq $nwN -and $nwRefused[0] -like '*-WhatIf: nothing queued*' -and $nwRefused[1] -like '*no such folder*' -and
     $nwRefused[2] -like '*nothing to continue*' -and $nwRefused[3] -like '*a Claude chat*' -and $nwRefused[4] -like '*empty prompt*' -and
     $nwRefused[5] -like "*takes the new chat's folder*") ($nwRefused -join ' / ')
-# its first run makes the chat; then chatq finds it by its id's first 8
-$env:FAKE_NEW_CHAT = '1'
-Invoke-ChatqJob (New-ChatqWatchState) (Find-ChatqJob $nwRel.id)
-Remove-Item env:FAKE_NEW_CHAT
-Remove-Item -LiteralPath $script:ChatReloadPath -Force -EA SilentlyContinue
+# once its first run makes the chat, chatq finds it by its id's first 8: the
+# transcript written here as Claude Code would, and the job marked done
+$nwHome = if ($nwRel.home) { $nwRel.home } else { $script:ChatClaudeHome }
+$nwProj = Join-Path (Join-Path $nwHome 'projects') ($nwRel.cwd -replace '[^A-Za-z0-9]', '-')
+$null = New-Item -ItemType Directory -Path $nwProj -Force
+$nwRecs = @(([ordered]@{ type = 'custom-title'; customTitle = $nwRel.title; sessionId = $nwRel.sessionId } | ConvertTo-Json -Compress),
+    ([ordered]@{ type = 'user'; message = @{ role = 'user'; content = 'fix the build' }; uuid = [guid]::NewGuid().ToString()
+            timestamp = (Get-Date).ToUniversalTime().ToString('o'); sessionId = $nwRel.sessionId; cwd = $nwRel.cwd; permissionMode = 'default'; entrypoint = 'sdk-cli' } | ConvertTo-Json -Compress -Depth 5))
+[System.IO.File]::WriteAllText((Join-Path $nwProj "$($nwRel.sessionId).jsonl"), ($nwRecs -join "`n") + "`n", $utf8)
+Complete-ChatqJob (Find-ChatqJob $nwRel.id -Exact) 'done' ([pscustomobject]@{ kind = 'done'; reason = 'test' }) 'test'
 $nwPick = (chatq $nwRel.sessionId.Substring(0, 8) -Prompt 'and the docs' -WhatIf *>&1 | ForEach-Object { "$_" } | Out-String -Width 400)
 Check 'once run, chatq <its id''s first 8> picks the chat it made' ((Find-ChatqJob $nwRel.id).state -eq 'done' -and $nwPick -like '*fix the build*' -and $nwPick -like '*-WhatIf: nothing queued*') $nwPick
 $nwEsc = Format-ChatqNewChatTitle "$([char]27)[31mfix it$([char]7)`nmore"
@@ -190,7 +181,6 @@ Check 'Tab offers no chat''s title as a new chat''s name, and still does without
     -not @(& $script:ChatTitleCompleter 'chatq' 'Target' 'Deadline' $null @{ New = '.' }).Count -and
     @(& $script:ChatTitleCompleter 'chatq' 'Target' 'Deadline' $null @{}).Count)
 foreach ($x in @(Get-ChatqJobs | Where-Object { $_.id -in @($nw.id, $nwRel.id, $nwEd.id, $nwCb.id) })) { chatqrm $x.seq -Force *> $null }
-Remove-Item env:FAKE_RECORD
 # off Windows the sweep tries a path and a file: link every way
 $urWant = '/u/a%20b.png|/u/a b.png'
 $urGot = @('/u/a%20b.png', 'file:///u/a%20b.png', 'FILE://localhost/u/a%20b.png', 'file:/u/a%20b.png' | ForEach-Object { @(Get-ChatqUnixReadings $_) -join '|' })
@@ -199,41 +189,3 @@ $urNone = @('https://x/a.png', 'C:/a.png' | ForEach-Object { Get-ChatqUnixReadin
 $urBad = @('file://nas/u/a.png', 'file:a.png', 'file://' | Where-Object { try { $null = Get-ChatqUnixReadings $_; $true } catch { $false } })
 Check 'a Unix path in a link: read as written and decoded, a file: link too; one that names no path here throws' (
     -not @($urGot | Where-Object { $_ -cne $urWant }).Count -and $urTail -ceq '/u/a.png#top|/u/a.png /u/a.png#top|/u/a.png a%20b.png|a b.png #top' -and -not $urNone.Count -and -not $urBad.Count) "$($urGot -join ' ') / $urTail / $($urNone -join ' ') / $($urBad -join ' ')"
-# An image pasted into a prompt tab that was then cancelled: nothing moves it
-# into a job, so the watcher sweeps what no prompt links to once a day old -
-# by the newer of its two times. Never what is linked, young, a job's folder
-# (even with no .json yet), or the queue's own files; a folder VS Code made
-# goes once empty and old itself. A prompt that cannot be read stops it all.
-$swQ = $script:ChatqQueueDir
-$swOld = (Get-Date).AddDays(-2)
-$swAge = { param($p, [switch]$KeepCreated) $i = Get-Item -LiteralPath $p -Force; if (-not $KeepCreated) { $i.CreationTime = $swOld }; $i.LastWriteTime = $swOld }
-$swFiles = @{ stray = 'stray.png'; young = 'young.png'; linked = 'linked shot.png'; created = 'created-now.png'; cancel = 'sweep-job.cancel'; tmp = '#992 Sweep.md.tmp'; md = '#991 Old prompt.md' }
-foreach ($k in $swFiles.Keys) { [System.IO.File]::WriteAllBytes((Join-Path $swQ $swFiles[$k]), [byte[]](0x89, 0x50, 0x4E, 0x47)) }
-$swPrompt = Join-Path $swQ '#990 Sweep test.md'
-[System.IO.File]::WriteAllText($swPrompt, 'see ![a](<linked shot.png>) and ![b](vsimg/kept.png)', $utf8)
-$swVs = Join-Path $swQ 'vsimg'
-$swVsNew = Join-Path $swQ 'vsnew'
-$swJob = Join-Path $swQ '20260101-000000-5w5w'
-foreach ($d in (Join-Path $swVs 'deep'), $swVsNew, $swJob) { $null = New-Item -ItemType Directory -Path $d -Force }
-foreach ($f in (Join-Path $swVs 'kept.png'), (Join-Path $swVs 'deep\gone.png'), (Join-Path $swVsNew 'gone2.png'), (Join-Path $swJob 'attached.png')) { [System.IO.File]::WriteAllBytes($f, [byte[]](1, 2)) }
-foreach ($k in 'stray', 'linked', 'cancel', 'tmp', 'md') { & $swAge (Join-Path $swQ $swFiles[$k]) }
-& $swAge (Join-Path $swQ $swFiles.created) -KeepCreated
-foreach ($p in (Join-Path $swVs 'kept.png'), (Join-Path $swVs 'deep\gone.png'), (Join-Path $swVs 'deep'), $swVs, (Join-Path $swVsNew 'gone2.png'), (Join-Path $swJob 'attached.png'), $swJob) { & $swAge $p }
-# a prompt held open by another program: nothing goes
-$swHold = [System.IO.File]::Open($swPrompt, 'Open', 'ReadWrite', 'None')
-try { $sw0 = @(Clear-ChatqStrayFiles) } finally { $swHold.Dispose() }
-$sw0Kept = Test-Path -LiteralPath (Join-Path $swQ $swFiles.stray)
-$sw1 = @(Clear-ChatqStrayFiles)
-$swGone = (@($sw1 | ForEach-Object { $_.Substring($swQ.Length + 1) } | Sort-Object) -join '|')
-$swLeft = (@('stray', 'young', 'linked', 'created', 'cancel', 'tmp', 'md' | Where-Object { Test-Path -LiteralPath (Join-Path $swQ $swFiles[$_]) }) -join ',')
-Check 'a prompt that cannot be read: nothing swept' (-not $sw0.Count -and $sw0Kept) "$($sw0 -join '|')"
-Check 'the sweep: a day-old file no prompt links to, at the root or in a folder VS Code made, goes - and that folder once empty and old; linked, young, a job''s or the queue''s own stay' (
-    $swGone -eq 'stray.png|vsimg\deep|vsimg\deep\gone.png|vsnew\gone2.png' -and $swLeft -eq 'young,linked,created,cancel,tmp,md' -and
-    (Test-Path -LiteralPath (Join-Path $swVs 'kept.png')) -and (Test-Path -LiteralPath $swVsNew) -and (Test-Path -LiteralPath (Join-Path $swJob 'attached.png'))) "$swGone / $swLeft"
-$sw2 = @(Clear-ChatqStrayFiles -Now (Get-Date).AddDays(3))
-Remove-Item -LiteralPath $swPrompt -Force
-$sw3 = @(Clear-ChatqStrayFiles -Now (Get-Date).AddDays(3))
-Check 'a day on, the young ones go too; a prompt''s link keeps its file until the prompt goes' (
-    @($sw2 | Where-Object { $_ -like '*young.png' -or $_ -like '*created-now.png' }).Count -eq 2 -and -not @($sw2 | Where-Object { $_ -like '*linked shot.png' -or $_ -like '*kept.png' }).Count -and
-    @($sw3 | Where-Object { $_ -like '*linked shot.png' }).Count -eq 1 -and -not (Test-Path -LiteralPath $swVs) -and (Test-Path -LiteralPath (Join-Path $swJob 'attached.png'))) "$($sw2 -join '|') // $($sw3 -join '|')"
-foreach ($p in $swJob, (Join-Path $swQ $swFiles.cancel), (Join-Path $swQ $swFiles.tmp), (Join-Path $swQ $swFiles.md)) { Remove-Item -LiteralPath $p -Recurse -Force -EA SilentlyContinue }

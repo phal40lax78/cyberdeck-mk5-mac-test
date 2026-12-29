@@ -539,4 +539,49 @@ mod tests {
         let m = sealed("chatq1", "chatq-alert:", "{}");
         assert_eq!(m.split('.').nth(2), Some(b64url_encode(&IV).as_str()));
     }
+
+    /// tests/fixtures/reply-vector.json is sealed by Node's own crypto: it
+    /// opens with the Hangul whole, the nonce and the time.
+    #[test]
+    fn the_node_made_reply_opens_with_its_hangul_whole() {
+        let fx: Value =
+            serde_json::from_str(include_str!("../../../../tests/fixtures/reply-vector.json"))
+                .unwrap();
+        let master = b64url_decode(fx["master"].as_str().unwrap()).unwrap();
+        let (aid, o) = open_reply(
+            fx["message"].as_str().unwrap(),
+            Some(&master),
+            Flavour::Desktop,
+        )
+        .unwrap();
+        assert_eq!(aid, "abcdefghij");
+        assert_eq!(o["act"], "prompt");
+        assert_eq!(o["text"], "yes, commit it \u{d55c}\u{ae00}");
+        assert_eq!(o["nonce"], "AAAAAAAAAAAAAAAAAAAAAA");
+        assert_eq!(o["ts"].as_i64(), Some(1_790_000_000_000));
+    }
+
+    /// tests/fixtures/compose-vector.json, Node's message the board page
+    /// sends: opened, and sealed again to the same bytes.
+    #[test]
+    fn the_node_made_compose_message_opens_and_seals_byte_for_byte() {
+        let v: Value = serde_json::from_str(include_str!(
+            "../../../../tests/fixtures/compose-vector.json"
+        ))
+        .unwrap();
+        let s = |k: &str| v[k].as_str().unwrap();
+        let d = b64url_decode(s("master")).unwrap();
+        let (cid, o) = open_compose(s("message"), Some(&d), Flavour::Core).unwrap();
+        assert_eq!(cid, "klmnopqrst");
+        assert_eq!(
+            (&o["act"], &o["h"], &o["id"]),
+            (&json!("send"), &json!("k3m2qa"), &json!("1a2b3c4d"))
+        );
+        assert_eq!(o["text"], "yes, commit it \u{D55C}\u{AE00}");
+        assert_eq!(o["ts"], json!(1790000000000u64));
+        let iv = <[u8; 16]>::try_from(b64url_decode(s("iv")).unwrap()).unwrap();
+        let keys = label_keys(&d, Sealed::Compose.label(), &cid);
+        let again = crate::seal::seal(&keys, "chatq3c", &cid, s("payload").as_bytes(), &iv);
+        assert_eq!(again, s("message"));
+    }
 }

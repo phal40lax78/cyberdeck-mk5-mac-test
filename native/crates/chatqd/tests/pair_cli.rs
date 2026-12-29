@@ -468,3 +468,39 @@ fn a_test_push_is_sent_or_says_there_is_no_channel() {
             .contains("test: no-channel - no phone channel set up")
     );
 }
+
+/// A channel that takes a link and whose server is not there: nothing leaves
+/// the PC and every send fails.
+fn nobody_home() -> Value {
+    json!({"toast": false, "ntfy": {"server": "https://127.0.0.1:9",
+        "topic": {"value": "test-pair-cli-topic", "protected": false}}})
+}
+
+/// Sends made for real, to the loopback server above.
+fn no_capture(root: &Root) {
+    let seams = json!({"spawn": true, "alive": true, "idleSeconds": 99999});
+    fs::write(root.dir.join("seams.json"), seams.to_string()).unwrap();
+}
+
+#[test]
+fn a_push_that_does_not_go_is_not_sent_with_the_backends_text_and_a_log_line() {
+    let root = Root::new("not-sent", nobody_home());
+    no_capture(&root);
+    for (verb, op) in [("test", "test"), ("start", "pair")] {
+        let (code, a) = root.verb(verb, window());
+        assert_eq!((code, &a["code"]), (1, &json!("not-sent")), "{verb} {a}");
+        assert_eq!(a["sent"], false, "{verb}");
+        let error = a["error"].as_str().expect("the error is a string");
+        assert!(!error.is_empty(), "{verb}");
+        let log = fs::read_to_string(root.paths.log_dir().join("phone-setup.log")).unwrap();
+        let line = log.lines().last().unwrap();
+        let want = format!("{op}: not-sent - {error}");
+        assert!(line.ends_with(&want), "{verb}: {log}");
+    }
+    let log = fs::read_to_string(root.paths.log_dir().join("phone-setup.log")).unwrap();
+    assert_eq!(log.lines().count(), 2, "one line a refusal: {log}");
+    assert!(
+        root.config()["reply"]["pairing"].is_null(),
+        "nothing claimed"
+    );
+}

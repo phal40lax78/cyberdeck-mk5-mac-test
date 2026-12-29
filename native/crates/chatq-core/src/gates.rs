@@ -935,4 +935,38 @@ mod tests {
         );
         assert_eq!(held(&w), Some(until + Cd::minutes(1)), "a later one is");
     }
+
+    #[test]
+    fn reset_alerts_switched_off_send_no_soon_alert_either() {
+        assert_eq!(
+            usage_soon_minutes(&json!({"usage": {"reset": false}})),
+            None
+        );
+        assert!(usage_soon_minutes(&json!({"usage": {"reset": true}})).is_some());
+    }
+
+    #[test]
+    fn a_reset_an_hour_off_wakes_the_loop_10_minutes_before_it() {
+        let now = Utc::now();
+        let until = now + Cd::hours(1);
+        let lanes = [BlockedLane {
+            lane: "claude",
+            until,
+            kind: "session",
+            at: Some(now - Cd::hours(1)),
+        }];
+        let queued = [json!({"state": "queued", "provider": "claude"})];
+        let got = usage_soon(
+            &json!({}),
+            &lanes,
+            &queued,
+            &[],
+            None,
+            now,
+            Flavour::Core,
+            Zone::Local,
+        );
+        assert!(got.due.is_empty());
+        assert_eq!(got.next, Some(until - Cd::minutes(10)));
+    }
 }

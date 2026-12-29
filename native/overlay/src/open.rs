@@ -68,6 +68,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn vs_codes_profile_names_are_read_from_both_storage_files() {
+        let base = std::env::temp_dir().join(format!("chatq-profiles-{}", std::process::id()));
+        for (app, names) in [
+            ("Code", ["Work", "Play"]),
+            ("Code - Insiders", ["Play", "Try"]),
+        ] {
+            let dir = base.join(app).join("User").join("globalStorage");
+            std::fs::create_dir_all(&dir).unwrap();
+            let v = serde_json::json!({"userDataProfiles":
+                names.map(|n| serde_json::json!({"name": n, "location": "x"}))});
+            std::fs::write(dir.join("storage.json"), v.to_string()).unwrap();
+        }
+        assert_eq!(profiles_under(&base), ["Work", "Play", "Try"]);
+        assert!(profiles_under(&base.join("none")).is_empty());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn a_raise_refused_calls_nothing() {
         // a handle no window has: any call made would fail, none is made
         let r = sys::raise_if(false, 0x7fff_0000, 0);

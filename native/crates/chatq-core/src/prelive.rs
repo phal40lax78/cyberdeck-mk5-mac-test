@@ -551,4 +551,30 @@ mod tests {
             None
         );
     }
+
+    #[test]
+    fn a_529s_panel_hold_runs_from_the_cut_off_not_a_reset() {
+        let at = |s: &str| {
+            chrono::DateTime::parse_from_rfc3339(s)
+                .unwrap()
+                .with_timezone(&chrono::Utc)
+        };
+        let panel = Entry {
+            session_id: "S".into(),
+            entrypoint: "claude-vscode".into(),
+            ..Entry::default()
+        };
+        let job = serde_json::json!({"auto": true, "sessionId": "s"});
+        let marker = serde_json::json!({"why": "overloaded", "cutAt": "2026-10-15T03:00:00Z",
+            "resetsAt": "2026-10-15T08:00:00Z"});
+        let got = auto_hold(
+            &job,
+            Some(&marker),
+            std::slice::from_ref(&panel),
+            at("2026-10-15T03:01:00Z"),
+            Flavour::Core,
+            Zone::Local,
+        );
+        assert_eq!(got, Some(at("2026-10-15T03:05:00Z")));
+    }
 }

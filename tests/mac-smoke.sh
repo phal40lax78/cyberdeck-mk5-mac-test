@@ -1,6 +1,6 @@
 #!/bin/sh
 # The package on a Mac: a staged universal exe, installed and run for real -
-# the overlay's host and panel, chatqd and PowerShell's watcher, a job on a
+# the overlay's host and panel, chatqd as the watcher, a job on a
 # stand-in CLI, a fake ntfy and the system proxy. CI's step "The package on a
 # Mac" (.github/workflows/build.yml), and what a person runs first on a real
 # Mac, after sh native/stage-mac.sh --watcher.
@@ -149,22 +149,12 @@ const walk = (d) => {
 };
 walk(data);
 EOF
-cat > "$SMOKE/envdiff.js" <<'EOF'
-// the names whose presence or value differs between two env -0 dumps, less
-// those a shell or the system sets for each process; no value is printed
+cat > "$SMOKE/envhas.js" <<'EOF'
+// the names of the wanted NAME=value entries an env -0 dump does not hold;
+// no value is printed
 const fs = require('fs');
-const skip = /^(_|SHLVL|PWD|OLDPWD|SMOKE_TAG|CHATQ_.*|PSModulePath|PSExecutionPolicyPreference|__CF.*|XPC_.*)$/;
-const read = (f) => new Map(fs.readFileSync(f, 'utf8').split('\0').filter(Boolean)
-    .map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)])
-    .filter(([k]) => !skip.test(k)));
-const [a, b] = process.argv.slice(2).map(read);
-const odd = [];
-for (const k of new Set([...a.keys(), ...b.keys()])) {
-    if (!b.has(k)) odd.push(k + ' (only under PowerShell)');
-    else if (!a.has(k)) odd.push(k + ' (only under chatqd)');
-    else if (a.get(k) !== b.get(k)) odd.push(k + ' (value)');
-}
-console.log(odd.join(', '));
+const have = new Set(fs.readFileSync(process.argv[2], 'utf8').split('\0'));
+console.log(process.argv.slice(3).filter((w) => !have.has(w)).map((w) => w.slice(0, w.indexOf('='))).join(', '));
 EOF
 
 # ---- processes: ours, and ended by pid --------------------------------------
@@ -448,33 +438,28 @@ show "$LOGS/job-smokefive.txt" "$ROOT/data/logs/chatqd.log" "$ROOT/data/logs/wat
 verdict 5 'chatqd runs a job without PowerShell and outlives its shell'
 stop_watcher
 
-# ---- case 8: a run's environment, chatqd's and PowerShell's ----------------------------
+# ---- case 8: a run's environment under chatqd -----------------------------------------
 # (before 6, while no watcher stays for the phone)
 FOO=upper foo=lower claudecode=lower SMOKE_EMPTY=''
 export FOO foo claudecode SMOKE_EMPTY
-for how in ps native; do
-    SMOKE_TAG=$how
-    if [ $how = ps ]; then CHATQ_ENGINE=ps; export CHATQ_ENGINE; fi
-    rm -rf "$ROOT/data/queue"
-    forget_native
-    new_job "smokeenv$how"
-    until_true 90 test -s "$SMOKE/fake/env/$how" || no "no run under $how"
-    w=$(watcher_pid)
-    want=chatqd
-    [ $how = ps ] && want=pwsh
-    [ -z "$w" ] || [ "$(name_of "$w")" = $want ] || no "the $how watcher is $(name_of "$w")"
-    until_true 60 job_is "smokeenv$how" 'done' || no "the $how job is $(job_state "smokeenv$how")"
-    stop_watcher
-    unset CHATQ_ENGINE
-done
+SMOKE_TAG=native
+rm -rf "$ROOT/data/queue"
+forget_native
+new_job smokeenv
+until_true 90 test -s "$SMOKE/fake/env/native" || no 'no run'
+w=$(watcher_pid)
+[ -z "$w" ] || [ "$(name_of "$w")" = chatqd ] || no "the watcher is $(name_of "$w")"
+until_true 60 job_is smokeenv 'done' || no "the job is $(job_state smokeenv)"
+stop_watcher
+if [ -s "$SMOKE/fake/env/native" ]; then
+    odd=$(node "$SMOKE/envhas.js" "$SMOKE/fake/env/native" FOO=upper foo=lower claudecode=lower SMOKE_EMPTY= SMOKE_TAG=native \
+        "HOME=$HOME" "CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR" "CODEX_HOME=$CODEX_HOME")
+    [ -z "$odd" ] || no "the run's environment differs in $odd"
+fi
 SMOKE_TAG=none
 unset FOO foo claudecode SMOKE_EMPTY
-if [ -s "$SMOKE/fake/env/ps" ] && [ -s "$SMOKE/fake/env/native" ]; then
-    odd=$(node "$SMOKE/envdiff.js" "$SMOKE/fake/env/ps" "$SMOKE/fake/env/native")
-    [ -z "$odd" ] || no "they differ in $odd"
-fi
-show "$LOGS/job-smokeenvps.txt" "$LOGS/job-smokeenvnative.txt" "$ROOT/data/logs/chatqd.log"
-verdict 8 "a run's environment under chatqd is the one under pwsh"
+show "$LOGS/job-smokeenv.txt" "$ROOT/data/logs/chatqd.log"
+verdict 8 "a run's environment under chatqd is the shell's"
 
 # ---- the fake ntfy -----------------------------------------------------------------------
 : > "$SMOKE/ntfy.log"
@@ -593,7 +578,7 @@ done
 rm -f "$exe"
 cp -p "$SMOKE/keep/overlay" "$exe"
 
-# chatqd: PowerShell's watcher in its place
+# chatqd: the shell says why in one line and no watcher runs
 cur=$ROOT/bin/current/$T/chatqd
 ver=$ROOT/bin/$V/$T/chatqd
 cp -p "$cur" "$SMOKE/keep/chatqd-current"
@@ -611,11 +596,12 @@ for how in noexec exits missing; do
         esac
     done
     ps_run 120 "bad-chatqd-$how" 'Start-ChatqWatcher'
-    pwsh_watches() { p=$(watcher_pid); [ -n "$p" ] && [ "$(name_of "$p")" = pwsh ]; }
-    until_true 60 pwsh_watches || no "no PowerShell watcher (watcher.pid: $(name_of "$(watcher_pid)"))"
+    grep -qF -- 'cannot start the watcher: ' "$LOGS/bad-chatqd-$how.txt" || no "$how: the shell does not say why"
+    sleep 3
+    [ -z "$(watcher_pid)" ] || no "a watcher runs: $(name_of "$(watcher_pid)")"
     stop_watcher
-    show "$LOGS/bad-chatqd-$how.txt" "$ROOT/data/logs/watcher.log"
-    verdict "9 chatqd $how" "PowerShell's watcher runs instead"
+    show "$LOGS/bad-chatqd-$how.txt" "$ROOT/data/logs/chatqd.log"
+    verdict "9 chatqd $how" 'the shell says why and no watcher starts'
 done
 rm -f "$cur" "$ver"
 cp -p "$SMOKE/keep/chatqd-current" "$cur"

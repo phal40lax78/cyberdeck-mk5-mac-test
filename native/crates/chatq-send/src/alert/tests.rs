@@ -793,3 +793,26 @@ fn the_watchers_alerts_leave_their_result_on_outbox_log() {
     f.send(&about("done"));
     assert!(read(&f).is_empty());
 }
+
+/// The test alert's link says `e=test` and names no job, and it takes no
+/// notification's place.
+#[test]
+fn a_test_alert_links_to_no_job_and_replaces_nothing() {
+    let mut f = Fix::new(
+        "test-alert",
+        json!({ "join": join_on(), "reply": reply_on(json!({})) }),
+    );
+    let mut a = Alert::new("test", "chatq reaches this device", 1);
+    a.loud = true;
+    assert!(f.send(&a).sent);
+    let url = f.tr.to(JOIN)[0].url.clone();
+    assert!(
+        url.contains("%26e%3Dtest%26n%3D%26"),
+        "no e=test link about no job"
+    );
+    assert!(url.contains("%26x%3D1"), "no link to answer");
+    assert!(
+        !url.contains("notificationId"),
+        "it replaces a notification"
+    );
+}

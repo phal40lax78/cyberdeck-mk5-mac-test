@@ -28,7 +28,8 @@ use crate::maint::run::{Cmd, Runner, System};
 use crate::maint::setup::check;
 use chatq_core::askplugin::{self, Setup, Site};
 use chatq_core::launch::hooks_exe;
-use chatq_core::time::{Flavour, stamp_utc};
+use chatq_core::paths::Paths;
+use chatq_core::time::{Flavour, Instant, stamp_utc};
 use chatq_core::{clifind, fsx, setupchoices};
 
 /// The longest one `claude plugin` command may take (Invoke-ChatqAskCli).
@@ -88,6 +89,15 @@ fn claude(runner: &dyn Runner, env: &Env, exe: Option<&str>, args: &[&str]) -> (
 /// config.json that will not read changes nothing: what else the plugin holds
 /// cannot be told from it.
 fn put_with(env: &Env, cli: askplugin::Cli) -> Result<Put, String> {
+    put_at(env, hooks_exe, cli)
+}
+
+/// [put_with], `hooks` finding the binary the plugin's other hooks run.
+fn put_at(
+    env: &Env,
+    hooks: fn(&Paths, &str, Instant) -> Option<String>,
+    cli: askplugin::Cli,
+) -> Result<Put, String> {
     let paths = env.paths();
     let fl = Flavour::Desktop;
     let file = paths.config();
@@ -98,7 +108,7 @@ fn put_with(env: &Env, cli: askplugin::Cli) -> Result<Put, String> {
     };
     let now = chrono::Utc::now();
     let version = env!("CARGO_PKG_VERSION");
-    let exe = hooks_exe(&paths, version, now);
+    let exe = hooks(&paths, version, now);
     let site = Site {
         root: &paths.root,
         data: &paths.data,
@@ -669,6 +679,9 @@ mod tests {
             "{asked:?}"
         );
         assert!(check::plugin_holds_saver(&e));
+        // nothing else is wanted, so that one hook alone
+        let hooks = fs::read_to_string(hooks_of(&e)).unwrap();
+        assert!(!hooks.contains("AskUserQuestion"), "{hooks}");
         let mark = e.data().join("ask").join("hook.json");
         assert!(fs::read_to_string(&mark).unwrap().contains("version"));
         choose(&e, "off");
@@ -679,7 +692,68 @@ mod tests {
             asked.iter().any(|a| a.starts_with("plugin uninstall ")),
             "{asked:?}"
         );
+        assert!(
+            asked
+                .iter()
+                .any(|a| a.starts_with("plugin marketplace remove ")),
+            "{asked:?}"
+        );
         assert!(!check::plugin_written(&e) && !mark.exists());
+        assert!(!e.data().join("claude-plugin").exists());
+    }
+
+    fn hooks_of(env: &Env) -> PathBuf {
+        env.data()
+            .join("claude-plugin")
+            .join("chatq-ask")
+            .join("hooks")
+            .join("hooks.json")
+    }
+
+    /// With the questions on the plugin holds both hooks, and the saver only
+    /// ever updates it.
+    #[cfg(windows)]
+    #[test]
+    fn with_the_questions_on_the_saver_updates_the_plugin_and_never_uninstalls_it() {
+        let e = env("put-ask");
+        fs::create_dir_all(e.data()).unwrap();
+        fs::write(e.paths().config(), r#"{"ask": {"on": true}}"#).unwrap();
+        // the questions' hook needs a binary to run; none is started here
+        let found = |_: &Paths, _: &str, _: Instant| Some("C:/t/chatq-overlay.exe".to_string());
+        for (mode, saver) in [("warn", true), ("off", false)] {
+            choose(&e, mode);
+            let mut asked = Vec::new();
+            let p = put_at(&e, found, &mut cli(&mut asked, "")).unwrap();
+            assert_eq!(
+                (p.done, p.plugin.as_str()),
+                (true, "updated"),
+                "{mode}: {}",
+                p.say
+            );
+            assert_eq!(check::plugin_holds_saver(&e), saver, "{mode}");
+            let hooks = fs::read_to_string(hooks_of(&e)).unwrap();
+            assert!(hooks.contains("AskUserQuestion"), "{mode}: {hooks}");
+            assert!(
+                !asked.iter().any(|a| a.starts_with("plugin uninstall")),
+                "{mode}: {asked:?}"
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_claude_that_fails_to_remove_says_why() {
+        let e = env("put-remove-fails");
+        fs::create_dir_all(e.data()).unwrap();
+        fs::write(e.paths().config(), r#"{"ask": {"on": false}}"#).unwrap();
+        let mut asked = Vec::new();
+        choose(&e, "warn");
+        put_with(&e, &mut cli(&mut asked, "")).unwrap();
+        choose(&e, "off");
+        let p = put_with(&e, &mut cli(&mut asked, "plugin uninstall")).unwrap();
+        assert_eq!((p.done, p.plugin.as_str()), (false, "failed"));
+        assert!(p.say.contains("no network"), "{}", p.say);
+        assert!(check::plugin_written(&e));
     }
 
     #[cfg(windows)]
@@ -690,6 +764,7 @@ mod tests {
         let mut asked = Vec::new();
         let p = put_with(&e, &mut cli(&mut asked, "plugin install")).unwrap();
         assert_eq!((p.done, p.plugin.as_str()), (false, "failed"), "{}", p.say);
+        assert!(p.say.contains("no network"), "{}", p.say);
         assert!(!e.data().join("ask").join("hook.json").exists());
         fs::create_dir_all(&e.claude).unwrap();
         fs::write(

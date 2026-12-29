@@ -21,14 +21,19 @@
 # The zip holds no exe. On Windows the native one comes from the GitHub release
 # of the version the zip holds, checked against its SHA256SUMS, and is put
 # twice: as chatqd.exe (the watcher) and chatq-overlay.exe (the panel), one
-# file that does what its name says. When it cannot be had nothing stops: the
-# PowerShell watcher runs, and there is no overlay. On a Mac the same with its
-# one universal exe, as chatqd and chatq-overlay.
+# file that does what its name says. When it cannot be had the install goes on,
+# with no watcher, so nothing queued is sent, and no overlay. On a Mac the same
+# with its one universal exe, as chatqd and chatq-overlay.
 #
 # Set CHAT_MANAGER_DIR beforehand to install somewhere other than
 # ~/Tools/Chat-Session-Agent-Mk5. Where that does not exist and the folder
 # from before 0.11.11, ~/Tools/Charlie-and-the-chat-factory, holds the tool,
 # that one is updated, data/ and all (Get-ChatDefaultRoot decides the same).
+
+if (Get-Variable -Name IsLinux -ValueOnly -ErrorAction SilentlyContinue) {
+    Write-Host '  Cyberdeck Mk.5 runs on Windows and Mac only for now - not on Linux. Nothing was installed.' -ForegroundColor Yellow
+    return
+}
 
 $chatManagerUrl = 'https://github.com/phal40lax78/cyberdeck-mk5/archive/refs/heads/main.zip'
 $chatManagerDir = if ($env:CHAT_MANAGER_DIR) { $env:CHAT_MANAGER_DIR } else { Join-Path (Join-Path $HOME 'Tools') 'Chat-Session-Agent-Mk5' }
@@ -137,7 +142,7 @@ if ($env:OS -eq 'Windows_NT') {
                 catch { Write-Host "  could not replace bin\current\$target\$name.exe: $($_.Exception.Message)" -ForegroundColor DarkGray }
             }
             catch {
-                Write-Host "  $(if ([IO.File]::Exists("$Root\bin\$v\$target\$name.exe")) { "$name.exe $v not downloaded again - the one already here stays" } elseif ($name -eq 'chatqd') { 'native watcher unavailable - the PowerShell watcher runs' } elseif ($name -eq 'chatq-cli') { 'chatq-cli unavailable - chatqlog, chatrun, chatruns, chatconsole and chatusage will say it is missing' } else { 'overlay unavailable - there is no panel until it is installed' })" -ForegroundColor Yellow
+                Write-Host "  $(if ([IO.File]::Exists("$Root\bin\$v\$target\$name.exe")) { "$name.exe $v not downloaded again - the one already here stays" } elseif ($name -eq 'chatqd') { 'watcher unavailable - nothing queued is sent until it is installed' } elseif ($name -eq 'chatq-cli') { 'chatq-cli unavailable - chatqlog, chatrun, chatruns, chatconsole and chatusage will say it is missing' } else { 'overlay unavailable - there is no panel until it is installed' })" -ForegroundColor Yellow
                 Write-Host "    $($_.Exception.Message)" -ForegroundColor DarkGray
                 Write-Host '    run the installer again to try again' -ForegroundColor DarkGray
             }
@@ -231,7 +236,7 @@ elseif ($IsMacOS) {
             & $put $cli "$Root/bin/current/$target/chatq-cli" $true
         }
         catch {
-            Write-Host "  $(if ([IO.File]::Exists("$Root/bin/$v/$target/chatq-overlay")) { "chatq-overlay $v not downloaded again - the one already here stays" } else { 'native overlay and watcher unavailable - the PowerShell watcher runs' })" -ForegroundColor Yellow
+            Write-Host "  $(if ([IO.File]::Exists("$Root/bin/$v/$target/chatq-overlay")) { "chatq-overlay $v not downloaded again - the one already here stays" } else { 'overlay and watcher unavailable - nothing queued is sent until they are installed' })" -ForegroundColor Yellow
             Write-Host "    $($_.Exception.Message)" -ForegroundColor DarkGray
             Write-Host '    run the installer again to try again' -ForegroundColor DarkGray
         }
@@ -240,6 +245,34 @@ elseif ($IsMacOS) {
 New-Item -ItemType Directory -Path (Join-Path $chatManagerDir 'src') -Force -ErrorAction Stop | Out-Null
 Copy-Item -Path (Join-Path (Join-Path $chatManagerFrom 'src') '*.ps1') -Destination (Join-Path $chatManagerDir 'src') -Force -ErrorAction Stop
 Copy-Item -LiteralPath (Join-Path $chatManagerFrom 'Chat-Session-Agent-Mk5.ps1') -Destination $chatManagerFile -Force -ErrorAction Stop
+# src/ files of releases before, which this one has none of. Only these names,
+# never another file there and nothing in data/ but the stop asked of a
+# PowerShell watcher from before, which is waited for first
+& {
+    param($Root, $From)
+    $gone = @(@('agy-hub-run', 'agyhub', 'ask-hook', 'codex-appserver', 'codex-sidebar-run', 'console', 'icon',
+        'native-step', 'overlay-host', 'overlay-mac', 'overlay-step', 'overlay-windows', 'phone-setup', 'phone-setup-ops') | Where-Object {
+            (Test-Path -LiteralPath (Join-Path $Root "src/$_.ps1")) -and -not (Test-Path -LiteralPath (Join-Path $From "src/$_.ps1")) })
+    if (-not $gone.Count) { return }
+    $old = {
+        $n = 0
+        try { $n = [int]([IO.File]::ReadAllText((Join-Path $Root 'data/watcher.pid'))).Trim() } catch {}
+        if ($n -le 0) { return $false }
+        $p = Get-Process -Id $n -ErrorAction SilentlyContinue
+        return [bool]($p -and $p.ProcessName -match '^(powershell|pwsh)$')
+    }
+    if (& $old) {
+        Write-Host '  asking the old PowerShell watcher to stop - after the job it is running, if any' -ForegroundColor DarkGray
+        try { [IO.File]::WriteAllText((Join-Path $Root 'data/stop'), 'stop') } catch {}
+        $until = (Get-Date).AddMinutes(10)
+        while ((& $old) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 500 }
+        if (& $old) {
+            Write-Host '  it is still running: the old files in src/ stay - run the installer again later' -ForegroundColor Yellow
+            return
+        }
+    }
+    foreach ($n in $gone) { Remove-Item -LiteralPath (Join-Path $Root "src/$n.ps1") -Force -ErrorAction SilentlyContinue }
+} $chatManagerDir $chatManagerFrom
 Remove-Item -LiteralPath $chatManagerTmp -Recurse -Force -ErrorAction SilentlyContinue
 # Other versions' exes, once the new scripts and an exe of theirs are in. A
 # folder with an exe that runs stays whole, for the next install to take.

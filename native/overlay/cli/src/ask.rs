@@ -420,6 +420,11 @@ pub use console::Keys;
 /// would wait unseen. `force`: the command has -Force, which the refusal names.
 pub fn confirm(question: &str, force: bool) -> bool {
     let keys = std::io::stderr().is_terminal().then(Keys::open).flatten();
+    confirm_on(keys, question, force)
+}
+
+/// [confirm] with the console's keys, or none.
+pub(crate) fn confirm_on(keys: Option<Keys>, question: &str, force: bool) -> bool {
     let Some(mut keys) = keys else {
         let way = if force {
             " (-Force does it without asking)"

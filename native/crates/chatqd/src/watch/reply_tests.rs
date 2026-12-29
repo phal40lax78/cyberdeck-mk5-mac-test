@@ -805,6 +805,7 @@ fn a_peek_asks_the_relay_alone_and_brings_one_poll_forward() {
     assert!(!urls[0].starts_with(RELAY));
     let said = log(&ctx, "replies.log");
     assert!(said[0].contains(K1), "what the look read: {said:?}");
+    assert_ne!(replies(&ctx)["lastId"], K1, "a relay's id is no cursor");
     drop(lock);
     // it was not recorded: it waits for the next poll
     assert!(!p.peek(&ctx, at(5)));
@@ -2939,6 +2940,8 @@ fn a_continue_is_queued_saved_first_marked_acked_and_pushed() {
     let mark = fs::read_to_string(ctx.p.auto_dir().join("s-1_lim-1.json")).unwrap();
     let mark: Value = serde_json::from_str(&mark).unwrap();
     assert_eq!(mark["answer"], "continue");
+    assert_eq!(mark["source"], "phone");
+    assert_eq!(mark["sessionId"], "s-1");
     assert_eq!(mark["seq"], json!([1]));
     let st = replies(&ctx);
     assert_eq!(st["compose"][0]["act"], "continue");
@@ -4422,6 +4425,34 @@ mod pairing_answers {
         );
         assert!(!dir.join("join-1.json").exists());
     }
+
+    #[test]
+    fn an_answer_after_a_trusted_pairing_is_refused_and_changes_nothing() {
+        let key = rsa::generate().unwrap();
+        let feed = Arc::new(Mutex::new(msg("aaa1", &good_answer(&key, 1))));
+        let body = feed.clone();
+        let fake = Fake::start(move |_| ok(body.lock().unwrap().as_bytes()));
+        let mut ctx = ctx("pair-trusted-late", Some(&fake.base));
+        alerts(&ctx, json!({}));
+        let dir = captured(&mut ctx);
+        pairing_waits(&ctx, &key, true);
+        let mut w = WatchState::default();
+        assert_eq!(Live::new(&ctx).poll(&mut w, 0, &PollArgs::loop_poll()), 1);
+        let paired = fs::read_to_string(ctx.p.config()).unwrap();
+        assert!(dir.join("join-1.json").exists());
+
+        *feed.lock().unwrap() = msg("ccc1", &good_answer(&key, 3));
+        assert_eq!(Live::new(&ctx).poll(&mut w, 0, &PollArgs::loop_poll()), 0);
+        assert_eq!(fs::read_to_string(ctx.p.config()).unwrap(), paired);
+        assert!(labels(&ctx).is_empty());
+        let said = log(&ctx, "replies.log");
+        assert!(
+            said.last().unwrap().contains("for no pairing in progress"),
+            "{said:?}"
+        );
+        assert!(!dir.join("join-2.json").exists(), "no push");
+        no_key(&ctx, &key);
+    }
 }
 
 // ------------------------------------------------------------ the board
@@ -5467,4 +5498,192 @@ mod panel_exe {
         assert_eq!(got, (false, why.into()));
         assert!(chat_file(&ctx).exists());
     }
+}
+
+// ------------------------------------------------------- the board, refusals
+
+#[test]
+fn a_board_is_recorded_for_the_hour_polls_faster_and_counts_for_the_day() {
+    let (_f, mut ctx) = send_ctx("board-recorded", &[board_msg("aaa1", "n1")]);
+    captured(&mut ctx);
+    overlay(&ctx, 1, 0, json!([]));
+    Live::new(&ctx).poll(&mut WatchState::default(), 0, &PollArgs::loop_poll());
+    let st = replies(&ctx);
+    let boards = st["compose"].as_array().unwrap();
+    assert_eq!(boards.len(), 1, "{st}");
+    assert_eq!(boards[0]["act"], "board");
+    let hot = chrono::DateTime::parse_from_rfc3339(st["hotUntil"].as_str().unwrap()).unwrap();
+    assert!(hot > Utc::now() + TimeDelta::seconds(90), "{hot}");
+    assert!(st["down"]["other"].as_i64().unwrap() >= 1, "{st}");
+    for (in_run, want) in [(false, 6), (true, 10)] {
+        let got = chatq_core::gates::reply_poll_seconds(
+            Some(&st),
+            in_run,
+            Utc::now(),
+            ctx.fl,
+            Zone::Local,
+        );
+        assert_eq!(got, want, "in a run: {in_run}");
+    }
+}
+
+#[test]
+fn a_second_refusal_within_a_minute_is_not_said() {
+    let lines = [
+        msg("aaa1", &composed(CID, "bogus", "n1", json!({"v": 3}))),
+        msg("bbb1", &composed(CID, "bogus2", "n2", json!({"v": 3}))),
+    ];
+    let (_f, mut ctx) = send_ctx("refused-twice", &lines);
+    let dir = captured(&mut ctx);
+    let mut w = WatchState::default();
+    Live::new(&ctx).poll(&mut w, 0, &PollArgs::loop_poll());
+    assert!(w.reply_seen("n1"));
+    assert_eq!(downs(&dir).len(), 1, "{:?}", downs(&dir));
+    assert_eq!(join_urls(&dir).len(), 1);
+}
+
+#[test]
+fn a_delete_naming_another_chat_than_the_handles_is_out_of_date_and_keeps_it() {
+    let line = msg(
+        "aaa1",
+        &composed(
+            CID,
+            "delete",
+            "n1",
+            json!({"v": 3, "h": HANDLE, "id": "zzzzzzzz"}),
+        ),
+    );
+    let (_f, ctx) = send_ctx("delete-other-id", std::slice::from_ref(&line));
+    let (mut w, mut rec) = (WatchState::default(), Rec::new(&ctx));
+    walk(&ctx, &mut w, &PollArgs::loop_poll(), &mut rec);
+    assert_eq!(
+        rec.names(),
+        ["turned delete: that list is out of date - refresh it"]
+    );
+    assert!(Path::new(&ctx.args.root).join("s-1.jsonl").exists());
+}
+
+#[test]
+fn earlier_of_an_unknown_or_expired_alert_is_an_ack_and_no_push() {
+    for (name, id, expired) in [
+        ("earlier-unknown", "zzzzzzzzzz", false),
+        ("earlier-expired", AID, true),
+    ] {
+        let line = board_look("earlier", "n1", json!({"from": -1, "h": id}));
+        let (_f, mut ctx) = send_ctx(name, &[msg("aaa1", &line)]);
+        let dir = captured(&mut ctx);
+        if expired {
+            let past = -TimeDelta::minutes(1);
+            alerts(&ctx, json!({"expires": stamp_utc(Utc::now() + past)}));
+        }
+        let mut w = WatchState::default();
+        Live::new(&ctx).poll(&mut w, 0, &PollArgs::loop_poll());
+        let sent = downs(&dir);
+        assert_eq!(sent.len(), 1, "{name} {sent:?}");
+        assert_eq!(sent[0]["kind"], "ack", "{name}");
+        assert_eq!(sent[0]["ok"], false, "{name}");
+        assert_eq!(
+            sent[0]["say"], "that alert expired - open the chat from the board",
+            "{name}"
+        );
+        assert!(join_urls(&dir).is_empty(), "{name}: no push");
+    }
+}
+
+/// [send_ctx] whose board showed the chat before its last records.
+fn moved_ctx(name: &str, lines: &[String]) -> (Fake, Ctx) {
+    let (fake, ctx) = send_ctx(name, lines);
+    let mut st = replies(&ctx);
+    st["picks"][HANDLE]["at"] = stamp_utc(Utc::now() - TimeDelta::minutes(30)).into();
+    fs::write(ctx.p.replies(), st.to_string()).unwrap();
+    (fake, ctx)
+}
+
+const MOVED: &str = "that chat moved on at the PC - the list is out of date, refresh it";
+
+#[test]
+fn a_moved_on_refusal_with_the_days_messages_used_is_pushed_with_no_link() {
+    let line = msg("aaa1", &send_of("n1", json!({})));
+    let (_f, mut ctx) = moved_ctx("moved-no-budget", std::slice::from_ref(&line));
+    let dir = captured(&mut ctx);
+    let mut st = replies(&ctx);
+    let day = chrono::Local::now().format("%Y-%m-%d").to_string();
+    st["down"] = json!({"day": day, "full": 0, "other": 200});
+    fs::write(ctx.p.replies(), st.to_string()).unwrap();
+    Live::new(&ctx).poll(&mut WatchState::default(), 0, &PollArgs::loop_poll());
+    assert!(downs(&dir).is_empty(), "no ack");
+    assert!(queued(&ctx).is_empty());
+    let push = join_urls(&dir);
+    assert_eq!(push.len(), 1, "{push:?}");
+    assert!(push[0].contains(MOVED), "{push:?}");
+    assert!(!push[0].contains("&url="), "{push:?}");
+}
+
+#[test]
+fn a_send_after_the_last_answer_was_read_is_judged_from_that_read() {
+    let lines = [
+        msg("aaa1", &board_look("read", "n1", json!({}))),
+        msg("bbb1", &send_of("n2", json!({}))),
+    ];
+    let (_f, mut ctx) = moved_ctx("read-then-send", &lines);
+    let dir = captured(&mut ctx);
+    Live::new(&ctx).poll(&mut WatchState::default(), 0, &PollArgs::loop_poll());
+    let sent = downs(&dir);
+    assert_eq!(sent[0]["kind"], "reply", "{sent:?}");
+    assert_eq!(sent[1]["ok"], true, "{sent:?}");
+    assert_eq!(texts(&ctx), [TEXT]);
+}
+
+#[test]
+fn a_moved_on_refusal_drops_the_kept_board() {
+    let line = msg("aaa1", &send_of("n1", json!({})));
+    let (_f, mut ctx) = moved_ctx("moved-drops-board", std::slice::from_ref(&line));
+    let dir = captured(&mut ctx);
+    let mut live = Live::new(&ctx);
+    live.board_cache = Some((Utc::now(), json!({})));
+    live.poll(&mut WatchState::default(), 0, &PollArgs::loop_poll());
+    assert_eq!(downs(&dir)[0]["say"], MOVED);
+    assert!(queued(&ctx).is_empty());
+    assert!(live.board_cache.is_none());
+}
+
+/// An id that is no ntfy id is passed over: not logged, never lastId.
+#[test]
+fn a_message_id_with_a_line_break_is_neither_logged_nor_the_cursor() {
+    let lines = [msg("aaa1", "junk"), msg("zz\nbad", "junk")];
+    let (_f, ctx) = walk_ctx("bad-id", &lines);
+    let mut w = WatchState::default();
+    Poller::default().poll(
+        &ctx,
+        &mut w,
+        0,
+        &PollArgs::loop_poll(),
+        Utc::now(),
+        &mut NoAct,
+    );
+    assert_eq!(replies(&ctx)["lastId"], "aaa1");
+    let said = log(&ctx, "replies.log").join("\n");
+    assert!(!said.contains("zz") && !handled(&w, "zz\nbad"), "{said}");
+}
+
+#[test]
+fn a_send_refused_as_moved_on_goes_once_the_board_is_read_again() {
+    let feed = Arc::new(Mutex::new(msg("aaa1", &send_of("n1", json!({})))));
+    let body = feed.clone();
+    let fake = Fake::start(move |_| ok(body.lock().unwrap().as_bytes()));
+    let mut ctx = ctx("moved-then-again", Some(&fake.base));
+    board_pick(&ctx, json!({}));
+    let mut st = replies(&ctx);
+    st["picks"][HANDLE]["at"] = stamp_utc(Utc::now() - TimeDelta::minutes(30)).into();
+    fs::write(ctx.p.replies(), st.to_string()).unwrap();
+    let dir = captured(&mut ctx);
+    let mut w = WatchState::default();
+    Live::new(&ctx).poll(&mut w, 0, &PollArgs::loop_poll());
+    assert!(queued(&ctx).is_empty());
+    // the pick as the next board records it, then the send on it
+    board_pick(&ctx, json!({}));
+    *feed.lock().unwrap() = msg("bbb1", &send_of("n2", json!({})));
+    Live::new(&ctx).poll(&mut w, 0, &PollArgs::loop_poll());
+    assert_eq!(texts(&ctx), [TEXT]);
+    assert_eq!(downs(&dir).last().unwrap()["ok"], true);
 }

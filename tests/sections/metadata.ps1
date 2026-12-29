@@ -113,33 +113,40 @@ Check 'ConvertTo-ChatqCodexSandbox: the three words as they are, camelCase and a
     (& $cvs 'read-only') -ceq 'read-only|' -and (& $cvs 'readOnly') -ceq 'read-only|' -and (& $cvs 'workspaceWrite') -ceq 'workspace-write|' -and
     (& $cvs 'Danger-Full-Access') -ceq 'danger-full-access|' -and (& $cvs '') -ceq 'workspace-write|' -and (& $cvs 'managed') -ceq 'workspace-write|managed' -and
     (& $cvs 'externalSandbox') -ceq 'workspace-write|externalSandbox') "$(& $cvs 'managed') $(& $cvs 'readOnly')"
-$rs = { param($m, $s) $x = Get-ChatqCodexRunSandbox ([pscustomobject]@{ mode = $m; sandbox = $s }); "$($x.Sandbox)|$($x.Picked)|$($x.Unknown)" }
-Check 'a Codex job runs in its own pick, else its chat''s made a word codex takes; a Claude mode left in mode by an older chatq is no pick' (
-    (& $rs 'read-only' 'danger-full-access') -eq 'read-only|True|' -and (& $rs $null 'danger-full-access') -eq 'danger-full-access|False|' -and
-    (& $rs 'auto' 'read-only') -eq 'read-only|False|' -and (& $rs $null 'managed') -eq 'workspace-write|False|managed') "$(& $rs 'auto' 'read-only') / $(& $rs $null 'managed')"
 # queued the way chatq, the console and the phone queue it, not a job
 # edited by hand: the job runs workspace-write and still knows the word,
-# so its run says so in jobs.log; a sandbox picked for it says nothing
+# so its run can say so; a sandbox picked for it is the job's mode
 $cmRow = [pscustomobject]@{ Provider = 'codex'; Id = 'c0dexa11-0000-4000-8000-00000000man0'; Title = 'managed shape'; Group = (Split-Path $projA -Leaf); Path = $cmManaged; When = $now }
 $cmJ = New-ChatqJob -Row $cmRow -Prompt 'managed'
 $cmJP = New-ChatqJob -Row $cmRow -Prompt 'managed, picked' -Mode 'read-only'
-$cmRS = if ($cmJ.Job) { Get-ChatqCodexRunSandbox (Read-ChatqJson (Join-Path $script:ChatqQueueDir "$($cmJ.Job.id).json")) }
-$cmRP = if ($cmJP.Job) { Get-ChatqCodexRunSandbox $cmJP.Job }
-Check 'a job queued for a managed Codex chat keeps the word: it runs workspace-write and its run can say why; one given -Sandbox runs that, and says nothing' (
-    $cmJ.Job -and $cmJ.Job.sandbox -eq 'workspace-write' -and $cmJ.Job.sandboxUnknown -eq 'managed' -and $cmRS.Sandbox -eq 'workspace-write' -and $cmRS.Unknown -eq 'managed' -and
-    $cmRP.Sandbox -eq 'read-only' -and $cmRP.Picked -and -not $cmRP.Unknown) "$($cmJ.Error) $($cmJP.Error) / $($cmRS.Sandbox) $($cmRS.Unknown) / $($cmRP.Sandbox) $($cmRP.Unknown)"
+Check 'a job queued for a managed Codex chat keeps the word beside workspace-write; one given -Sandbox has it as its mode' (
+    $cmJ.Job -and $cmJ.Job.sandbox -eq 'workspace-write' -and $cmJ.Job.sandboxUnknown -eq 'managed' -and
+    $cmJP.Job -and $cmJP.Job.mode -eq 'read-only') "$($cmJ.Error) $($cmJP.Error) / $($cmJ.Job.sandbox) $($cmJ.Job.sandboxUnknown) / $($cmJP.Job.mode)"
 foreach ($x in @($cmJ.Job, $cmJP.Job)) { if ($x) { $null = Remove-ChatqJob $x 'test' } }
 # exec resume writes the run's sandbox into the chat whatever its rank
 # (spike S11): a narrower pick - read-only, the phone's cap - sticks as a
-# wider one does; the chat's own, a chat not known yet, or a word that is
-# no sandbox says nothing
-$sk = { param($c, $r) [bool](Get-ChatqCodexStickSay $c $r) }
-Check 'a Codex sandbox picked sticks, wider or narrower, and is said; the chat''s own, an unknown chat''s or no sandbox word is not' (
-    (& $sk 'workspace-write' 'danger-full-access') -and (& $sk 'workspace-write' 'read-only') -and (& $sk 'danger-full-access' 'workspace-write') -and
-    -not (& $sk 'read-only' 'read-only') -and -not (& $sk '' 'read-only') -and -not (& $sk 'workspace-write' '') -and -not (& $sk 'workspace-write' 'gpt-5.6')) (
-    "$(Get-ChatqCodexStickSay 'danger-full-access' 'workspace-write') / $(Get-ChatqCodexStickSay '' 'read-only')")
-$fcj = [pscustomobject]@{ provider = 'codex'; model = 'gpt-5.6-terra'; effortAtQueue = 'medium'; runModel = $null }
-$fcm = [pscustomobject]@{ provider = 'codex'; model = 'gpt-5.6-terra'; effortAtQueue = 'medium'; runModel = 'gpt-9' }
-Check 'a Codex run''s words: the model and effort its chat last ran on, none on a -Model of its own' (
-    (Format-ChatqRunCarry $fcj) -eq 'gpt-5.6-terra at effort medium' -and (Format-ChatqRunCarry $fcm) -eq '') "$(Format-ChatqRunCarry $fcj)"
+# wider one does; the chat's own, or none picked, says nothing. The chat is
+# the sandbox's Codex one, its rollout's sandbox changed and put back
+$skWas = Read-TestFile $cxPath
+$skTime = (Get-Item -LiteralPath $cxPath).LastWriteTime
+$sk = { param($chat, $run)
+    [System.IO.File]::WriteAllText($cxPath, $skWas.Replace('"workspace-write"', "`"$chat`""), $utf8)
+    $how = @{ Target = 'Codex gitignore thread'; Prompt = 'x'; WhatIf = $true }
+    if ($run) { $how.Sandbox = $run }
+    $said = (chatq @how *>&1 | ForEach-Object { "$_" } | Out-String -Width 1000)
+    if ($said -notlike '*WhatIf: nothing queued*') { "no answer: $said" }
+    elseif ($said -like "*a sandbox picked sticks: the chat keeps $run after this run, not its $chat,*") { 'said' }
+    elseif ($said -like '*sticks*') { "other words: $said" }
+    else { 'silent' }
+}
+try {
+    $skGot = @((& $sk 'workspace-write' 'danger-full-access'), (& $sk 'workspace-write' 'read-only'), (& $sk 'danger-full-access' 'workspace-write'),
+        (& $sk 'read-only' 'read-only'), (& $sk 'workspace-write' ''))
+}
+finally {
+    Restore-TestFile $cxPath $skWas
+    (Get-Item -LiteralPath $cxPath).LastWriteTime = $skTime
+}
+Check 'a Codex sandbox picked sticks, wider or narrower, and is said; the chat''s own or none picked is not' (
+    ($skGot -join ',') -ceq 'said,said,said,silent,silent') ($skGot -join ' / ')
 Remove-Item -LiteralPath $cmDir -Recurse -Force -EA SilentlyContinue

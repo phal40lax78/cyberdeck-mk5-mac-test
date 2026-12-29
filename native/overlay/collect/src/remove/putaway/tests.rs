@@ -148,3 +148,19 @@ fn restore_merges_into_a_folder_and_writes_over_nothing() {
     assert!(!from.exists());
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_rollouts_home_is_the_folder_over_its_sessions() {
+    let home = |p: &str| codex_home_of(Path::new(p)).map(Path::to_path_buf);
+    let want = Some(PathBuf::from("/acct2/.codex"));
+    assert_eq!(
+        home("/acct2/.codex/sessions/2026/09/20/rollout-x.jsonl"),
+        want
+    );
+    assert_eq!(
+        home("/acct2/.codex/archived_sessions/2026/09/20/rollout-x.jsonl"),
+        want
+    );
+    assert_eq!(home("/acct2/.codex/rollout-x.jsonl"), None);
+    assert_eq!(home(""), None);
+}

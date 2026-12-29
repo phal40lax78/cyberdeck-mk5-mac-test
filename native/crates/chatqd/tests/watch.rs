@@ -1793,6 +1793,9 @@ fn a_permission_is_asked_and_settled_natively() {
     let push = r.json(&r.capture().join("join-1.json"));
     let url = push["url"].as_str().unwrap();
     assert!(url.contains("chatq-p-aaaa1111"), "its own tag: {url}");
+    // priority 2, and the link says it is a permission
+    assert!(url.contains("&priority=2&"), "{url}");
+    assert!(url.contains("%26e%3Dpermission%26"), "{url}");
     for cmd in ["npm test", "npm%20test", "npm+test"] {
         assert!(!url.contains(cmd), "the command goes sealed only: {url}");
     }
@@ -2166,4 +2169,348 @@ fn restart_starts_a_real_native_successor() {
     assert!(!r.p.pending().exists(), "the successor acked");
     assert!(!r.p.fuse().exists(), "no strike");
     assert!(r.log("chatqd.log").contains("starting chatqd "));
+}
+
+const ID2: &str = "20261015-101600-cd34";
+const ID3: &str = "20261015-101700-ef56";
+const ID4: &str = "20261015-101800-0a78";
+
+/// One more new-chat job beside [native_job]'s: `seq` of its own, its
+/// prompt, and the folder it is in.
+fn more_job(r: &Root, id: &str, seq: u32, provider: &str, cwd: &str, prompt: &str) {
+    let job = json!({"id": id, "seq": seq, "title": format!("fix {seq}"), "state": "queued",
+        "provider": provider, "kind": "new", "cwd": cwd, "history": [],
+        "promptFile": format!("{id}.md"), "created": stamp_utc(chrono::Utc::now())});
+    let q = r.p.queue_dir();
+    fs::write(q.join(format!("{id}.json")), job.to_string()).unwrap();
+    fs::write(q.join(format!("{id}.md")), prompt).unwrap();
+}
+
+/// A claude whose run lasts about nine seconds, and about two minutes where
+/// its prompt says HANG.
+fn slow_or_hung(r: &Root) {
+    let text = if cfg!(windows) {
+        concat!(
+            "@echo off\r\n",
+            "if \"%~1\"==\"--version\" (echo 2.1.300& exit /b 0)\r\n",
+            "echo ran>>\"%~dp0claude.ran\"\r\n",
+            "findstr /c:\"HANG\" >nul\r\n",
+            "if errorlevel 1 goto quick\r\n",
+            "ping -n 120 127.0.0.1 >nul\r\n",
+            "exit /b 0\r\n",
+            ":quick\r\n",
+            "ping -n 10 127.0.0.1 >nul\r\n",
+            "type \"%~dp0claude.out\"\r\n"
+        )
+    } else {
+        concat!(
+            "#!/bin/sh\n",
+            "d=$(dirname \"$0\")\n",
+            "[ \"$1\" = \"--version\" ] && echo 2.1.300 && exit 0\n",
+            "echo ran >> \"$d/claude.ran\"\n",
+            "grep -q HANG && sleep 120 && exit 0\n",
+            "sleep 9\n",
+            "cat \"$d/claude.out\"\n"
+        )
+    };
+    fs::write(fake_path(&r.dir, "claude"), text).unwrap();
+}
+
+fn job_of(r: &Root, id: &str) -> Value {
+    r.json(&r.p.queue_dir().join(format!("{id}.json")))
+}
+
+/// What one end of a job leaves: its state, its stream's lines and its
+/// run-state's phase.
+fn left_by(r: &Root, id: &str) -> (Value, String, Value) {
+    let stream = r.log(&format!("{id}.jsonl"));
+    let phase = r.json(&chatq_core::runstate::job_file(&r.p, id))["phase"].clone();
+    (job_of(r, id)["state"].clone(), stream, phase)
+}
+
+/// The alert lines with their stamps dropped, sorted.
+fn alert_lines(r: &Root) -> Vec<String> {
+    let mut lines: Vec<String> = r
+        .log("alerts.log")
+        .lines()
+        .map(|l| l.split_once('\t').map_or(l, |(_, rest)| rest).to_string())
+        .collect();
+    lines.sort();
+    lines
+}
+
+/// state.json as it is now, null while it is not there or half there.
+fn state_now(r: &Root) -> Value {
+    let text = fs::read_to_string(r.p.state()).unwrap_or_default();
+    serde_json::from_str(&text).unwrap_or(Value::Null)
+}
+
+/// Four jobs, three of them in one folder, end the same whether they go one
+/// at a time or all at once: stream, alerts and run-state.
+#[test]
+fn four_jobs_leave_the_same_at_parallel_1_and_with_no_limit() {
+    let ids = [ID, ID2, ID3, ID4];
+    let mut both = Vec::new();
+    for (name, n) in [("four-serial", json!(1)), ("four-at-once", Value::Null)] {
+        let Some((r, mut c)) = native_case(name, json!({"parallel": n})) else {
+            return;
+        };
+        let other = r.dir.join("home");
+        for (i, id) in ids.iter().enumerate().skip(1) {
+            let cwd = if i == 3 {
+                other.to_str().unwrap()
+            } else {
+                &r.p.root
+            };
+            more_job(&r, id, i as u32 + 1, "claude", cwd, "say more");
+        }
+        slow_or_hung(&r);
+        assert_eq!(r.start(&mut c).exit_within(240), 0);
+        let d = r.log("chatqd.log");
+        let at = |s: &str| d.find(s).unwrap_or_else(|| panic!("no {s:?} in {d}"));
+        if n.is_null() {
+            assert!(at("run #4: started") < at("run #1: ended"), "{d}");
+        }
+        let left: Vec<_> = ids.iter().map(|id| left_by(&r, id)).collect();
+        for (state, stream, phase) in &left {
+            assert_eq!(state, "done", "{d}");
+            assert!(stream.contains("\"result\""), "{stream}");
+            assert_eq!(phase, "ended");
+        }
+        both.push((left, alert_lines(&r)));
+    }
+    assert_eq!(both[0], both[1]);
+}
+
+/// A Claude job and a Codex job go at once, and both end done.
+#[test]
+fn a_claude_job_and_a_codex_job_run_at_once() {
+    let Some((r, mut c)) = native_case("claude-and-codex", json!({"parallel": null})) else {
+        return;
+    };
+    more_job(&r, ID2, 2, "codex", &r.p.root, "say more");
+    slow_or_hung(&r);
+    fs::write(
+        r.dir.join("codex.out"),
+        concat!(
+            "{\"type\":\"thread.started\",\"thread_id\":\"t1\"}\n",
+            "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"ok\"}}\n",
+            "{\"type\":\"turn.completed\",\"usage\":{}}\n"
+        ),
+    )
+    .unwrap();
+    assert_eq!(r.start(&mut c).exit_within(240), 0);
+    let d = r.log("chatqd.log");
+    for id in [ID, ID2] {
+        assert_eq!(job_of(&r, id)["state"], "done", "{} {d}", job_of(&r, id));
+    }
+    let at = |s: &str| d.find(s).unwrap_or_else(|| panic!("no {s:?} in {d}"));
+    assert!(at("run #2: started") < at("run #1: ended"), "{d}");
+}
+
+/// Of three runs going, a cancel of one ends that one alone.
+#[test]
+fn a_cancel_of_one_run_of_three_leaves_the_others_to_end() {
+    let Some((r, mut c)) = native_case("cancel-one-of-three", json!({"parallel": null})) else {
+        return;
+    };
+    more_job(&r, ID2, 2, "claude", &r.p.root, "HANG");
+    more_job(&r, ID3, 3, "claude", &r.p.root, "say more");
+    slow_or_hung(&r);
+    let mut watcher = r.start(&mut c);
+    r.until(60, || r.log("chatqd.log").contains("run #2: started"));
+    fs::write(r.p.queue_dir().join(format!("{ID2}.cancel")), "").unwrap();
+    assert_eq!(watcher.exit_within(240), 0);
+    let d = r.log("chatqd.log");
+    let gone = job_of(&r, ID2);
+    assert_eq!(gone["state"], "failed", "{gone} {d}");
+    assert_eq!(gone["result"]["reason"], "cancelled", "{gone}");
+    for id in [ID, ID3] {
+        assert_eq!(job_of(&r, id)["state"], "done", "{} {d}", job_of(&r, id));
+    }
+}
+
+/// Of three runs going, the one past the deadline fails as timed out and the
+/// others end done.
+#[test]
+fn a_deadline_on_one_run_of_three_fails_that_one_alone() {
+    let Some((r, mut c)) = native_case(
+        "deadline-one-of-three",
+        json!({"parallel": null, "runTimeout": 45}),
+    ) else {
+        return;
+    };
+    more_job(&r, ID2, 2, "claude", &r.p.root, "HANG");
+    more_job(&r, ID3, 3, "claude", &r.p.root, "say more");
+    slow_or_hung(&r);
+    assert_eq!(r.start(&mut c).exit_within(240), 0);
+    let d = r.log("chatqd.log");
+    let late = job_of(&r, ID2);
+    assert_eq!(late["state"], "failed", "{late} {d}");
+    assert_eq!(late["result"]["reason"], "timeout", "{late}");
+    for id in [ID, ID3] {
+        assert_eq!(job_of(&r, id)["state"], "done", "{} {d}", job_of(&r, id));
+    }
+}
+
+/// config.json's `parallel` 2 over three jobs: two run, the third waits, and
+/// state.json says two slots.
+#[test]
+fn parallel_2_over_three_jobs_keeps_the_third_waiting() {
+    let Some((r, mut c)) = native_case("parallel-2-of-3", json!({"parallel": null})) else {
+        return;
+    };
+    fs::write(r.p.config(), json!({"parallel": 2}).to_string()).unwrap();
+    more_job(&r, ID2, 2, "claude", &r.p.root, "say more");
+    more_job(&r, ID3, 3, "claude", &r.p.root, "say more");
+    slow_or_hung(&r);
+    let mut watcher = r.start(&mut c);
+    r.until(60, || {
+        state_now(&r)["runs"]
+            .as_array()
+            .is_some_and(|a| a.len() == 2)
+    });
+    assert_eq!(state_now(&r)["slots"], 2);
+    assert_eq!(job_of(&r, ID3)["state"], "queued");
+    assert_eq!(watcher.exit_within(240), 0);
+    assert_eq!(job_of(&r, ID3)["state"], "done", "{}", r.log("chatqd.log"));
+}
+
+/// While a job runs, its runner is the watcher that state.json and
+/// watcher.pid name, and state.json's runs hold it alone.
+#[test]
+fn a_running_job_names_the_watcher_as_its_runner() {
+    let Some((r, mut c)) = native_case("runner-pid", json!({})) else {
+        return;
+    };
+    slow_or_hung(&r);
+    let mut watcher = r.start(&mut c);
+    r.until(60, || {
+        state_now(&r)["runs"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty())
+            && job_of(&r, ID)["runnerPid"].is_number()
+    });
+    let s = state_now(&r);
+    assert_eq!(s["runs"], json!([ID]));
+    assert_eq!(s["slots"], 1);
+    assert_eq!(job_of(&r, ID)["runnerPid"], s["pid"]);
+    let pid = fs::read_to_string(r.p.pid()).unwrap();
+    let watcher_pid = s["pid"].to_string();
+    assert!(
+        pid.split(|c: char| !c.is_ascii_digit())
+            .any(|w| w == watcher_pid),
+        "watcher.pid does not name the watcher"
+    );
+    assert_eq!(watcher.exit_within(240), 0);
+}
+
+/// Queued behind the question `call`, then taken by a chatqd until it has
+/// parked the job, which is what comes back. The watcher is stopped after.
+fn park(r: &Root, c: &mut Command, call: &str) -> Value {
+    let mut job = r.json(&r.job_file());
+    job["behindAsk"] = json!(call);
+    fs::write(r.job_file(), job.to_string()).unwrap();
+    let _ = fs::remove_file(r.p.stop());
+    let mut w = r.start(c);
+    r.until(120, || {
+        let text = fs::read_to_string(r.job_file()).unwrap_or_default();
+        text.contains("needs-input")
+    });
+    fs::write(r.p.stop(), "").unwrap();
+    assert_eq!(w.exit_within(120), 0);
+    r.json(&r.job_file())
+}
+
+/// The job of [native_job] queued behind a question, once chatqd has taken
+/// it.
+fn parked_behind_a_question(name: &str) -> Option<(Root, Command, Value)> {
+    let (r, mut c) = native_case(name, json!({}))?;
+    let job = park(&r, &mut c, "toolu_behind1");
+    Some((r, c, job))
+}
+
+/// Continue, as the CLI and the phone requeue a job.
+fn continue_it(r: &Root) {
+    let env = chatq_core::requeue::Env {
+        p: &r.p,
+        fl: chatq_core::time::Flavour::Core,
+        zone: chatq_core::time::Zone::Local,
+        now: chrono::Utc::now(),
+    };
+    let got = chatq_core::requeue::reset_job(&env, ID, "", None).unwrap();
+    assert_eq!(got, chatq_core::requeue::Reset::Queued(false));
+}
+
+/// How often the fake CLI has run: a lane's probe, or a job's run.
+fn claude_runs(r: &Root) -> usize {
+    let ran = fs::read_to_string(r.dir.join("claude.ran")).unwrap_or_default();
+    ran.lines().count()
+}
+
+/// A prompt queued behind a question is not sent once its chat is free: its
+/// job waits on the user, asking.
+#[test]
+fn a_prompt_behind_a_question_is_parked_asking_and_never_sent() {
+    let Some((_, _, job)) = parked_behind_a_question("behind-ask") else {
+        return;
+    };
+    assert_eq!(job["state"], "needs-input", "{job}");
+    assert_eq!(job["result"]["behindAsk"], true, "{job}");
+    assert_eq!(
+        job["result"]["reason"],
+        "the question it was sent behind was answered at the PC - send it still?"
+    );
+    assert!(job["startedAt"].is_null(), "{job}");
+}
+
+/// The park uses the mark up. finish_job writes over the job as read
+/// again, so the clear the pre-run made in memory has to be made there too.
+#[test]
+fn a_job_parked_behind_a_question_keeps_no_behind_ask() {
+    let Some((_, _, job)) = parked_behind_a_question("behind-ask-cleared") else {
+        return;
+    };
+    assert!(job["behindAsk"].is_null(), "{job}");
+    assert_eq!(job["result"]["behindAsk"], true, "{job}");
+}
+
+/// Parked, then Continue: the prompt goes in once and is not parked again.
+#[test]
+fn a_parked_job_continued_is_sent_once() {
+    let Some((r, mut c, _)) = parked_behind_a_question("behind-ask-continued") else {
+        return;
+    };
+    let before = claude_runs(&r);
+    continue_it(&r);
+    let _ = fs::remove_file(r.p.stop());
+    let mut w = r.start(&mut c);
+    r.until(120, || {
+        let text = fs::read_to_string(r.job_file()).unwrap_or_default();
+        serde_json::from_str::<Value>(&text).is_ok_and(|j| j["state"] == "done")
+    });
+    fs::write(r.p.stop(), "").unwrap();
+    assert_eq!(w.exit_within(120), 0);
+    let job = r.json(&r.job_file());
+    assert_eq!(job["state"], "done", "{job} {}", r.log("chatqd.log"));
+    assert_eq!(job["attempts"], 1, "{job}");
+    // the new watcher's probe, and the one run
+    assert_eq!(claude_runs(&r) - before, 2, "{}", r.log("chatqd.log"));
+}
+
+/// Continue, and a new question in the way: it parks again, unsent.
+#[test]
+fn a_continued_job_behind_a_new_question_is_parked_again() {
+    let Some((r, mut c, _)) = parked_behind_a_question("behind-ask-twice") else {
+        return;
+    };
+    let before = claude_runs(&r);
+    continue_it(&r);
+    let job = park(&r, &mut c, "toolu_behind2");
+    assert_eq!(job["state"], "needs-input", "{job}");
+    assert_eq!(job["result"]["behindAsk"], true, "{job}");
+    assert!(job["behindAsk"].is_null(), "{job}");
+    assert!(job["startedAt"].is_null(), "{job}");
+    // the new watcher's probe only
+    assert_eq!(claude_runs(&r) - before, 1, "{}", r.log("chatqd.log"));
 }

@@ -157,10 +157,36 @@ function Install-Payload([string]$Payload, [string]$Folder, [string]$V, [string]
     $srcTo = Join-Path $Folder 'src'
     foreach ($f in @(Get-ChildItem -LiteralPath (Join-Path $Payload 'src') -File | Sort-Object Name)) { Install-File $f.FullName (Join-Path $srcTo $f.Name) }
     Install-File (Join-Path $Payload $Loader) (Join-Path $Folder $Loader)
+    Remove-RetiredParts $Folder $Payload
     # a small file nothing runs, and data/ is the user's: copied, not set aside
     $dataTo = Join-Path $Folder 'data'
     $null = New-Item -ItemType Directory -Path $dataTo -Force
     Copy-Item -LiteralPath (Join-Path $Payload 'build.json') -Destination (Join-Path $dataTo 'build.json') -Force
+}
+
+function Remove-RetiredParts([string]$Folder, [string]$Payload) {
+    # src/ files of releases before that this build has none of, by name, as
+    # install.ps1 removes them: a PowerShell watcher from before is asked to
+    # stop and waited for first; while it runs they stay
+    $gone = @(@('agy-hub-run', 'agyhub', 'ask-hook', 'codex-appserver', 'codex-sidebar-run', 'console', 'icon',
+            'native-step', 'overlay-host', 'overlay-mac', 'overlay-step', 'overlay-windows', 'phone-setup', 'phone-setup-ops') | Where-Object {
+            (Test-Path -LiteralPath (Join-Path $Folder "src\$_.ps1")) -and -not (Test-Path -LiteralPath (Join-Path $Payload "src\$_.ps1")) })
+    if (-not $gone.Count) { return }
+    $old = {
+        $n = 0
+        try { $n = [int]([IO.File]::ReadAllText((Join-Path $Folder 'data\watcher.pid'))).Trim() } catch {}
+        if ($n -le 0) { return $false }
+        $p = Get-Process -Id $n -ErrorAction SilentlyContinue
+        return [bool]($p -and $p.ProcessName -match '^(powershell|pwsh)$')
+    }
+    if (& $old) {
+        Write-Host '  asking the old PowerShell watcher to stop - after the job it is running, if any'
+        [IO.File]::WriteAllText((Join-Path $Folder 'data\stop'), 'stop')
+        $until = (Get-Date).AddMinutes(10)
+        while ((& $old) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 500 }
+        if (& $old) { Write-Host '  it is still running: the old files in src\ stay - install again later' -ForegroundColor Yellow; return }
+    }
+    foreach ($n in $gone) { Remove-Item -LiteralPath (Join-Path $Folder "src\$n.ps1") -Force -EA SilentlyContinue; Write-Host "  removed src\$n.ps1" }
 }
 
 function Remove-OldBins([string]$Folder, [string]$Keep, [string[]]$Running = @()) {

@@ -104,7 +104,7 @@ function New-CardTodo { param([string]$Text, [string]$State) [ordered]@{ Text = 
 
 function New-CardTurn { param([string]$Who, [string]$At, [string]$Text) [ordered]@{ Who = $Who; At = $At; Text = $Text } }
 
-# a chat's card model as Get-ChatOverlayCardModel words it (src/overlay-data.ps1)
+# a chat's card model as the host words it
 function New-CardModel {
     param([string]$Project = 'alpha', [string]$Title = 'quest one', [string]$Label = 'NOW', [string]$Tone = 'busy',
         [string]$Tool, [string]$What = '', $Todos, $Turns, $Steps, [string]$Tasks, [int64]$From = 0, [string]$At = '')

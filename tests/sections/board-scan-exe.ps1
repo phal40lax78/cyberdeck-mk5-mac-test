@@ -1,15 +1,15 @@
 # tests/sections/board-scan-exe.ps1: dot-sourced by tests/run-tests.ps1 in its
 # turn, never on its own - it uses what the runner and the sections before it set.
 
-# --- the phone's board with the overlay closed: the exe's scan and PowerShell's
+# --- the phone's board with the overlay closed: the exe's scan -------------
 Section 'the board''s scan in the overlay''s exe'
 
 if (-not $suiteOverlay) {
-    Write-Host '  skip  board-scan-exe: no -Overlay <chatq-overlay.exe>, so --board-scan is not held against Get-ChatqBoardScan' -ForegroundColor Yellow
+    Write-Host '  skip  board-scan-exe: no -Overlay <chatq-overlay.exe>, so --board-scan is not run' -ForegroundColor Yellow
 }
 else {
     # a tool, a data folder and homes of this section's own, and a PowerShell
-    # of its own over them: neither side reads this PC's chats
+    # of its own to run the exe from: it reads none of this PC's chats
     $bsxDir = Join-Path $sb 'board scan'
     $bsxTool = Join-Path $bsxDir 'tool'
     $bsxHome = Join-Path $bsxDir 'home'
@@ -17,8 +17,6 @@ else {
     $bsxWork = Join-Path $bsxDir 'work'
     $bsxSide = Join-Path $bsxDir 'side'
     $null = New-Item -ItemType Directory -Path $bsxTool, $bsxWork, $bsxSide, (Join-Path $bsxClaude 'sessions'), (Join-Path $bsxTool 'data\queue'), (Join-Path $bsxTool 'data\open-tabs') -Force
-    Copy-Item -LiteralPath (Join-Path $sb 'tool\Chat-Session-Agent-Mk5.ps1') -Destination $bsxTool
-    Copy-Item -LiteralPath (Join-Path $sb 'tool\src') -Destination $bsxTool -Recurse
 
     $bsxId = @{}
     $bsxN = 0
@@ -84,8 +82,6 @@ else {
         $bsxScript = @'
 param($Tool, $Exe, $Out, $Answer)
 $ErrorActionPreference = 'Stop'
-. (Join-Path $Tool 'Chat-Session-Agent-Mk5.ps1')
-Set-StrictMode -Off
 $data = Join-Path $Tool 'data'
 # a folder by its name alone: NTFS brings its write time up to date late, so
 # one can move here with nothing written since the files above
@@ -99,27 +95,7 @@ $ms = $clock.ElapsedMilliseconds
 $after = Get-Listing
 $same = $after -ceq $before
 $moved = @(Compare-Object @($before -split "`n") @($after -split "`n") | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" }) -join '; '
-$scan = [System.IO.File]::ReadAllText($Out) | ConvertFrom-Json
-$info = @{}
-foreach ($q in @($scan.cutInfo.PSObject.Properties)) { $info[$q.Name] = $q.Value }
-$scan.PSObject.Properties.Remove('cutInfo')
-Add-Member -InputObject $scan -NotePropertyName CutInfo -NotePropertyValue $info
-$now = Get-Date
-$theirs = (Get-ChatqPhoneBoard $now -Scan).Body
-$ours = (Get-ChatqPhoneBoard $now -Scan -Kept $scan).Body
-# the accepted differences: quiet, and usage's words and providers
-foreach ($b in $theirs, $ours) {
-    foreach ($r in @($b.open) + @($b.queue)) { if ($r) { $r.Remove('quiet') } }
-}
-$usage = "PowerShell $(ConvertTo-Json $theirs.usage -Depth 6 -Compress) / exe $(ConvertTo-Json $ours.usage -Depth 6 -Compress)"
-foreach ($b in $theirs, $ours) { $b.Remove('usage') }
-$parts = [ordered]@{}
-foreach ($k in @($theirs.Keys)) {
-    $x = ConvertTo-Json $theirs[$k] -Depth 10 -Compress
-    $y = ConvertTo-Json $ours[$k] -Depth 10 -Compress
-    if ($x -cne $y) { $parts[$k] = "PowerShell $x / exe $y" }
-}
-$res = [ordered]@{ code = $p.ExitCode; ms = $ms; same = $same; moved = $moved; usage = $usage; differ = @($parts.Keys | ForEach-Object { "${_}: $($parts[$_])" }); board = (ConvertTo-Json $ours -Depth 10 -Compress) }
+$res = [ordered]@{ code = $p.ExitCode; ms = $ms; same = $same; moved = $moved }
 [System.IO.File]::WriteAllText($Answer, (ConvertTo-Json $res -Depth 4))
 '@
         $bsxFile = Join-Path $bsxDir 'scan.ps1'
@@ -133,12 +109,5 @@ $res = [ordered]@{ code = $p.ExitCode; ms = $ms; same = $same; moved = $moved; u
         foreach ($p in $bsxProcs) { if (-not $p.HasExited) { $p.Kill() } }
     }
     Check 'the exe writes its scan and nothing in the data folder' ($bsxGot -and $bsxGot.code -eq 0 -and $bsxGot.same) "exit $($bsxGot.code), data same $($bsxGot.same) $($bsxGot.moved): $($bsxSaid -join ' | ')"
-    if ($bsxGot) { Write-Host "  [exe] --board-scan $($bsxGot.ms) ms; usage: $($bsxGot.usage)" -ForegroundColor DarkGray }
-    $bsxBoard = if ($bsxGot) { $bsxGot.board | ConvertFrom-Json }
-    $bsxOpen = @($bsxBoard.open | ForEach-Object { "$($_.state):$($_.t)" } | Sort-Object) -join '|'
-    Check 'its board has the chats this section made: waiting, idle, the tab, the agent out past 8 MB, the cut-off with its reset, the job, the window, Recent without the job''s chat' (
-        $bsxBoard.from -eq 'scan' -and $bsxOpen -eq 'busy:Scan big chat|idle:Scan idle chat|idle:Scan tab chat|waiting:Scan waiting chat' -and
-        @($bsxBoard.cut | Where-Object { $_.t -eq 'Scan cut chat' -and $_.reset }).Count -eq 1 -and @($bsxBoard.queue).Count -eq 1 -and
-        @($bsxBoard.windows | Where-Object { $_.n -eq 'side' }).Count -eq 1 -and @($bsxBoard.recent).Count -eq 1) "$($bsxGot.board)"
-    Check 'its board is PowerShell''s scan''s, but for quiet and usage' ($bsxGot -and -not @($bsxGot.differ).Count) (@($bsxGot.differ) -join "`n")
+    if ($bsxGot) { Write-Host "  [exe] --board-scan $($bsxGot.ms) ms" -ForegroundColor DarkGray }
 }

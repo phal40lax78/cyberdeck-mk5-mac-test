@@ -201,3 +201,25 @@ pub fn cli_version(exe: &Path, fresh: bool) -> Option<String> {
     }
     v
 }
+
+#[cfg(test)]
+mod stdin_tests {
+    use super::*;
+
+    /// A child that reads its stdin first (agy, gh) gets its own, closed: it
+    /// does not wait on the console.
+    #[test]
+    fn a_child_that_reads_its_stdin_first_ends_at_once() {
+        let c = if cfg!(windows) {
+            command(Path::new("cmd"), &["/d", "/c", "set /p x=& echo done"])
+        } else {
+            command(Path::new("sh"), &["-c", "cat; echo done"])
+        };
+        let ctx = Ctx {
+            deadline: Instant::now() + Duration::from_secs(10),
+            stop: Default::default(),
+        };
+        let r = run(c, &ctx).unwrap_or_else(|_| panic!("it waited on its stdin"));
+        assert!(r.out.contains("done"), "{}", r.out);
+    }
+}

@@ -110,14 +110,12 @@ $bgB3 = & $bgBig 'tool_use' 100
 Check 'a last word of 100 KB, or 90 KB of record after it, is read whole: done, and mid-call not' ($bgB1 -eq $true -and $bgB2 -eq $true -and $bgB3 -eq $false) "$bgB1 $bgB2 $bgB3"
 $null = & $bgBig 'end_turn' 1   # finished again, for the reload checks below
 
-# Get-ChatBackgroundTasks - the reload checks - reads the same way
+# the same starts appended to the chat's own transcript, for the scan
 $bgBefore = [System.IO.File]::ReadAllText($pBg, $utf8)
 Add-BgLine (New-BgResult $bgWf 30)
 Add-BgLine (New-BgResult $bgAgent 20)
 Add-BgLine (New-BgResult $bgShell 10)
-Check 'the reload checks: a killed workflow and a finished agent hold nothing, a shell never did' (@(Get-ChatBackgroundTasks $pBg).Count -eq 0) (@(Get-ChatBackgroundTasks $pBg) -join ',')
 Remove-Item -LiteralPath $bgRun, $bgAgentFile -Force
-Check 'without those files both hold it, the shell still not' (((@(Get-ChatBackgroundTasks $pBg) | Sort-Object) -join ',') -eq 'abg0001,wbg0001') (@(Get-ChatBackgroundTasks $pBg) -join ',')
 
 # read a piece at a time, as the overlay reads it
 $s1 = @{}

@@ -1499,3 +1499,16 @@ fn every_run_live_method_is_in_the_spec_and_the_spec_names_only_those() {
         );
     }
 }
+
+#[test]
+fn a_run_state_still_running_holds_the_chat_for_nothing() {
+    let w = world("showhold-running");
+    let live = w.live();
+    put(
+        PathBuf::from(&w.p.data).join("run-state"),
+        &format!(
+            r#"{{"phase":"running","handoverId":"h1","sessionId":"{SID}","at":"2026-10-15T02:59:55.000Z"}}"#
+        ),
+    );
+    assert_eq!(live.show_hold(SID, at("2026-10-15T03:00:00Z")), None);
+}

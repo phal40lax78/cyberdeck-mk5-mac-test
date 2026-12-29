@@ -43,13 +43,19 @@ fn front(data: &std::path::Path) {
     if std::env::var_os("CHATQ_NOFRONT").is_some_and(|v| !v.is_empty()) {
         return;
     }
-    let pid = std::fs::read_to_string(data.join("overlay.pid"))
-        .ok()
-        .and_then(|t| t.trim().trim_start_matches('\u{feff}').parse::<u32>().ok());
-    if let Some(pid) = pid.filter(|p| *p > 0) {
+    if let Some(pid) = overlay_pid(data) {
         // SAFETY: a process id; a refusal leaves the window where it is
         let _ = unsafe { AllowSetForegroundWindow(pid) };
     }
+}
+
+/// The running overlay's pid as data/overlay.pid has it.
+#[cfg(windows)]
+fn overlay_pid(data: &std::path::Path) -> Option<u32> {
+    std::fs::read_to_string(data.join("overlay.pid"))
+        .ok()
+        .and_then(|t| t.trim().trim_start_matches('\u{feff}').parse::<u32>().ok())
+        .filter(|p| *p > 0)
 }
 
 #[cfg(windows)]
@@ -112,4 +118,25 @@ fn start(r: &Request, paths: &chatq_core::paths::Paths, data: &std::path::Path) 
         Colour::DarkGray,
     );
     0
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_overlays_pid_is_read_and_a_bad_file_names_none() {
+        let dir = std::env::temp_dir().join(format!("chatq-console-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(overlay_pid(&dir), None);
+        for (text, want) in [
+            ("not a pid\n", None),
+            ("0\n", None),
+            ("4242\r\n", Some(4242)),
+        ] {
+            std::fs::write(dir.join("overlay.pid"), text).unwrap();
+            assert_eq!(overlay_pid(&dir), want, "{text:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

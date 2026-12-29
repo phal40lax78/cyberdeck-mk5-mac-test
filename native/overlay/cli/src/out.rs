@@ -114,6 +114,7 @@ mod console {
 fn write(to: To, text: &str, colour: Colour, newline: bool) {
     #[cfg(test)]
     if capture::push(to == To::Err, text, newline) {
+        capture::colour(text, colour.sgr());
         return;
     }
     if !console::write(to, text, colour.sgr(), newline) {
@@ -126,6 +127,7 @@ fn write(to: To, text: &str, colour: Colour, newline: bool) {
     use std::io::IsTerminal as _;
     #[cfg(test)]
     if capture::push(to == To::Err, text, newline) {
+        capture::colour(text, colour.sgr());
         return;
     }
     let tty = match to {
@@ -154,6 +156,17 @@ pub mod capture {
 
     thread_local! {
         static SAID: RefCell<Option<String>> = const { RefCell::new(None) };
+        static COLOURS: RefCell<Vec<(String, Option<&'static str>)>> =
+            const { RefCell::new(Vec::new()) };
+    }
+
+    pub fn colour(text: &str, sgr: Option<&'static str>) {
+        COLOURS.with(|c| c.borrow_mut().push((text.to_string(), sgr)));
+    }
+
+    /// Each piece written since the last call, with its colour.
+    pub fn colours() -> Vec<(String, Option<&'static str>)> {
+        COLOURS.with(|c| std::mem::take(&mut *c.borrow_mut()))
     }
 
     pub fn start() {
@@ -349,8 +362,18 @@ const NOT_A_CONSOLE: &str = "-Qr draws the code in a console window, and this ou
 /// [Test-ChatqQrConsole](src/phone.ps1): can this console show a code `cols`
 /// wide so a camera reads it. Ok: the window's height.
 pub fn qr_console(cols: usize) -> Result<usize, String> {
-    let (width, height) = window().ok_or(NOT_A_CONSOLE)?;
-    if width > cols && half_block_is_wide() {
+    qr_fits(window(), half_block_is_wide, cols)
+}
+
+/// [qr_console] of a `window` (width, height), with `wide` asked only where
+/// there is one.
+fn qr_fits(
+    window: Option<(usize, usize)>,
+    wide: impl FnOnce() -> bool,
+    cols: usize,
+) -> Result<usize, String> {
+    let (width, height) = window.ok_or(NOT_A_CONSOLE)?;
+    if width > cols && wide() {
         return Err("this console draws block characters two columns wide (a Korean, Chinese or Japanese console font), so the code would not scan - run it in Windows Terminal, or chatnotify -Pair for the pairing alert".into());
     }
     if width <= cols {
@@ -423,6 +446,23 @@ fn half_block_is_wide() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_qr_code_is_refused_off_a_console_on_wide_blocks_and_in_a_narrow_window() {
+        let why = qr_fits(None, || false, 41).unwrap_err();
+        assert_eq!(why, NOT_A_CONSOLE);
+        let why = qr_fits(Some((120, 50)), || true, 41).unwrap_err();
+        assert!(why.contains("two columns wide"), "{why}");
+        for width in [40, 41] {
+            let why = qr_fits(Some((width, 50)), || false, 41).unwrap_err();
+            assert!(
+                why.contains(&format!("needs 42 columns and the window has {width}")),
+                "{why}"
+            );
+        }
+        // wide enough is all it takes: a short window is not refused
+        assert_eq!(qr_fits(Some((42, 10)), || false, 41), Ok(10));
+    }
 
     #[test]
     fn a_korean_cell_is_measured_in_cells() {

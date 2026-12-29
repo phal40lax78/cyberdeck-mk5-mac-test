@@ -1245,3 +1245,179 @@ pub fn overlay_command(p: &Paths, verb: &str, now: Instant) -> std::io::Result<(
         .open(p.overlay_cmd())?;
     f.write_all(format!("{} {verb}\n", stamp_utc(now)).as_bytes())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CWD: &str = "C:/work/projBoard";
+    const A: &str = "aaaaaaaa-0000-4000-8000-000000000001";
+    const B: &str = "bbbbbbbb-0000-4000-8000-000000000002";
+
+    fn convert_snap(snap: &Value, asks: &[(String, Value)]) -> Value {
+        let now = chrono::DateTime::parse_from_rfc3339("2026-10-15T12:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        convert(&Convert {
+            snap,
+            source: Source::Overlay,
+            jobs: &[],
+            eta: &[],
+            now,
+            home: None,
+            folders: &[],
+            asks,
+            cap: "acceptEdits",
+            fl: Flavour::Desktop,
+            zone: Zone::Fixed(chrono::FixedOffset::east_opt(0).unwrap()),
+        })
+        .unwrap()
+        .body
+    }
+
+    fn row(id: &str, provider: &str, status: &str) -> Value {
+        json!({"key": format!("s:{id}"), "kind": "session", "provider": provider,
+            "status": status, "chat": status, "title": "Feed test", "project": "projBoard",
+            "sessionId": id, "cwd": CWD, "where": "vscode", "detail": "input needed"})
+    }
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/test-data/core-phoneboard")
+            .join(name);
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A waiting row says its question by the header, and two by both.
+    #[test]
+    fn a_waiting_rows_words_name_its_questions_by_header() {
+        let q = |h: &str| json!({"t": "Which way?", "h": h, "o": []});
+        let asks = |qs: Vec<Value>| vec![(A.to_string(), json!({"k": "x", "q": qs}))];
+        let snap = json!({"rows": [row(A, "claude", "waiting")]});
+        let one = convert_snap(&snap, &asks(vec![q("Stability log")]));
+        assert_eq!(one["open"][0]["what"], "a question: Stability log");
+        let two = convert_snap(&snap, &asks(vec![q("Stability log"), q("Reach")]));
+        assert_eq!(two["open"][0]["what"], "2 questions: Stability log, Reach");
+    }
+
+    /// A job's tab of another provider is no open chat, and a VS Code task is
+    /// not on the board nor its folder offered for a new chat.
+    #[test]
+    fn another_providers_tab_and_a_task_row_are_left_off() {
+        for provider in ["codex", "antigravity"] {
+            let snap = json!({"rows": [row(B, provider, "idle"), row(A, "claude", "idle")]});
+            let body = convert_snap(&snap, &[]);
+            let open = body["open"].as_array().unwrap();
+            assert_eq!(open.len(), 1, "{provider}");
+            assert_eq!(open[0]["id8"], "aaaaaaaa");
+        }
+        let task = json!({"key": "t:7:1", "kind": "task", "status": "running",
+            "project": "projOther", "title": "Package", "cwd": "C:/work"});
+        let body = convert_snap(&json!({"rows": [row(A, "claude", "idle"), task]}), &[]);
+        assert_eq!(body["open"].as_array().unwrap().len(), 1);
+        assert_eq!(body["cut"].as_array().unwrap().len(), 0);
+        let folders = body["folders"].as_array().unwrap();
+        assert_eq!(folders.len(), 1, "{folders:?}");
+    }
+
+    /// 10 cut-off chats are read for their mode and an 11th is not; a row
+    /// that has one keeps it.
+    #[test]
+    fn modes_are_read_for_ten_cut_off_chats_and_a_rows_own_is_kept() {
+        let dir = scratch("modes");
+        let chat = dir.join("chat.jsonl");
+        fs::write(&chat, "{\"type\":\"user\",\"permissionMode\":\"plan\"}\n").unwrap();
+        let path = chat.to_string_lossy().into_owned();
+        let cut = |sid: &str, path: &str| json!({"kind": "cutoff", "status": "cutoff", "sessionId": sid, "path": path});
+        let mut own = cut("own", &path);
+        own["mode"] = "default".into();
+        let mut rows = vec![own];
+        rows.extend((2..=9).map(|n| cut(&format!("e{n}"), "")));
+        rows.push(cut("tenth", &path));
+        rows.push(cut("eleventh", &path));
+        let mut snap = json!({"rows": rows, "recent": []});
+        add_modes(&mut snap, &dir, Flavour::Desktop);
+        assert_eq!(snap["rows"][0]["mode"], "default");
+        assert_eq!(snap["rows"][9]["mode"], "plan");
+        assert!(snap["rows"][10].get("mode").is_none());
+    }
+
+    /// The header's look with a theme file giving every colour it may.
+    #[test]
+    fn the_fullest_look_is_under_260_bytes() {
+        let dir = scratch("look");
+        let paths = Paths::new(&dir.to_string_lossy());
+        fs::create_dir_all(&paths.data).unwrap();
+        let colors: Map<String, Value> = [
+            "background",
+            "foreground",
+            "surface",
+            "border",
+            "accent",
+            "contrastBorder",
+            "input",
+        ]
+        .iter()
+        .map(|n| (n.to_string(), "#1a2b3c4d".into()))
+        .collect();
+        let theme = json!({"kind": "hc-light", "colors": colors});
+        fs::write(paths.vscode_theme(), theme.to_string()).unwrap();
+        let text = look(&paths, &json!({}), Flavour::Desktop)
+            .unwrap()
+            .to_string();
+        assert!(text.contains("\"input\""), "{text}");
+        assert!(text.len() < 260, "{} {text}", text.len());
+    }
+
+    /// A board kept from before `-Tunnel off` loses its link to VS Code.
+    #[test]
+    fn a_kept_boards_header_loses_the_tunnel_once_it_is_off() {
+        let dir = scratch("tunnel");
+        let paths = Paths::new(&dir.to_string_lossy());
+        let header = |body: &mut Value, cfg: &Value| {
+            complete_header(
+                body,
+                &Header {
+                    paths: &paths,
+                    cfg,
+                    cid: "tnref0",
+                    host: "pc",
+                    new_mode: "plan",
+                    compose: false,
+                    down_per_day: 0,
+                    state: None,
+                    now: Instant::UNIX_EPOCH,
+                    fl: Flavour::Desktop,
+                    zone: Zone::Local,
+                },
+            )
+        };
+        let mut body = json!({});
+        header(&mut body, &json!({"reply": {"tunnel": "my-pc_2"}}));
+        assert_eq!(body["tunnel"], "https://vscode.dev/tunnel/my-pc_2");
+        header(&mut body, &json!({"reply": {}}));
+        assert!(body.get("tunnel").is_none(), "{body}");
+    }
+
+    #[test]
+    fn a_deleted_chat_is_held_off_for_two_minutes_and_not_once_its_tombstone_is_gone() {
+        let dir = scratch("tombstone");
+        let p = Paths::new(dir.to_str().unwrap());
+        let file = p.tombstones();
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let now = chrono::Utc::now();
+        let gone = |ago: i64| {
+            let at = now - Duration::minutes(ago);
+            let line = format!("{}\tC:\\work\\chat-1.jsonl\n", at.to_rfc3339());
+            fs::write(&file, line).unwrap();
+            just_gone(&p, now, Flavour::Core, Zone::Local).unwrap()
+        };
+        assert!(gone(3).is_empty(), "held for 2 minutes only");
+        assert_eq!(gone(0), ["chat-1"]);
+        fs::remove_file(&file).unwrap();
+        let back = just_gone(&p, now, Flavour::Core, Zone::Local).unwrap();
+        assert!(back.is_empty(), "brought back");
+    }
+}

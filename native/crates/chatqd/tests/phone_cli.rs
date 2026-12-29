@@ -853,3 +853,51 @@ fn devices_asks_join_once_with_the_saved_key_or_the_typed_one() {
     let (code, a) = root.verb("devices", json!({"ps": "desktop", "key": ""}));
     assert_eq!((code, &a["code"]), (1, &json!("no-key")), "{a}");
 }
+
+#[test]
+fn devices_that_times_out_has_a_code_of_its_own() {
+    let root = Root::new("devices-late", &base());
+    // accepted by the system and never answered
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = format!("http://{}", l.local_addr().unwrap());
+    root.seams(json!({"joinBase": at}));
+    let (code, a) = root.verb("devices", json!({"ps": "desktop", "key": ""}));
+    assert_eq!((code, &a["code"]), (1, &json!("join-timeout")), "{a}");
+    assert_eq!(a["devices"], json!([]));
+    drop(l);
+}
+
+#[test]
+fn a_hangul_device_name_sent_as_utf8_is_saved_byte_for_byte() {
+    let root = Root::new("hangul", &base());
+    let name = "\u{AC24}\u{B7ED}\u{C2DC} \u{D3F0}";
+    let (code, a) = root.save(|f| {
+        f["devices"] = json!([{"id": "aaaa1111", "name": name, "ticked": true}]);
+    });
+    assert_eq!(code, 0, "{a}");
+    assert_eq!(root.config()["join"]["deviceName"], name);
+    let bytes = fs::read(root.paths.config()).unwrap();
+    assert!(
+        bytes.windows(name.len()).any(|w| w == name.as_bytes()),
+        "config.json holds the name as UTF-8"
+    );
+}
+
+#[test]
+fn a_refused_save_is_one_line_in_the_setup_log() {
+    let root = Root::new("setuplog", &base());
+    let (mut form, was) = root.window();
+    for row in form["devices"].as_array_mut().unwrap() {
+        row["ticked"] = json!(false);
+    }
+    let (code, a) = root.verb(
+        "save",
+        json!({"ps": "desktop", "form": form, "was": was, "pair": false}),
+    );
+    assert_eq!((code, &a["code"]), (1, &json!("need-device")), "{a}");
+    let log = fs::read_to_string(root.paths.log_dir().join("phone-setup.log")).unwrap();
+    let lines: Vec<&str> = log.lines().collect();
+    assert_eq!(lines.len(), 1, "{log}");
+    let want = format!("save: need-device - {}", a["error"].as_str().unwrap());
+    assert!(lines[0].ends_with(&want), "{log}");
+}

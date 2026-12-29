@@ -858,3 +858,17 @@ fn every_start_as_powershell_makes_it() {
     }
     report.finish();
 }
+
+/// A chat a live Copilot CLI holds is not run, and no try is counted.
+#[test]
+fn a_copilot_job_whose_chat_the_cli_holds_waits_with_no_try_counted() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-data/run_start_held");
+    let mut input = load("run-start")[0].input.clone();
+    input["job"]["provider"] = "copilotcli".into();
+    input["ans"]["copilotHeld"] = true.into();
+    let got = start(&root, Flavour::Desktop, &input);
+    assert_eq!(got["outcome"], "nogo", "{got}");
+    assert_eq!(got["job"]["state"], "queued");
+    assert_eq!(got["job"]["deferWhy"], "copilotcli-held");
+    assert_eq!(got["job"]["attempts"], 0);
+}

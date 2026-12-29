@@ -138,6 +138,11 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_cheat_sheet_lists_the_qr_pairing() {
+        assert!(QUEUE.iter().any(|l| l.contains("chatnotify -Pair -Qr")));
+    }
+
+    #[test]
     fn a_build_stamp_is_told_only_for_this_version() {
         let zone = Zone::Fixed(chrono::FixedOffset::east_opt(9 * 3600).unwrap());
         let of = |t: &str| build_stamp(t, "1.2.3", Flavour::Desktop, zone);

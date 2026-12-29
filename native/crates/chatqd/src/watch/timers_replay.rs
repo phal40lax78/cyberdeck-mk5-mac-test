@@ -1364,3 +1364,62 @@ fn a_run_is_given_the_lanes_block_and_alerts() {
 // the loop with runs side by side
 #[path = "timers_replay/cells.rs"]
 mod cells;
+
+#[test]
+fn a_stop_written_as_the_watcher_left_starts_no_other_one() {
+    let start = Utc.with_ymd_and_hms(2026, 10, 15, 9, 0, 0).unwrap();
+    let mut h = Fake::new(Flavour::Desktop, start, vec![start]);
+    h.open_from_call = Some(3);
+    let mut w = WatchState::default();
+    let exit = run(&mut h, &mut w);
+    assert!(matches!(exit, Exit::Empty));
+    h.stop_at = Some(h.now);
+    assert!(!finish(&mut h, &w, &exit));
+    assert!(h.stop_waiting(), "the stop stays");
+}
+
+#[test]
+fn listening_only_marks_the_state_and_writes_the_board_coming_in() {
+    let start = Utc.with_ymd_and_hms(2026, 10, 15, 9, 0, 0).unwrap();
+    let script = (0..4).map(|i| start + TimeDelta::seconds(20 * i)).collect();
+    let mut h = Fake::new(Flavour::Desktop, start, script);
+    h.open = vec![1, 2, 3];
+    let mut w = WatchState::default();
+    run(&mut h, &mut w);
+    let count = |line: &str| h.trail.iter().filter(|s| *s == line).count();
+    assert_eq!(count("awake on"), 0, "{:?}", h.trail);
+    assert_eq!(count("log: listening for phone replies until"), 1);
+    assert_eq!(count("poll 20"), 3);
+    // once coming in, once going out
+    assert_eq!(count("board"), 2, "{:?}", h.trail);
+    let first = h.states.first().expect("a state");
+    assert_eq!(first["listening"], json!(true));
+    assert!(!w.listening);
+}
+
+#[test]
+fn a_reply_window_already_past_is_not_listened_on() {
+    let start = Utc.with_ymd_and_hms(2026, 10, 15, 9, 0, 0).unwrap();
+    let mut h = Fake::new(Flavour::Desktop, start, vec![start]);
+    let mut w = WatchState::default();
+    assert!(matches!(run(&mut h, &mut w), Exit::Empty));
+    let waited = h.trail.iter().any(|s| s.starts_with("wait "));
+    let listened = h.trail.iter().any(|s| s.contains("listening"));
+    assert!(!waited && !listened, "{:?}", h.trail);
+    assert!(h.trail.iter().any(|s| s == "log: queue empty"));
+}
+
+#[test]
+fn another_jobs_spare_wait_or_one_already_over_holds_nothing() {
+    let job = json!({"id": "j1", "seq": 1, "state": "queued", "title": "chat 1",
+        "provider": "claude", "whenSpare": 30});
+    for (id, secs) in [("j2", 300), ("j1", -60)] {
+        let input = input_with(job.clone(), json!({"passes": [0]}));
+        let mut h = Fake::of_case(&input, Flavour::Desktop);
+        let until = h.start + TimeDelta::seconds(secs);
+        let kind = spare::Kind::Starts;
+        h.spare = vec![(id.into(), Spare { until, kind })];
+        run(&mut h, &mut WatchState::default());
+        assert!(h.trail.iter().any(|s| s == "run #1"), "{id}: {:?}", h.trail);
+    }
+}

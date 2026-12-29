@@ -120,6 +120,61 @@ Section 'deploy'
         Check 'a lock file left by an ended run holds nobody' ((Test-Path -LiteralPath $dpLock) -and $dpAgain.Code -eq 0 -and $dpAgain.Out -match 'got it' -and $dpAgain.Out -notmatch 'waiting') "exit $($dpAgain.Code): $($dpAgain.Out)"
     }
 
+    # src/ files of releases before (b7 D1): install.ps1's block and
+    # install-local's function, each run against a folder of its own, and
+    # their list beside setup.js's
+    $dpIps = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'install.ps1'), [ref]$null, [ref]$null)
+    $dpOldBlock = @($dpIps.FindAll({ param($n) $n -is [System.Management.Automation.Language.ScriptBlockExpressionAst] -and $n.ScriptBlock.ParamBlock -and
+                (@($n.ScriptBlock.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath }) -join ',') -eq 'Root,From' }, $true))
+    $dpText = $dpOldBlock[0].ScriptBlock.Extent.Text
+    $dpRetire = [scriptblock]::Create($dpText.Substring(1, $dpText.Length - 2))
+    . ([scriptblock]::Create((Get-DpFunctions $dpInstall @('Remove-RetiredParts'))))
+    function Get-DpNames([string]$File, [string]$Open, [string]$Close) {
+        $t = [IO.File]::ReadAllText((Join-Path $root $File))
+        $at = $t.IndexOf($Open)
+        if ($at -lt 0) { return "no list in $File" }
+        @([regex]::Matches($t.Substring($at, $t.IndexOf($Close, $at) - $at), "'([a-z-]+)'") | ForEach-Object { $_.Groups[1].Value }) -join ' '
+    }
+    $dpLists = @((Get-DpNames 'install.ps1' '$gone = @(@(' 'Where-Object'), (Get-DpNames 'tools\install-local.ps1' '$gone = @(@(' 'Where-Object'), (Get-DpNames 'extension\setup.js' 'const RETIRED = [' '];'))
+    $dpNames = @($dpLists[0] -split ' ')
+    Check 'the three installers list the same retired parts, and src/ has none of them' (
+        $dpNames.Count -eq 14 -and @($dpLists | Select-Object -Unique).Count -eq 1 -and -not @($dpNames | Where-Object { Test-Path -LiteralPath (Join-Path $root "src\$_.ps1") }).Count) ($dpLists -join ' / ')
+
+    $dpShell = (Get-Process -Id $PID).Path
+    $dpRuns = @(
+        @{ Name = 'install.ps1'; Run = { param($f, $p) & $dpRetire $f $p } }
+        @{ Name = 'install-local'; Run = { param($f, $p) Remove-RetiredParts $f $p } })
+    foreach ($dpHow in $dpRuns) {
+        $dpOver = Join-Path $dp "over-$($dpHow.Name)"
+        $dpNew = Join-Path $dp "over-$($dpHow.Name)-new"
+        foreach ($f in 'core', 'overlay-host', 'native-step', 'mine') { Write-DpFile (Join-Path $dpOver "src\$f.ps1") 'old' }
+        Write-DpFile (Join-Path $dpOver 'data\overlay-host.ps1') 'kept'
+        Write-DpFile (Join-Path $dpNew 'src\core.ps1') 'new'
+        # a PowerShell standing for the old watcher: it ends on the stop file,
+        # having said whether the old files were still there when it saw it
+        $dpStop = Join-Path $dpOver 'data\stop'
+        $dpSeen = Join-Path $dpOver 'data\seen'
+        $dpPart = Join-Path $dpOver 'src\overlay-host.ps1'
+        $dpCode = "foreach (`$i in 1..300) { if (Test-Path -LiteralPath '$dpStop') { break }; Start-Sleep -Milliseconds 200 }; Start-Sleep -Seconds 1; [IO.File]::WriteAllText('$dpSeen', [string](Test-Path -LiteralPath '$dpPart'))"
+        $dpOld = Start-Process $dpShell -PassThru -WindowStyle Hidden -ArgumentList @('-NoProfile', '-EncodedCommand', [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($dpCode)))
+        try {
+            Write-DpFile (Join-Path $dpOver 'data\watcher.pid') "$($dpOld.Id)"
+            & $dpHow.Run $dpOver $dpNew 6>$null
+            $dpLeftSrc = @(Get-ChildItem -LiteralPath (Join-Path $dpOver 'src') -Name | Sort-Object) -join ','
+            Check "$($dpHow.Name) asks an old PowerShell watcher to stop and waits for it before its files go" (
+                $dpOld.HasExited -and (Read-DpFile $dpSeen) -eq 'True' -and (Read-DpFile $dpStop) -eq 'stop') "ended $($dpOld.HasExited), there when it saw the stop: $(Read-DpFile $dpSeen)"
+            Check "$($dpHow.Name) removes only retired parts of src/: never an unknown file, a listed one or anything in data/" (
+                $dpLeftSrc -eq 'core.ps1,mine.ps1' -and (Read-DpFile (Join-Path $dpOver 'data\overlay-host.ps1')) -eq 'kept') $dpLeftSrc
+        }
+        finally { if (-not $dpOld.HasExited) { $dpOld.Kill() } }
+        # no watcher from before: nothing is asked
+        Write-DpFile (Join-Path $dpOver 'src\agyhub.ps1') 'old'
+        Remove-Item -LiteralPath $dpStop -Force -ErrorAction SilentlyContinue
+        & $dpHow.Run $dpOver $dpNew 6>$null
+        Check "$($dpHow.Name) asks nothing where no PowerShell watcher runs" (
+            -not (Test-Path -LiteralPath (Join-Path $dpOver 'src\agyhub.ps1')) -and -not (Test-Path -LiteralPath $dpStop)) 'a stop was written, or the file stayed'
+    }
+
     # Install-File: copied, skipped on the same bytes, the old set aside
     $dpFrom = Join-Path $dp 'from\x.dll'
     $dpTo = Join-Path $dp 'to\x.dll'
@@ -404,8 +459,8 @@ Section 'deploy'
             if (-not $kept -or (Test-Path -LiteralPath (Join-Path $r.Bin 'current')) -or $r.Said -notmatch $c[3] -or $r.Said -notmatch 'the one already here stays') { "$($c[0]): kept $kept, said $($r.Said)" }
         })
     $dpNone = Invoke-DpMac 'none' (Join-Path $dp 'no-release')
-    Check 'install.ps1 on a Mac refuses a download whose sum, version, sha256 or slices are wrong, or that does not run as this version, and keeps what is there; with no release it says the PowerShell watcher runs' (
-        -not $dpBad.Count -and $dpNone.Said -match 'the PowerShell watcher runs' -and -not (Test-Path -LiteralPath $dpNone.Bin)) "$($dpBad -join ' / ') / none $($dpNone.Said)"
+    Check 'install.ps1 on a Mac refuses a download whose sum, version, sha256 or slices are wrong, or that does not run as this version, and keeps what is there; with no release it says there is no watcher' (
+        -not $dpBad.Count -and $dpNone.Said -match 'nothing queued is sent' -and -not (Test-Path -LiteralPath $dpNone.Bin)) "$($dpBad -join ' / ') / none $($dpNone.Said)"
     $dpPb = Join-Path $dp 'prune'
     foreach ($v in '1.0.0', '1.2.3', '1.1.0.prune', 'mine', 'current') { Write-DpFile (Join-Path $dpPb "bin\$v\$dpT\chatq-overlay") 'x' }
     Write-DpFile (Join-Path $dpPb $dpLoader) (New-DpLoader '1.2.4')

@@ -664,3 +664,21 @@ pub fn plan(
         no_way,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// The question hook alone is the window's to install: handed on, not
+    /// saved, and not held for a pairing.
+    #[test]
+    fn ask_off_alone_is_handed_on_and_not_saved() {
+        let was = json!({"quiet": "15", "ask": true});
+        let form = json!({"quiet": "15", "ask": false});
+        let p = plan(&form, &was, false, false, Flavour::Desktop).unwrap();
+        assert!(p.changes.is_empty());
+        assert_eq!(p.ask, Some(false));
+        assert!(!p.ask_held && !p.pair && !p.no_way && !p.nothing());
+    }
+}

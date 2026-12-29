@@ -1,4 +1,5 @@
 {
+  "frozen": "1.6.48",
   "about": "chatfind: Find-ChatSessions' rows and the object made of each: native/overlay/cli/src/cmd/find.rs (tests/vectors/cli-find.ps1)",
   "cases": [
     {

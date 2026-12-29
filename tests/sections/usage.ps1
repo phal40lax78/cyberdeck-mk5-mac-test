@@ -53,7 +53,7 @@ Check 'codex limits: the newest readable snapshot with a window - past a torn la
     $snMix.PlanType -eq 'free' -and $snMix.Reached -eq 'rate_limit_reached' -and [Math]::Abs(($snMix.At - $now.AddMinutes(-20).LocalDateTime).TotalSeconds) -lt 2) "$($snMix | ConvertTo-Json -Depth 4 -Compress)"
 Check 'codex limits: none in a reply''s quoted mention, a windowless snapshot or nothing' (
     $null -eq (Read-ChatqCodexLimitSnapshot $cxMention) -and $null -eq (Read-ChatqCodexLimitSnapshot $cxEmpty) -and $null -eq (Read-ChatqCodexLimitSnapshot '')) ''
-# and its three readers agree: once the overlay went on to an older rollout
+# and its readers agree: once one went on to an older rollout
 # where chatqlist and the limit check stopped at a snapshot with no window
 $cxSpHome = Join-Path $sb 'codex-spaced'
 $cxSpDir = Join-Path $cxSpHome 'sessions\2026\09\21'
@@ -75,9 +75,8 @@ $xBare = Get-ChatqCodexBlock $cxSpHome
 [System.IO.File]::WriteAllText($cxNew, $cxEmpty + "`n", $utf8)
 (Get-Item -LiteralPath $cxNew).LastWriteTime = (Get-Date).AddMinutes(-10)
 $xSp = Get-ChatqCodexBlock $cxSpHome
-$ovSp = Read-ChatqCodexUsage @(Get-ChildItem -LiteralPath $cxSpDir -Filter *.jsonl -File | Sort-Object LastWriteTime -Descending)
 $uSp = @(@(Get-ChatqUsage -CodexHome $cxSpHome) | Where-Object { $_.Provider -eq 'Codex' })[0]
-# One home per reader (F4): Get-ChatqUsage and the overlay read the home
+# One home per reader (F4): Get-ChatqUsage and the overlay context take the home
 # chatq lists Codex chats from, or the one handed to them - never a
 # CODEX_HOME the shell set after chatq loaded
 $cxHomeWas = $env:CODEX_HOME
@@ -87,25 +86,20 @@ try {
 }
 finally { $env:CODEX_HOME = $cxHomeWas }
 $ovHomeCtx = New-ChatOverlayContext -CodexHome $cxSpHome
-# Codex only: nothing here may ask the Claude usage endpoint or gh
-$ovHomeCtx.Config.liveUsage = $false
-$ovHomeCtx.Config.copilotUsage = $false
-$ovHome = @(@(Update-ChatOverlayUsage $ovHomeCtx $false) | Where-Object { $_.provider -eq 'Codex' })[0]
 $ovDefCtx = New-ChatOverlayContext
-Check 'codex usage: a home of its own - -CodexHome is read, a CODEX_HOME set after loading is not, and the overlay context keeps its own' (
+Check 'codex usage: a home of its own - -CodexHome is read, a CODEX_HOME set after loading is not, and the overlay context takes the one handed to it' (
     $uEnv -and $uEnv.Parts[0] -like '5h 100%, resets *' -and $uEnv.Parts[1] -eq 'week 12%' -and $uEnv.AsOfAt -ne $uSp.AsOfAt -and
-    $ovHomeCtx.CodexHome -eq $cxSpHome -and $ovDefCtx.CodexHome -eq $script:ChatCodexHome -and
-    $ovHome -and (@($ovHome.windows | ForEach-Object label) -join ',') -eq '5h,week' -and [Math]::Abs($ovHome.at - (ConvertTo-ChatOverlayMs $xBare.At)) -lt 1000) (
-    "env: $($uEnv.Parts -join ',') $($uEnv.AsOfAt) / -CodexHome: $($uSp.AsOfAt) / ctx: $($ovHomeCtx.CodexHome) $(@($ovHome.windows | ForEach-Object label) -join ',')")
+    $ovHomeCtx.CodexHome -eq $cxSpHome -and $ovDefCtx.CodexHome -eq $script:ChatCodexHome) (
+    "env: $($uEnv.Parts -join ',') $($uEnv.AsOfAt) / -CodexHome: $($uSp.AsOfAt) / ctx: $($ovHomeCtx.CodexHome)")
 Remove-Item -LiteralPath $cxSpHome -Recurse -Force -EA SilentlyContinue
-Check 'codex limits: the limit check, the overlay and chatqlist read one spaced snapshot, past a newer rollout with none' (
+Check 'codex limits: the limit check and chatqlist read one spaced snapshot, past a newer rollout with none' (
     $xBare -and $xBare.Type -eq 'five_hour' -and [Math]::Abs(($xBare.Until - [DateTimeOffset]::FromUnixTimeSeconds($future).LocalDateTime).TotalSeconds) -lt 2 -and $xBare.At -and
-    $ovSp -and (@($ovSp.Windows | ForEach-Object Label) -join ',') -eq '5h,week' -and [Math]::Abs(($ovSp.At - $xBare.At).TotalSeconds) -lt 1 -and
-    $uSp -and $uSp.Parts[0] -like '5h 100%, resets *' -and $uSp.Parts[1] -eq 'week 12%') "$($xBare.Type) / $(@($ovSp.Windows | ForEach-Object Label) -join ',') / $($uSp.Parts -join ',')"
+    $uSp -and $uSp.Parts[0] -like '5h 100%, resets *' -and $uSp.Parts[1] -eq 'week 12%') "$($xBare.Type) / $($uSp.Parts -join ',')"
 Check 'codex limits: a newer snapshot with no window lifts the block an older full one would set - usage still shows the older figure' (
     $null -eq $xSp -and $uSp -and $uSp.Parts[0] -like '5h 100%, resets *') "block: $($xSp | ConvertTo-Json -Compress) / usage: $($uSp.Parts -join ',')"
 # The overlay's own live figure, when newer than that cache: the phone's
 # status read the cache 35 minutes old while the overlay had 62%
+New-ChatqDir (Split-Path -Parent $script:ChatOverlayPath)
 $ovWas = Read-TestFile $script:ChatOverlayPath
 $ovSnap = { param($minsAgo) '{"header":{"usage":[{"provider":"Claude","source":"live","at":' + [DateTimeOffset]::Now.AddMinutes(-$minsAgo).ToUnixTimeMilliseconds() +
     ',"windows":[{"label":"5h","percent":62},{"label":"week","percent":22}]},{"provider":"Copilot","source":"live","at":1,"windows":[]}]}}' }
@@ -291,15 +285,6 @@ Check 'Claude''s usage live: past its reset a window reads 0%, not limited; a fu
     ($uLiveFull.Parts -join '|') -eq "5h 0%|week 100%, resets $uClock|Opus week 40%" -and
     (@($uLiveW | ForEach-Object { "$($_.Percent) $($_.Limited) $($_.Severity)" }) -join '|') -eq '0 False |100 True critical|40 True warning') (
     "$($uLiveFull.Parts -join '|') / $(@($uLiveW | ForEach-Object { "$($_.Percent) $($_.Limited) $($_.Severity)" }) -join '|')")
-# the panel's figure: a window that ended takes the server's colour with it
-$uNow = Get-Date
-$uEnded = [pscustomobject]@{ At = $uNow.AddMinutes(-1); Windows = @([pscustomobject]@{ Label = '5h'; Percent = 100; ResetsAt = $uNow.AddMinutes(-1); Severity = 'critical' }) }
-$uBlock = @{ claude = [pscustomobject]@{ Until = $uNow.AddHours(1); Type = 'five_hour' } }
-$uEndedW = @(foreach ($a in @(@('cache', @{}), @('live', $uBlock), @('cache', $uBlock))) { @((ConvertTo-ChatOverlayUsage 'Claude' $a[0] $uEnded $uNow '' $a[1]).windows)[0] })
-Check 'a window past its reset is normal, not the server''s old critical - unless the watcher holds it limited' (
-    (@($uEndedW | ForEach-Object { "$($_.percent) $($_.severity) $($_.limited)" }) -join '|') -eq '0 normal False|0 normal False|0 critical True') (
-    "$(@($uEndedW | ForEach-Object { "$($_.percent) $($_.severity) $($_.limited)" }) -join '|')")
-
 # The usage reserve (src/queue.ps1 Get-ChatqReserveHold): a window used past
 # 100 minus its reserve holds a job back until it resets, a minute after.
 # Fixed times, never the clock.
@@ -349,151 +334,6 @@ $hHomeFree = Get-ChatqReserveHold -Usage @(& $rnUse @((& $rnWin '5h' 95 $r5)) 2 
 Check 'usage reserve: a lane naming a home is held only by a figure asked under that home - none named, another, the same written another way, and a lane with no home' (
     -not $hHomeNone -and -not $hHomeOther -and $hHomeSame -and $hHomeFree) "$hHomeNone / $hHomeOther / $hHomeSame / $hHomeFree"
 
-# Antigravity's usage, asked of agy itself (Start-ChatqAgyUsageFetch): the
-# reader, the pass through the seam, and what a failure may say. Fixed times
-# where a reset is read, never the clock.
-$agFix = [System.IO.File]::ReadAllText((Join-Path (Join-Path $here 'fixtures') 'usage\agy-usage.json'), $utf8)
-$agW = @(ConvertFrom-ChatqAgyUsage ($agFix | ConvertFrom-Json))
-$agBadStatus = @(ConvertFrom-ChatqAgyUsage ($agFix.Replace('"status":"SUCCESS"', '"status":"ERROR"') | ConvertFrom-Json))
-$agNoWeek = @(ConvertFrom-ChatqAgyUsage ($agFix.Replace('"window":"weekly"', '"window":"daily"') | ConvertFrom-Json))
-Check 'agy usage: the weekly bucket is one week window - 100 minus what is left, its reset to the minute - and a status that is not SUCCESS or a bucket that is not weekly gives none' (
-    $agW.Count -eq 1 -and $agW[0].Label -eq 'week' -and [Math]::Abs($agW[0].Percent - 9.2718) -lt 0.001 -and $agW[0].Severity -eq '' -and
-    $agW[0].ResetsAt -eq (ConvertTo-ChatqResetDate '2026-12-24T08:12:24Z') -and -not $agBadStatus.Count -and -not $agNoWeek.Count) "$($agW | ConvertTo-Json -Compress) / $($agBadStatus.Count) / $($agNoWeek.Count)"
-
-$agSeamWas = $script:ChatOverlayAgyUsageSeam
-$agExeWas = $env:CHATQ_ANTIGRAVITY
-$agLog = Join-Path $script:ChatqLogDir 'overlay.log'
-$script:agAsked = 0
-$agWeek = { @([pscustomobject]@{ Label = 'week'; Percent = 9.27; ResetsAt = (Get-Date).AddDays(3); Severity = '' }) }
-$agNew = {
-    $c = New-ChatOverlayContext
-    # agy only: nothing here may ask the Claude usage endpoint, gh or codex
-    $c.Config.liveUsage = $false
-    $c.Config.copilotUsage = $false
-    $c.Config.codexUsage = $false
-    $c
-}
-$agOf = { param($c) @(@(Update-ChatOverlayUsage $c $false -WaitMs 15000) | Where-Object { $_.provider -eq 'Antigravity' })[0] }
-try {
-    $script:ChatOverlayAgyUsageSeam = { $script:agAsked++; @{ Ok = $true; Windows = (& $agWeek) } }
-    $ag1 = & $agNew
-    $ag1U = & $agOf $ag1
-    $ag1St = Get-ChatOverlayUsageStatus $ag1U $false $null $null (Get-Date)
-    Check 'agy usage live: the answer shows as Antigravity''s week, live, with no plan and no home - and the pass leaves no ask out' (
-        $ag1U -and $ag1U.source -eq 'live' -and @($ag1U.windows).Count -eq 1 -and @($ag1U.windows)[0].label -eq 'week' -and @($ag1U.windows)[0].percent -eq 9 -and
-        $null -eq $ag1U.home -and $null -eq $ag1U.plan -and -not $ag1U.why -and $ag1St -match '^\d\d:\d\d$' -and $null -eq $ag1.AgyFetch -and $script:agAsked -eq 1) "$($ag1U | ConvertTo-Json -Depth 4 -Compress) $ag1St $script:agAsked"
-    # not asked again within 3 x usageSeconds
-    $null = & $agOf $ag1
-    $agMid = $script:agAsked
-    $ag1.AgyTriedAt = (Get-Date).AddSeconds( - (3 * $ag1.Config.usageSeconds + 5))
-    $null = & $agOf $ag1
-    Check 'agy usage live: not asked again within 3 x usageSeconds, asked once they are past' ($agMid -eq 1 -and $script:agAsked -eq 2) "$agMid $script:agAsked"
-
-    # any failure: its fixed words said and logged, 2 then 4 minutes
-    $script:ChatOverlayAgyUsageSeam = { @{ Ok = $false; Status = 0; Why = 'agy exited 1'; Quiet = $false } }
-    $ag2 = & $agNew
-    $ag2U = & $agOf $ag2
-    $ag2H1 = ($ag2.AgyHoldUntil - (Get-Date)).TotalSeconds
-    $ag2.AgyHoldUntil = (Get-Date).AddSeconds(-1)
-    $ag2.AgyTriedAt = $null
-    $null = & $agOf $ag2
-    $ag2H2 = ($ag2.AgyHoldUntil - (Get-Date)).TotalSeconds
-    $ag2Logged = (Test-Path -LiteralPath $agLog) -and (Select-String -LiteralPath $agLog -SimpleMatch 'antigravity usage: agy exited 1' -Quiet)
-    Check 'agy usage live: a failure is logged in fixed words, kept as the reason, and waits 2 then 4 minutes - no entry while there is no earlier answer' (
-        -not $ag2U -and $ag2.AgyWhy -eq 'agy exited 1' -and $ag2.AgyFails -eq 2 -and $ag2H1 -gt 118 -and $ag2H1 -le 120 -and $ag2H2 -gt 238 -and $ag2H2 -le 240 -and $ag2Logged) "$($ag2.AgyWhy) $($ag2.AgyFails) $ag2H1 $ag2H2 $ag2Logged"
-    # the refresh button lifts that wait
-    $ag2.AgyTriedAt = (Get-Date).AddMinutes(-1)
-    Request-ChatOverlayUsageRefresh $ag2
-    Check 'agy usage live: the refresh button clears the wait and asks on the next pass' ($ag2.AgyHoldUntil -eq [datetime]::MinValue -and $null -eq $ag2.AgyTriedAt) "$($ag2.AgyHoldUntil) $($ag2.AgyTriedAt)"
-
-    # a failure after an answer: the last answer stays, the reason beside it
-    $script:ChatOverlayAgyUsageSeam = { @{ Ok = $true; Windows = (& $agWeek) } }
-    $ag3 = & $agNew
-    $null = & $agOf $ag3
-    $script:ChatOverlayAgyUsageSeam = { @{ Ok = $false; Status = 0; Why = 'agy gave no answer in 20 s'; Quiet = $false } }
-    $ag3.AgyTriedAt = $null
-    $ag3U = & $agOf $ag3
-    $ag3St = Get-ChatOverlayUsageStatus $ag3U $false $null $ag3.AgyHoldUntil (Get-Date)
-    Check 'agy usage live: a failure after an answer keeps that answer, says why, and says when it retries' (
-        $ag3U -and $ag3U.source -eq 'live' -and @($ag3U.windows)[0].percent -eq 9 -and $ag3U.why -eq 'agy gave no answer in 20 s' -and $ag3St -match '^\d\d:\d\d, retry \d\d:\d\d$') "$($ag3U.why) $ag3St"
-
-    # no agy at all: nothing logged, nothing said, no entry, 30 minutes
-    $script:ChatOverlayAgyUsageSeam = { @{ Ok = $false; Status = 0; Why = 'no agy CLI'; Quiet = $true } }
-    $ag4 = & $agNew
-    $ag4U = & $agOf $ag4
-    $ag4H = ($ag4.AgyHoldUntil - (Get-Date)).TotalMinutes
-    $ag4Quiet = -not (Test-Path -LiteralPath $agLog) -or -not (Select-String -LiteralPath $agLog -SimpleMatch 'no agy CLI' -Quiet)
-    Check 'agy usage live: no agy is quiet - no entry, no reason, nothing logged - and waits 30 minutes' (
-        -not $ag4U -and -not $ag4.AgyWhy -and $ag4Quiet -and $ag4H -gt 29 -and $ag4H -le 30) "$($ag4U | ConvertTo-Json -Compress) $($ag4.AgyWhy) $ag4Quiet $ag4H"
-
-    # -AntigravityUsage off: never asked, an earlier answer not shown, an ask that is out ended
-    $script:ChatOverlayAgyUsageSeam = { $script:agAsked++; @{ Ok = $true; Windows = (& $agWeek) } }
-    $ag5 = & $agNew
-    $ag5.Config.antigravityUsage = $false
-    $ag5.AgyLive = [pscustomobject]@{ Windows = (& $agWeek); At = Get-Date }
-    $agKill = [pscustomobject]@{ Killed = 0; Disposed = 0 }
-    $agKill | Add-Member -MemberType ScriptMethod -Name Kill -Value { $this.Killed++ }
-    $agKill | Add-Member -MemberType ScriptMethod -Name Dispose -Value { $this.Disposed++ }
-    $ag5.AgyFetch = @{ Proc = $agKill }
-    $agBefore = $script:agAsked
-    # Stop-ChatqTree takes a real pid down with taskkill; the stand-in has none, so it is ended by its Kill
-    $agStopWas = ${function:Stop-ChatqTree}
-    ${function:Stop-ChatqTree} = { param($Process) $Process.Kill() }
-    try { $ag5Out = @(@(Update-ChatOverlayUsage $ag5 $false) | Where-Object { $_.provider -eq 'Antigravity' }) }
-    finally { ${function:Stop-ChatqTree} = $agStopWas }
-    Check 'agy usage live off: never asked, an earlier answer not shown, and an ask that was out is killed and let go' (
-        $script:agAsked -eq $agBefore -and -not $ag5Out.Count -and $null -eq $ag5.AgyFetch -and $agKill.Killed -eq 1 -and $agKill.Disposed -eq 1) "$script:agAsked $($ag5Out.Count) $($agKill.Killed) $($agKill.Disposed)"
-
-    # agy's own text is never kept: a reply that carries a name and an email
-    # in the fields the reader never reads, and a failing run's stderr, through
-    # the real process path (a stand-in agy), end up in neither the log, the
-    # reason nor the entry
-    $script:ChatOverlayAgyUsageSeam = $null
-    $agDir = Join-Path $sb 'agy-usage-fake'
-    $null = New-Item -ItemType Directory -Path $agDir -Force
-    $agMark = 'ZZMARK@example.com'
-    $agMake = { param($out, $err, $exit)
-        [System.IO.File]::WriteAllText((Join-Path $agDir 'out.txt'), $out, $utf8)
-        [System.IO.File]::WriteAllText((Join-Path $agDir 'err.txt'), $err, $utf8)
-        $f = Join-Path $agDir 'agy.cmd'
-        [System.IO.File]::WriteAllText($f, ("@echo off`r`ntype `"%~dp0out.txt`"`r`ntype `"%~dp0err.txt`" 1>&2`r`nexit /b $exit`r`n"), [System.Text.Encoding]::ASCII)
-        $f
-    }
-    $agReply = '{"status":"SUCCESS","response":"' + $agMark + '","command":{"data":{"groups":[{"name":"' + $agMark + '","description":"' + $agMark + '","buckets":[{"id":"w","name":"' + $agMark +
-    '","window":"weekly","remaining_fraction":0.5,"reset_time":"' + [DateTime]::UtcNow.AddDays(3).ToString('yyyy-MM-ddTHH:mm:ssZ') + '","conversation_id":"' + $agMark + '"}]}]}}}'
-    $env:CHATQ_ANTIGRAVITY = & $agMake $agReply ("signed in as $agMark`r`n") 0
-    $ag6 = & $agNew
-    $ag6U = & $agOf $ag6
-    $env:CHATQ_ANTIGRAVITY = & $agMake ($agMark + "`r`n") ("error for $agMark`r`n") 1
-    $ag7 = & $agNew
-    $ag7U = & $agOf $ag7
-    $agLogText = if (Test-Path -LiteralPath $agLog) { [System.IO.File]::ReadAllText($agLog, $utf8) } else { '' }
-    $agAll = (($ag6U, $ag7U, $ag6.AgyWhy, $ag7.AgyWhy) | ConvertTo-Json -Depth 6 -Compress) + $agLogText
-    Check 'agy usage: through a real process the figure is read, a failure says "agy exited 1", and no name or email of agy''s - stdout, stderr or its other fields - reaches the log, the reason or the entry' (
-        $ag6U -and $ag6U.source -eq 'live' -and @($ag6U.windows)[0].label -eq 'week' -and @($ag6U.windows)[0].percent -eq 50 -and -not $ag6U.why -and
-        -not $ag7U -and $ag7.AgyWhy -eq 'agy exited 1' -and $agLogText.Contains('antigravity usage: agy exited 1') -and -not $agAll.Contains('ZZMARK')) "$($ag6U | ConvertTo-Json -Depth 4 -Compress) / $($ag7.AgyWhy) / marker: $($agAll.Contains('ZZMARK'))"
-
-    # an agy that reads its stdin first still answers at once: its stdin is
-    # its own and closed, never the shell's console - inherited, it waited on
-    # the console for good and held the caller's output pipe open (a shell's
-    # cyberdeck -Print, the StrictMode probe in find-delete)
-    $env:CHATQ_ANTIGRAVITY = & $agMake $agReply '' 0
-    $agCmd = [System.IO.File]::ReadAllText($env:CHATQ_ANTIGRAVITY).Replace("@echo off`r`n", "@echo off`r`nset /p agIn=`r`n")
-    [System.IO.File]::WriteAllText($env:CHATQ_ANTIGRAVITY, $agCmd, [System.Text.Encoding]::ASCII)
-    $agSw = [System.Diagnostics.Stopwatch]::StartNew()
-    $agF = Start-ChatqAgyUsageFetch
-    $agRedir = $agF.Proc -and $agF.Proc.StartInfo.RedirectStandardInput
-    $agD = $null
-    while (-not $agD -and $agSw.Elapsed.TotalSeconds -lt 10) { $agD = Complete-ChatqAgyUsageFetch $agF -WaitMs 200 }
-    if (-not $agD -and $agF.Proc) { try { Stop-ChatqTree $agF.Proc } catch {} }
-    Check 'agy usage: agy gets a stdin of its own, closed - one that reads it first answers within 10 s, not waiting on the console' (
-        $agRedir -and $agD -and $agD.Ok) "redirected $agRedir, $(if ($agD) { $agD | ConvertTo-Json -Depth 4 -Compress } else { 'no answer' }) in $([int]$agSw.Elapsed.TotalSeconds) s"
-}
-finally {
-    $script:ChatOverlayAgyUsageSeam = $agSeamWas
-    if ($null -eq $agExeWas) { Remove-Item env:CHATQ_ANTIGRAVITY -EA SilentlyContinue } else { $env:CHATQ_ANTIGRAVITY = $agExeWas }
-    Remove-Item -LiteralPath (Join-Path $sb 'agy-usage-fake') -Recurse -Force -EA SilentlyContinue
-}
 # the reserve holds an Antigravity job on its week window, as any provider's
 $agRn = [datetime]'2026-10-06T12:00:00'
 $agHoldAt = Get-ChatqReserveHold -Usage @(& $rnUse @((& $rnWin 'week' 85 $agRn.AddDays(3))) 2 $false $null 'Antigravity') -Reserve @{ week = 15 } -Provider 'antigravity' -Now $agRn
@@ -504,13 +344,25 @@ Check 'usage reserve: an Antigravity job is held on its week window at the line 
 
 # the setting: config.json's usage.reserve, as read and as chatq -Reserve writes it
 $rcWas = Read-TestFile $script:ChatqConfigPath
-$rcP = { param($t) $x = ConvertTo-ChatqReserve $t; if ($x) { "$($x['5h'])/$($x['week'])" } else { 'null' } }
-Check 'chatq -Reserve: 5h=20,week=15 as written, a % after a number, one window alone, spaces for commas' (
-    (& $rcP '5h=20,week=15') -eq '20/15' -and (& $rcP '5h=20%, week=15%') -eq '20/15' -and (& $rcP 'week=5') -eq '/5' -and (& $rcP '5h=20 week=15') -eq '20/15') (
-    "$(& $rcP '5h=20,week=15') $(& $rcP '5h=20%, week=15%') $(& $rcP 'week=5') $(& $rcP '5h=20 week=15')")
-Check 'chatq -Reserve: nothing half taken - 0, 100, a window twice, an unknown one, no number or nothing at all' (
-    (& $rcP '5h=0') -eq 'null' -and (& $rcP '5h=100') -eq 'null' -and (& $rcP 'week=1,week=2') -eq 'null' -and (& $rcP 'month=5') -eq 'null' -and
-    (& $rcP '5h=') -eq 'null' -and (& $rcP '5h=20,x') -eq 'null' -and (& $rcP '') -eq 'null' -and (& $rcP 'off') -eq 'null') ''
+# each value through chatq -Reserve itself, from a reserve of none: what it
+# saved, as 5h/week, or null for a refusal that saved nothing
+$rcP = { param($t)
+    $null = chatq -Reserve off *>&1
+    $said = (chatq -Reserve $t *>&1 | ForEach-Object { "$_" } | Out-String -Width 1000)
+    $x = Get-ChatqReserve
+    if ($x -and $said -like '*reserve: keeps*') { "$($x['5h'])/$($x['week'])" }
+    elseif (-not $x -and ($said -like '*nothing changed*' -or ($t -eq 'off' -and $said -like '*reserve: off*'))) { 'null' }
+    else { "odd: $said" }
+}
+try {
+    Check 'chatq -Reserve: 5h=20,week=15 as written, a % after a number, one window alone, spaces for commas' (
+        (& $rcP '5h=20,week=15') -eq '20/15' -and (& $rcP '5h=20%, week=15%') -eq '20/15' -and (& $rcP 'week=5') -eq '/5' -and (& $rcP '5h=20 week=15') -eq '20/15') (
+        "$(& $rcP '5h=20,week=15') $(& $rcP '5h=20%, week=15%') $(& $rcP 'week=5') $(& $rcP '5h=20 week=15')")
+    Check 'chatq -Reserve: nothing half taken - 0, 100, a window twice, an unknown one, no number or nothing at all' (
+        (& $rcP '5h=0') -eq 'null' -and (& $rcP '5h=100') -eq 'null' -and (& $rcP 'week=1,week=2') -eq 'null' -and (& $rcP 'month=5') -eq 'null' -and
+        (& $rcP '5h=') -eq 'null' -and (& $rcP '5h=20,x') -eq 'null' -and (& $rcP '') -eq 'null' -and (& $rcP 'off') -eq 'null') ''
+}
+finally { Restore-TestFile $script:ChatqConfigPath $rcWas }
 try {
     $rcCfg = Get-ChatqConfig
     Set-ChatqProp $rcCfg 'usage' ([pscustomobject]@{ soonMinutes = 7 })
@@ -541,79 +393,8 @@ Check 'chatq -Reserve off clears it - the key gone, the rest of usage kept' (
 Check 'chatq -Reserve is in the cheat sheet' ((@(Write-ChatqCheatSheet 6>&1 | ForEach-Object { "$_" }) -join "`n") -like '*chatq -Reserve 5h=20,week=15|off*') ''
 
 # A checkpoint before the limit (chatq -Checkpoint, src/queue.ps1): the value as
-# parsed, which window is armed (pure, fixed times), and the command line -
-# the plugin put in place before the setting is saved.
-$ckP = { param($t) $x = ConvertTo-ChatqCheckpoint $t; if ($x) { "$x" } else { 'null' } }
-Check 'chatq -Checkpoint: 50 to 99, a % after it taken' ((& $ckP '90') -eq '90' -and (& $ckP '90%') -eq '90' -and (& $ckP '50') -eq '50' -and (& $ckP '99') -eq '99' -and (& $ckP ' 75 ') -eq '75') ''
-Check 'chatq -Checkpoint: nothing half taken - 49, 100, 9, a fraction, text, off, nothing' (
-    (& $ckP '49') -eq 'null' -and (& $ckP '100') -eq 'null' -and (& $ckP '9') -eq 'null' -and (& $ckP '90.5') -eq 'null' -and (& $ckP 'x') -eq 'null' -and
-    (& $ckP 'off') -eq 'null' -and (& $ckP '') -eq 'null' -and (& $ckP '5h=90') -eq 'null') ''
-$caArm = { param($wins, $pct = 90, $ago = 2, $stale = $false) Get-ChatqCheckpointArm (Get-ChatqUsageFigure @(& $rnUse $wins $ago $stale) 'claude' '' $rn) $pct $rn }
-$ca5 = & $caArm @((& $rnWin '5h' 91 $r5), (& $rnWin 'week' 10 $rw))
-Check 'checkpoint arm: the 5h window at or past the percent is armed, its key "5h-<reset in minutes, to the nearest ten>", and carries its percent and reset' (
-    $ca5 -and $ca5.Label -eq '5h' -and $ca5.Percent -eq 91 -and $ca5.Key -eq "5h-$([int64][Math]::Round((& $rnMs $r5) / 600000, [MidpointRounding]::AwayFromZero) * 10)" -and $ca5.ResetAt -eq $r5) "$($ca5 | ConvertTo-Json -Compress)"
-# a reset read a fraction of a second either side of the minute is one window, one key
-$caJit = foreach ($d in -0.9, 0.0, 0.9) {
-    $w = [pscustomobject]@{ label = '5h'; percent = 91; resetsAt = ((& $rnMs $r5) + [int64]($d * 1000)); limited = $false }
-    (Get-ChatqCheckpointArm (Get-ChatqUsageFigure @(& $rnUse @($w) 2 $false) 'claude' '' $rn) 90 $rn).Key
-}
-Check 'checkpoint arm: the reset jittering a second either side of the minute is the same key, so the chats told are not told again' (@($caJit | Select-Object -Unique).Count -eq 1 -and $caJit[0] -eq $ca5.Key) "$($caJit -join ' ')"
-$caW = & $caArm @((& $rnWin '5h' 50 $r5), (& $rnWin 'week' 93 $rw))
-$caHi = & $caArm @((& $rnWin '5h' 91 $r5), (& $rnWin 'week' 95 $rw))
-$caTie = & $caArm @((& $rnWin 'week' 92 $rw), (& $rnWin '5h' 92 $r5))
-Check 'checkpoint arm: the weekly window counts too, the higher percent wins, and a tie goes to the 5h window' (
-    $caW.Label -eq 'week' -and $caHi.Label -eq 'week' -and $caHi.Percent -eq 95 -and $caTie.Label -eq '5h') "$($caW.Label) $($caHi.Label) $($caTie.Label)"
-$caAt = & $caArm @((& $rnWin '5h' 90 $r5))
-$caUnder = & $caArm @((& $rnWin '5h' 89 $r5), (& $rnWin 'week' 89 $rw))
-$caLim = & $caArm @((& $rnWin '5h' 100 $r5), (& $rnWin 'week' 60 $rw))
-$caLimWk = & $caArm @((& $rnWin '5h' 100 $r5), (& $rnWin 'week' 92 $rw))
-Check 'checkpoint arm: the line itself arms, one under does not, and a window that is limited already is left to the one beside it' (
-    $caAt -and -not $caUnder -and -not $caLim -and $caLimWk.Label -eq 'week') "$caAt / $caUnder / $caLim / $($caLimWk.Label)"
-$caPast = & $caArm @((& $rnWin '5h' 95 $rn.AddMinutes(-1)))
-$caNow = & $caArm @((& $rnWin '5h' 95 $rn))
-$caNull = & $caArm @((& $rnWin '5h' 95 $null))
-$caModel = & $caArm @((& $rnWin 'Opus week' 99 $rw))
-Check 'checkpoint arm: a reset that is past, now or unknown, or a model''s own week, arms nothing' (-not $caPast -and -not $caNow -and -not $caNull -and -not $caModel) ''
-$caStale = & $caArm @((& $rnWin '5h' 95 $r5)) 90 2 $true
-$caOld = & $caArm @((& $rnWin '5h' 95 $r5)) 90 31
-$caNone = Get-ChatqCheckpointArm $null 90 $rn
-$caOther = Get-ChatqCheckpointArm (Get-ChatqUsageFigure @(& $rnUse @((& $rnWin '5h' 95 $r5)) 2 $false $null 'Codex') 'claude' '' $rn) 90 $rn
-Check 'checkpoint arm: no figure, a stale one, one over 30 minutes old or another provider''s arms nothing' (-not $caStale -and -not $caOld -and -not $caNone -and -not $caOther) ''
-
-# the note read back from a transcript (Get-ChatqCheckpointNote): the last one, not a side chat's, not an empty one,
-# cut at 2000 characters, and none once a typed prompt came after it
-$cnRec = { param($type, $text, $side = $false, $stamp = '2026-12-04T10:00:00.000Z')
-    $m = if ($type -eq 'assistant') { [ordered]@{ role = 'assistant'; content = @([ordered]@{ type = 'text'; text = $text }) } } else { [ordered]@{ role = 'user'; content = $text } }
-    [ordered]@{ type = $type; isSidechain = $side; timestamp = $stamp; message = $m } | ConvertTo-Json -Compress -Depth 6 }
-$cnFile = { param($name, $lines) $p = Join-Path $sb "cn-$name.jsonl"; [System.IO.File]::WriteAllText($p, ($lines -join "`n") + "`n", $utf8); $p }
-$cnMark = $script:ChatqCheckpointMark
-$cnOne = Get-ChatqCheckpointNote (& $cnFile 'one' @((& $cnRec 'user' 'go'), (& $cnRec 'assistant' "$cnMark`nTask: a`nNext: b" $false '2026-12-04T11:30:00.000Z'), (& $cnRec 'assistant' 'back to work')))
-Check 'checkpoint note: the text after the mark line, trimmed, with its timestamp' ($cnOne -and $cnOne.Text -ceq "Task: a`nNext: b" -and $cnOne.At -eq (ConvertTo-ChatqDate '2026-12-04T11:30:00.000Z')) "$($cnOne | ConvertTo-Json -Compress)"
-$cnMany = Get-ChatqCheckpointNote (& $cnFile 'many' @((& $cnRec 'user' 'go'), (& $cnRec 'assistant' "$cnMark`nfirst"), (& $cnRec 'assistant' "$cnMark`nsecond")))
-Check 'checkpoint note: of several, the last one wins' ($cnMany.Text -ceq 'second') "$($cnMany.Text)"
-$cnSide = Get-ChatqCheckpointNote (& $cnFile 'side' @((& $cnRec 'user' 'go'), (& $cnRec 'assistant' "$cnMark`nreal"), (& $cnRec 'assistant' "$cnMark`na side chat's" $true)))
-$cnSideOnly = Get-ChatqCheckpointNote (& $cnFile 'sideonly' @((& $cnRec 'user' 'go'), (& $cnRec 'assistant' "$cnMark`na side chat's" $true)))
-Check 'checkpoint note: a side chat''s is ignored' ($cnSide.Text -ceq 'real' -and -not $cnSideOnly) "$($cnSide.Text) / $cnSideOnly"
-$cnEmpty = Get-ChatqCheckpointNote (& $cnFile 'empty' @((& $cnRec 'user' 'go'), (& $cnRec 'assistant' "$cnMark`n  ")))
-$cnMid = Get-ChatqCheckpointNote (& $cnFile 'mid' @((& $cnRec 'user' 'go'), (& $cnRec 'assistant' "see $cnMark in the middle")))
-Check 'checkpoint note: an empty one, or the mark not at the start of the message, is none' (-not $cnEmpty -and -not $cnMid) ''
-$cnLong = Get-ChatqCheckpointNote (& $cnFile 'long' @((& $cnRec 'user' 'go'), (& $cnRec 'assistant' "$cnMark`n$('x' * 3000)")))
-Check 'checkpoint note: cut to 2000 characters, an ellipsis at the cut' ($cnLong.Text.Length -eq $script:ChatqCheckpointNoteMax -and $cnLong.Text.EndsWith($script:ChatqEllipsis)) "$($cnLong.Text.Length)"
-$cnStale = Get-ChatqCheckpointNote (& $cnFile 'stale' @((& $cnRec 'assistant' "$cnMark`nold"), (& $cnRec 'user' 'new prompt'), (& $cnRec 'assistant' 'ok')))
-$cnNone = Get-ChatqCheckpointNote (Join-Path $sb 'cn-nofile.jsonl')
-Check 'checkpoint note: a typed prompt after it makes it stale; no file is none' (-not $cnStale -and -not $cnNone) ''
-$cnCx = Get-ChatqContinuePrompt ([pscustomobject]@{ provider = 'codex'; path = (Join-Path $sb 'cn-one.jsonl') })
-Check 'the continue prompt: Codex, and a Claude chat with no note, send the plain text and no note time' (
-    $cnCx.Text -ceq $script:ChatqContinueText -and -not $cnCx.NoteAt -and (Get-ChatqContinuePrompt ([pscustomobject]@{ provider = 'claude'; path = (Join-Path $sb 'cn-nofile.jsonl') })).Text -ceq $script:ChatqContinueText) ''
-# the setting is not asked: with the checkpoint off a note already written is quoted all the same
-$cnClaude = Get-ChatqContinuePrompt ([pscustomobject]@{ provider = 'claude'; path = (Join-Path $sb 'cn-one.jsonl') })
-Check 'the continue prompt: a Claude chat with a note quotes it, the setting off or not, and says when it was written' (
-    -not (Get-ChatqCheckpoint) -and $cnClaude.NoteAt -and $cnClaude.Text -ceq "$($script:ChatqContinueText) The usage limit cut you off; this is the checkpoint note you wrote at $(Format-ChatqClockTime $cnClaude.NoteAt), before the cut-off:`n`nTask: a`nNext: b`n`nWork after the note may be half done - check the files and commands it names before you go on.") $cnClaude.Text
-# a note with no timestamp: no "at HH:mm", the rest as it was, and no NoteAt for the watcher's log line
-$cnNoAt = Get-ChatqContinuePrompt ([pscustomobject]@{ provider = 'claude'; path = (& $cnFile 'noat' @((& $cnRec 'user' 'go'), (& $cnRec 'assistant' "$cnMark`nTask: c" $false ''))) })
-Check 'the continue prompt: a note with no timestamp has no "at" and no NoteAt, and is still quoted' (
-    -not $cnNoAt.NoteAt -and $cnNoAt.Text -ceq "$($script:ChatqContinueText) The usage limit cut you off; this is the checkpoint note you wrote, before the cut-off:`n`nTask: c`n`nWork after the note may be half done - check the files and commands it names before you go on.") $cnNoAt.Text
-
+# parsed and the command line - the plugin put in place before the setting is
+# saved.
 $ckWas = Read-TestFile $script:ChatqConfigPath
 $ckPlugWas = Test-Path -LiteralPath (Get-ChatqAskPluginDir)
 # chatq-cli runs claude and looks for git itself: a claude of this section's
@@ -647,14 +428,12 @@ $env:CHATQ_CLAUDE = Join-Path $ckFakeDir 'claude.cmd'
 $ckBash = Join-Path $ckFakeDir 'bash.exe'
 [System.IO.File]::WriteAllText($ckBash, '')
 $env:CLAUDE_CODE_GIT_BASH_PATH = $ckBash
-# chatq writes the plugin from the exe, whose hooks are native whatever the engine word says
-$ckEngWas = $env:CHATQ_ENGINE_HOOKS
-$env:CHATQ_ENGINE_HOOKS = 'ps'
+# chatq writes the plugin from the exe, whose hooks are native
 try {
     $ckCfg = Get-ChatqConfig
     Set-ChatqProp $ckCfg 'usage' ([pscustomobject]@{ soonMinutes = 7 })
     Save-ChatqJson $script:ChatqConfigPath $ckCfg
-    $ckDir = $script:ChatqCheckpointDir
+    $ckDir = Join-Path $script:ChatqData 'checkpoint'
     $ckGate = Join-Path $ckDir 'gate'
     $ckHooksPath = Join-Path (Get-ChatqAskPluginDir) 'chatq-ask\hooks\hooks.json'
     $ckOn = @(chatq -Checkpoint 90 6>&1 | ForEach-Object { "$_" })
@@ -676,6 +455,21 @@ try {
     $env:CLAUDE_CODE_GIT_BASH_PATH = $ckBash
     $ckRefusedCfg = Get-ChatqCheckpoint
     $ckRefusedCli = @(Get-CkCalls).Count
+    # each value through chatq -Checkpoint itself: the percent it saved, or
+    # null for a refusal
+    $ckP = { param($t)
+        $said = (chatq -Checkpoint $t *>&1 | ForEach-Object { "$_" } | Out-String -Width 1000)
+        if ($said -like '*nothing changed*') { 'null' } elseif ($said -like '*checkpoint: at *') { "$(Get-ChatqCheckpoint)" } else { "odd: $said" }
+    }
+    $ckNo = @(foreach ($t in '49', '100', '9', '90.5', 'x', '', '5h=90') { & $ckP $t })
+    $ckNoCfg = Get-ChatqCheckpoint
+    $ckNoCli = @(Get-CkCalls).Count
+    $ckYes = @(foreach ($t in '90', '90%', '50', '99', ' 75 ') { & $ckP $t })
+    # "off" is no percent: it saves none, and takes the hook out again
+    $null = chatq -Checkpoint off *>&1
+    $ckYesOff = Get-ChatqCheckpoint
+    # on again, as the checks below found it
+    $null = chatq -Checkpoint 90 *>&1
     # off, then on again with the plugin failing: it stays off, the gate not made
     Clear-CkCalls
     $ckTold = Join-Path $ckDir 'told\5h-100\21111111-2222-4333-8444-555555555551'
@@ -698,14 +492,16 @@ try {
     $ckFailGate = Test-Path -LiteralPath $ckGate
 }
 finally {
-    [Environment]::SetEnvironmentVariable('CHATQ_ENGINE_HOOKS', $ckEngWas)
     $env:CHATQ_CLAUDE = $ckEnvWas.Claude
     $env:CLAUDE_CODE_GIT_BASH_PATH = $ckEnvWas.Bash
     $env:PATH = $ckEnvWas.Path
     Restore-TestFile $script:ChatqConfigPath $ckWas
-    Remove-Item -LiteralPath $script:ChatqCheckpointDir -Recurse -Force -EA SilentlyContinue
+    Remove-Item -LiteralPath (Join-Path $script:ChatqData 'checkpoint') -Recurse -Force -EA SilentlyContinue
     if (-not $ckPlugWas) { Remove-Item -LiteralPath (Get-ChatqAskPluginDir) -Recurse -Force -EA SilentlyContinue }
 }
+Check 'chatq -Checkpoint: 50 to 99, a % after it taken' (($ckYes -join ',') -eq '90,90,50,99,75') ($ckYes -join ' / ')
+Check 'chatq -Checkpoint: nothing half taken - 49, 100, 9, a fraction, text, off, nothing' (
+    ($ckNo -join ',') -eq 'null,null,null,null,null,null,null' -and $ckNoCfg -eq 90 -and $ckNoCli -eq 0 -and $null -eq $ckYesOff) "$($ckNo -join ' / ') | $ckNoCfg $ckNoCli $ckYesOff"
 Check 'chatq -Checkpoint 90 says what it does and where its hook is, and saves usage.checkpoint, the rest of usage as it was' (
     $ckOn[0].Trim() -eq 'checkpoint: at 90% of the 5h or weekly window, chats at work are asked for a handoff note, and the continue after the reset quotes it' -and
     $ckOn[1].Trim() -eq 'its hook is in the Claude Code plugin chatq-ask - new chats have it; reload a VS Code window for the chats open in it' -and
@@ -721,24 +517,21 @@ Check 'its hook: PostToolUse on every tool, 60 s, no status message, the bash ga
     $ckHooks.hooks.PermissionRequest[0].matcher -eq 'AskUserQuestion') ($ckHooks | ConvertTo-Json -Depth 6 -Compress)
 # the same hook with the hooks' decision native (native/SPEC.md 5.5.3): chatqd checkpoint-hook goes before the
 # launcher, the rest is the command as written above; the question hook beside it is the wrapper
-$ckNvOld = @{ E = $env:CHATQ_ENGINE_HOOKS; C = $env:CHATQ_CHATQD }
+$ckNvOld = $env:CHATQ_CHATQD
 $ckNvExe = Join-Path $sb 'ck-chatqd.exe'
 [System.IO.File]::WriteAllText($ckNvExe, 'not a real binary')
 try {
     $ckNv = & {
         function Invoke-ChatqNativePreflight { param($Exe, $Version) $null }
-        $env:CHATQ_ENGINE_HOOKS = 'native'; $env:CHATQ_CHATQD = $ckNvExe
+        $env:CHATQ_CHATQD = $ckNvExe
         Get-ChatqAskHooksBlock @{ Ask = $true; Checkpoint = $true; Any = $true }
     }
 }
-finally { [Environment]::SetEnvironmentVariable('CHATQ_ENGINE_HOOKS', $ckNvOld.E); [Environment]::SetEnvironmentVariable('CHATQ_CHATQD', $ckNvOld.C) }
+finally { [Environment]::SetEnvironmentVariable('CHATQ_CHATQD', $ckNvOld) }
 $ckNvCmd = [string]$ckNv.PostToolUse[0].hooks[0].command
-$ckPsWas = $env:CHATQ_ENGINE_HOOKS
-try {
-    $env:CHATQ_ENGINE_HOOKS = 'ps'
-    $ckPsCmd = [string](Get-ChatqAskHooksBlock @{ Ask = $true; Checkpoint = $true; Any = $true }).PostToolUse[0].hooks[0].command
-}
-finally { [Environment]::SetEnvironmentVariable('CHATQ_ENGINE_HOOKS', $ckPsWas) }
+# the same command where no chatqd is picked
+$ckPsCmd = & { function Select-ChatqNativeBinary { param($Ver, [switch]$NoStrike) [pscustomobject]@{ Exe = $null; Why = 'not in this check' } }
+    [string](Get-ChatqAskHooksBlock @{ Ask = $true; Checkpoint = $true; Any = $true }).PostToolUse[0].hooks[0].command }
 $ckNvX = "'" + $ckNvExe.Replace('\', '/').Replace("'", "'\''") + "'"
 $ckNvPart = "[ -x $ckNvX ] && /usr/bin/timeout 5 $ckNvX checkpoint-hook --root '$(([string]$script:ChatRoot).Replace('\', '/'))' --session `$s --sub `$a 2>/dev/null && exit 0; "
 Check 'its hook with the decision native: chatqd checkpoint-hook before the same PowerShell launcher, the question hook the wrapper' (
@@ -756,24 +549,9 @@ Check 'chatq -Checkpoint off with the plugin update failing: the setting off all
 Check 'an install that fails: "checkpoint stays off", the setting not saved, no gate' (
     $ckFail -eq 'checkpoint stays off - claude plugin install failed: Error: no network' -and -not $ckFailCfg -and -not $ckFailGate) "$ckFail / $ckFailCfg / $ckFailGate"
 Check 'chatq -Checkpoint is in the cheat sheet and in the chat one' (
-    (@(Write-ChatqCheatSheet 6>&1 | ForEach-Object { "$_" }) -join "`n") -like '*chatq -Checkpoint 90|off*' -and (@(chat 6>&1 | ForEach-Object { "$_" }) -join "`n") -like '*chatq -Checkpoint 90|off  near the usage limit*') ''
+    (@(Write-ChatqCheatSheet 6>&1 | ForEach-Object { "$_" }) -join "`n") -like '*chatq -Checkpoint 90|off*' -and (-not $suiteCli -or (@(chat 6>&1 | ForEach-Object { "$_" }) -join "`n") -like '*chatq -Checkpoint 90|off  near the usage limit*')) ''
 
-# the watcher's wait: one more time in Get-ChatqDueTime, never for a job sent now
-$rdJob = { param($id, $prov = 'claude', $sendNow = $false) [pscustomobject]@{ id = $id; provider = $prov; home = $null; notBefore = $null; deferUntil = $null; retryAt = $null; sendNow = $sendNow } }
-$Wr = New-ChatqWatchState
-$rdNone = Get-ChatqDueTime $Wr (& $rdJob 'rd1') $rn
-$Wr.reserve = @{ claude = @{ Until = $rn.AddHours(2); Why = 'keeps 20% of 5h' } }
-$rdHeld = Get-ChatqDueTime $Wr (& $rdJob 'rd1') $rn
-$rdSend = Get-ChatqDueTime $Wr (& $rdJob 'rd2' 'claude' $true) $rn
-$rdCodex = Get-ChatqDueTime $Wr (& $rdJob 'rd3' 'codex') $rn
-$rdPast = Get-ChatqDueTime $Wr (& $rdJob 'rd1') $rn.AddHours(3)
-$Wr.blocked['claude'] = [pscustomobject]@{ Until = $rn.AddHours(4); Type = 'five_hour'; Source = 'test' }
-$rdLimit = Get-ChatqDueTime $Wr (& $rdJob 'rd1') $rn
-Check 'the reserve is a time in Get-ChatqDueTime: its lane''s, not a job sent now, not another lane, not once it is over, and the latest of the times wins' (
-    $null -eq $rdNone -and $rdHeld -eq $rn.AddHours(2) -and $null -eq $rdSend -and $null -eq $rdCodex -and $null -eq $rdPast -and $rdLimit -eq $rn.AddHours(4).AddSeconds(60)) (
-    "$rdNone / $rdHeld / $rdSend / $rdCodex / $rdPast / $rdLimit")
-
-# what chatqlist says: the time and why, from the overlay's figure as the watcher reads it
+# what chatqlist says: the time and why, from the overlay's figure
 $rlJob = New-TestJob 'card redesign' 'wait for the reserve'
 $rlOvWas = Read-TestFile $script:ChatOverlayPath
 $rlReset = [DateTimeOffset]::new($now.Year, $now.Month, $now.Day, $now.Hour, $now.Minute, 0, $now.Offset).AddHours(3)
@@ -922,80 +700,6 @@ Check 'spare quota: the words for each wait' (
     (Format-ChatqSpareWhy @{ Kind = 'no-window'; Until = $rn } $rn) -eq 'waits for spare quota - no 5h window is open' -and
     (Format-ChatqSpareWhy @{ Kind = 'no-figure'; Until = $rn } $rn) -eq 'waits for spare quota - no fresh usage figure') ''
 
-# the watcher's wait: one more time in Get-ChatqDueTime - never for a job sent now, none for a soft look
-$Ws = New-ChatqWatchState
-$spDueNone = Get-ChatqDueTime $Ws (& $rdJob 'sp1') $rn
-$Ws.spare = @{ sp1 = @{ Until = $rn.AddMinutes(70); Kind = 'starts'; Soft = $false } }
-$spDueHeld = Get-ChatqDueTime $Ws (& $rdJob 'sp1') $rn
-$spDueSend = Get-ChatqDueTime $Ws (& $rdJob 'sp1' 'claude' $true) $rn
-$spDueOther = Get-ChatqDueTime $Ws (& $rdJob 'sp2') $rn
-$spDuePast = Get-ChatqDueTime $Ws (& $rdJob 'sp1') $rn.AddMinutes(71)
-$Ws.reserve = @{ claude = @{ Until = $rn.AddMinutes(90); Why = 'keeps 20% of 5h' } }
-$spDueLater = Get-ChatqDueTime $Ws (& $rdJob 'sp1') $rn
-Check 'spare quota is a time in Get-ChatqDueTime: its job''s, not one sent now, not another job, not once it is over, the latest of the times wins' (
-    $null -eq $spDueNone -and $spDueHeld -eq $rn.AddMinutes(70) -and $null -eq $spDueSend -and $null -eq $spDueOther -and $null -eq $spDuePast -and $spDueLater -eq $rn.AddMinutes(90)) (
-    "$spDueNone / $spDueHeld / $spDueSend / $spDueOther / $spDuePast / $spDueLater")
-
-# the watch loop's keep-awake: a spare job that only looks again (no figure, no open window) wakes
-# the loop at its time and holds the machine awake for nothing; one with a real start does hold it.
-# Only this job is seen, and every other call the loop makes is stubbed.
-$slFns = 'Get-ChatqJobs', 'Restore-ChatqWatchState', 'Repair-ChatqInterrupted', 'Test-ChatqHeldWaiting', 'Test-ChatqReplyOpen', 'Invoke-ChatqWatchAutoScan', 'Clear-ChatqStrayFiles',
-    'Update-ChatqBlock', 'Set-ChatqKeepAwake', 'Save-ChatqWatchState', 'Write-ChatqBoard', 'Write-ChatqWatchLog', 'Sync-ChatqAskHook', 'Invoke-ChatqReping', 'Get-ChatqReserveHolds',
-    'Get-ChatqSpareHolds', 'Send-ChatqUsageSoon', 'Wait-ChatqUntil', 'Invoke-ChatqPick'
-$slWas = @{}
-foreach ($k in $slFns) { $slWas[$k] = (Get-Item "function:$k").ScriptBlock }
-$slJob = New-TestJob 'card redesign' 'a spare job under the loop'
-$script:slId = [string]$slJob.id
-$script:slKeep = New-Object System.Collections.Generic.List[bool]
-$script:slWaits = New-Object System.Collections.Generic.List[datetime]
-$script:slPicks = 0
-$slRun = {
-    param($Hold)
-    $script:slHold = $Hold
-    $script:slKeep.Clear(); $script:slWaits.Clear(); $script:slPicks = 0
-    Invoke-ChatqWatchLoop -Foreground *> $null
-}
-try {
-    $slWasGet = $slWas['Get-ChatqJobs']
-    Set-Item function:Get-ChatqJobs { @(& $slWasGet | Where-Object { $_.id -eq $script:slId }) }
-    Set-Item function:Restore-ChatqWatchState { param($W) $false }
-    Set-Item function:Repair-ChatqInterrupted { }
-    Set-Item function:Test-ChatqHeldWaiting { $false }
-    Set-Item function:Test-ChatqReplyOpen { param($Cfg) $false }
-    Set-Item function:Invoke-ChatqWatchAutoScan { param($W) 0 }
-    Set-Item function:Clear-ChatqStrayFiles { @() }
-    Set-Item function:Update-ChatqBlock { param($W, $Job, [switch]$Force) }
-    Set-Item function:Set-ChatqKeepAwake { param([bool]$On) $script:slKeep.Add($On) }
-    Set-Item function:Save-ChatqWatchState { param($W) }
-    Set-Item function:Write-ChatqBoard { }
-    Set-Item function:Write-ChatqWatchLog { param([string]$Text) }
-    Set-Item function:Sync-ChatqAskHook { $null }
-    Set-Item function:Invoke-ChatqReping { $null }
-    Set-Item function:Get-ChatqReserveHolds { param($Jobs, $Now) @{} }
-    Set-Item function:Send-ChatqUsageSoon { param($W, $Queued) $null }
-    Set-Item function:Invoke-ChatqPick { param($W, $Job) $script:slPicks++ }
-    Set-Item function:Get-ChatqSpareHolds { param($Jobs, $Now) @{ $script:slId = $script:slHold } }
-    # the loop leaves through its stop path on the next pass
-    Set-Item function:Wait-ChatqUntil { param($At) $script:slWaits.Add($At); Set-Content -LiteralPath $script:ChatqStopPath -Value 'stop' -Encoding ASCII }
-    $slSoon = (Get-Date).AddMinutes(5)
-    & $slRun @{ Until = $slSoon; Kind = 'no-figure'; Soft = $true }
-    $slSoftKeep = @($script:slKeep); $slSoftWaits = @($script:slWaits); $slSoftPicks = $script:slPicks
-    $slStart = (Get-Date).AddMinutes(40)
-    & $slRun @{ Until = $slStart; Kind = 'starts'; Soft = $false }
-    $slHardKeep = @($script:slKeep); $slHardWaits = @($script:slWaits); $slHardPicks = $script:slPicks
-    Remove-Item -LiteralPath $script:ChatqStopPath -Force -EA SilentlyContinue
-}
-finally {
-    foreach ($k in $slWas.Keys) { Set-Item "function:$k" $slWas[$k] }
-}
-Check 'watch loop: a spare job that only looks again wakes the loop at that time, picks nothing, and holds the machine awake for nothing' (
-    $slSoftPicks -eq 0 -and $slSoftWaits.Count -eq 1 -and $slSoftWaits[0] -eq $slSoon -and $slSoftKeep.Count -ge 1 -and @($slSoftKeep | Where-Object { $_ }).Count -eq 0) (
-    "picks $slSoftPicks waits $($slSoftWaits -join ',') keep $($slSoftKeep -join ',')")
-Check 'watch loop: a spare job that waits for its last minutes to begin holds the machine awake, and the loop wakes within its 15 minutes of looking' (
-    $slHardPicks -eq 0 -and $slHardWaits.Count -eq 1 -and ($slHardWaits[0] - (Get-Date)).TotalMinutes -gt 13 -and ($slHardWaits[0] - (Get-Date)).TotalMinutes -le 15 -and
-    @($slHardKeep | Where-Object { $_ }).Count -ge 1) "picks $slHardPicks waits $($slHardWaits -join ',') keep $($slHardKeep -join ',')"
-$null = Remove-ChatqJob (Find-ChatqJob $slJob.id) 'test'
-
 # chatq ... -WhenSpare as typed: the minutes on the job, the lines said, Codex and an open job refused
 $spPass = Lock-Queue { chatq 'card redesign' -Prompt 'in the spare quota' -WhenSpare 45 *>&1 | ForEach-Object { "$_" } | Out-String -Width 300 }
 $spMade = @(Get-ChatqJobs | Where-Object { (Read-ChatqPrompt $_) -eq 'in the spare quota' })[0]
@@ -1026,7 +730,7 @@ Check 'chatq -WhenSpare outside 5 to 120, for a Codex chat, or beside a job numb
 Check 'chatq -WhenSpare is in the cheat sheet' ((@(Write-ChatqCheatSheet 6>&1 | ForEach-Object { "$_" }) -join "`n").Contains('-WhenSpare [30]')) ''
 foreach ($spX in @($spMade, $spMadeDef, $spMadeShort, $spMadeMid, $spMadeSplat)) { if ($spX) { $null = Remove-ChatqJob (Find-ChatqJob $spX.id) 'test' } }
 
-# chatusage: tokens per day and per project, from fake transcripts - a
+# chatusage: what the command prints, from fake transcripts - a
 # repeated message, a subagent's file, two days, two projects, a file and a
 # record from before the window
 $cuHome = Join-Path $sb 'usage-claude'
@@ -1055,28 +759,6 @@ Write-UsageFile $projA 'chat1\subagents\agent-1.jsonl' @(
     (New-UsageRecord 'msg_4' 'req_4' $cuNoon.AddMinutes(9) $projA 1, 2, 3, 4 -Side)) (Get-Date)
 Write-UsageFile $projA 'old.jsonl' @((New-UsageRecord 'msg_6' 'req_6' $cuNoon.AddDays(-20) $projA 800000, 1, 1, 1)) (Get-Date).AddDays(-20)
 Write-UsageFile $projM 'chat2.jsonl' @((New-UsageRecord 'msg_5' 'req_5' $cuNoon.AddMinutes(1) $projM 1000, 500, 0, 0)) (Get-Date)
-$cuDay = @(Get-ChatUsageHistory -Days 7 -Cwd $projA -Root $cuRoot)
-$cuToday = $cuDay | Where-Object { $_.Key -eq $cuNoon.ToString('yyyy-MM-dd') }
-$cuYest = $cuDay | Where-Object { $_.Key -eq $cuNoon.AddDays(-1).ToString('yyyy-MM-dd') }
-Check 'chatusage: two days, this project only, oldest first' ($cuDay.Count -eq 2 -and $cuDay[0].Key -eq $cuYest.Key) ($cuDay | Out-String)
-Check 'chatusage: today adds the repeat once, the subagent in, the notice out' (
-    $cuToday.Input -eq 111 -and $cuToday.Output -eq 57 -and $cuToday.CacheWrite -eq 1003 -and $cuToday.CacheRead -eq 2004 -and $cuToday.Turns -eq 3) ($cuToday | Out-String)
-Check 'chatusage: yesterday' ($cuYest.Input -eq 200 -and $cuYest.Output -eq 100 -and $cuYest.CacheWrite -eq 0 -and $cuYest.CacheRead -eq 5000 -and $cuYest.Turns -eq 1) ($cuYest | Out-String)
-$cuWide = @(Get-ChatUsageHistory -Days 30 -Cwd $projA -Root $cuRoot)
-Check 'chatusage: a longer window takes the older day in, and its old file' (
-    $cuWide.Count -eq 4 -and (($cuWide | Measure-Object Input -Sum).Sum -eq 809311)) (($cuWide | Out-String))
-$cuAll = @(Get-ChatUsageHistory -Days 7 -AllProjects -Cwd $projA -Root $cuRoot)
-Check 'chatusage: -AllProjects adds the other project' (($cuAll | Where-Object { $_.Key -eq $cuToday.Key }).Input -eq 1111) ($cuAll | Out-String)
-$cuProj = @(Get-ChatUsageHistory -Days 7 -ByProject -AllProjects -Cwd $projA -Root $cuRoot)
-Check 'chatusage: -ByProject names the folders, the larger first' (
-    $cuProj.Count -eq 2 -and $cuProj[0].Key -eq 'projA' -and $cuProj[0].Input -eq 311 -and $cuProj[0].CacheRead -eq 7004 -and $cuProj[0].Turns -eq 4 -and
-    $cuProj[1].Key -eq 'projA-Mobile' -and $cuProj[1].Output -eq 500 -and $cuProj[1].Turns -eq 1) ($cuProj | Out-String)
-$cuElse = @(Get-ChatUsageHistory -Days 7 -ByProject -Cwd (Join-Path $work 'nowhere') -Root $cuRoot)
-Check 'chatusage: a folder no tool knows gets every project' ($cuElse.Count -eq 2) ($cuElse | Out-String)
-Check 'chatusage: nothing under a missing root' (@(Get-ChatUsageHistory -Root (Join-Path $sb 'no-such-usage')).Count -eq 0)
-Check 'chatusage: counts read compact' (
-    (Format-ChatUsageCount 950) -eq '950' -and (Format-ChatUsageCount 12300) -eq '12.3k' -and (Format-ChatUsageCount 123456) -eq '123k' -and
-    (Format-ChatUsageCount 4100000) -eq '4.1M' -and (Format-ChatUsageCount 999999) -eq '1.0M' -and (Format-ChatUsageCount 0) -eq '0')
 if (-not $suiteCli) { Write-Host '  skip  chatusage: what the command prints - no -Cli <exe> given' -ForegroundColor Yellow }
 else {
 $cuHomeWas = $script:ChatClaudeHome
@@ -1092,26 +774,6 @@ Check 'chatusage: prints a line per day and a total, in compact counts' (
 Check 'chatusage: -Provider codex says it has no figures' ($cuCodex -like '*not read*' -and $cuCodex -notlike '*total*') $cuCodex
 Check 'chatusage: -AllProjects total takes both projects' ($cuNone -match 'total\s+1\.3k') $cuNone
 }
-Remove-Item -LiteralPath $cuHome -Recurse -Force -EA SilentlyContinue
-
-# chatusage: a file last written before the window is not opened even when
-# it holds a record inside it; a tool input with keys that differ only by
-# case (5.1's parser throws on it) still counts; -Days 1 is today only
-$cuHome = Join-Path $sb 'usage-claude2'
-$cuRoot = Join-Path $cuHome 'projects'
-$projU = Join-Path $work 'projU'
-Write-UsageFile $projU 'stale.jsonl' @((New-UsageRecord 'msg_s' 'req_s' $cuNoon $projU 700000, 1, 1, 1)) (Get-Date).AddDays(-20)
-$cuCase = (New-UsageRecord 'msg_c' 'req_c' $cuNoon.AddMinutes(2) $projU 30, 40, 50, 60).Replace('"content":', '"zz":{"a":1,"A":2},"content":')
-Write-UsageFile $projU 'fresh.jsonl' @(
-    $cuCase,
-    (New-UsageRecord 'msg_y' 'req_y' $cuNoon.AddDays(-1) $projU 5, 5, 5, 5)) (Get-Date)
-$cuStale = @(Get-ChatUsageHistory -Days 7 -Cwd $projU -Root $cuRoot)
-Check 'chatusage: a file written before the window is not opened' (
-    (($cuStale | Measure-Object Input -Sum).Sum -eq 35) -and $cuStale.Count -eq 2) ($cuStale | Out-String)
-Check 'chatusage: a tool input keyed a and A still counts' (
-    ($cuStale | Where-Object { $_.Key -eq $cuNoon.ToString('yyyy-MM-dd') }).CacheRead -eq 60) ($cuStale | Out-String)
-$cuOne = @(Get-ChatUsageHistory -Days 1 -Cwd $projU -Root $cuRoot)
-Check 'chatusage: -Days 1 is today only' ($cuOne.Count -eq 1 -and $cuOne[0].Input -eq 30) ($cuOne | Out-String)
 Remove-Item -LiteralPath $cuHome -Recurse -Force -EA SilentlyContinue
 
 # chatcache: when each chat's prompt cache runs out, from fake transcripts and
@@ -1155,11 +817,6 @@ function New-CacheChat([string]$Proj, [string]$Id, [string]$Title, [string[]]$Re
     $nl = if ($Crlf) { "`r`n" } else { "`n" }
     [System.IO.File]::WriteAllText($p, ($lines -join $nl) + $nl, $utf8)
     (Get-Item -LiteralPath $p).LastWriteTime = $Written
-}
-function Set-CacheSession([int]$ProcId, [string]$Id, [string]$Status, [string]$Cwd) {
-    $d = Join-Path $ccHome 'sessions'
-    $null = New-Item -ItemType Directory -Path $d -Force
-    [System.IO.File]::WriteAllText((Join-Path $d "$ProcId.json"), ([ordered]@{ pid = $ProcId; sessionId = $Id; cwd = $Cwd; status = $Status; kind = 'interactive'; startedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() } | ConvertTo-Json -Compress), $utf8)
 }
 $ccAgo = { param($m) $ccNow.AddMinutes(-$m) }
 $ccId = { param($n) ('cc{0:000000}-0000-4000-8000-{0:000000000000}' -f $n) }
@@ -1210,32 +867,11 @@ New-CacheChat $ccProj (& $ccId 18) 'Cache R long answer' @(
 # the sibling project
 New-CacheChat $ccOther (& $ccId 12) 'Cache other project' @((New-CacheReply (& $ccAgo 2) 9000 100 0 $ccOther)) (& $ccAgo 2)
 
+if (-not $suiteCli) { Write-Host '  skip  chatcache: what the command prints - no -Cli <exe> given' -ForegroundColor Yellow }
+else {
 $ccHomeWas = $script:ChatClaudeHome
-$ccAliveWas = $script:ChatqAliveSeam
-$ccSelWas = ${function:Select-ChatInProject}
 try {
     $script:ChatClaudeHome = $ccHome
-    $script:ChatqClockSeam = $ccNow
-    # the real session registry: F and N at work, A waiting on its user, and D's
-    # file naming a process that is gone (the alive seam says only 4801-4803 run)
-    $script:ChatqAliveSeam = { param($e) $e.Pid -in 4801, 4802, 4803 }
-    Set-CacheSession 4801 (& $ccId 6) 'busy' $ccProj
-    Set-CacheSession 4802 (& $ccId 1) 'waiting' $ccProj
-    Set-CacheSession 4803 (& $ccId 14) 'busy' $ccProj
-    Set-CacheSession 4899 (& $ccId 4) 'busy' $ccProj
-    $ccSt = @(Get-ChatCacheState -Cwd $ccProj)
-    $ccStAll = @(Get-ChatCacheState -Cwd $ccProj -AllProjects -Live @())
-    $ccStHour = @(Get-ChatCacheState -Cwd $ccProj -Hours 1 -Live @())
-    $script:ChatqClockSeam = $ccNow.AddMinutes(3)
-    $ccLater = @(Get-ChatCacheState -Cwd $ccProj -Live @())
-    $script:ChatqClockSeam = $ccNow
-    # a row whose When is no date: left out, the rest still listed
-    ${function:Select-ChatInProject} = {
-        param([object[]]$Rows, [switch]$AllProjects, [string]$Cwd)
-        @(& $ccSelWas $Rows -AllProjects:$AllProjects -Cwd $Cwd) + [pscustomobject]@{ Provider = 'claude'; Id = 'bad'; Title = 'Cache bad when'; Group = ''; Path = ''; When = 'not a date'; Hidden = $false }
-    }
-    $ccStBad = try { @(Get-ChatCacheState -Cwd $ccProj -Live @()) } catch { $_ }
-    ${function:Select-ChatInProject} = $ccSelWas
     Push-Location -LiteralPath $ccProj
     try {
         $ccOut = (chatcache 6>&1 | Out-String -Width 200)
@@ -1251,56 +887,7 @@ try {
     try { $ccOutCold = (chatcache 6>&1 | Out-String -Width 200) }
     finally { Pop-Location }
 }
-finally {
-    ${function:Select-ChatInProject} = $ccSelWas
-    $script:ChatqAliveSeam = $ccAliveWas
-    $script:ChatqClockSeam = $null
-    $script:ChatClaudeHome = $ccHomeWas
-}
-$ccBy = { param($rows, $n) @($rows | Where-Object { $_.Id -eq (& $ccId $n) })[0] }
-$ccA = & $ccBy $ccSt 1; $ccB = & $ccBy $ccSt 2; $ccC = & $ccBy $ccSt 3; $ccD = & $ccBy $ccSt 4; $ccE = & $ccBy $ccSt 5
-$ccF = & $ccBy $ccSt 6; $ccG = & $ccBy $ccSt 7; $ccH = & $ccBy $ccSt 8; $ccK = & $ccBy $ccSt 10; $ccL = & $ccBy $ccSt 11
-Check 'chatcache: a 5 min cache 3 min after its reply is warm with 2 min left, and the 100k it holds' (
-    $ccA.State -eq 'warm' -and $ccA.CacheKind -eq '5m' -and [Math]::Abs($ccA.Remaining.TotalSeconds - 120) -lt 1 -and $ccA.CachedTokens -eq 100000 -and
-    $ccA.Ttl.TotalMinutes -eq 5 -and [Math]::Abs(($ccA.ExpiresAt - $ccNow.AddMinutes(2)).TotalSeconds) -lt 1) ($ccA | Out-String)
-Check 'chatcache: a chat whose recent replies wrote the 1 h cache keeps that TTL when the last only read - 42 min left' (
-    $ccB.State -eq 'warm' -and $ccB.CacheKind -eq '1h' -and [Math]::Abs($ccB.Remaining.TotalSeconds - 2520) -lt 1 -and $ccB.CachedTokens -eq 50000) ($ccB | Out-String)
-Check 'chatcache: a last reply that wrote the 1 h cache is 1 h - 50 min left' (
-    $ccC.State -eq 'warm' -and $ccC.CacheKind -eq '1h' -and [Math]::Abs($ccC.Remaining.TotalSeconds - 3000) -lt 1 -and $ccC.CachedTokens -eq 23000) ($ccC | Out-String)
-Check 'chatcache: past its TTL is cold with what a resume sends again; over an hour is cold unopened' (
-    $ccD.State -eq 'cold' -and $ccD.CachedTokens -eq 7000 -and $ccD.Remaining -eq [TimeSpan]::Zero -and $ccE.State -eq 'cold' -and $null -eq $ccE.CachedTokens) "$($ccD | Out-String) $($ccE | Out-String)"
-Check 'chatcache: a chat at work is busy, though its cache would be cold; a session that waits on you is not' (
-    $ccF.State -eq 'busy' -and $ccF.CachedTokens -eq 30500 -and $ccA.State -eq 'warm') ($ccF | Out-String)
-Check 'chatcache: a subagent''s reply and a limit notice after the last real reply are not read' (
-    $ccG.State -eq 'warm' -and $ccG.CacheKind -eq '5m' -and $ccG.CachedTokens -eq 70500 -and [Math]::Abs($ccG.Remaining.TotalSeconds - 60) -lt 1) ($ccG | Out-String)
-Check 'chatcache: a reply that cached nothing is cold; a chat over a day old is not listed' (
-    $ccH.State -eq 'cold' -and $ccH.CachedTokens -eq 0 -and $null -eq (& $ccBy $ccSt 9)) "$($ccH | Out-String)"
-Check 'chatcache: a tool input keyed a and A, and a reply behind a long record, are read all the same' (
-    $ccK.State -eq 'warm' -and $ccK.CachedTokens -eq 60800 -and $ccL.State -eq 'warm' -and $ccL.CachedTokens -eq 80100 -and [Math]::Abs($ccL.Remaining.TotalSeconds - 240) -lt 1) "$($ccK | Out-String) $($ccL | Out-String)"
-$ccM = & $ccBy $ccSt 13; $ccN = & $ccBy $ccSt 14; $ccO = & $ccBy $ccSt 15; $ccP = & $ccBy $ccSt 16; $ccQ = & $ccBy $ccSt 17; $ccR = & $ccBy $ccSt 18
-Check 'chatcache: 25 replies that only read, after a 1 h write, keep the chat on the 1 h cache - 43 min left' (
-    $ccM.State -eq 'warm' -and $ccM.CacheKind -eq '1h' -and $ccM.CachedTokens -eq 60000 -and [Math]::Abs($ccM.Remaining.TotalSeconds - 2580) -lt 1) ($ccM | Out-String)
-Check 'chatcache: a CRLF transcript read off the text is read all the same' (
-    $ccQ.State -eq 'warm' -and $ccQ.CacheKind -eq '1h' -and $ccQ.CachedTokens -eq 40500 -and [Math]::Abs($ccQ.Remaining.TotalSeconds - 3480) -lt 1) ($ccQ | Out-String)
-Check 'chatcache: a long answer counts from its request - sent 3 min ago, written 1 min ago, 2 min left, not 4' (
-    $ccR.State -eq 'warm' -and $ccR.CacheKind -eq '5m' -and [Math]::Abs($ccR.Remaining.TotalSeconds - 120) -lt 1 -and $ccR.CachedTokens -eq 32000 -and
-    [Math]::Abs(($ccR.LastAt - $ccNow.AddMinutes(-1)).TotalSeconds) -lt 1) ($ccR | Out-String)
-Check 'chatcache: a reply exactly its TTL old is cold; one 59 min old is opened for its size, one past an hour is not' (
-    $ccO.State -eq 'cold' -and $ccO.Remaining -eq [TimeSpan]::Zero -and $ccO.CachedTokens -eq 5000 -and
-    $ccP.State -eq 'cold' -and $ccP.CachedTokens -eq 10000 -and $null -eq $ccE.CachedTokens) "$($ccO | Out-String) $($ccP | Out-String)"
-Check 'chatcache: a chat at work with no reply in its transcript is busy with no size and no cache kind' (
-    $ccN.State -eq 'busy' -and $null -eq $ccN.CachedTokens -and $null -eq $ccN.CacheKind -and $ccN.Remaining -eq [TimeSpan]::Zero) ($ccN | Out-String)
-Check 'chatcache: the session registry is read for real - a dead process''s busy entry and a waiting one do not make a chat busy' (
-    $ccD.State -eq 'cold' -and $ccA.State -eq 'warm' -and $ccF.State -eq 'busy') ''
-Check 'chatcache: -Hours narrows the list, and a row with no date is left out without stopping it' (
-    $null -ne (& $ccBy $ccStHour 16) -and $null -eq (& $ccBy $ccStHour 5) -and $ccStBad -isnot [System.Management.Automation.ErrorRecord] -and
-    @($ccStBad).Count -eq 16 -and @($ccStBad | Where-Object { $_.Title -like '*bad when' }).Count -eq 0) "$(@($ccStBad).Count) $($ccStBad | Out-String)"
-$ccOrder = (@($ccSt | ForEach-Object { $_.Title.Substring(6, 1) }) -join ',')
-Check 'chatcache: busy first, warm by time left, then cold newest first - this project only' (
-    $ccOrder -eq 'F,N,G,A,R,K,L,B,M,C,Q,H,O,D,P,E' -and @($ccSt | Where-Object { $_.Title -like '*other project' }).Count -eq 0 -and @($ccStAll | Where-Object { $_.Title -like '*other project' }).Count -eq 1) $ccOrder
-$ccLaterWarm = (@($ccLater | Where-Object { $_.State -eq 'warm' } | ForEach-Object { $_.Title.Substring(6, 1) }) -join ',')
-Check 'chatcache: three minutes on, the 5 min caches are cold (K runs out that very second) and the later ones still warm' (
-    $ccLaterWarm -eq 'L,B,M,C,Q' -and @($ccLater | Where-Object { $_.State -eq 'cold' }).Count -eq 11) $ccLaterWarm
+finally { $script:ChatClaudeHome = $ccHomeWas }
 # chatcache runs in chatq-cli, on the machine's clock and process table: a chat
 # at work (F and N, cold here) is the vector cli-cache's and cmd::cache's
 Check 'chatcache: lists the warm ones with time left, cache and size, soonest first, and counts the cold' (
@@ -1313,8 +900,9 @@ Check 'chatcache -AllProjects adds the other project' ($ccOutAll -like '*Cache o
 Check 'chatcache -Provider codex says it is not covered and lists nothing' ($ccCodex -like '*Codex is not covered*' -and $ccCodex -notlike '*warm*' -and $ccCodex -notlike '*cold*') $ccCodex
 Check 'chatcache: where nothing is warm it says so and counts the cold' (
     $ccOutCold -like '*no chat has a warm cache*' -and $ccOutCold -match '(?m)^  1 cold - ') $ccOutCold
+}
 Check 'chatcache is on the cheat sheet, has help, and the lazy shell has a stand-in for it' (
-    (chat *>&1 | Out-String -Width 300).Contains('chatcache [-AllProjects]') -and (Get-Help chatcache).Synopsis -like 'Which chats*prompt cache*' -and 'chatcache' -in $script:ChatShellCommands) ''
+    (-not $suiteCli -or (chat *>&1 | Out-String -Width 300).Contains('chatcache [-AllProjects]')) -and (Get-Help chatcache).Synopsis -like 'Which chats*prompt cache*' -and 'chatcache' -in $script:ChatShellCommands) ''
 Remove-Item -LiteralPath $ccHome -Recurse -Force -EA SilentlyContinue
 
 # chatchanges: the files each turn of a chat changed, from fake transcripts -
@@ -1397,45 +985,26 @@ $null = New-Item -ItemType Directory -Path (Split-Path $tcSub -Parent) -Force
             (New-TcCall 'toolu_s1' 'Edit' ([ordered]@{ file_path = $tcA; old_string = 'g'; new_string = 'h' }) 26 -Side)) -join "`n") + "`n", $utf8)
 [System.IO.File]::WriteAllText((Join-Path (Split-Path $tcSub -Parent) 'journal.jsonl'), '{"event":"x","name":"Edit"}' + "`n", $utf8)
 
-$tc = @(Get-ChatTurnChanges -Path $tcPath)
-Check 'chatchanges: only the turns that changed files, numbered among all, and a command''s echo is no turn' (
-    $tc.Count -eq 3 -and ($tc.Turn -join ',') -eq '1,3,4') ($tc | Out-String)
-Check 'chatchanges: a turn''s header is the first line of the prompt, and its time' (
-    $tc[0].Prompt -eq 'add the parser' -and $tc[2].Prompt -eq 'ship it' -and
-    [Math]::Abs(($tc[0].At - $tcBase.ToLocalTime().AddMinutes(1)).TotalSeconds) -lt 2) "$($tc[0].Prompt) / $($tc[0].At)"
-$tcF1 = @($tc[0].Files)
-Check 'chatchanges: turn one - a refused edit is not counted, Write created a file, MultiEdit counts its edits, in first-edit order' (
-    ($tcF1.Path -join ',') -eq 'src/a.ps1,docs/new.md,src/b.ps1' -and $tcF1[0].Edits -eq 1 -and -not $tcF1[0].Created -and
-    $tcF1[1].Edits -eq 1 -and $tcF1[1].Created -and $tcF1[2].Edits -eq 3 -and $tc[0].Edits -eq 5) ($tcF1 | Out-String)
-$tcF3 = @($tc[1].Files)
-Check 'chatchanges: turn three - a prompt with a reminder beside it, a call written twice counts once, the subagent''s edit is in and marked' (
-    ($tcF3.Path -join ',') -eq "src/a.ps1,src/c.ps1,nb/x.ipynb,$tcOut" -and $tcF3[0].Edits -eq 2 -and $tcF3[0].ByAgent -eq 1 -and
-    -not $tcF3[1].Created -and $tcF3[1].Edits -eq 1 -and $tcF3[2].Edits -eq 1 -and $tcF3[3].FullPath -eq $tcOut.Replace('/', '\') -and $tc[1].Edits -eq 5) ($tcF3 | Out-String)
-$tcF4 = @($tc[2].Files)
-Check 'chatchanges: one file under two spellings of its path is one - created, then edited - and a record 5.1 cannot parse still counts' (
-    ($tcF4.Path -join ',') -eq 'docs/new2.md,src/b.ps1' -and $tcF4[0].Created -and $tcF4[0].Edits -eq 2 -and $tcF4[1].Edits -eq 1) ($tcF4 | Out-String)
-$tcLast = @(Get-ChatTurnChanges -Path $tcPath -Turns 2)
-$tcSince = @(Get-ChatTurnChanges -Path $tcPath -Since $tcBase.ToLocalTime().AddMinutes(15))
-$tcNoAg = @(Get-ChatTurnChanges -Path $tcPath -NoAgents)
-$tcElse = @(Get-ChatTurnChanges -Path $tcPath -Root (Join-Path $work 'elsewhere'))
-Check 'chatchanges: -Turns keeps the last ones, -Since those from then, -NoAgents leaves the subagent out, another -Root makes paths whole' (
-    ($tcLast.Turn -join ',') -eq '3,4' -and ($tcSince.Turn -join ',') -eq '3,4' -and
-    $tcNoAg[1].Files[0].Edits -eq 1 -and $tcNoAg[1].Files[0].ByAgent -eq 0 -and $tcElse[0].Files[0].Path -eq ($tcA.Replace('\', '/'))) "$($tcLast.Turn -join ',') / $($tcSince.Turn -join ',')"
-Check 'chatchanges: a transcript that is not there gives nothing' (@(Get-ChatTurnChanges -Path (Join-Path $sb 'no-such-chat.jsonl') -Root $tcProj).Count -eq 0)
-
 $tcWas = $PWD.Path
 try {
     Set-Location -LiteralPath $tcProj
-    $tcOut1 = (chatchanges 6>&1 | Out-String -Width 200)
-    $tcOut2 = (chatchanges 'Changes ledger' -Turns 1 6>&1 | Out-String -Width 200)
-    $tcOut3 = (chatchanges 'Changes ledger' -Since 10m 6>&1 | Out-String -Width 200)
-    $tcOut4 = (chatchanges 'Changes ledger' -Since 12h 6>&1 | Out-String -Width 200)
-    $tcOut5 = (chatchanges -Since soon 6>&1 | Out-String -Width 200)
-    $tcOut6 = (chatchanges 'Codex gitignore thread' 6>&1 | Out-String -Width 200)
+    if ($suiteCli) {
+        $tcOut1 = (chatchanges 6>&1 | Out-String -Width 200)
+        $tcOut2 = (chatchanges 'Changes ledger' -Turns 1 6>&1 | Out-String -Width 200)
+        $tcOut3 = (chatchanges 'Changes ledger' -Since 10m 6>&1 | Out-String -Width 200)
+        $tcOut4 = (chatchanges 'Changes ledger' -Since 12h 6>&1 | Out-String -Width 200)
+        $tcOut5 = (chatchanges -Since soon 6>&1 | Out-String -Width 200)
+        $tcOut6 = (chatchanges 'Codex gitignore thread' 6>&1 | Out-String -Width 200)
+    }
+    # the completer reads the index, which the chatchanges run above brings up
+    # to date only where there is a chatq-cli
+    Sync-ChatIndex
     $tcTabOut = @((TabExpansion2 -inputScript 'chatchanges Chang' -cursorColumn 17).CompletionMatches | ForEach-Object CompletionText)
 }
 finally { Set-Location -LiteralPath $tcWas }
 $tcDot = [regex]::Escape($script:ChatqDot)
+if (-not $suiteCli) { Write-Host '  skip  chatchanges: what the command prints - no -Cli <exe> given' -ForegroundColor Yellow }
+else {
 Check 'chatchanges: with no target, the newest Claude chat of this project - its turns, each file with its count' (
     $tcOut1 -match "(?m)^  Changes ledger  $tcDot  3 turns with file changes\s*$" -and
     $tcOut1 -match '(?m)^  \d\d-\d\d \d\d:\d\d  add the parser\s*$' -and $tcOut1 -match '(?m)^  \d\d-\d\d \d\d:\d\d  ship it\s*$' -and
@@ -1450,9 +1019,11 @@ Check 'chatchanges -Since says so when nothing changed in that time, and takes e
     $tcOut3 -like '*0 turns with file changes*' -and $tcOut3 -like '*no file changes recorded in that time*' -and $tcOut4 -like '*3 turns with file changes*') "$tcOut3 / $tcOut4"
 Check 'chatchanges refuses a -Since it cannot read, in one line' ($tcOut5 -match "^\s*-Since 'soon': use 1d, 12h, 90m or a time like 09:00\s*$") $tcOut5
 Check 'chatchanges: a Codex chat says it is not read yet' ($tcOut6 -like '*Codex chats not yet*') $tcOut6
+}
 Check 'chatchanges is on the cheat sheet, has help, completes a title, and the lazy shell has a stand-in for it' (
-    (chat *>&1 | Out-String -Width 300).Contains('chatchanges ["title"]') -and (Get-Help chatchanges).Synopsis -like 'The files each turn*' -and
+    (-not $suiteCli -or (chat *>&1 | Out-String -Width 300).Contains('chatchanges ["title"]')) -and (Get-Help chatchanges).Synopsis -like 'The files each turn*' -and
     ($tcTabOut -join ',') -like "*Changes ledger*" -and 'chatchanges' -in $script:ChatShellCommands) ($tcTabOut -join ',')
+if ($suiteCli) {
 $tcOut7 = ''
 try {
     Set-Location -LiteralPath $tcProj
@@ -1462,76 +1033,6 @@ finally { Set-Location -LiteralPath $tcWas }
 Check 'chatchanges -Since with -Turns keeps the count, and says how many earlier turns are left' (
     $tcOut7 -match "  $tcDot  2 turns with" -and $tcOut7 -notlike '*add the parser*' -and $tcOut7 -match '(?m)^  \+ 1 earlier turn changed files') $tcOut7
 
-# a second chat: calls that failed (a Write, a MultiEdit), calls and results
-# 5.1's parser cannot read (keys that differ only by case), two calls in one
-# record, an edit before the first prompt and one after the last, and a turn
-# that goes on past the -Since asked for
-$tcId2 = '19191919-1919-4191-9191-191919191919'
-$tcCk = '"zz":{"a":1,"A":2},"content":'
-function Add-TcCk([string]$Json) { $Json.Replace('"content":', $tcCk) }
-$tcNew3 = Join-Path $tcProj 'docs\new3.md'
-$tcTwo = ConvertTo-NodeJson ([ordered]@{ parentUuid = $null; isSidechain = $false; type = 'assistant'
-        message = [ordered]@{ role = 'assistant'; content = @(
-                [ordered]@{ type = 'tool_use'; id = 'toolu_d1'; name = 'Edit'; input = [ordered]@{ file_path = $tcA; old_string = 'a'; new_string = 'b' } },
-                [ordered]@{ type = 'tool_use'; id = 'toolu_d2'; name = 'Edit'; input = [ordered]@{ file_path = $tcB; old_string = 'a'; new_string = 'b' } }) }
-        uuid = [guid]::NewGuid().ToString(); timestamp = (& $tcAt 13); cwd = $tcProj; sessionId = $tcSid })
-$tcMulti = { param($n) [ordered]@{ file_path = $tcB; edits = @(1..$n | ForEach-Object { [ordered]@{ old_string = "o$_"; new_string = "n$_" } }) } }
-$tcLines2 = @(
-    (New-TcCall 'toolu_e0' 'Edit' ([ordered]@{ file_path = $tcA; old_string = 'a'; new_string = 'b' }) -2),
-    (New-TcUser 'first try' 1),
-    (New-TcCall 'toolu_f1' 'Write' ([ordered]@{ file_path = $tcNew3; content = 'x' }) 2),
-    (New-TcResult 'toolu_f1' 'Permission denied' 2 -Err),
-    (New-TcCall 'toolu_f2' 'MultiEdit' (& $tcMulti 3) 3),
-    (New-TcResult 'toolu_f2' 'String not found' 3 -Err),
-    (New-TcUser 'second try' 10),
-    (Add-TcCk (New-TcCall 'toolu_g1' 'Write' ([ordered]@{ file_path = $tcNew3; content = 'x' }) 11)),
-    (Add-TcCk (New-TcResult 'toolu_g1' 'File created successfully at: docs/new3.md' 11)),
-    (Add-TcCk (New-TcCall 'toolu_g2' 'MultiEdit' (& $tcMulti 4) 12)),
-    (Add-TcCk (New-TcCall 'toolu_g3' 'MultiEdit' ([ordered]@{ file_path = $tcC; edits = @([ordered]@{ old_string = 'p'; new_string = 'q' }, [ordered]@{ old_string = 'r'; new_string = 's' }) }) 12)),
-    (Add-TcCk (New-TcResult 'toolu_g3' 'Edit failed' 12 -Err)),
-    $tcTwo,
-    (Add-TcCk (New-TcUser 'third try' 20)),
-    (Add-TcCk (New-TcCall 'toolu_h1' 'Edit' ([ordered]@{ file_path = $tcC; old_string = 'a'; new_string = 'b' }) 21))
-)
-$tcPath2 = Join-Path (Split-Path $tcPath -Parent) "$tcId2.jsonl"
-[System.IO.File]::WriteAllText($tcPath2, ($tcLines2 -join "`n") + "`n", $utf8)
-$tc2 = @(Get-ChatTurnChanges -Path $tcPath2)
-Check 'chatchanges: a Write and a MultiEdit that failed are not changes, and a call before the first prompt is in no turn' (
-    ($tc2.Turn -join ',') -eq '2,3' -and @($tc2[0].Files | Where-Object { $_.Path -eq 'src/a.ps1' }).Edits -eq 1) ($tc2 | Out-String)
-$tcG = @($tc2[0].Files)
-Check 'chatchanges: unparsable lines are read by text - the call, its created result, MultiEdit''s edits, a failed one left out, two calls in one record' (
-    ($tcG.Path -join ',') -eq 'docs/new3.md,src/b.ps1,src/a.ps1' -and $tcG[0].Created -and $tcG[0].Edits -eq 1 -and
-    $tcG[1].Edits -eq 5 -and $tcG[2].Edits -eq 1 -and $tc2[0].Edits -eq 7) ($tcG | Out-String)
-Check 'chatchanges: a prompt on a line that cannot be parsed is still a turn, and an edit after the last prompt is its own' (
-    $tc2[1].Prompt -eq 'third try' -and ($tc2[1].Files.Path -join ',') -eq 'src/c.ps1') ($tc2 | Out-String)
-# -Since between two edits of a turn that began before it: that turn is kept,
-# with the edits made since
-$tcMid = @(Get-ChatTurnChanges -Path $tcPath2 -Since $tcBase.ToLocalTime().AddMinutes(12.5))
-Check 'chatchanges -Since: a turn that began earlier but went on past it is listed with only the edits since' (
-    ($tcMid.Turn -join ',') -eq '2,3' -and ($tcMid[0].Files.Path -join ',') -eq 'src/a.ps1,src/b.ps1' -and $tcMid[0].Files[1].Edits -eq 1 -and $tcMid[0].Edits -eq 2) ($tcMid | Out-String)
-
-# a third: a paste of over 2 MB (5.1's parser stops there) as the first prompt
-# - its cwd lies past the first 64 KB - then a big Write and a big MultiEdit
-$tcId3 = '1a1a1a1a-1a1a-41a1-a1a1-1a1a1a1a1a1a'
-$tcBigText = 'x' * 2300000
-$tcBlk = 'y' * 200000
-$tcNew4 = Join-Path $tcProj 'docs\new4.md'
-$tcLines3 = @(
-    (New-TcUser 'PLACEHOLDER' 1).Replace('PLACEHOLDER', "big paste\n$tcBigText"),
-    (New-TcCall 'toolu_k1' 'Write' ([ordered]@{ file_path = $tcNew4; content = 'PLACEHOLDER' }) 2).Replace('PLACEHOLDER', $tcBigText),
-    (New-TcResult 'toolu_k1' 'File created successfully at: docs/new4.md' 2),
-    (New-TcCall 'toolu_k2' 'MultiEdit' ([ordered]@{ file_path = $tcB; edits = @(1..12 | ForEach-Object { [ordered]@{ old_string = "o$_"; new_string = 'PLACEHOLDER' } }) }) 3).Replace('PLACEHOLDER', $tcBlk)
-)
-$tcPath3 = Join-Path (Split-Path $tcPath -Parent) "$tcId3.jsonl"
-[System.IO.File]::WriteAllText($tcPath3, ($tcLines3 -join "`n") + "`n", $utf8)
-$tcRoot3 = Get-ChatTurnRoot $tcPath3
-$tc3 = @(Get-ChatTurnChanges -Path $tcPath3)
-Check 'chatchanges: a cwd past the first 64 KB is found, so paths still come out relative' (
-    $tcRoot3 -ieq $tcProj -and ($tc3.Files.Path -join ',') -eq 'docs/new4.md,src/b.ps1') "$tcRoot3 / $($tc3.Files.Path -join ',')"
-Check 'chatchanges: a prompt over 2 MB is still a turn, and a big MultiEdit still counts every edit' (
-    $tc3.Count -eq 1 -and $tc3[0].Prompt -eq 'big paste' -and $tc3[0].Files[0].Created -and $tc3[0].Files[1].Edits -eq 12) ($tc3 | Out-String)
-
+}
 Remove-Item -LiteralPath $tcPath -Force -EA SilentlyContinue
-Remove-Item -LiteralPath $tcPath2 -Force -EA SilentlyContinue
-Remove-Item -LiteralPath $tcPath3 -Force -EA SilentlyContinue
 Remove-Item -LiteralPath (Join-Path (Split-Path $tcPath -Parent) $tcId) -Recurse -Force -EA SilentlyContinue

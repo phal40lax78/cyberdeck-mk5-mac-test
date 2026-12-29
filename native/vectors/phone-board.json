@@ -1,4 +1,5 @@
 {
+  "frozen": "1.6.48",
   "about": "Get-ChatqPhoneBoardAnswer (src/phone-board.ps1) over a fresh data/overlay.json at 2026-10-15T12:00:00Z in UTC, en-US. files are written under a scratch folder (%ROOT% in their text is that folder, %SLUG% the project slug of %ROOT%/work, data/x is its data folder) and dirs made there; claude/ is the chats' config dir. The answer: body with each handle as the key it stands for, ts 0 and host %HOST%; picks, by key, each record registered without at and expires, until in seconds past now, and handle where data/replies.json had it already. Paths are written with /.",
   "cases": [
     {

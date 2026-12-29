@@ -627,3 +627,50 @@ mod tests {
         drop(held);
     }
 }
+
+#[cfg(test)]
+mod stuck_cmd_tests {
+    use super::*;
+
+    /// A file that cannot be taken is left and said once; the first look
+    /// that can takes it.
+    #[test]
+    fn an_overlay_cmd_that_cannot_be_taken_is_said_once_and_taken_later() {
+        let data = crate::host::test_data()
+            .join("collect-host-cmd-stuck")
+            .join("data");
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(&data).unwrap();
+        let paths = OverlayPaths::from_data(&data.to_string_lossy());
+        let now = chrono::Utc::now();
+        std::fs::write(paths.cmd(), format!("{} refresh\n", utc_stamp(now))).unwrap();
+        // a folder where the file is taken to, so that no rename lands
+        let mut take = paths.cmd().into_os_string();
+        take.push(format!(".{}", std::process::id()));
+        let take = std::path::PathBuf::from(take);
+        std::fs::create_dir_all(take.join("x")).unwrap();
+
+        let mut cmds = Commands::default();
+        let mut said = Vec::new();
+        let look = |c: &mut Commands, said: &mut Vec<String>| {
+            c.take(&paths, now.timestamp_millis(), Flavour::Core, &mut |l| {
+                said.push(l)
+            })
+        };
+        for _ in 0..2 {
+            assert!(look(&mut cmds, &mut said).is_empty());
+            assert!(!cmds.waiting(&paths), "no wake for it");
+        }
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(
+            said[0].starts_with("overlay-cmd cannot be taken"),
+            "{said:?}"
+        );
+        assert!(paths.cmd().is_file(), "left");
+
+        std::fs::remove_dir_all(&take).unwrap();
+        assert_eq!(look(&mut cmds, &mut said), ["refresh"]);
+        assert!(!paths.cmd().exists());
+        assert_eq!(said.len(), 1, "{said:?}");
+    }
+}

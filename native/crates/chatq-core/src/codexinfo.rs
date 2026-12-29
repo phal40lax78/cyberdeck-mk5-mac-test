@@ -333,6 +333,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_sandbox_sticks_only_between_two_known_words_that_differ() {
+        assert!(sandbox_sticks("read-only", "danger-full-access"));
+        assert!(sandbox_sticks("danger-full-access", "read-only"));
+        assert!(!sandbox_sticks("read-only", "read-only"));
+        // a chat whose own is not known, or none picked
+        assert!(!sandbox_sticks("", "workspace-write"));
+        assert!(!sandbox_sticks("read-only", ""));
+        // a word that is no sandbox
+        assert!(!sandbox_sticks("read-only", "gpt-5.6"));
+        assert!(!sandbox_sticks("gpt-5.6", "read-only"));
+    }
+
+    #[test]
     fn a_sandbox_word_is_one_codex_takes_or_workspace_write_with_the_word_kept() {
         let word =
             |v: &str| convert_codex_sandbox(v).map(|(s, u)| (s, u.as_deref().map(str::to_string)));

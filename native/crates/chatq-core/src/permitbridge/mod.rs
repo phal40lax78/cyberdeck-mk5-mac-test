@@ -607,4 +607,38 @@ mod tests {
             fields: vec![("answer".into(), json!("failed"))],
         }));
     }
+
+    #[test]
+    fn a_bridge_with_a_device_key_says_so_in_its_request() {
+        let now = chrono::Utc
+            .with_ymd_and_hms(2026, 10, 15, 12, 0, 0)
+            .unwrap();
+        let cfg = permitrun::config(&json!({}), Flavour::Core);
+        let here = Where {
+            home: "C:\\Users\\nobody".into(),
+            cwd: "C:\\w".into(),
+            machine: "pc".into(),
+        };
+        let rid = || "r".to_string();
+        let env = Env {
+            version: "1",
+            fl: Flavour::Core,
+            now,
+            data: "C:\\w\\data",
+            here: &here,
+            rid: &rid,
+        };
+        let line = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"decide","arguments":{"tool_name":"Bash","input":{"command":"ls"},"tool_use_id":"t"}}}"#;
+        for key in [true, false] {
+            let mut st = State::new("j", "r", 0, &cfg);
+            st.device_key = key;
+            let out = request(line, &mut st, &env);
+            let text = out.effects.iter().find_map(|e| match e {
+                Effect::Write { text, .. } => Some(text),
+                _ => None,
+            });
+            let req: Value = serde_json::from_str(text.expect("a request written")).unwrap();
+            assert_eq!(req.get("deviceKey"), key.then_some(&json!(true)), "{key}");
+        }
+    }
 }

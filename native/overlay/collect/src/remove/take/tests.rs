@@ -941,3 +941,137 @@ fn antigravity_looks_at_the_lock_again_before_the_first_move() {
     assert!(got.why.expect("why").contains("open in agy"));
     assert!(chat.exists() && b.names().is_empty());
 }
+
+// ------------------------------------------- what keeps a chat, nothing run
+
+/// An agy of the test's own: a script that leaves a mark when it is run.
+#[cfg(windows)]
+fn fake_agy(b: &mut Sandbox) -> PathBuf {
+    let exe = b.file("agy/agy.cmd", "@echo off\r\necho x>\"%~dp0ran.txt\"\r\n");
+    b.places.agy = Some(exe);
+    b.dir.join("agy/ran.txt")
+}
+
+#[cfg(windows)]
+#[test]
+fn antigravity_refuses_any_shape_but_agys_own_and_touches_nothing() {
+    let (mut b, chat) = agy_box("agy-shape", "antigravity-cli");
+    let ran = fake_agy(&mut b);
+    let kept_as_is = |b: &Sandbox, id: &str, path: &Path, what: &str| {
+        let got = b.run(Ai::Antigravity, id, path);
+        assert!(!got.gone, "{what}: {got:?}");
+        let why = got.why.expect("why");
+        assert!(
+            why.contains("not in a folder agy keeps its chats in - nothing deleted"),
+            "{what}: {why}"
+        );
+    };
+    // a home with no conversations folder
+    let bare = b.file(
+        &format!("gemini/antigravity/brain/{ID}/.system_generated/logs/transcript.jsonl"),
+        "{}\n",
+    );
+    kept_as_is(&b, ID, &bare, "no conversations folder");
+    kept_as_is(&b, OTHER, &chat, "an id that is not the folder");
+    kept_as_is(&b, "", &chat, "no id at all");
+    kept_as_is(&b, "*", &chat, "an id that is no GUID");
+    kept_as_is(
+        &b,
+        ID,
+        Path::new(r"C:\transcript.jsonl"),
+        "a path too short for the layout",
+    );
+    let shallow = b.file(
+        &format!("gemini/antigravity-cli/brain/{ID}/.system_generated/transcript.jsonl"),
+        "{}\n",
+    );
+    kept_as_is(&b, ID, &shallow, "a transcript that is not in logs");
+    assert!(chat.exists() && bare.exists() && shallow.exists());
+    assert!(
+        b.dir
+            .join(format!("gemini/antigravity-cli/conversations/{ID}.db"))
+            .exists()
+    );
+    assert!(b.names().is_empty() && !ran.exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn antigravity_keeps_a_chat_whose_brain_folder_is_a_link() {
+    let (mut b, chat) = agy_box("agy-link", "antigravity-cli");
+    let ran = fake_agy(&mut b);
+    let brain = b.dir.join(format!("gemini/antigravity-cli/brain/{ID}"));
+    let away = b.dir.join("away");
+    fs::rename(&brain, &away).expect("moved");
+    let made = std::process::Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .arg(brain.components().collect::<PathBuf>())
+        .arg(&away)
+        .output()
+        .expect("mklink");
+    assert!(made.status.success(), "a junction");
+    let got = b.run(Ai::Antigravity, ID, &chat);
+    let why = got.why.clone().unwrap_or_default();
+    let stayed = chat.exists()
+        && b.dir
+            .join(format!("gemini/antigravity-cli/conversations/{ID}.db"))
+            .exists();
+    // the junction off first, so no later removal goes through it
+    let _ = fs::remove_dir(&brain);
+    assert!(
+        !got.gone && why.contains("reached through a link"),
+        "{got:?}"
+    );
+    assert!(stayed && b.names().is_empty() && !ran.exists());
+}
+
+/// An open-tabs file of a window that is up: it names `ID` as a tab and
+/// shows the title's label. What it was asked to close is counted.
+fn a_window_with_the_chat(b: &mut Sandbox, label: &str, tabs: &str) -> Arc<Mutex<u32>> {
+    b.file(
+        "data/open-tabs/4242.json",
+        &format!("{{\"window\":\"w\",\"labels\":[\"{label}\"],\"tabs\":[{tabs}]}}"),
+    );
+    b.seams.procs = Arc::new(|| {
+        Some(vec![chatq_core::live::types::Proc {
+            pid: 4242,
+            parent: 1,
+            name: "Code".into(),
+            created: None,
+        }])
+    });
+    let asked = Arc::new(Mutex::new(0));
+    let seen = asked.clone();
+    b.seams.asked = Some(Arc::new(move |_: &serde_json::Value| {
+        *seen.lock().expect("asked") += 1;
+    }));
+    asked
+}
+
+#[test]
+fn a_codex_delete_carries_no_tabs_and_asks_no_window() {
+    let (mut b, chat) = codex_box("codex-tabs");
+    let tab = format!("{{\"sessionId\":\"{ID}\",\"label\":\"t\",\"cwd\":\"c\"}}");
+    let asked = a_window_with_the_chat(&mut b, "t", &tab);
+    let c = chat_of(Ai::Codex, ID, &chat);
+    let got = shell::delete(&b.env, &b.seams, &b.places, &c, false, true);
+    assert!(got.taken.gone, "{:?}", got.taken);
+    assert!(got.tabs.is_empty() && got.left.is_empty(), "{:?}", got.tabs);
+    assert_eq!(*asked.lock().expect("asked"), 0);
+}
+
+#[test]
+fn a_chat_with_no_title_asks_no_window_to_close_it() {
+    let (mut b, chat) = claude_box("claude-untitled");
+    let asked = a_window_with_the_chat(&mut b, "Claude Code", "");
+    let c = Chat {
+        ai: Ai::Claude,
+        id: ID,
+        path: &chat,
+        title: "",
+    };
+    let got = shell::delete(&b.env, &b.seams, &b.places, &c, false, true);
+    assert!(got.taken.gone, "{:?}", got.taken);
+    assert!(got.left.is_empty(), "{:?}", got.left);
+    assert_eq!(*asked.lock().expect("asked"), 0);
+}

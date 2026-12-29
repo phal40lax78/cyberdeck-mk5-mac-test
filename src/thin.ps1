@@ -1193,7 +1193,7 @@ function chatnotify {
     where you can queue to any chat, act on the queue, or start a chat in a
     folder chatq knows (-Compose off turns that off; -NewMode sets the mode
     a new one runs in, capped as replies are). The PC reads the phone while
-    an alert is out; -Listen always keeps a hidden PowerShell listening
+    an alert is out; -Listen always keeps the watcher listening
     while a phone is paired, asking ntfy.sh every 20 s. -Tunnel <name> puts
     an Open in VS Code link on the board, to https://vscode.dev/tunnel/<name>
     - this PC's VS Code Remote Tunnel, which you start yourself (code

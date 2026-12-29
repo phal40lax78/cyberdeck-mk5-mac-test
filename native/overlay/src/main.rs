@@ -53,8 +53,7 @@
 //                      cancelled at the device, 64 usage (device/ops.rs, spec
 //                      5.4)
 //   --sums             each process's pid, name and private bytes, a JSON
-//                      line each, from the collector's walk, and ends: for
-//                      tests/vectors/live-sums.ps1 to hold against .NET's
+//                      line each, from the collector's walk, and ends
 //   --skin-import DATA ZIP [--replace] | --pick
 //                      a skin pack's .zip taken into DATA/skins/, one JSON
 //                      line and an exit code, no window but --pick's
@@ -449,8 +448,7 @@ fn overlay() {
         println!("chatq-overlay {}", env!("CARGO_PKG_VERSION"));
         return;
     }
-    // `--sums`: the collector's walk of Windows' processes, for a live check
-    // against PowerShell's (tests/vectors/live-sums.ps1)
+    // `--sums`: the collector's walk of Windows' processes, to look at by hand
     if std::env::args().nth(1).as_deref() == Some("--sums") {
         match chatq_overlay_collect::sys::mem::walk() {
             Ok(list) => {

@@ -762,7 +762,9 @@ pub fn fail_job(
 /// `zone` where one is given, else the system's). `(fl, now, zone)` is the
 /// edition the file is read as, the clock and that zone. A job with no
 /// `history` is not written: Set-ChatqJobState's `$Job.history = ...` throws
-/// there before the save.
+/// there before the save. A `result` that says `behindAsk` (the pre-run's
+/// park) clears the job's own `behindAsk` in the same write: kept from the
+/// read again, a Continue would park it once more.
 pub fn finish_job(
     p: &Paths,
     id: &str,
@@ -780,6 +782,9 @@ pub fn finish_job(
         return Ok(Written::Left);
     }
     let mut job = std::mem::take(&mut f.job);
+    if json::truthy(json::get(Some(&result), "behindAsk")) {
+        set_prop(&mut job, "behindAsk", Value::Null);
+    }
     set_prop(&mut job, "result", result);
     set_prop(&mut job, "endedAt", Value::String(stamp_utc(now)));
     let end_len = end_len(&job);

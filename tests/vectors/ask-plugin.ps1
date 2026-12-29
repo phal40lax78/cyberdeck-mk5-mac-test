@@ -5,12 +5,12 @@
 # Get-ChatqPluginWant, Get-ChatqAskPluginVersion and Write-ChatqAskPlugin of
 # input.config and input.saver (the token saver's setting), under input.root as ChatRoot,
 # input.data as the data folder and input.systemRoot as $env:SystemRoot (null:
-# unset). input.native is the hooks' decision: false is PowerShell
-# (CHATQ_ENGINE_HOOKS=ps), true is native at the binary input.exe, which the
+# unset). input.native is the hooks' decision: false is no chatqd
+# (none named, no bin folder), true is native at the binary input.exe, which the
 # binary choice (Select-ChatqNativeBinary, pinned by the launch vectors) is
 # stubbed to name. Read by native/crates/chatq-core/tests/ask_plugin_vectors.rs.
 # -> {want {ask, checkpoint, saver, permits}, psLine, askCommand, checkpointCommand,
-# checkpointCommandPs (the same under CHATQ_ENGINE_HOOKS=ps, which the native
+# checkpointCommandPs (the same with no chatqd, which the native
 # text is with chatqd checkpoint-hook put before the launcher), manualCommand (the -Manual block's
 # question hook, whatever the decision), saverCommand, hash, files}:
 # hash is the version after "<ChatVersion>-", which no machine's version
@@ -99,12 +99,12 @@ Register-NvVector -Name 'ask-plugin' -About 'The plugin chatq-ask''s hook comman
     New-NvAkPlCase 'permits, a root with a quote' $pc -Root "C:\Users\it's me\Chat" -Native $true -Exe "C:\Users\it's me\Chat\bin\chatqd.exe"
 } -Expect {
     param($In, $Name)
-    $aside = @{ Hooks = $env:CHATQ_ENGINE_HOOKS; Chatqd = $env:CHATQ_CHATQD; Sys = $env:SystemRoot; Root = $script:ChatRoot; Data = $script:ChatqData }
+    $aside = @{ Chatqd = $env:CHATQ_CHATQD; Sys = $env:SystemRoot; Root = $script:ChatRoot; Data = $script:ChatqData }
     # Join-Path wants the drive to be there, and a PC may have no D:. The
     # stand-in ends with this scope
     if (-not (Get-PSDrive -Name D -EA SilentlyContinue)) { $null = New-PSDrive -Name D -PSProvider FileSystem -Root ([System.IO.Path]::GetTempPath()) }
     try {
-        if ($In.native) { $env:CHATQ_ENGINE_HOOKS = 'native'; $env:CHATQ_CHATQD = [string]$In.exe } else { $env:CHATQ_ENGINE_HOOKS = 'ps'; Remove-Item env:CHATQ_CHATQD -EA SilentlyContinue }
+        if ($In.native) { $env:CHATQ_CHATQD = [string]$In.exe } else { Remove-Item env:CHATQ_CHATQD -EA SilentlyContinue }
         [Environment]::SetEnvironmentVariable('SystemRoot', $(if ($null -eq $In.systemRoot) { $null } else { [string]$In.systemRoot }))
         $script:ChatRoot = [string]$In.root
         $script:ChatqData = [string]$In.data
@@ -123,7 +123,7 @@ Register-NvVector -Name 'ask-plugin' -About 'The plugin chatq-ask''s hook comman
             psLine = (Get-ChatqAskHookPsLine)
             askCommand = (Get-ChatqAskHookCommand)
             checkpointCommand = (Get-ChatqCheckpointHookCommand)
-            checkpointCommandPs = $(if ($In.native) { $env:CHATQ_ENGINE_HOOKS = 'ps'; try { Get-ChatqCheckpointHookCommand } finally { $env:CHATQ_ENGINE_HOOKS = 'native' } } else { Get-ChatqCheckpointHookCommand })
+            checkpointCommandPs = $(if ($In.native) { Remove-Item env:CHATQ_CHATQD; try { Get-ChatqCheckpointHookCommand } finally { $env:CHATQ_CHATQD = $nvExe } } else { Get-ChatqCheckpointHookCommand })
             saverCommand = (Get-ChatqSaverHookCommand)
             manualCommand = (Get-ChatqAskHooksBlock @{ Ask = $true; Checkpoint = [bool]$want.Checkpoint; Any = $true } -Manual).PermissionRequest[0].hooks[0].command
             hash = $v.Substring($pre.Length)
@@ -131,7 +131,7 @@ Register-NvVector -Name 'ask-plugin' -About 'The plugin chatq-ask''s hook comman
         }
     }
     finally {
-        foreach ($p in @(@('CHATQ_ENGINE_HOOKS', 'Hooks'), @('CHATQ_CHATQD', 'Chatqd'), @('SystemRoot', 'Sys'))) { [Environment]::SetEnvironmentVariable($p[0], $aside[$p[1]]) }
+        foreach ($p in @(@('CHATQ_CHATQD', 'Chatqd'), @('SystemRoot', 'Sys'))) { [Environment]::SetEnvironmentVariable($p[0], $aside[$p[1]]) }
         $script:ChatRoot = $aside.Root
         $script:ChatqData = $aside.Data
     }

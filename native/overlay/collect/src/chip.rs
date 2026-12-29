@@ -1902,4 +1902,26 @@ mod tests {
         assert!(!log.contains(&i.cwd), "{log}");
         assert!(!log.contains("cwd"), "{log}");
     }
+
+    /// The extension polls every 2 s: a watch written over an open it has not
+    /// read yet takes the open with it.
+    #[test]
+    fn a_watch_written_inside_one_poll_carries_the_open_whole_under_earlier() {
+        let mut i = rig("chip-open-then-watch");
+        let s = seams(|_| ran(CodeOutcome::Ok));
+        let read = |i: &ChipIn| -> Value {
+            serde_json::from_str(&std::fs::read_to_string(i.data.join("open-request")).unwrap())
+                .unwrap()
+        };
+        run(&i, &s);
+        let open = read(&i);
+        assert_eq!(open["kind"], "open", "{open}");
+        assert_eq!(open["sessionId"], SID);
+        i.sid = SID2.into();
+        i.watch_job = "wd1".into();
+        show_watch(&i, &s, &AtomicBool::new(false), &|_| {});
+        let req = read(&i);
+        assert_eq!(req["kind"], "watch", "{req}");
+        assert_eq!(req["earlier"], json!([open]), "{req}");
+    }
 }

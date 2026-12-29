@@ -1,4 +1,5 @@
 {
+  "frozen": "1.6.48",
   "about": "The desk device's cards message (docs/desk-device-spec.md 8.3): the permit requests with their sent and job files, and the ask requests, in; the message out. What is no card (no sent.json, declined, a digest that differs, a job not running the run, answered, withdrawn, timed out, past until, a dead hook), btn from deviceKey true alone, part, the caps and the order.",
   "cases": [
     {

@@ -1,4 +1,5 @@
 {
+  "frozen": "1.6.48",
   "about": "what cyberdeck -Print writes for a snapshot, line by line, each piece with its colour",
   "cases": [
     {

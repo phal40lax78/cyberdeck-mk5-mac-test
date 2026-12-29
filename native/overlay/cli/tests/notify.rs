@@ -413,3 +413,344 @@ fn the_pairing_hint_is_said_while_replies_are_not_turned_off() {
         assert_eq!(said.matches(HINT).count(), 0, "{args}: {said}");
     }
 }
+
+/// What `args` says, which must go through.
+fn ok(root: &Root, args: Value) -> String {
+    let (code, said) = root.run(args.clone());
+    assert_eq!(code, 0, "{args}: {said}");
+    said
+}
+
+/// A phone paired with `root`, which has an ntfy topic.
+fn pair(root: &Root) {
+    ok(root, json!({"Pair": true}));
+    let pid = root.config()["reply"]["pairing"]["id"].clone();
+    let replies = root.path("replies.json");
+    let mut state: Value = serde_json::from_slice(&fs::read(&replies).unwrap()).unwrap();
+    state["pairCandidates"] = json!([{"id": "zzzzzz", "pid": pid, "label": "Test phone",
+        "code": "123 456", "d": plain(D),
+        "at": "2999-01-01T00:00:00Z", "expires": "2999-01-01T00:00:00Z"}]);
+    fs::write(&replies, state.to_string()).unwrap();
+    ok(root, json!({"Confirm": "123456"}));
+}
+
+fn with_ntfy(name: &str) -> Root {
+    Root::new(
+        name,
+        &json!({"toast": false, "ntfy": {"topic": plain(TOPIC)}}),
+    )
+}
+
+#[test]
+fn a_switch_takes_on_or_off_alone_and_a_bad_value_saves_nothing() {
+    let root = Root::new("switches", &mine());
+    let before = root.files();
+    for bad in [
+        json!({"Buttons": "maybe"}),
+        json!({"CommandLinks": "maybe"}),
+        json!({"TrustJoin": "maybe"}),
+        json!({"WhilePresent": "maybe"}),
+        json!({"LiveAlerts": "maybe"}),
+        json!({"Events": ["nope"]}),
+        json!({"SayLanguage": "x y"}),
+        json!({"Reping": "0"}),
+        json!({"Reping": "x"}),
+        json!({"PermitWait": "30"}),
+        json!({"PermitTools": ["Bash, rm -rf"]}),
+        json!({"PermitIn": ["agy"]}),
+        json!({"PermitIn": ["codex", "none"]}),
+    ] {
+        let (code, said) = root.run(bad.clone());
+        assert_ne!(code, 0, "{bad}: {said}");
+        assert!(root.files() == before, "{bad} saved something");
+    }
+}
+
+#[test]
+fn buttons_come_back_and_join_shows_none_but_over_ntfy_https() {
+    let none = "no ntfy over https set up - Join shows no buttons";
+    let root = Root::new("buttons", &mine());
+    let said = ok(&root, json!({"Buttons": "off"}));
+    assert!(
+        said.contains("buttons on the ntfy notification off - a tap opens the reply page"),
+        "{said}"
+    );
+    assert_eq!(root.config()["phoneButtons"], json!(false));
+    let said = ok(&root, json!({"Buttons": "on"}));
+    assert!(
+        said.contains("buttons on the ntfy notification on - a button opens the reply page"),
+        "{said}"
+    );
+    assert!(said.contains(none), "{said}");
+    assert!(root.config().get("phoneButtons").is_none());
+    for (server, shows) in [
+        ("http://ntfy.example", false),
+        ("https://ntfy.example", true),
+    ] {
+        let mut cfg = root.config();
+        cfg["ntfy"] = json!({"topic": plain(TOPIC), "server": server});
+        fs::write(root.path("config.json"), cfg.to_string()).unwrap();
+        let said = ok(&root, json!({"Buttons": "on"}));
+        assert_eq!(said.contains(none), !shows, "{server}: {said}");
+    }
+}
+
+#[test]
+fn command_links_trust_join_and_while_present_are_saved_and_said() {
+    let root = Root::new("saved", &mine());
+    ok(&root, json!({"Command": "exit 0"}));
+    let said = ok(&root, json!({"CommandLinks": "on"}));
+    assert!(
+        said.contains("the command gets the reply link as $env:CHATQ_LINK"),
+        "{said}"
+    );
+    assert_eq!(root.config()["commandLinks"], json!(true));
+    let said = ok(&root, json!({"CommandLinks": "off"}));
+    assert!(said.contains("the command gets no reply link"), "{said}");
+    assert_eq!(root.config()["commandLinks"], json!(false));
+
+    ok(&root, json!({"TrustJoin": "on"}));
+    assert_eq!(root.config()["reply"]["trustJoin"], json!(true));
+    let said = ok(&root, json!({"TrustJoin": "off"}));
+    assert!(
+        said.contains("pairing: the phone's code is confirmed here"),
+        "{said}"
+    );
+    assert!(root.config()["reply"].get("trustJoin").is_none());
+
+    let said = ok(&root, json!({"WhilePresent": "on"}));
+    assert!(
+        said.contains("the phone is sent to at the PC too, as soon as it happens"),
+        "{said}"
+    );
+    assert_eq!(root.config()["phoneWhilePresent"], json!(true));
+    let said = ok(&root, json!({"WhilePresent": "off"}));
+    assert!(
+        said.contains("the phone is sent to once you are away"),
+        "{said}"
+    );
+    assert!(root.config().get("phoneWhilePresent").is_none());
+}
+
+#[test]
+fn live_alerts_off_and_on_are_saved_and_the_status_says_so() {
+    let root = Root::new("live", &mine());
+    let said = ok(&root, json!({"LiveAlerts": "off"}));
+    assert!(
+        said.contains("chats you run yourself: no phone alerts - only what chatq runs"),
+        "{said}"
+    );
+    assert_eq!(root.config()["liveAlerts"], json!(false));
+    let said = ok(&root, json!({}));
+    assert!(
+        said.contains("chats you run yourself: off - only what chatq runs reaches the phone"),
+        "{said}"
+    );
+    ok(&root, json!({"LiveAlerts": "on"}));
+    let said = ok(&root, json!({}));
+    assert!(!said.contains("chats you run yourself: off"), "{said}");
+}
+
+#[cfg(windows)]
+#[test]
+fn the_live_alert_status_says_when_they_go_and_whether_the_overlay_runs() {
+    let status = |root: &Root, quiet: u32, present: bool| {
+        let mut cfg = mine();
+        cfg["quietMinutes"] = json!(quiet);
+        cfg["phoneWhilePresent"] = json!(present);
+        fs::write(root.path("config.json"), cfg.to_string()).unwrap();
+        let said = ok(root, json!({}));
+        said.lines()
+            .find(|l| l.contains("chats you run yourself"))
+            .unwrap_or_default()
+            .trim()
+            .to_string()
+    };
+    let root = Root::new("overlay", &mine());
+    let none = " - the overlay is not running, so none go now (cyberdeck)";
+    let line = status(&root, 0, false);
+    assert!(line.contains("never count as away, so none go"), "{line}");
+    let line = status(&root, 0, true);
+    assert!(line.contains("even while you use this PC"), "{line}");
+    let line = status(&root, 5, true);
+    assert!(
+        line.contains("even while you use this PC") && !line.contains("while you are away"),
+        "{line}"
+    );
+    let away = "chats you run yourself: on - waiting on you or finished, while you are away 5 min";
+    assert_eq!(status(&root, 5, false), format!("{away}{none}"));
+    // the running overlay holds its lock, and nothing more is said of it
+    let held = chatq_core::fsx::try_lock(&root.path("overlay.lock")).unwrap();
+    assert_eq!(status(&root, 5, false), away);
+    drop(held);
+}
+
+#[test]
+fn a_reply_page_is_saved_linked_to_and_taken_back() {
+    let root = with_ntfy("page");
+    pair(&root);
+    let page = "https://replies.example.org/reply.html";
+    let said = ok(&root, json!({"ReplyPage": page}));
+    assert!(said.contains(&format!("the reply page: {page}")), "{said}");
+    assert!(said.contains("pair it again there"), "{said}");
+    assert_eq!(root.config()["reply"]["page"], json!(page));
+    // the next pairing alert links there
+    ok(&root, json!({"Pair": true}));
+    let pushed: String = fs::read_dir(root.0.join("capture"))
+        .unwrap()
+        .map(|e| String::from_utf8_lossy(&fs::read(e.unwrap().path()).unwrap()).into_owned())
+        .collect();
+    assert!(
+        pushed.contains("replies.example.org"),
+        "no link to the page"
+    );
+    ok(&root, json!({"ReplyPage": ""}));
+    assert!(root.config()["reply"].get("page").is_none());
+}
+
+#[test]
+fn no_pairing_hint_with_no_channel_while_one_waits_when_paired_or_over_http() {
+    for (name, config) in [
+        ("hint-none", json!({"toast": false})),
+        (
+            "hint-http",
+            json!({"toast": false, "ntfy": {"topic": plain(TOPIC),
+                "server": "http://ntfy.example"}}),
+        ),
+    ] {
+        let root = Root::new(name, &config);
+        let said = ok(&root, json!({}));
+        assert!(!said.contains(HINT), "{name}: {said}");
+    }
+    let root = with_ntfy("hint-waits");
+    ok(&root, json!({"Pair": true}));
+    let said = ok(&root, json!({}));
+    assert!(!said.contains(HINT), "{said}");
+    let root = with_ntfy("hint-paired");
+    pair(&root);
+    let said = ok(&root, json!({}));
+    assert!(!said.contains(HINT), "{said}");
+    // replies turned off by hand
+    ok(&root, json!({"Reply": "off"}));
+    let said = ok(&root, json!({}));
+    assert!(said.contains("replies from the phone: off"), "{said}");
+    assert!(!said.contains(HINT), "{said}");
+}
+
+#[test]
+fn listening_all_the_time_and_compose_with_no_cap_are_said() {
+    let root = with_ntfy("listen");
+    pair(&root);
+    let said = ok(&root, json!({"Listen": "always"}));
+    assert!(
+        said.contains("listening all the time while a phone is paired"),
+        "{said}"
+    );
+    let said = ok(&root, json!({}));
+    assert!(
+        said.contains("listen always") && said.contains("listening all the time"),
+        "{said}"
+    );
+    let said = ok(&root, json!({"Compose": "on"}));
+    assert!(
+        said.contains("start new chats - in the chat's own mode"),
+        "{said}"
+    );
+    assert!(!said.contains("at most"), "{said}");
+}
+
+#[test]
+fn usage_heads_ups_and_resets_are_said_off_and_on() {
+    let root = Root::new("usage", &mine());
+    let said = ok(&root, json!({"UsageAlerts": "off", "UsageReset": "off"}));
+    assert!(said.contains("usage heads-ups off"), "{said}");
+    assert!(said.contains("resets: no alerts"), "{said}");
+    let said = ok(&root, json!({"UsageAlerts": "on", "UsageReset": "on"}));
+    assert!(said.contains("usage heads-ups at "), "{said}");
+    assert!(
+        said.contains(
+            "resets: an alert 10 min before one with prompts queued, and when it happens"
+        ),
+        "{said}"
+    );
+}
+
+#[test]
+fn urgent_reping_and_the_permission_settings_are_saved_as_given() {
+    let root = Root::new("values", &mine());
+    let said = ok(
+        &root,
+        json!({"QuietHours": "00:00-07:00", "Urgent": ["none"]}),
+    );
+    assert!(said.contains("nothing comes through"), "{said}");
+    assert_eq!(root.config()["quietHours"]["urgent"], json!([]));
+    ok(&root, json!({"Urgent": ["failed", "needs-input"]}));
+    assert_eq!(
+        root.config()["quietHours"]["urgent"],
+        json!(["failed", "needs input"])
+    );
+
+    ok(&root, json!({"Reping": "30"}));
+    assert_eq!(root.config()["repingMinutes"], json!(30));
+    ok(&root, json!({"Reping": "off"}));
+    assert!(root.config().get("repingMinutes").is_none());
+
+    let said = ok(
+        &root,
+        json!({"Permit": "on", "PermitWait": "15",
+            "PermitTools": ["Bash", "mcp__github__*"]}),
+    );
+    assert!(
+        said.contains("permissions from the phone on") && said.contains("waits 15 min"),
+        "{said}"
+    );
+    let permit = root.config()["permit"].clone();
+    assert_eq!(permit["on"], json!(true));
+    assert_eq!(permit["waitMinutes"], json!(15));
+    assert_eq!(permit["tools"], json!(["Bash", "mcp__github__*"]));
+    let said = ok(&root, json!({"Permit": "off"}));
+    assert!(said.contains("permissions from the phone off"), "{said}");
+
+    ok(&root, json!({"PermitIn": ["codex,copilotcli"]}));
+    assert_eq!(
+        root.config()["permit"]["chatsIn"],
+        json!(["codex", "copilotcli"])
+    );
+    ok(&root, json!({"PermitIn": ["none"]}));
+    assert!(root.config()["permit"].get("chatsIn").is_none());
+}
+
+#[test]
+fn the_status_has_the_usage_tasks_quiet_and_voice_lines() {
+    // a window round now, by this PC's clock
+    let hour = chrono::Timelike::hour(&chrono::Local::now());
+    let (from, to) = ((hour + 23) % 24, (hour + 2) % 24);
+    let mut cfg = mine();
+    cfg["quietHours"] = json!({"from": format!("{from:02}:00"), "to": format!("{to:02}:00"),
+        "urgent": ["failed"]});
+    cfg["join"]["say"] = json!(["needs input", "failed"]);
+    cfg["usage"] = json!({"at": [90]});
+    cfg["tasks"] = json!({"minSeconds": 60});
+    cfg["phoneEvents"] = json!(["done", "failed", "needs input"]);
+    let root = Root::new("lines", &cfg);
+    let said = ok(&root, json!({}));
+    let quiet = format!(
+        "quiet    {from:02}:00-{to:02}:00 \u{b7} failed comes through \u{b7} now until {to:02}:00 \u{b7} 0 held"
+    );
+    for want in [
+        "usage    at 90% (the overlay checks)",
+        "resets on",
+        "usage heads-ups are on, but 'usage' is not among the phone's events",
+        "tasks    over 60 s (the overlay sends)",
+        "voice    needs input, failed \u{b7} language auto",
+        quiet.as_str(),
+    ] {
+        // only the Windows overlay checks
+        if cfg!(windows) || !want.contains("(the overlay") {
+            assert!(said.contains(want), "{want}: {said}");
+        }
+    }
+    ok(&root, json!({"TaskAlerts": "off"}));
+    let said = ok(&root, json!({}));
+    assert!(said.contains("tasks    off"), "{said}");
+}

@@ -81,7 +81,7 @@ $script:NvZone = $null
 # and the token saver's wait hook's, made by tests/setup/make-hook-vector.py
 # (the Rust side is src/maint/hook/wait.rs)
 # and the Mac permission path rule's, written by hand since GetFullPath is
-# the machine's own (tests/permit-path-mac.ps1, chatq-core's permit_mac_vectors.rs)
+# the machine's own (chatq-core's permit_mac_vectors.rs)
 $script:NvHandMade = @('launch', 'device-talk', 'skin-manifest', 'skin-moodfor', 'overlay-events', 'skin-pick', 'overlay-hostevents', 'overlay-verbs', 'skin-zip', 'setup-export', 'setup-import', 'hook-wait', 'hook-source', 'permit-path-mac')
 $script:NvInv = [System.Globalization.CultureInfo]::InvariantCulture
 
@@ -651,7 +651,8 @@ function Invoke-NvVectors {
     if (-not $Only -and $si -eq 0) {
         foreach ($f in @(Get-ChildItem -LiteralPath $script:NvDir -Filter '*.json' -EA SilentlyContinue)) {
             $n = [IO.Path]::GetFileNameWithoutExtension($f.Name)
-            if ($names -notcontains $n -and $script:NvHandMade -notcontains $n) {
+            # a frozen file's oracle is gone: cargo replays it as it stands
+            if ($names -notcontains $n -and $script:NvHandMade -notcontains $n -and [IO.File]::ReadAllText($f.FullName) -cnotmatch '\A\uFEFF?\{\s*"frozen": "') {
                 $files.Add([ordered]@{ name = $n; ok = $false; cases = 0; problems = @("no generator makes native/vectors/$($f.Name)"); notes = @() })
                 Write-Host "  FAIL  $n  no generator makes it" -ForegroundColor Red
             }
@@ -662,4 +663,110 @@ function Invoke-NvVectors {
         [IO.File]::WriteAllText($Report, (ConvertTo-NvJson $rep), $script:NvUtf8)
     }
     return @($files | Where-Object { -not $_.ok }).Count
+}
+
+# --- helpers of generators since frozen, which others still call -------------
+$script:NvRlId = '0c0c0c0c-0c0c-40c0-80c0-0c0c0c0c0001'
+$script:NvRlZone = 'Korea Standard Time'
+
+function Get-NvCfdClock { [ordered]@{ now = '2026-11-02T03:00:00Z'; zone = 'Korea Standard Time' } }
+
+function New-NvCfdChat([string]$At, [string]$Title, $O = @{}) {
+    $c = [ordered]@{ at = $At; provider = 'claude'; id = ($At -replace '[^a-z0-9]', ''); group = 'D--work-app'; title = $Title; ago = 7200; mtimeAgo = 3600 }
+    # sorted: a hashtable's key order differs between 5.1 and pwsh 7
+    foreach ($k in @($O.Keys | Sort-Object)) { $c[$k] = $O[$k] }
+    return $c
+}
+
+function New-NvCfdRows($In, [string]$Data, [datetime]$now) {
+    # the case's index rows, its files made under $Data
+    $rows = @(foreach ($c in @($In.chats)) {
+            $p = Join-Path $Data ([string]$c.at)
+            if (-not (Get-NvHas $c 'gone')) {
+                $null = New-Item -ItemType Directory -Path (Split-Path $p -Parent) -Force
+                $text = ''
+                if (Get-NvHas $c 'lines') { $text = (@($c.lines) -join "`n") + "`n" }
+                if (Get-NvHas $c 'pad') { $text += 'x' * [int]$c.pad }
+                [IO.File]::WriteAllText($p, $text, $script:NvUtf8)
+                [IO.File]::SetLastWriteTimeUtc($p, $now.ToUniversalTime().AddSeconds(-[int]$c.mtimeAgo))
+            }
+            [pscustomobject]@{
+                Provider = [string]$c.provider; Path = $p; Id = [string]$c.id; Title = [string]$c.title
+                Titled = $(if (Get-NvHas $c 'titled') { [string]$c.titled } else { 'first prompt' })
+                Group = [string]$c.group; Cwd = $(if (Get-NvHas $c 'cwd') { [string]$c.cwd } else { '' })
+                Hidden = [bool](Get-NvHas $c 'hidden'); When = $now.AddSeconds(-[int]$c.ago).ToString('o')
+                First = @(if (Get-NvHas $c 'first') { $c.first }); Last = @(if (Get-NvHas $c 'last') { $c.last })
+            }
+        })
+    return , $rows
+}
+
+function Get-NvDueStamp {
+    # a time as the answer gives it: UTC round-trip, or $null. Kind is set
+    # by hand: in the zone UTC, pwsh 7's ToUniversalTime keeps Kind Local -
+    # FindSystemTimeZoneById('UTC') is TimeZoneInfo.Utc itself - and 'o'
+    # would end +00:00 there, Z everywhere else
+    param($When)
+    if ($null -eq $When) { return $null }
+    return [datetime]::SpecifyKind($When.ToUniversalTime(), [System.DateTimeKind]::Utc).ToString('o')
+}
+
+function New-NvReserveEntry {
+    # an overlay usage entry: $Windows are @(label, percent, resetsAt UTC or $null
+    # [, limited: the overlay's own flag, by default percent at 100 or more]);
+    # at is $AgoMin before the clock
+    param([object[]]$Windows, [double]$AgoMin = 2, [bool]$Stale = $false, [string]$Provider = 'Claude', [string]$HomeDir)
+    $ms = { param($s) [DateTimeOffset]::Parse($s, [System.Globalization.CultureInfo]::InvariantCulture).ToUnixTimeMilliseconds() }
+    $e = [ordered]@{ provider = $Provider; source = 'live'; at = [int64]((& $ms '2026-10-15T09:00:00Z') - 60000 * $AgoMin); stale = $Stale }
+    if ($HomeDir) { $e['home'] = $HomeDir }
+    $e['windows'] = @(foreach ($w in $Windows) {
+            [ordered]@{ label = $w[0]; percent = $w[1]; resetsAt = $(if ($w[2]) { & $ms $w[2] } else { $null }); limited = $(if ($w.Count -gt 3) { [bool]$w[3] } else { $w[1] -ge 100 }) }
+        })
+    return $e
+}
+
+function Get-NvRlLine($L) {
+    if ($L -is [string]) { return $L }
+    return ([string]$L.head) + ([string]$L.repeat * [int]$L.count) + ([string]$L.tail)
+}
+
+function Get-NvRlPath([string]$Data, $F) {
+    $under = if ($F.PSObject.Properties['under']) { [string]$F.under } else { 'claude' }
+    $dirName = if ($F.PSObject.Properties['dir']) { [string]$F.dir } else { 'D--work-proj' }
+    return (Join-Path (Join-Path (Join-Path (Join-Path $Data $under) 'projects') $dirName) "$($F.id).jsonl")
+}
+
+function New-NvRlFile([string]$Id, $Lines, $Extra = $null) {
+    $f = [ordered]@{ id = $Id; lines = @($Lines); mtime = '2026-10-15T01:00:00Z' }
+    if ($Extra) { foreach ($k in $Extra.Keys) { $f[$k] = $Extra[$k] } }
+    return $f
+}
+
+function Use-NvRlWorld([string]$Case, [scriptblock]$Block) {
+    $data = Enter-NvData $Case
+    $null = New-Item -ItemType Directory -Path (Join-Path (Join-Path $data 'claude') 'projects') -Force
+    $was = $script:ChatClaudeHome
+    $script:ChatClaudeHome = Join-Path $data 'claude'
+    try { return (& $Block $data) }
+    finally { $script:ChatClaudeHome = $was }
+}
+
+function Write-NvRlFile([string]$Data, $F) {
+    $utf8 = New-Object System.Text.UTF8Encoding $false
+    $p = Get-NvRlPath $Data $F
+    $dir = Split-Path $p -Parent
+    $null = New-Item -ItemType Directory -Path $dir -Force
+    $eol = if ($F.PSObject.Properties['eol']) { [string]$F.eol } else { "`n" }
+    $text = if (@($F.lines).Count) { (@(@($F.lines) | ForEach-Object { Get-NvRlLine $_ }) -join $eol) + $eol } else { '' }
+    if ($F.PSObject.Properties['noFinalEol'] -and $F.noFinalEol -and $text.EndsWith($eol)) { $text = $text.Substring(0, $text.Length - $eol.Length) }
+    $bytes = $utf8.GetBytes($text)
+    if ($F.PSObject.Properties['bom'] -and $F.bom) { $bytes = [byte[]](@(0xEF, 0xBB, 0xBF) + $bytes) }
+    [IO.File]::WriteAllBytes($p, $bytes)
+    [IO.File]::SetLastWriteTimeUtc($p, [datetime]::Parse([string]$F.mtime, $script:NvInv, [System.Globalization.DateTimeStyles]::RoundtripKind))
+    if ($F.PSObject.Properties['sidecar']) {
+        $sd = Join-Path $dir ([string]$F.id)
+        $null = New-Item -ItemType Directory -Path $sd -Force
+        [IO.File]::WriteAllText((Join-Path $sd 'custom-title.json'), [string]$F.sidecar, $utf8)
+    }
+    return $p
 }

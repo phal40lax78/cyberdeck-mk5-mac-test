@@ -6208,4 +6208,192 @@ mod tests {
         );
         assert!(snap(&s)["header"].get("service").is_none());
     }
+
+    /// The balloon of an ask a restart made: titled by the restart, the
+    /// chats it cut off counted and named.
+    #[test]
+    fn a_restarts_ask_balloon_is_titled_by_it_and_names_the_chats() {
+        let s = setup("collect-host-ask-restart-balloon");
+        let mut r = rig(&s, None, false, 1);
+        r.seams.is_windows = true;
+        let chat = |id: &str, title: &str| crate::types::CutOff {
+            id: id.into(),
+            title: title.into(),
+            why: "restart".into(),
+            ..Default::default()
+        };
+        let a = crate::ask::Ask {
+            resets_at: None,
+            items: vec![chat("e1000000", "Alpha"), chat("e3000000", "Beta")],
+            keys: vec!["k1".into(), "k2".into()],
+            restart: 2,
+            cause: String::new(),
+            left: Vec::new(),
+        };
+        let mut look = look::Look::default();
+        let mut log = HostLog::new(s.paths.overlay_log());
+        announce(&a, &Ctx::default(), &mut look, &s.paths, &r, &mut log);
+        assert_eq!(look.balloons.len(), 1);
+        let b = &look.balloons[0];
+        assert_eq!(b.title, "Mk.5 - VS Code restarted");
+        assert_eq!(
+            b.text,
+            "2 chats it cut off can continue: Alpha, Beta. Click to see them."
+        );
+        assert_eq!(b.kind, "ask");
+    }
+
+    #[test]
+    fn a_host_started_afresh_does_not_announce_an_ask_its_shown_marks_name() {
+        let s = setup("collect-host-ask-announce-again");
+        let (_, key) = limit_chat(&s);
+        for _ in 0..2 {
+            let (mut r, _) = own_rig(&s, "hide", 10);
+            r.seams.is_windows = true;
+            assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
+            // the ask stands all the same
+            assert_eq!(snap(&s)["header"]["ask"]["keys"], serde_json::json!([key]));
+        }
+        assert!(s.paths.auto_dir().join(format!("{key}.shown")).is_file());
+        let l = log(&s);
+        assert_eq!(
+            l.matches("ask: 1 cut-off chat can continue after the ")
+                .count(),
+            1,
+            "{l}"
+        );
+        let ev = std::fs::read_to_string(s.paths.events()).unwrap_or_default();
+        assert_eq!(ev.matches("can continue: ").count(), 1, "{ev}");
+    }
+
+    /// The marker of `key`'s answer, where there is one.
+    fn answer_of(s: &Setup, key: &str) -> Option<Value> {
+        let text = std::fs::read_to_string(s.paths.auto_dir().join(format!("{key}.json"))).ok()?;
+        serde_json::from_str(&text).ok()
+    }
+
+    #[test]
+    fn a_macs_bare_leave_marks_the_saved_snapshots_chats_and_passes_nothing_on() {
+        let s = setup("collect-host-ask-mac-leave");
+        let (_, key, _lock) = askable_chat(&s);
+        let (r, _) = own_rig(&s, "hide", 14);
+        r.panel
+            .later
+            .borrow_mut()
+            .extend(["", "", "", "", "ask-leave"]);
+        assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
+        let m = answer_of(&s, &key).expect("the chat marked");
+        assert_eq!(m["answer"], "leave");
+        assert_eq!(m["source"], "mac");
+        assert!(queued_jobs(&s).is_empty());
+        let sn = snap(&s);
+        // nothing asked after, and the verb is not the panel's
+        assert_eq!(sn["header"]["ask"], Value::Null);
+        let commands = sn["commands"].as_array().cloned().unwrap_or_default();
+        assert!(
+            !commands
+                .iter()
+                .any(|c| crate::words::text(c.get("verb")).starts_with("ask-")),
+            "{commands:?}"
+        );
+    }
+
+    #[test]
+    fn a_macs_leave_with_keys_answers_only_the_asks_own() {
+        let s = setup("collect-host-ask-mac-leave-keys");
+        let (_, key, _lock) = askable_chat(&s);
+        let unshown = "a5a5ffff-0000-4000-8000-00000000ffff_zz";
+        let (r, _) = own_rig(&s, "hide", 20);
+        let first: &'static str = format!("ask-leave {unshown}").leak();
+        let second: &'static str = format!("ask-leave {key},{unshown}").leak();
+        r.panel
+            .later
+            .borrow_mut()
+            .extend(["", "", "", "", first, "", "", "", "", second]);
+        // between the two: whether the key not shown left the ask unanswered
+        let kept = Rc::new(std::cell::Cell::new(false));
+        let (k2, marker, snapshot) = (
+            kept.clone(),
+            s.paths.auto_dir().join(format!("{key}.json")),
+            s.paths.overlay(),
+        );
+        let mut hooks: Vec<Box<dyn FnOnce()>> = Vec::new();
+        for _ in 0..8 {
+            hooks.push(Box::new(|| {}));
+        }
+        hooks.push(Box::new(move || {
+            let sn: Value = std::fs::read_to_string(snapshot)
+                .ok()
+                .and_then(|t| serde_json::from_str(&t).ok())
+                .unwrap_or_default();
+            k2.set(!marker.exists() && sn["header"]["ask"]["keys"] != Value::Null);
+        }));
+        r.panel.hooks.borrow_mut().extend(hooks);
+        assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
+        assert!(kept.get(), "a key not shown answered the ask");
+        let m = answer_of(&s, &key).expect("the shown chat marked");
+        assert_eq!(m["answer"], "leave");
+        assert_eq!(m["source"], "mac");
+        assert!(answer_of(&s, unshown).is_none());
+        assert!(queued_jobs(&s).is_empty());
+    }
+
+    #[test]
+    fn with_the_cut_off_rows_off_the_scan_still_queues_what_is_on() {
+        let s = setup("collect-host-cutoff-rows-off");
+        std::fs::write(
+            s.paths.core.config(),
+            r#"{"autoContinue":"on","overlay":{"cutOff":false}}"#,
+        )
+        .unwrap();
+        let since = (chrono::Utc::now() - chrono::Duration::hours(3))
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        std::fs::write(
+            s.paths.core.auto_state(),
+            serde_json::json!({ "v": 1, "since": since, "noticed": true, "told": false,
+                "chats": {}, "streak": {} })
+            .to_string(),
+        )
+        .unwrap();
+        let work = s.data.parent().unwrap().join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let (id, _) = limit_chat_ago(&s, 10, 5, &work.to_string_lossy());
+        let (r, _) = own_rig(&s, "hide", 10);
+        assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
+        let jobs = queued_jobs(&s);
+        assert_eq!(jobs.len(), 1, "{jobs:?}");
+        assert_eq!(jobs[0]["sessionId"], id.as_str());
+        let sn = snap(&s);
+        let rows = sn["rows"].as_array().unwrap();
+        assert!(!rows.iter().any(|r| r["status"] == "cutoff"), "{rows:?}");
+    }
+
+    #[test]
+    fn the_saved_snapshot_is_schema_1_in_epoch_ms_with_no_bom_and_its_hangul() {
+        let s = setup("collect-host-snapshot-bytes");
+        let (id, _) = limit_chat(&s);
+        let t = s
+            .data
+            .parent()
+            .unwrap()
+            .join(format!("claude/projects/g/{id}.jsonl"));
+        let limit = std::fs::read_to_string(&t).unwrap();
+        let typed = serde_json::json!({ "type": "user", "cwd": "C:\\w",
+            "timestamp": "2026-01-01T00:00:00Z",
+            "message": { "role": "user", "content": "한글 제목" } });
+        std::fs::write(&t, format!("{typed}\n{limit}")).unwrap();
+        let (r, _) = own_rig(&s, "hide", 10);
+        let before = chrono::Utc::now().timestamp_millis();
+        assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
+        let bytes = std::fs::read(s.paths.overlay()).unwrap();
+        assert!(!bytes.starts_with(&[0xEF, 0xBB, 0xBF]), "a BOM");
+        let text = String::from_utf8(bytes).expect("UTF-8");
+        assert!(text.contains("한글 제목"), "{text}");
+        let sn = snap(&s);
+        assert_eq!(sn["schema"], 1);
+        let at = sn["at"].as_i64().expect("at");
+        assert!(at >= before - 1000, "{at} {before}");
+        let since = sn["rows"][0]["since"].as_i64().expect("since");
+        assert!(since > 1_000_000_000_000, "{since}");
+    }
 }

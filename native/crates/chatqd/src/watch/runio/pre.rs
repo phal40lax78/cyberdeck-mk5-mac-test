@@ -582,6 +582,13 @@ fn live_codex_sidebar(rollout: &str, procs_seam: Option<bool>) -> bool {
             .unwrap_or_else(|| procs::snapshot().is_some_and(|l| procs::codex_sidebar_of(&l)))
 }
 
+/// The permit's settings.json saved whole from the rules in memory, with
+/// Ultracode on: never read back, so a file lost or spoilt since costs no
+/// deny rule.
+fn save_ultracode(p: &PermitRun, fl: Flavour) -> Result<(), String> {
+    fsx::save_text(&p.settings_path, &p.settings_with_ultracode(fl)).map_err(|e| e.to_string())
+}
+
 /// [LaunchIo] for the run: the CLI chatqd finds, jobs.log and the run's own
 /// files.
 struct LaunchAdapter<'x, 'a> {
@@ -628,8 +635,7 @@ impl LaunchIo for LaunchAdapter<'_, '_> {
         let Some(p) = self.permit else {
             return Ok(());
         };
-        fsx::save_text(&p.settings_path, &p.settings_with_ultracode(self.w.ctx.fl))
-            .map_err(|e| e.to_string())
+        save_ultracode(p, self.w.ctx.fl)
     }
 
     fn close_permit(&mut self) {
@@ -676,5 +682,59 @@ mod tests {
         assert_eq!(presence_of(&name), Ok(Presence::Held));
         drop(session);
         assert_eq!(presence_of(&name), Ok(Presence::Free));
+    }
+
+    /// A refusal that is no sharing violation is "cannot tell": a folder
+    /// cannot be opened for writing.
+    #[test]
+    fn a_lock_refused_for_another_reason_is_neither_free_nor_held() {
+        let d = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/test-data")
+            .join("chatqd-presence-folder");
+        std::fs::create_dir_all(&d).expect("scratch");
+        let got = presence_of(&d.to_string_lossy());
+        let _ = std::fs::remove_dir(&d);
+        assert!(got.is_err(), "{got:?}");
+    }
+
+    /// [save_ultracode] over a permit settings file deleted or spoilt since
+    /// its making: the four deny rules and Ultracode all the same.
+    #[test]
+    fn a_lost_or_spoilt_permit_settings_file_is_saved_whole_again() {
+        let d = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/test-data")
+            .join("chatqd-permit-settings");
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let deny = json!(["AskUserQuestion", "Edit(x)", "Write(x)", "NotebookEdit(x)"]);
+        let p = PermitRun {
+            job_id: "j1".into(),
+            run_id: "r1".into(),
+            dir: d.clone(),
+            mcp_path: d.join("mcp.json"),
+            settings_path: d.join("settings.json"),
+            settings: json!({"permissions": {"deny": deny}}),
+            wait_minutes: 1,
+            timeout_ms: 240_000,
+            bridge: permitrun::Bridge {
+                exe: String::new(),
+                args: Vec::new(),
+                env: Vec::new(),
+            },
+        };
+        for spoilt in [None, Some(r#"{"permissions":{"deny":["#)] {
+            match spoilt {
+                None => {
+                    let _ = std::fs::remove_file(&p.settings_path);
+                }
+                Some(text) => std::fs::write(&p.settings_path, text).unwrap(),
+            }
+            save_ultracode(&p, Flavour::Core).unwrap();
+            let text = std::fs::read_to_string(&p.settings_path).unwrap();
+            let got: serde_json::Value =
+                serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap();
+            assert_eq!(got["permissions"]["deny"], deny, "{text}");
+            assert_eq!(got["ultracode"], true, "{text}");
+        }
     }
 }

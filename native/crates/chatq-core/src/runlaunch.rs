@@ -1077,4 +1077,59 @@ mod tests {
                 .any(|w| w == ["--settings", path.as_str()])
         );
     }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_new_antigravity_chat_with_a_hub_up_is_still_agys_own_run() {
+        let job = json!({"provider": "antigravity", "id": "j", "seq": 1, "kind": "new"});
+        let mut io = Fake {
+            found: ExeFound {
+                exe: Some("agy.exe".into()),
+                version: Some("1.0.0".into()),
+            },
+            hub: Some(AgyHub { port: 4321, pid: 9 }),
+            ..Fake::default()
+        };
+        let l = run(&mut io, &job, "a new chat with a hub up", &[]).unwrap();
+        assert_eq!(l.out, None);
+        assert_eq!(l.exe, "agy.exe");
+        assert!(
+            !l.args
+                .iter()
+                .any(|a| a == "hub-run" || a == "--conversation"),
+            "{:?}",
+            l.args
+        );
+    }
+
+    /// The started alert names a prompt by its first line as it is sent: a
+    /// prompt with none of its own gets one from what a run puts after it.
+    #[test]
+    fn a_blank_prompts_first_line_is_what_the_attachments_add() {
+        let claude_job = json!({"provider": "claude", "id": "j1", "sessionId": "s1", "seq": 3});
+        let codex_job = json!({"provider": "codex", "id": "j", "seq": 1, "sessionId": "t1",
+            "path": "C:\\c\\rollout-t1.jsonl"});
+        let first = |job: &Value, files: &[&str]| {
+            let mut io = if job["provider"] == "codex" {
+                Fake {
+                    found: ExeFound {
+                        exe: Some("C:\\x\\codex.exe".into()),
+                        version: None,
+                    },
+                    ..Fake::default()
+                }
+            } else {
+                claude()
+            };
+            let l = run(&mut io, job, " \r\n ", files).unwrap();
+            crate::board::prompt_stats(&String::from_utf8_lossy(&l.stdin)).first
+        };
+        let footer = "Attached files - read each one:";
+        let note = "(1 image is attached to this message.)";
+        let both = ["C:\\q\\a.png", "C:\\q\\b.pdf"];
+        assert_eq!(first(&claude_job, &both), footer);
+        assert_eq!(first(&claude_job, &[]), "");
+        assert_eq!(first(&codex_job, &both[..1]), note);
+        assert_eq!(first(&codex_job, &both[1..]), footer);
+    }
 }

@@ -1,4 +1,5 @@
 {
+  "frozen": "1.6.48",
   "about": "The setup window's ask op and its permit chats tick (src/phone-setup.ps1, src/ask.ps1): the lines said, every claude command with what config.json said as it ran, config.json's ask and permit blocks afterwards, and the plugin's hooks as written.",
   "cases": [
     {
@@ -677,7 +678,7 @@
         "ok": true,
         "lines": [
           {
-            "text": "questions from the phone off - take the PermissionRequest hook naming ask-hook.ps1 out of your Claude settings",
+            "text": "questions from the phone off - take the PermissionRequest hook naming ask-hook out of your Claude settings",
             "tone": "dim",
             "code": null
           }

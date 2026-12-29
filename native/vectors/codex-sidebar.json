@@ -1,4 +1,5 @@
 {
+  "frozen": "1.6.48",
   "about": "Test-ChatCodexSidebarProc (src/codex-appserver.ps1): whether an extension's Codex app-server runs, from the process list: {processes: [{pid, parent, name}]} -> {sidebar}. kind run and cancel: Invoke-ChatCodexSidebarRun and Remove-ChatCodexQueued over a rollout file and a scripted clock, hold, app-server and headless codex: {prompt, rollout, held, stale, ticks [{append, held}], rpc [{ok} | {error} | {result}], headless} -> {code, lines, rpc [{method, params}], slept} or {removed, rpc}; thread t1, queue item chatq-j1-1",
   "cases": [
     {

@@ -721,6 +721,7 @@ async function allowScripts(exe, log) {
 }
 
 const texts = {
+    platform: 'Cyberdeck Mk.5 runs on Windows and Mac only for now - not on Linux. Nothing was installed.',
     ask: 'Cyberdeck Mk.5: add chatrm, chatq and cyberdeck to your PowerShell profile, so every new terminal has them? The profile is backed up first.',
     askPolicy: (p) => 'Cyberdeck Mk.5: add chatrm, chatq and cyberdeck to your PowerShell profile, so every new terminal has them? ' +
         'PowerShell\'s execution policy is ' + p + ', which would stop that line, so Add also allows local scripts for your user (RemoteSigned). The profile is backed up first.',
@@ -848,6 +849,48 @@ function usable(folder) {
     }
 }
 
+// src/ files past releases had. Those this package has none of are removed
+// from the folder by name - never another file, nothing in data/ but the stop
+// asked of a PowerShell watcher from before, which is waited for first. While
+// it runs they stay.
+const RETIRED = ['agy-hub-run', 'agyhub', 'ask-hook', 'codex-appserver', 'codex-sidebar-run', 'console', 'icon',
+    'native-step', 'overlay-host', 'overlay-mac', 'overlay-step', 'overlay-windows', 'phone-setup', 'phone-setup-ops'];
+const RETIRE_WAIT_MS = 10 * 60000;
+
+// whether pid is a PowerShell's, as the watcher of releases before was
+function isPowerShell(pid, platform) {
+    const win = (platform || process.platform) === 'win32';
+    try {
+        const r = cp.spawnSync(win ? 'tasklist' : 'ps', win ? ['/FI', 'PID eq ' + pid, '/FO', 'CSV', '/NH'] : ['-p', String(pid), '-o', 'comm='],
+            { encoding: 'utf8', windowsHide: true, timeout: 10000 });
+        return (win ? /^"(powershell|pwsh)\.exe"/im : /(^|\/)pwsh\s*$/m).test(String(r.stdout || ''));
+    } catch (e) { return false; }
+}
+
+// Removes them, and resolves to their names. opts: waitMs and pollMs for the tests.
+async function retire(payload, folder, log, opts) {
+    const m = module.exports;
+    const o = opts || {};
+    const file = (root, n) => path.join(root, 'src', n + '.ps1');
+    const gone = RETIRED.filter(n => fs.existsSync(file(folder, n)) && !fs.existsSync(file(payload, n)));
+    if (!gone.length) return [];
+    let pid = 0;
+    try { pid = Number(fs.readFileSync(path.join(folder, 'data', 'watcher.pid'), 'utf8').trim()) || 0; } catch (e) { }
+    if (pid > 0 && m._isPowerShell(pid)) {
+        log('setup: asking the old PowerShell watcher (' + pid + ') to stop');
+        try { fs.writeFileSync(path.join(folder, 'data', 'stop'), 'stop'); } catch (e) { log('setup: could not ask: ' + e.message); }
+        const until = Date.now() + (o.waitMs !== undefined ? o.waitMs : RETIRE_WAIT_MS);
+        while (m._isPowerShell(pid) && Date.now() < until) await new Promise(r => setTimeout(r, o.pollMs || 500));
+        if (m._isPowerShell(pid)) { log('setup: it is still running - the old files in src stay'); return []; }
+    }
+    const removed = [];
+    for (const n of gone) {
+        try { fs.unlinkSync(file(folder, n)); removed.push(n); } catch (e) { log('setup: could not remove src/' + n + '.ps1: ' + e.message); }
+    }
+    if (removed.length) log('setup: removed from src, of releases before: ' + removed.join(', '));
+    return removed;
+}
+
 // the copy, under the install lock: 'copied', 'elsewhere' (another window
 // holds the lock), 'done' (another window finished it meanwhile) or 'failed'
 function copyUnderLock(o) {
@@ -894,6 +937,11 @@ async function setUp(o) {
     const vscode = vs();
     const { extensionPath, folder, log, force, onReady, defaultFolder, fromSetting, onPick } = o;
     if (!path.isAbsolute(folder)) { log('setup: not a full path, nothing done: ' + folder); return 'none'; }
+    if (!binOf(o.platform || process.platform)) {
+        log('setup: ' + texts.platform);
+        if (force || !module.exports._saidPlatform) { module.exports._saidPlatform = true; vscode.window.showWarningMessage(texts.platform); }
+        return 'none';
+    }
     const payload = path.join(extensionPath, 'payload');
     const bundled = readVersionFile(path.join(payload, LOADER));
     const loader = path.join(folder, LOADER);
@@ -965,6 +1013,9 @@ async function setUp(o) {
         if (r === 'done') ready();
         if (r === 'failed') await failedWith(why.msg, !!bad);
         if (r !== 'copied') return r === 'done' ? 'none' : r;
+        // not awaited: a watcher running a job stops only when it ends, and
+        // setup must not wait on that
+        module.exports._retire(payload, folder, log).catch(e => log('setup: removing old files failed: ' + (e && e.message)));
         await module.exports._startCli(folder, bundled, log);
     }
     ready();
@@ -994,7 +1045,7 @@ module.exports = {
     setUp, OLD_ID, RENAMED_FROM, LOADER, OLD_LOADER, texts, psQuote, windowsPowerShell, lastSaid, readJson,
     _readVersion: readVersion, _compareVersions: compareVersions, _decide: decide, _needsProbe: needsProbe,
     _shouldAsk: shouldAsk, _takeLock: takeLock, _releaseLock: releaseLock, _readState: readState, _writeState: writeState,
-    _copyPayload: copyPayload, _copyBin: copyBin, _pruneBin: pruneBin, _stableExe: stableExe, _startCli: startCli, _run: run, _psArgs: psArgs, _lastBool: lastBool, _blocksProfile: blocksProfile,
+    _retire: retire, _isPowerShell: isPowerShell, _retired: RETIRED, _copyPayload: copyPayload, _copyBin: copyBin, _pruneBin: pruneBin, _stableExe: stableExe, _startCli: startCli, _run: run, _psArgs: psArgs, _lastBool: lastBool, _blocksProfile: blocksProfile,
     _inGitCheckout: inGitCheckout, _isForeign: isForeign, _findLoader: findLoader, _stubText: stubText,
     // replaced by the tests, which start no PowerShell - and stand in for
     // an exe Windows holds, which no file of node's own can be
