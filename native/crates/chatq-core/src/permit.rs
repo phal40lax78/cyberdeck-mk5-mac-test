@@ -1,13 +1,9 @@
-//! Does a command, or a path, reach chatq's data folder: the Rust twin of
-//! [Test-ChatqPermitCommandDir](src/permit.ps1) and
-//! [Test-ChatqPermitUnder](src/permit.ps1), which `run_start` and
-//! `chatrun -Cwd` (runs) ask. No vector pins them, because none exists for
-//! the PowerShell rule: the tests below copy the forms its comment lists and
-//! the cases of tests/sections/permit.ps1.
+//! Does a command, or a path, reach chatq's data folder, which `run_start`
+//! and `chatrun -Cwd` (runs) ask. No vector pins them: the tests below copy
+//! the forms the rule is to catch.
 //!
-//! Best effort, as that rule is: a command can reach a folder without naming
-//! it. Deferred: DEFERRED.md "chatq's data folder named in a command, every
-//! way". The PowerShell functions stay as they are.
+//! Best effort: a command can reach a folder without naming it.
+//! Deferred: DEFERRED.md "chatq's data folder named in a command, every way".
 
 use crate::fsx::long_form;
 use std::path::Path;
@@ -103,7 +99,7 @@ fn mac_name() -> Option<String> {
     (got == 0 && !name.is_empty()).then(|| String::from_utf8_lossy(name).into_owned())
 }
 
-/// [Test-ChatqPermitCommandDir](src/permit.ps1): does `command` name the
+/// Does `command` name the
 /// folder `dir`, in any form a shell takes, or run inside it?
 pub fn command_names_dir(command: &str, dir: &Path) -> bool {
     command_names_dir_in(command, &dir.to_string_lossy(), &Where::here())
@@ -172,7 +168,7 @@ fn ends_word(c: char) -> bool {
     c.is_whitespace() || matches!(c, '`' | '|' | ';' | '&' | '<' | '>' | '(' | ')' | '=' | ',')
 }
 
-/// [Get-ChatqPermitShellWords](src/permit.ps1): a command's words as a shell
+/// A command's words as a shell
 /// reads them off Windows: quotes taken off and joined to what they touch, a
 /// backslash giving the next character (in double quotes only before `"`,
 /// `\`, `$` and a backtick).
@@ -212,7 +208,7 @@ fn shell_words(command: &str) -> Vec<String> {
     words
 }
 
-/// [Test-ChatqPermitUnder](src/permit.ps1) without `-Lenient`: is `path` in
+/// Is `path` in, by the strict test,
 /// the folder `dir`, or the folder itself, in every form a tool could read it.
 /// Fails closed: a path that cannot be made full counts as in it.
 pub fn path_under(path: &str, dir: &Path) -> bool {
@@ -247,7 +243,7 @@ fn under(path: &str, forms: &[String], lenient: bool, w: &Where) -> bool {
     false
 }
 
-/// [Get-ChatqPermitPathForms](src/permit.ps1): each way a tool could read the
+/// Each way a tool could read the
 /// path: as written; Git Bash's `/c/Users/...` (Cygwin's `/cygdrive/c/...`,
 /// WSL's `/mnt/c/...`) as `c:\Users\...`; `~` as the home folder. Off Windows
 /// `~`, `$HOME` and `${HOME}` at the start are the home folder.
@@ -286,7 +282,7 @@ pub fn path_forms(path: &str, w: &Where) -> Vec<String> {
     out
 }
 
-/// [Get-ChatqPermitDirForms](src/permit.ps1): a guarded folder in each form a
+/// A guarded folder in each form a
 /// canonical path can take: long, and 8.3 short where its volume keeps short
 /// names.
 fn dir_forms(dir: &str, w: &Where) -> Vec<String> {
@@ -303,7 +299,7 @@ fn dir_forms(dir: &str, w: &Where) -> Vec<String> {
     forms
 }
 
-/// [ConvertTo-ChatqPermitPath](src/permit.ps1): a path as the file system
+/// A path as the file system
 /// would open it, for comparing, lower case; off Windows as [canon_unix] says.
 /// On Windows: backslashes; a `\\?\` or
 /// `\\.\` prefix off; `\\localhost\c$\` (or this machine's name) as `c:\`; an
@@ -355,12 +351,12 @@ pub fn canon(path: &str, w: &Where) -> Option<String> {
     Some(long_form(&full).trim_end_matches('\\').to_lowercase())
 }
 
-/// [ConvertTo-ChatqPermitPath](src/permit.ps1)'s other branch, a Mac's:
+/// [canon]'s other branch, a Mac's:
 /// `[IO.Path]::GetFullPath` (against `cwd`; `.`, `..` and doubled slashes
 /// settled), then backslashes, the trailing ones off, lower case. Nothing
 /// else: a colon, a trailing dot or space and a backslash are all parts of a
 /// Mac name, so none is cut - by the Windows rule `/x:/../<data>/config.json`
-/// was `/x`, and passed. No symlink is resolved, as PowerShell resolves none.
+/// was `/x`, and passed. No symlink is resolved.
 /// Built on every target, so every test run holds it to
 /// native/vectors/permit-path-mac.json.
 pub fn canon_unix(path: &str, cwd: &str) -> Option<String> {
@@ -495,7 +491,7 @@ fn network_drive(_: &str) -> bool {
     false
 }
 
-/// [Test-ChatOverlayNetworkPath](src/overlay-data.ps1): a UNC path, or one on
+/// A UNC path, or one on
 /// a mapped network drive.
 pub fn network_path(path: &str) -> bool {
     let b = path.as_bytes();
@@ -600,7 +596,8 @@ mod tests {
             "cargo test",
             r"type C:\chatq\dat\x",
             // a name that merely begins with the folder's is not a path in it
-            // (a command containing the folder's text is, as in PowerShell)
+            // (a command containing the folder's text is, by the rule's
+            // text test)
             r"echo C:\chatq\datum",
             "git log HEAD~1 -- src/a.cs && curl https://example.com/data/x",
         ] {

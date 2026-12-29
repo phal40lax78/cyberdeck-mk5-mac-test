@@ -575,6 +575,7 @@ fn a_kill_after_each_step_of_an_antigravity_delete() {
 #[test]
 fn a_sidebar_chat_is_dropped_by_the_running_hub() {
     let (b, chat) = agy_box("agy-hub", "antigravity");
+    indexed(&b, &chat);
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = listener.local_addr().expect("addr").port();
     b.file(
@@ -605,6 +606,13 @@ fn a_sidebar_chat_is_dropped_by_the_running_hub() {
     assert!(asked.contains("DeleteCascadeTrajectory"), "{asked}");
     assert!(asked.contains("x-codeium-csrf-token: tok"));
     assert!(asked.contains(ID));
+    let brain = b.dir.join(format!("gemini/antigravity/brain/{ID}"));
+    let db = b
+        .dir
+        .join(format!("gemini/antigravity/conversations/{ID}.db"));
+    assert!(!brain.exists() && !db.exists());
+    assert!(!b.read("data/chat-index.csv").contains(ID));
+    assert!(b.read("data/rewritten.txt").contains(ID));
 }
 
 // ---------------------------------------------------- what a delete must not lose
@@ -954,6 +962,19 @@ fn fake_agy(b: &mut Sandbox) -> PathBuf {
 
 #[cfg(windows)]
 #[test]
+fn antigravity_keeps_a_chat_a_queued_prompt_holds_and_runs_nothing() {
+    let (mut b, chat) = agy_box("agy-queued", "antigravity-cli");
+    let ran = fake_agy(&mut b);
+    let job = job(&b, 1, ID, ",\"provider\":\"antigravity\"");
+    let c = chat_of(Ai::Antigravity, ID, &chat);
+    let got = shell::delete(&b.env, &b.seams, &b.places, &c, false, true);
+    assert!(got.taken.why.expect("why").contains("#1 queued"));
+    assert!(chat.exists() && b.names().is_empty() && !ran.exists());
+    still_queued(&job);
+}
+
+#[cfg(windows)]
+#[test]
 fn antigravity_refuses_any_shape_but_agys_own_and_touches_nothing() {
     let (mut b, chat) = agy_box("agy-shape", "antigravity-cli");
     let ran = fake_agy(&mut b);
@@ -1074,4 +1095,525 @@ fn a_chat_with_no_title_asks_no_window_to_close_it() {
     assert!(got.taken.gone, "{:?}", got.taken);
     assert!(got.left.is_empty(), "{:?}", got.left);
     assert_eq!(*asked.lock().expect("asked"), 0);
+}
+
+// ------------------------------------------- the leftovers, and the archive
+
+#[test]
+fn claude_leftover_folders_go_through_the_bin_too() {
+    let (b, chat) = claude_box("claude-leftovers");
+    let history = b.file(&format!("claude/file-history/{ID}/a"), "x");
+    let env = b.file(&format!("claude/session-env/{ID}/a"), "x");
+    assert!(b.run(Ai::Claude, ID, &chat).gone);
+    assert!(!history.exists() && !env.exists());
+    // beside the chat, file-history and session-env
+    let folders = b.names().iter().filter(|n| *n == ID).count();
+    assert_eq!(folders, 3, "{:?}", b.names());
+}
+
+/// The live registry's one entry of the chat.
+fn open_as(b: &mut Sandbox, status: &str, kind: &str, entrypoint: &str) {
+    b.seams.alive = Some(Arc::new(|_| true));
+    b.file(
+        "claude/sessions/7.json",
+        &format!(
+            "{{\"pid\":7,\"sessionId\":\"{ID}\",\"status\":\"{status}\",\"kind\":\"{kind}\",\"entrypoint\":\"{entrypoint}\"}}"
+        ),
+    );
+}
+
+#[test]
+fn an_archive_keeps_a_chat_that_is_open_or_at_work() {
+    let tab = format!("{{\"sessionId\":\"{ID}\",\"label\":\"t\",\"cwd\":\"c\"}}");
+    let cases = [
+        (
+            "no-tab",
+            "idle",
+            "interactive",
+            "claude-vscode",
+            false,
+            "cannot be told apart",
+        ),
+        (
+            "busy",
+            "busy",
+            "interactive",
+            "claude-vscode",
+            false,
+            "is working",
+        ),
+        (
+            "busy-tab",
+            "busy",
+            "interactive",
+            "claude-vscode",
+            true,
+            "is working",
+        ),
+        ("print-tab", "idle", "print", "", true, "is working"),
+    ];
+    for (name, status, kind, entrypoint, tabbed, want) in cases {
+        let (mut b, chat) = claude_box(&format!("archive-{name}"));
+        open_as(&mut b, status, kind, entrypoint);
+        if tabbed {
+            a_window_with_the_chat(&mut b, "t", &tab);
+        }
+        let c = chat_of(Ai::Claude, ID, &chat);
+        let got = shell::archive_claude(&b.env, &b.seams, &c, false);
+        assert!(!got.taken.gone, "{name}");
+        let why = got.taken.why.expect("why");
+        assert!(why.contains(want), "{name}: {why}");
+        assert!(chat.exists() && b.names().is_empty(), "{name}");
+        assert!(
+            !b.dir.join(format!("data/archive/claude/{ID}")).exists(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn an_archive_with_drop_jobs_drops_the_prompt_then_archives() {
+    let (b, chat) = claude_box("archive-drop");
+    let job = job(&b, 1, ID, "");
+    let c = chat_of(Ai::Claude, ID, &chat);
+    let got = shell::archive_claude(&b.env, &b.seams, &c, true);
+    assert!(got.taken.gone, "{:?}", got.taken);
+    assert!(!chat.exists() && !job.exists());
+    let manifest = format!("data/archive/claude/{ID}/manifest.json");
+    assert!(b.dir.join(manifest).exists());
+}
+
+// ---------------------------------------------------------------- restore
+
+use super::super::putaway;
+
+/// An archive of `id` cut off part way: its manifest, naming the transcript
+/// and the folder beside it, with `home` and `arch` the files each has.
+fn cut_off(b: &Sandbox, id: &str, home: &[(String, &str)], arch: &[(String, &str)]) {
+    for (rel, text) in home {
+        b.file(&format!("claude/projects/p/{rel}"), text);
+    }
+    for (rel, text) in arch {
+        b.file(&format!("data/archive/claude/{id}/files/{rel}"), text);
+    }
+    let from = b.dir.join("claude").join("projects").join("p");
+    let manifest = serde_json::json!({
+        "v": 1, "provider": "claude", "id": id, "title": "half", "group": "p",
+        "archivedAt": "2026-12-01T00:00:00Z",
+        "items": [
+            { "from": from.join(format!("{id}.jsonl")), "stored": format!("files\\0-{id}.jsonl"), "transcript": true },
+            { "from": from.join(id), "stored": format!("files\\1-{id}"), "transcript": false },
+        ],
+    });
+    b.file(
+        &format!("data/archive/claude/{id}/manifest.json"),
+        &manifest.to_string(),
+    );
+}
+
+fn only_archive(b: &Sandbox) -> putaway::Archived {
+    let mut all = putaway::archived(&b.env, &|_| None);
+    assert_eq!(all.len(), 1, "{all:?}");
+    all.remove(0)
+}
+
+#[test]
+fn a_restore_of_an_archive_cut_off_part_way_leaves_the_chat_whole() {
+    let main = (format!("{ID}.jsonl"), "t");
+    let side = (format!("{ID}/a.txt"), "a");
+    let stored = (format!("0-{ID}.jsonl"), "t");
+    let stored_side = (format!("1-{ID}/a.txt"), "a");
+    let cases = [
+        // the manifest written, nothing moved yet
+        ("none", vec![main.clone(), side.clone()], vec![]),
+        // the transcript moved, its folder not
+        ("main", vec![side.clone()], vec![stored.clone()]),
+        // copies made, the originals still there
+        ("copied", vec![main, side], vec![stored, stored_side]),
+    ];
+    for (name, home, arch) in cases {
+        let b = scratch(&format!("cut-{name}"));
+        cut_off(&b, ID, &home, &arch);
+        let row = only_archive(&b);
+        assert_eq!(
+            (row.id.as_str(), row.title.as_str(), row.provider.as_str()),
+            (ID, "half", "claude")
+        );
+        let got = putaway::restore(&b.env, &b.seams, None, &row);
+        assert_eq!(got, Ok(None), "{name}");
+        assert_eq!(
+            b.read(&format!("claude/projects/p/{ID}.jsonl")),
+            "t",
+            "{name}"
+        );
+        assert_eq!(
+            b.read(&format!("claude/projects/p/{ID}/a.txt")),
+            "a",
+            "{name}"
+        );
+        assert!(
+            !b.dir.join(format!("data/archive/claude/{ID}")).exists(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_restore_into_a_folder_that_is_there_says_what_stayed() {
+    let b = scratch("cut-merge");
+    cut_off(
+        &b,
+        ID,
+        &[(format!("{ID}/a.txt"), "newer")],
+        &[
+            (format!("0-{ID}.jsonl"), "t"),
+            (format!("1-{ID}/a.txt"), "old"),
+            (format!("1-{ID}/sub/b.txt"), "only here"),
+        ],
+    );
+    let got = putaway::restore(&b.env, &b.seams, None, &only_archive(&b));
+    let note = got.expect("restored").expect("a note");
+    assert!(note.contains("not put back"), "{note}");
+    assert_eq!(
+        b.read(&format!("claude/projects/p/{ID}/sub/b.txt")),
+        "only here"
+    );
+    assert_eq!(b.read(&format!("claude/projects/p/{ID}/a.txt")), "newer");
+    let kept = format!("data/archive/claude/{ID}/files/1-{ID}/a.txt");
+    assert_eq!(b.read(&kept), "old");
+}
+
+/// A codex of the test's own: what it was told, and in which home.
+fn fake_codex(b: &Sandbox) -> PathBuf {
+    if cfg!(windows) {
+        return b.file(
+            "fake/codex.cmd",
+            "@echo off\r\n>>\"%~dp0ran.txt\" echo %*\r\n>>\"%~dp0ran.txt\" echo %CODEX_HOME%\r\n",
+        );
+    }
+    let exe = b.file(
+        "fake/codex",
+        "#!/bin/sh\necho \"$*\" >>\"$(dirname \"$0\")/ran.txt\"\necho \"$CODEX_HOME\" >>\"$(dirname \"$0\")/ran.txt\"\n",
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).expect("mode");
+    }
+    exe
+}
+
+#[test]
+fn a_codex_archive_and_restore_go_to_the_rollouts_own_home() {
+    let mut b = scratch("codex-away");
+    let chat = b.file(
+        &format!("acct2/sessions/2026/12/01/rollout-2026-12-01T10-00-00-{ID}.jsonl"),
+        "{\"type\":\"session_meta\",\"payload\":{}}\n",
+    );
+    let exe = fake_codex(&b);
+    let home = b.dir.join("acct2");
+    let c = chat_of(Ai::Codex, ID, &chat);
+    let got = putaway::archive_codex(&b.env, &b.seams, Some(&exe), &c, "g", false);
+    assert!(got.taken.gone, "{:?}", got.taken);
+    let manifest = format!("data/archive/codex/{ID}/manifest.json");
+    assert!(b.dir.join(&manifest).exists());
+    // whatever the home is by now
+    b.env.env.codex_home = b.dir.join("elsewhere");
+    let row = only_archive(&b);
+    assert_eq!((row.id.as_str(), row.provider.as_str()), (ID, "codex"));
+    assert_eq!(row.home, home);
+    let back = putaway::restore(&b.env, &b.seams, Some(&exe), &row);
+    assert_eq!(back, Ok(None));
+    assert!(!b.dir.join(&manifest).exists());
+    let ran = b.read("fake/ran.txt");
+    let ran: Vec<&str> = ran.lines().map(str::trim).collect();
+    let home = home.to_string_lossy();
+    assert_eq!(
+        ran,
+        [
+            format!("archive {ID}").as_str(),
+            &*home,
+            format!("unarchive {ID}").as_str(),
+            &*home
+        ]
+    );
+}
+
+#[test]
+fn the_archive_lists_the_asked_homes_rollouts_alone() {
+    let b = scratch("codex-listed");
+    let name = |id: &str| format!("archived_sessions/rollout-2026-12-01T10-00-00-{id}.jsonl");
+    b.file(&format!("codex/{}", name(ID)), "{}\n");
+    b.file(&format!("acct2/{}", name(OTHER)), "{}\n");
+    let row = only_archive(&b);
+    assert_eq!(row.id, ID);
+    assert_eq!(row.home, b.env.env.codex_home);
+}
+
+// ------------------------------------------------- agy's own entry, after
+
+/// The index with a row for `chat` and one for another.
+#[cfg(windows)]
+fn indexed(b: &Sandbox, chat: &Path) {
+    b.file(
+        "data/chat-index.csv",
+        &format!(
+            "\"Path\",\"Id\"\r\n\"{}\",\"{ID}\"\r\n\"other\",\"{OTHER}\"\r\n",
+            chat.display()
+        ),
+    );
+}
+
+/// An agy of the test's own: its arguments kept, `then` the rest of it.
+#[cfg(windows)]
+fn agy_that(b: &mut Sandbox, then: &str) -> PathBuf {
+    let exe = b.file(
+        "agy/agy.cmd",
+        &format!("@echo off\r\n>\"%~dp0ran.txt\" echo %*\r\n{then}\r\n"),
+    );
+    b.places.agy = Some(exe);
+    b.dir.join("agy/ran.txt")
+}
+
+#[cfg(windows)]
+fn args_of(ran: &Path) -> String {
+    let text = fs::read_to_string(ran).expect("agy ran");
+    text.replace('"', "").trim().to_string()
+}
+
+#[cfg(windows)]
+#[test]
+fn antigravity_has_agy_drop_its_entry_once_the_files_are_binned() {
+    let (mut b, chat) = agy_box("agy-clean", "antigravity-cli");
+    let ran = agy_that(&mut b, "exit /b 0");
+    indexed(&b, &chat);
+    let last = b.file(
+        "gemini/antigravity-cli/cache/last_conversations.json",
+        "{\"a\":1}",
+    );
+    let other = b.file(
+        &format!("gemini/antigravity-cli/brain/{OTHER}/.system_generated/logs/transcript.jsonl"),
+        "{}\n",
+    );
+    let got = b.run(Ai::Antigravity, ID, &chat);
+    assert_eq!((got.gone, got.notes), (true, Vec::<String>::new()));
+    assert_eq!(args_of(&ran), format!("conversations clean --yes {ID}"));
+    let index = b.read("data/chat-index.csv");
+    assert!(!index.contains(ID) && index.contains(OTHER), "{index}");
+    assert!(b.read("data/rewritten.txt").contains(ID));
+    assert!(other.exists());
+    assert_eq!(fs::read_to_string(last).expect("kept"), "{\"a\":1}");
+    let db = format!("gemini/antigravity-cli/conversations/{OTHER}.db");
+    assert!(b.dir.join(db).exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn antigravity_says_a_failed_clean_without_agys_words() {
+    let (mut b, chat) = agy_box("agy-failed", "antigravity-cli");
+    agy_that(
+        &mut b,
+        "echo error: someone@agy-marker.example 1>&2\r\nexit /b 2",
+    );
+    let got = b.run(Ai::Antigravity, ID, &chat);
+    assert!(got.gone && !chat.exists(), "{got:?}");
+    assert_eq!(
+        got.notes,
+        ["agy may still list it: it did not drop its own entry"]
+    );
+    let data = b.dir.join("data");
+    for f in fs::read_dir(&data).expect("data").flatten() {
+        let text = fs::read(f.path()).unwrap_or_default();
+        assert!(!String::from_utf8_lossy(&text).contains("agy-marker"));
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn antigravity_takes_a_chat_agy_no_longer_has() {
+    let (mut b, chat) = agy_box("agy-gone", "antigravity-cli");
+    for x in ["db", "db-wal"] {
+        let db = format!("gemini/antigravity-cli/conversations/{ID}.{x}");
+        fs::remove_file(b.dir.join(db)).expect("no database");
+    }
+    let ran = agy_that(&mut b, "echo conversation not found 1>&2\r\nexit /b 1");
+    let got = b.run(Ai::Antigravity, ID, &chat);
+    assert_eq!((got.gone, got.notes), (true, Vec::<String>::new()));
+    assert!(ran.exists() && !chat.exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn antigravity_keeps_a_chat_whose_lock_cannot_be_looked_at() {
+    let (mut b, chat) = agy_box("agy-unsure", "antigravity-cli");
+    let ran = agy_that(&mut b, "exit /b 0");
+    let lock = format!("gemini/antigravity-cli/presence/{ID}.lock");
+    fs::create_dir_all(b.dir.join(lock)).expect("a folder for a lock");
+    let got = b.run(Ai::Antigravity, ID, &chat);
+    let why = got.why.expect("why");
+    assert!(why.contains("could not tell whether agy has"), "{why}");
+    assert!(why.contains("open - nothing deleted"), "{why}");
+    assert!(chat.exists() && b.names().is_empty() && !ran.exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn antigravity_keeps_a_chat_whose_folder_stays_and_takes_it_the_next_time() {
+    let (mut b, chat) = agy_box("agy-folder", "antigravity-cli");
+    let ran = agy_that(&mut b, "exit /b 0");
+    indexed(&b, &chat);
+    let bin = b.seams.bin.clone();
+    let real = bin.clone();
+    b.seams.bin = Arc::new(move |p: &Path, roots: &[&Path]| {
+        if p.ends_with(ID) {
+            return Err(io::Error::other("held"));
+        }
+        bin(p, roots)
+    });
+    let got = b.run(Ai::Antigravity, ID, &chat);
+    let why = got.why.expect("why");
+    assert!(!got.gone && chat.exists() && !ran.exists(), "{why}");
+    assert!(why.contains("folder stays"), "{why}");
+    assert!(why.contains("database is in the bin"), "{why}");
+    assert!(b.read("data/chat-index.csv").contains(ID));
+    b.seams.bin = real;
+    let again = b.run(Ai::Antigravity, ID, &chat);
+    assert!(again.gone && !chat.exists() && ran.exists(), "{again:?}");
+    assert!(!b.read("data/chat-index.csv").contains(ID));
+}
+
+#[cfg(windows)]
+#[test]
+fn antigravity_takes_a_folder_with_a_read_only_file() {
+    let (mut b, chat) = agy_box("agy-readonly", "antigravity-cli");
+    agy_that(&mut b, "exit /b 0");
+    let ro = b.file(
+        &format!("gemini/antigravity-cli/brain/{ID}/.system_generated/ro.txt"),
+        "x",
+    );
+    let mut perm = fs::metadata(&ro).expect("meta").permissions();
+    perm.set_readonly(true);
+    fs::set_permissions(&ro, perm.clone()).expect("read-only");
+    let got = b.run(Ai::Antigravity, ID, &chat);
+    // the bin is a folder here, so the file is to be had there
+    let binned = b.names().iter().position(|n| n == ID).expect("binned");
+    #[allow(clippy::permissions_set_readonly_false)]
+    perm.set_readonly(false);
+    let moved = b
+        .dir
+        .join(format!("bin/{binned}-{ID}/.system_generated/ro.txt"));
+    fs::set_permissions(moved, perm).expect("writable again");
+    assert_eq!((got.gone, got.notes), (true, Vec::<String>::new()));
+    assert!(!ro.exists());
+}
+
+/// A hub of the test's own, answering one call with `status`; what it was
+/// sent.
+#[cfg(windows)]
+fn fake_hub(b: &Sandbox, status: &'static str) -> std::thread::JoinHandle<String> {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    hub_file(b, port);
+    std::thread::spawn(move || {
+        let (mut s, _) = listener.accept().expect("accept");
+        let mut got = Vec::new();
+        let mut buf = [0u8; 4096];
+        while !String::from_utf8_lossy(&got).contains("cascadeId") {
+            let n = s.read(&mut buf).expect("read");
+            if n == 0 {
+                break;
+            }
+            got.extend_from_slice(&buf[..n]);
+        }
+        write!(s, "HTTP/1.1 {status}\r\nContent-Length: 2\r\n\r\n{{}}").expect("answer");
+        String::from_utf8_lossy(&got).into_owned()
+    })
+}
+
+#[cfg(windows)]
+fn hub_file(b: &Sandbox, port: u16) {
+    b.file(
+        &format!("gemini/antigravity/daemon/hub_{port}.json"),
+        &format!(
+            "{{\"subclientType\":\"hub\",\"pid\":{},\"httpPort\":{port},\"csrfToken\":\"tok\"}}",
+            std::process::id()
+        ),
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn a_sidebar_chat_the_hub_does_not_drop_is_deleted_and_said() {
+    for name in ["500", "dead"] {
+        let (mut b, chat) = agy_box(&format!("agy-hub-{name}"), "antigravity");
+        let ran = agy_that(&mut b, "exit /b 0");
+        let served = if name == "500" {
+            Some(fake_hub(&b, "500 Internal Server Error"))
+        } else {
+            // a port nobody listens on any more
+            let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+            hub_file(&b, l.local_addr().expect("addr").port());
+            None
+        };
+        let got = b.run(Ai::Antigravity, ID, &chat);
+        if let Some(t) = served {
+            t.join().expect("served");
+        }
+        assert!(got.gone && !chat.exists(), "{name}: {got:?}");
+        assert_eq!(
+            got.notes,
+            ["the Antigravity sidebar may still list it: it did not drop its own entry"],
+            "{name}"
+        );
+        assert!(!ran.exists(), "{name}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_sidebar_chat_with_no_hub_is_dropped_by_agy() {
+    let (mut b, chat) = agy_box("agy-nohub", "antigravity");
+    let ran = agy_that(&mut b, "exit /b 0");
+    let got = b.run(Ai::Antigravity, ID, &chat);
+    assert_eq!((got.gone, got.notes), (true, Vec::<String>::new()));
+    assert_eq!(
+        args_of(&ran),
+        format!("--app_data_dir=antigravity conversations clean --yes {ID}")
+    );
+}
+
+#[test]
+fn a_restore_replaces_a_windows_stub_but_never_messages() {
+    let message =
+        "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"written since\"}}\n";
+    let stub = format!("{{\"type\":\"ai-title\",\"aiTitle\":\"t\",\"sessionId\":\"{ID}\"}}\n");
+    for (name, since, back) in [("stub", stub.as_str(), true), ("messages", message, false)] {
+        let (b, chat) = claude_box(&format!("restore-{name}"));
+        let was = fs::read_to_string(&chat).expect("chat");
+        let history = b.file(&format!("claude/file-history/{ID}/a"), "x");
+        let c = chat_of(Ai::Claude, ID, &chat);
+        assert!(
+            shell::archive_claude(&b.env, &b.seams, &c, false)
+                .taken
+                .gone
+        );
+        assert!(!chat.exists() && !history.exists(), "{name}");
+        let row = only_archive(&b);
+        assert_eq!((row.id.as_str(), row.provider.as_str()), (ID, "claude"));
+        fs::write(&chat, since).expect("written back");
+        let got = putaway::restore(&b.env, &b.seams, None, &row);
+        let dir = b.dir.join(format!("data/archive/claude/{ID}"));
+        if back {
+            assert_eq!(got, Ok(None), "{name}");
+            assert_eq!(fs::read_to_string(&chat).expect("back"), was);
+            assert!(history.exists() && !dir.exists(), "{name}");
+            let tombs = fs::read_to_string(b.dir.join("data/rewritten.txt")).unwrap_or_default();
+            assert!(!tombs.contains(ID), "{tombs}");
+        } else {
+            let why = got.expect_err("kept");
+            assert!(why.contains("Kept in the archive"), "{why}");
+            assert_eq!(fs::read_to_string(&chat).expect("there"), since);
+            assert!(!history.exists() && dir.join("manifest.json").exists());
+        }
+    }
 }

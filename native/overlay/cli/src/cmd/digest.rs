@@ -1,5 +1,4 @@
-//! chatdigest: what each chat did since a time
-//! ([Get-ChatDigest](src/chatrm.ps1) and its kin, which stay as the oracle of
+//! chatdigest: what each chat did since a time (the oracle is
 //! native/vectors/cli-digest.json).
 
 use super::rows::{self, Ctx};
@@ -30,9 +29,9 @@ static LOG_LINE: LazyLock<Regex> = LazyLock::new(|| {
         .expect("the log's line")
 });
 
-/// [ConvertTo-ChatDigestSince](src/chatrm.ps1): 12h, 1d, 90m, or a time of
-/// day - today's, or yesterday's while it is still ahead. None for anything
-/// else, and for no time at all.
+/// The `since` argument read: 12h, 1d, 90m, or a time of day - today's, or
+/// yesterday's while it is still ahead. None for anything else, and for no
+/// time at all.
 pub fn since(ctx: &Ctx, text: &str) -> Option<Instant> {
     let t = text.trim();
     let now = ctx.zone.wall(ctx.now);
@@ -61,8 +60,8 @@ fn key(seq: &str, title: &str) -> String {
     format!("{seq}|{}", title.to_lowercase())
 }
 
-/// [Get-ChatDigestJobs](src/chatrm.ps1): the jobs that moved since `from`, by
-/// the log's last 256 KB, each with the chat its file names.
+/// The jobs that moved since `from`, by the log's last 256 KB, each with the
+/// chat its file names.
 fn moved(ctx: &Ctx, from: Instant) -> Vec<Moved> {
     let log = ctx.data.join("logs").join("jobs.log");
     let Some((mut text, whole)) = rows::tail(&log, 262_144, ctx.fl) else {
@@ -120,9 +119,8 @@ fn moved(ctx: &Ctx, from: Instant) -> Vec<Moved> {
     all
 }
 
-/// [Get-ChatDigestLeaf](src/chatrm.ps1): the folder name a chat is shown
-/// under. A Claude row keeps only the slug, so its transcript's last 64 KB
-/// names the folder.
+/// The folder name a chat is shown under. A Claude row keeps only the slug, so
+/// its transcript's last 64 KB names the folder.
 pub fn leaf_of(ctx: &Ctx, row: &IndexRow) -> String {
     let mut cwd = row.cwd.clone().unwrap_or_default();
     if cwd.is_empty()
@@ -162,7 +160,7 @@ pub struct Digest {
     pub items: Vec<Item>,
 }
 
-/// [Get-ChatDigest](src/chatrm.ps1): `status` is each live session's status
+/// The digest's rows: `status` is each live session's status
 /// by its id in lower case.
 pub fn digest(
     ctx: &Ctx,
@@ -229,7 +227,7 @@ pub fn digest(
     Digest { total, items }
 }
 
-/// Get-ChatqLiveSessions -RegistryOnly: each live session's status by its id
+/// The live sessions from the registry alone: each one's status by its id
 /// in lower case; none where the registry or the process table will not read.
 pub fn live_status(ctx: &Ctx) -> HashMap<String, String> {
     let seams = Seams::real();

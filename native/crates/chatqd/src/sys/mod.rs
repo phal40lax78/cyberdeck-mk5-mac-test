@@ -44,7 +44,7 @@ pub fn set_env(name: &str, value: Option<&str>) {
 }
 
 /// The Windows command line of a launch: the exe always quoted, as .NET
-/// quotes it, then [ConvertTo-ChatqArgLine](src/queue.ps1)'s line.
+/// quotes it, then the line of its arguments.
 pub fn command_line(exe: &str, args: &[String]) -> String {
     format!("\"{exe}\" {}", chatq_core::argline::arg_line(args))
 }

@@ -1,6 +1,6 @@
-//! [Clear-ChatTombstones](src/chatrm.ps1): data/rewritten.txt remembers a
-//! chat that was deleted, because the window writes some of them back, and
-//! the next sync takes such a file again while it is still a stub.
+//! The tombstones: data/rewritten.txt remembers a chat that was deleted,
+//! because the window writes some of them back, and the next sync takes such a
+//! file again while it is still a stub.
 //!
 //! The file is read and written as bytes. Windows PowerShell 5.1's
 //! `Add-Content` wrote it in the ANSI code page and a line a build wrote so
@@ -92,7 +92,7 @@ enum Prov {
 }
 
 /// The text of `kept` as the file holds it: the mark if it had one, every
-/// line ended with a CRLF as Add-ChatTombstone writes them.
+/// line ended with a CRLF as the tombstone's writer ends them.
 fn render(kept: &[&[u8]], bom: bool) -> Vec<u8> {
     let mut out = Vec::new();
     if bom {
@@ -118,7 +118,7 @@ fn remove(path: &Path) {
     }
 }
 
-/// Clear-ChatTombstones: a line is dropped for no tab, a stamp that is no
+/// The tombstones cleared: a line is dropped for no tab, a stamp that is no
 /// time, an age over 7 days, or a file that has real content now; a stub
 /// under the claude or codex root is deleted, its line kept. `no_stub` is the
 /// gemini, copilotcli and Antigravity roots, under which no chat is a stub.
@@ -228,7 +228,7 @@ fn same_path(a: &str, b: &str) -> bool {
     norm(a) == norm(b)
 }
 
-/// [Remove-ChatTombstone](src/chatrm.ps1): every line of the file that names
+/// One tombstone removed: every line of the file that names
 /// `path` goes, before a restored chat moves back, or a ghost watch in some
 /// open shell takes the file for a stub and deletes it. The other lines stay
 /// as they lay (read as bytes, with the file's own mark or none, each ended

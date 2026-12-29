@@ -1,7 +1,6 @@
 //! `overlay-auto`, `overlay-open`, `overlay-stop`, `overlay-autostart` and
-//! `restart-background`: [Start-ChatOverlayAuto](src/overlay.ps1), what
-//! `cyberdeck`, `cyberdeck -Stop` and `cyberdeck -AutoStart` do, and
-//! PowerShell's old Restart-ChatBackground.
+//! `restart-background`: what `cyberdeck`, `cyberdeck -Stop` and
+//! `cyberdeck -AutoStart` do, and a restart of the background processes.
 
 use super::{Args, FL, ZONE, test_spawn};
 use chatq_core::json::{get, ieq, to_pretty, to_ps_string, truthy};
@@ -37,7 +36,7 @@ pub(crate) fn alive(p: &Paths) -> bool {
     fsx::lock_held(&overlay_paths(p).lock())
 }
 
-/// Send-ChatOverlayCommand, to a running overlay alone.
+/// A command sent to a running overlay alone.
 pub(crate) fn tell(p: &Paths, verb: &str) -> bool {
     if !alive(p) {
         return false;
@@ -46,7 +45,7 @@ pub(crate) fn tell(p: &Paths, verb: &str) -> bool {
     fsx::append(&overlay_paths(p).cmd(), &format!("{stamp} {verb}\n")).is_ok()
 }
 
-/// Test-ChatOverlayAutoStart: on a system with a panel, unless autoStart is
+/// Whether the overlay starts by itself: on a system with a panel, unless autoStart is
 /// off. A config.json that is there and does not read is off.
 pub(crate) fn auto_start_on(p: &Paths) -> bool {
     let here = here();
@@ -68,8 +67,8 @@ enum Start {
     Failed(String),
 }
 
-/// Why there is no overlay for `version` and what to do
-/// (Get-ChatOverlayPanelMissing): overlay.log's line and the fix alone.
+/// Why there is no overlay for `version` and what to do (the panel missing):
+/// overlay.log's line and the fix alone.
 pub(crate) fn missing(p: &Paths, version: &str) -> (String, String) {
     let want = launch::exe_path(p, version);
     let shown = want.display();
@@ -153,8 +152,8 @@ fn log(p: &Paths, line: &str) {
     HostLog::new(overlay_paths(p).overlay_log()).line(line);
 }
 
-/// Write-ChatOverlayPsHostNote: once a version, config.json's ask for
-/// PowerShell's host or panel, which are gone, is said.
+/// Once a version, config.json's ask for PowerShell's host or panel, which are
+/// gone, is said.
 fn ps_host_note(p: &Paths, version: &str) {
     let cfg = fsx::read_json(&p.config(), FL);
     let o = get(cfg.as_ref(), "overlay");
@@ -198,8 +197,8 @@ fn version_of(p: &Paths) -> String {
     read_loader_version(&p.loader()).unwrap_or_else(|| crate::VERSION.to_string())
 }
 
-/// Start-ChatOverlayProcess: the loader's version of the exe, given
-/// `--launch`, watched for a second; its own launcher watches it after that.
+/// The start: the loader's version of the exe, given `--launch`, watched for a
+/// second; its own launcher watches it after that.
 fn start(p: &Paths) -> Start {
     let version = version_of(p);
     ps_host_note(p, &version);
@@ -245,7 +244,7 @@ pub(crate) fn closed_by_hand(p: &Paths) -> bool {
     close::closed_by_hand(state.as_ref(), procs::sign_in_at())
 }
 
-/// Start-ChatOverlayAuto: `started`, `running`, `off` or `failed`.
+/// The auto start: `started`, `running`, `off` or `failed`.
 pub(super) fn auto(a: &Args) -> Result<Value, String> {
     let p = a.paths();
     let word = if !auto_start_on(&p) {
@@ -306,7 +305,7 @@ fn came_up(p: &Paths, log_was: u64) -> Option<String> {
     Some("the overlay did not start - data/logs/overlay.log may say why".into())
 }
 
-/// Get-ChatOverlayStartWhy: the launcher's line past `from` bytes of
+/// Why the start failed: the launcher's line past `from` bytes of
 /// overlay.log.
 fn start_why(p: &Paths, from: u64) -> Option<String> {
     let bytes = std::fs::read(overlay_paths(p).overlay_log()).ok()?;
@@ -326,8 +325,7 @@ pub(crate) fn open(a: &Args) -> Result<Value, String> {
         return Ok(json!({ "result": "shown" }));
     }
     lift_close(&p);
-    // asked for by name: the count of unclean starts goes
-    // (Clear-ChatOverlayHostFuse)
+    // asked for by name: the count of unclean starts goes (the host fuse)
     let _ = std::fs::remove_file(overlay_paths(&p).host_starts());
     let log_was = std::fs::metadata(overlay_paths(&p).overlay_log()).map_or(0, |m| m.len());
     let why = match start(&p) {
@@ -360,10 +358,10 @@ pub(crate) fn stop(a: &Args) -> Result<Value, String> {
     Ok(json!({ "result": "not yet" }))
 }
 
-/// config.json's overlay keys set as [Set-ChatOverlayConfig](src/overlay-data.ps1)
-/// sets them: an `overlay` that reads as false (null, "", 0, false, an empty
-/// list) is replaced by an object; a list of one is that one; any other value
-/// that is no object is left as it is, and nothing is stored in it.
+/// config.json's overlay keys set, as follows: an `overlay` that reads as
+/// false (null, "", 0, false, an empty list) is replaced by an object; a list
+/// of one is that one; any other value that is no object is left as it is, and
+/// nothing is stored in it.
 pub(crate) fn set_overlay(cfg: &mut Map<String, Value>, set: Vec<(&str, Value)>) {
     let mut all = Value::Object(std::mem::take(cfg));
     let mut o = match get(Some(&all), "overlay") {

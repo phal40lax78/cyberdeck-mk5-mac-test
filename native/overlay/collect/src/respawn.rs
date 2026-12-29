@@ -1,7 +1,7 @@
 //! The watcher started again, by the host itself, which `ask-watch`
 //! ([crate::actions::ask_watch]) asks for when a watcher that was up has gone
 //! with a job queued
-//! ([Test-ChatqWatcherRequest](src/commands.ps1)).
+//! (the watcher request).
 //!
 //! chatqd and nothing else: where it cannot be started, chatqd.log says why
 //! and the queued prompts stay where they are.
@@ -13,9 +13,9 @@
 //! ([crate::outbox::kick]). Pinned by the respawn cases of
 //! native/vectors/overlay-actions.json: the exe and the arguments.
 //!
-//! What differs from the step, on purpose:
-//! - the culture a native watcher is told is the user's, read from Windows
-//!   ([crate::sys::current_culture]), where the step's is its PowerShell's
+//! Two things to know:
+//! - the culture the child is told is the user's, read from Windows
+//!   ([crate::sys::current_culture])
 //!   (deferred: DEFERRED.md "A watcher's culture read by the host, not the
 //!   step");
 //! - a native launch's pending.json is written before the child runs, as
@@ -37,8 +37,8 @@ use chatq_core::time::Instant;
 use std::path::Path;
 use std::sync::Arc;
 
-/// One watcher launch: what [Get-ChatqWatcherLaunch](src/watcher.ps1) gives
-/// the start.
+/// One watcher launch: what the start is
+/// given.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Launch {
     pub exe: String,
@@ -151,7 +151,7 @@ fn standard_ps() -> String {
         .into_owned()
 }
 
-/// chatqd.log, beside chatqd's own lines ([Add-ChatqLogLine](src/queue.ps1)).
+/// chatqd.log, beside chatqd's own lines.
 fn dlog(env: &ActEnv, text: &str) {
     let _ = add_log_line(&env.paths.log_dir(), "chatqd.log", text, (env.now)());
 }
@@ -232,7 +232,7 @@ fn launch_recorded(
     out
 }
 
-/// Start-ChatqWatcherProcess: chatqd's watcher, started. Whether one was
+/// chatqd's watcher, started. Whether one was
 /// started, not whether it came up; where none was, chatqd.log says why.
 pub fn start_process(env: &ActEnv) -> bool {
     let p = &env.paths;
@@ -334,6 +334,115 @@ mod tests {
             }
             assert_eq!(p.pending().exists(), runs && !acks, "{case}");
         }
+    }
+
+    /// A root with its loader (9.9.9) and a binary that is no program, past
+    /// preflight where `verified`; each launch kept, and answered by `ok`.
+    fn rig(name: &str, verified: bool, ok: bool) -> (ActEnv, Arc<std::sync::Mutex<Vec<Launch>>>) {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../../target/test-data/collect-respawn-{name}"));
+        let _ = std::fs::remove_dir_all(&root);
+        let bin = root.join("bin").join("9.9.9").join(launch::TARGET);
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(root.join("data").join("native")).unwrap();
+        std::fs::write(root.join(LOADER), "$script:ChatVersion = '9.9.9'\n").unwrap();
+        let bin = bin.join(if cfg!(windows) {
+            "chatqd.exe"
+        } else {
+            "chatqd"
+        });
+        std::fs::write(&bin, [1, 2, 3]).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let mut env = ActEnv::new(
+            Paths::new(&root.to_string_lossy()),
+            chatq_core::time::Flavour::Core,
+            chatq_core::time::Zone::Local,
+        );
+        if verified {
+            let id = launch::Identity::of(&bin).unwrap();
+            launch::add_verified(&env.paths, &id, "9.9.9", (env.now)()).unwrap();
+        }
+        let seen: Arc<std::sync::Mutex<Vec<Launch>>> = Arc::default();
+        let keep = seen.clone();
+        let home = root.join("home [1]").to_string_lossy().into_owned();
+        env.respawn = Respawn {
+            ps: "ps".into(),
+            env: Arc::new(move |n| (n == "USERPROFILE" || n == "HOME").then(|| home.clone())),
+            culture: Arc::new(Culture::invariant),
+            spawn: Arc::new(move |l, _| {
+                keep.lock().unwrap().push(l.clone());
+                if ok { Ok(()) } else { Err("refused".into()) }
+            }),
+        };
+        (env, seen)
+    }
+
+    fn said(env: &ActEnv) -> (String, String) {
+        let read = |p: std::path::PathBuf| std::fs::read_to_string(p).unwrap_or_default();
+        (
+            read(env.paths.fuse()),
+            read(env.paths.log_dir().join("chatqd.log")),
+        )
+    }
+
+    #[test]
+    fn a_launch_starts_at_home_with_a_new_id_each_time() {
+        let (env, seen) = rig("args", true, true);
+        assert!(start_process(&env) && start_process(&env));
+        let seen = seen.lock().unwrap();
+        let home = seen[0].cwd.clone();
+        assert!(home.ends_with("home [1]"), "{home}");
+        let a = &seen[0].args;
+        assert_eq!(a[0], "watch");
+        assert_eq!(a[7], "--culture");
+        assert_eq!(a[8], Culture::invariant().to_arg());
+        assert_eq!(a[9], "--launch-id");
+        assert_ne!(a[10], seen[1].args[10]);
+    }
+
+    #[test]
+    fn a_launch_never_acked_or_a_dead_holder_is_a_strike_and_chatqd_starts_again() {
+        let (env, seen) = rig("strikes", true, true);
+        let old = (env.now)() - chrono::Duration::minutes(1);
+        launch::write_pending(&env.paths, 4_000_000_000, "9.9.9", old).unwrap();
+        assert!(start_process(&env));
+        assert!(said(&env).0.contains("no ack"));
+        launch::write_last(&env.paths, 4_000_000_000, "9.9.9", "holding", old).unwrap();
+        std::fs::write(env.paths.pid(), "4000000000\n").unwrap();
+        assert!(start_process(&env));
+        let (fuse, log) = said(&env);
+        assert!(fuse.contains("crash"), "{fuse}");
+        assert!(
+            log.contains("fuse strike: a launch was never acked"),
+            "{log}"
+        );
+        assert_eq!(seen.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_failed_preflight_or_start_is_a_strike_and_starts_nothing() {
+        let (env, seen) = rig("preflight", false, true);
+        assert!(!start_process(&env));
+        let (fuse, log) = said(&env);
+        assert!(fuse.contains("preflight"), "{fuse}");
+        assert!(log.contains("preflight failed"), "{log}");
+        assert!(seen.lock().unwrap().is_empty());
+
+        let (env, _) = rig("refused", true, false);
+        assert!(!start_process(&env));
+        let (fuse, log) = said(&env);
+        assert!(fuse.contains("start failed"), "{fuse}");
+        assert!(log.contains("chatqd did not start: refused"), "{log}");
+
+        // no version to read from the scripts: nothing is decided or started
+        let (env, seen) = rig("noversion", true, true);
+        std::fs::write(join(&env.paths.root, LOADER), "# nothing\n").unwrap();
+        assert!(!start_process(&env));
+        assert!(seen.lock().unwrap().is_empty());
     }
 
     #[test]

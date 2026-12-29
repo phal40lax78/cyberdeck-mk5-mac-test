@@ -404,4 +404,4 @@ whether each is working, waits on you or is idle, the last prompt typed
 and what the queue's jobs for it did (from `data/logs/jobs.log`). One
 screen, eight chats; a count says how many more there were.
 `-AllProjects` and `-Provider` work as `chatfind`'s do
-([Get-ChatDigest](../src/chatrm.ps1)).
+(Get-ChatDigest).

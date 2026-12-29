@@ -1,13 +1,10 @@
-//! The panel's `opened` verb, as the PowerShell headless host carries it
-//! out ([Invoke-ChatOverlayPanelVerb](src/overlay-host.ps1)): its open's
-//! child ended, and the panel says how - an exit code and how its window
-//! was found, or a word of its own. The words are
-//! [Get-ChatOverlayOpenBalloon](src/overlay-host.ps1)'s (a balloon),
-//! [Get-ChatOverlayOpenSay](src/overlay-host.ps1)'s (the said marker) and
-//! [Get-ChatOverlayRaisePlan](src/overlay-data.ps1)'s (what a window in
-//! front says instead). Pinned by native/vectors/overlay-says.json.
+//! The panel's `opened` verb, as the PowerShell headless host carried it out:
+//! its open's child ended, and the panel says how - an exit code and how its
+//! window was found, or a word of its own. The words are a balloon's, the said
+//! marker's and (for a window in front) the raise plan's. Pinned by
+//! native/vectors/overlay-says.json.
 //!
-//! Get-ChatOverlayOpenSay's `busy` is the WPF panel's alone: the headless
+//! The said marker's `busy` is the WPF panel's alone: the headless
 //! panel draws its own while the open runs.
 //!
 //! Codes 22 and 23 are the native chip's alone (a console of the overlay's
@@ -47,9 +44,8 @@ pub fn new_balloon(code: i32) -> Option<String> {
     Some(t.to_string())
 }
 
-/// [Get-ChatOverlayRaisePlan](src/overlay-data.ps1)'s Words: the code
-/// whose words an open's end says once its window is in front; None where
-/// no window was asked for.
+/// The raise plan's words: the code whose words an open's end says once its
+/// window is in front; None where no window was asked for.
 pub fn raise_words(code: i32) -> Option<i32> {
     match code {
         0 | 10 | 16 | 21 | 22 | 23 => Some(code),
@@ -59,10 +55,9 @@ pub fn raise_words(code: i32) -> Option<i32> {
     }
 }
 
-/// [Get-ChatOverlayOpenSay](src/overlay-host.ps1) of a row's title:
-/// `state` behind, late or nostart, else done with `code`. Behind says what
-/// an open that worked says: a window left behind is no warning (its
-/// triangle read as the open having failed).
+/// The said marker of a row's title: `state` behind, late or nostart, else
+/// done with `code`. Behind says what an open that worked says: a window left
+/// behind is no warning (its triangle read as the open having failed).
 pub fn open_say(title: &str, state: &str, code: i32) -> Say {
     let t = format!("'{}'", format_title(title, 40));
     let warn = |kind, text| Say {
@@ -123,8 +118,8 @@ fn items(v: Option<&Value>) -> Vec<&Value> {
     }
 }
 
-/// [Find-ChatOverlayRow](src/overlay-host.ps1): the row of a snapshot whose
-/// `key` is `key`, case-sensitive, in its rows, recent and recentMore.
+/// The row of a snapshot whose `key` is `key`, case-sensitive, in its rows,
+/// recent and recentMore.
 pub fn find_row<'a>(snap: Option<&'a Value>, key: &str) -> Option<&'a Value> {
     if !truthy(snap) || key.is_empty() {
         return None;

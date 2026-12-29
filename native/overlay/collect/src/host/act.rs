@@ -32,7 +32,7 @@ use std::time::{Duration, Instant};
 
 /// What an acting step answered: its `result`'s `done`, whether the verb
 /// was carried out (for its follow-up), and `say`, the events its host
-/// state was given, each `{kind, ...}` as Add-ChatOverlayEvent made it, its
+/// state was given, each `{kind, ...}` as an event is added, its
 /// `id` and `at` left out. `request`, for the host to act on: null but for
 /// `live-alert`'s `{outcome}`.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -46,7 +46,7 @@ pub struct Acted {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Follow {
     /// the chat's sid, for a delete or an archive: its unread dot gone, the
-    /// recent list due again ([Remove-ChatOverlayRow](src/overlay-host.ps1))
+    /// recent list due again
     Delete(String),
     /// `<pid>:<id>`, the ask answered (`$H.Ctx.ReloadAnswered`)
     Reload(String),
@@ -54,17 +54,16 @@ pub enum Follow {
     Config,
     /// the switch set: config.json read again with the next pass
     Auto,
-    /// config.json read again ([Set-ChatOverlayCrashVerb](src/overlay-host.ps1))
+    /// config.json read again
     Crash,
     /// the switch's notice, left for later: nothing
     Notice,
     /// the ids of the jobs the pass found answered in the chat
-    /// ([Close-ChatqAnsweredJobs](src/overlay-data.ps1)): the queue read
-    /// again where the step did not answer, so the next pass finds them
-    /// again
+    /// (found answered in the chat): the queue read again where the step did
+    /// not answer, so the next pass finds them again
     Answered(Vec<String>),
     /// the chip's answer acted on: the queue read again, as
-    /// [Invoke-ChatOverlayAutoChip](src/auto-continue.ps1) clears JobsSig
+    /// the queue's JobsSig is cleared
     Chip,
     /// a live alert's chat and event: its time taken back where the step
     /// did not send it ([crate::alerts::unsend]), offered again where it
@@ -139,9 +138,8 @@ pub struct Job {
 }
 
 impl Job {
-    /// The PowerShell host's log word for this verb's failure: the panel
-    /// verb's catch (`panel <word>`), Invoke-ChatOverlayAutoVerbs's and
-    /// Set-ChatOverlayCrashVerb's.
+    /// The log word for this verb's failure: the panel verb's
+    /// (`panel <word>`), the auto-continue verbs' and the crash switch's.
     pub fn prefix(&self) -> String {
         match self.follow {
             Follow::Auto => "auto-continue".into(),
@@ -160,11 +158,10 @@ impl Job {
 /// The job one of this pass's verbs is, as -OnCycle takes it: `crash-on`
 /// and `crash-off` in any case; a click with its words (`^(delete|archive|
 /// reload-answer|config|auto-chip) `, any case) that the panel verb acts
-/// on - its first word as written
-/// ([Invoke-ChatOverlayPanelVerb](src/overlay-host.ps1)'s case-blind
-/// switch), which no other case reaches. `archive` is the Rust host's
-/// alone: -OnCycle's regex has none. `snap` is this pass's
-/// snapshot, where the row is looked for; None for any other verb.
+/// on - its first word as written (the panel verb's case-blind switch), which
+/// no other case reaches. `archive` is the Rust host's alone: -OnCycle's regex
+/// has none. `snap` is this pass's snapshot, where the row is looked for; None
+/// for any other verb.
 pub fn job(v: &str, snap: Option<&Value>, ctx: &Ctx, env: &Env) -> Option<Job> {
     let l = fold(v);
     // the step compares with config.json as it stands, not with this
@@ -243,7 +240,7 @@ pub fn auto_job(a: &str, closing: bool) -> Job {
 
 /// The notice a switch set on while closing left for later, said once no
 /// close is on its way, as -OnCycle says it from the `$ctx.AutoSet` it kept
-/// ([Show-ChatOverlayAutoNotice](src/auto-continue.ps1)).
+/// (the one-time notice).
 pub fn notice_job() -> Job {
     Job {
         op: "auto-notice".into(),
@@ -253,9 +250,8 @@ pub fn notice_job() -> Job {
     }
 }
 
-/// The jobs a pass found answered in the chat, closed as
-/// [Close-ChatqAnsweredJobs](src/overlay-data.ps1) closes them: skipped,
-/// each logged by the step.
+/// The jobs a pass found answered in the chat, closed as skipped, each logged
+/// by the step.
 pub fn answered_job(ids: Vec<String>) -> Job {
     Job {
         op: "answered-jobs".into(),
@@ -340,8 +336,7 @@ pub fn ask_job(go: bool, keys: &[String], source: &str, ask: &Value, env: &Env) 
 /// of them the reset ask holds, as its keys, `ask` the ask as for [ask_job]
 /// and `restart` whether every one is a chat a window's restart cut off (the
 /// words it is said in), `missing` how many keys the console named that the
-/// pass no longer has. Done as the WPF console's `Invoke-ChatConsoleContinue`
-/// did, by the host ([crate::lookstep::ask_continue]).
+/// pass no longer has. Done by the host ([crate::lookstep::ask_continue]).
 pub fn continue_job(
     items: Vec<Value>,
     keys: &[String],
@@ -375,7 +370,7 @@ pub fn phone_job(keys: Vec<String>, ask: &Value, env: &Env) -> Job {
 }
 
 /// The watcher the console's answer asked for (`$H.AskRequest`), followed
-/// as [Update-ChatOverlayAsk](src/overlay-host.ps1) follows it: within the
+/// The watcher the console's answer asked for (`$H.AskRequest`), followed: within the
 /// step, its failure said in a balloon.
 pub fn watch_job(alive: bool, spawned: bool) -> Job {
     Job {
@@ -398,10 +393,9 @@ pub fn startup_job(env: &Env) -> Job {
 }
 
 /// How long jobs a step did not close wait before they are looked at
-/// again. Close-ChatqAnsweredJobs, in the PowerShell host's own process,
-/// tries again each pass; a step each pass would start a PowerShell each
-/// second while it fails, so here it is a minute, as long as a transcript
-/// waits to be read again.
+/// again. The PowerShell host, closing in its own process, tries again each
+/// pass; a step each pass would start a PowerShell each second while it fails,
+/// so here it is a minute, as long as a transcript waits to be read again.
 pub const ANSWERED_AGAIN_S: i64 = 60;
 
 /// Answered ids given to a step: on their way, out of the board until it
@@ -528,7 +522,7 @@ pub fn apply(
         answered_back(ctx, ids, true, chrono::Local::now().naive_local());
     }
     // stopped or a side chat: nothing sent. Any other answer ran
-    // Send-ChatqLiveAlertFor, so is taken as sent
+    // the live alert's send, so is taken as sent
     if let Follow::Alert(sid, ev) = &e.job.follow
         && matches!(
             text(get(Some(&a.request), "outcome")).as_str(),

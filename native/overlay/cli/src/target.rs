@@ -1,4 +1,4 @@
-//! Which job a ref names: [Find-ChatqJob](src/queue.ps1).
+//! Which job a ref names.
 
 use chatq_core::json::{get, ieq, to_ps_string};
 use serde_json::Value;
@@ -77,5 +77,12 @@ mod tests {
         assert_eq!(id("20260104-000000-ffff"), None);
         assert_eq!(id("3"), None);
         assert_eq!(id(""), None);
+        // the whole id, listed after one that starts with it
+        let two = [
+            json!({"id":"20260105-000000-abcd-2","seq":5}),
+            json!({"id":"20260105-000000-abcd","seq":6}),
+        ];
+        let got = find_job(&two, "20260105-000000-abcd").map(id_of);
+        assert_eq!(got.as_deref(), Some("20260105-000000-abcd"));
     }
 }

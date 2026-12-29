@@ -280,7 +280,7 @@ function putExec(from, to) {
 // build holds both. Two copies, not a link, as Windows can refuse to replace
 // one name of a running linked exe. All before the scripts: the loader, last,
 // is what moves a launch onto the new version's folder
-// (Get-ChatOverlayPanelExe), and by then the exe is there. Each file
+// (the overlay's exe lookup), and by then the exe is there. Each file
 // best-effort: one that cannot be written - held by an antivirus, or the same
 // version's exe running on Windows - is logged and left, and the scripts
 // still land; no exe, no overlay. The files that failed, by their path under
@@ -345,10 +345,10 @@ function exeInUse(dir) {
 // (docs/maintenance-spec.md 4.6), and chatqd's where the firewall rule names
 // it: bin/current/<target>/chatq-overlay.exe and chatqd.exe, paths no release
 // moves. The hook is named in Claude Code's plugin, which
-// outlives a release until the next Sync-ChatqAskHook, and pruneBin deletes
+// outlives a release until the question hook is next synced, and pruneBin deletes
 // the old version's folder at the update: a hook whose exe is gone errs on
-// every Bash call. The firewall rule (Get-ChatqNativeStablePath in
-// src/watcher.ps1) is one path too, so chatqd.exe is put there with each
+// every Bash call. The firewall rule (chatqd's stable path, the watcher's)
+// is one path too, so chatqd.exe is put there with each
 // release rather than a path per version. Called with the version copyBin has
 // just put; an exe the release does not carry is skipped. A copy that
 // differs and is held by a running hook or watcher cannot be written over, but Windows
@@ -575,7 +575,7 @@ function versionSaid(exe, timeout) {
 }
 
 // The program to run: { exe, expected, why }. exe null with why as cliWhy has
-// it; a bin/current of another version is 'missing', as Get-ChatqNativeStablePath's
+// it; a bin/current of another version is 'missing', and its
 // readers take it: never a program of another version than the scripts.
 async function nativeUse(folder, which, platform, version, timeout) {
     const f = module.exports._nativeOf(folder, which, platform, version);
@@ -901,8 +901,10 @@ function usable(folder) {
 // from the folder by name - never another file, nothing in data/ but the stop
 // asked of a PowerShell watcher from before, which is waited for first. While
 // it runs they stay.
-const RETIRED = ['agy-hub-run', 'agyhub', 'ask-hook', 'codex-appserver', 'codex-sidebar-run', 'console', 'icon',
-    'native-step', 'overlay-host', 'overlay-mac', 'overlay-step', 'overlay-windows', 'phone-setup', 'phone-setup-ops'];
+const RETIRED = ['agy-hub-run', 'agyhub', 'alerts', 'ask', 'ask-hook', 'auto-continue', 'chatrm', 'codex-appserver',
+    'codex-sidebar-run', 'commands', 'console', 'core', 'host-work', 'icon', 'live-chats', 'native-step', 'overlay',
+    'overlay-data', 'overlay-host', 'overlay-mac', 'overlay-step', 'overlay-windows', 'permit', 'phone', 'phone-board',
+    'phone-down', 'phone-extras', 'phone-setup', 'phone-setup-ops', 'providers', 'queue', 'watcher'];
 const RETIRE_WAIT_MS = 10 * 60000;
 
 // whether pid is a PowerShell's, as the watcher of releases before was
@@ -917,7 +919,7 @@ function isPowerShell(pid, platform) {
 
 // Whether pid is that watcher's and not, watcher.pid being stale, some
 // terminal's that got its number: the watcher holds data/watcher.lock
-// (Test-ChatqWatcherAlive). A Mac's lock is not one node can see, so there the
+// (chatq's alive check tries that lock). A Mac's lock is not one node can see, so there the
 // command line is asked: the watcher's ran Invoke-ChatqWatchLoop.
 function isOldWatcher(pid, folder, platform) {
     const m = module.exports;

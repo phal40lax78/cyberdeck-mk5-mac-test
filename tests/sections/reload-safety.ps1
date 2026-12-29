@@ -2,6 +2,9 @@
 # never on its own - it uses what the runner and the sections before it set.
 
 Section 'reload while a chat works'
+# every check here drives chatq-cli
+if (-not $suiteCli) { Write-Host '  skip  reload while a chat works: runs chatq-cli - no -Cli <exe> given' -ForegroundColor Yellow }
+else {
 # A project of its own: every chat in projA was written to just now by the
 # sections above, which is "active" on its own.
 $projW = Join-Path $work 'projW'
@@ -10,7 +13,7 @@ $idW1 = 'abababab-abab-4bab-8bab-abababababab'
 $idW2 = 'cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd'
 $pW1 = New-FakeChat $projW $idW1 'Workflow host chat' 2 @('run the review workflow')
 $null = New-FakeChat $projW $idW2 'Quiet neighbour chat' 3 @('nothing much')
-$null = @(Sync-ChatIndex)
+$null = @(chatindex *> $null)
 function Set-Live([string]$Status = 'idle', [double]$StartedMinutesAgo = 60) {
     $at = [DateTimeOffset]::UtcNow.AddMinutes(-$StartedMinutesAgo).ToUnixTimeMilliseconds()
     $env:FAKE_AGENTS = '[{"pid":1,"sessionId":"' + $idW1 + '","kind":"interactive","status":"' + $Status + '","startedAt":' + $at + '}]'
@@ -39,3 +42,4 @@ Set-CliCode @()
 Pop-Location
 Remove-Item env:FAKE_AGENTS
 Check 'the reload request says whether a chat was working' ($rqBusy.busy -eq $true -and $rqIdle.busy -eq $false -and $rqBusy.kind -eq 'deleted') "$($rqBusy.busy) $($rqIdle.busy)"
+}

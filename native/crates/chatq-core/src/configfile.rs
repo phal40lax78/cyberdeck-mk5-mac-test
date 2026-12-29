@@ -1,7 +1,7 @@
 //! Writing data/config.json, for what chatq-core writes of it: the `push`
 //! block ([pushconf](crate::pushconf)) and the `reply` block of a pairing
 //! ([pairing](crate::pairing)). Under data/config.lock, as
-//! [Lock-ChatqConfig](src/alerts.ps1) holds it, the rest of the file as it
+//! every writer of config holds it, the rest of the file as it
 //! was.
 
 use crate::fsx;
@@ -13,7 +13,7 @@ use serde_json::{Map, Value, json};
 use std::fmt;
 use std::time::Duration;
 
-/// A secret as [Protect-ChatqSecret](src/alerts.ps1) writes one.
+/// A secret as config.json holds one.
 pub fn protect(text: &str) -> Result<Value, String> {
     if cfg!(windows) {
         let hex = secret::protect(text).ok_or("the secret could not be protected")?;

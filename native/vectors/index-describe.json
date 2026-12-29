@@ -1,4 +1,5 @@
 {
+  "frozen": "1.6.48",
   "about": "Discover, Describe and Test-ChatIndexRowCurrent of the gemini, copilotcli and antigravity providers, and Read-CopilotCliWorkspace: native/overlay/collect/src/index/gemini.rs, copilotcli.rs and antigravity.rs, chatq_core::copilot::workspace (tests/vectors/index-describe.ps1)",
   "cases": [
     {

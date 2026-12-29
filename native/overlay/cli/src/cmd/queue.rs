@@ -1,5 +1,5 @@
 //! What the queue's commands share: its paths and clock, and the board
-//! written after a change ([Write-ChatqBoard](src/alerts.ps1)).
+//! written after a change.
 
 use crate::req::{self, Request};
 use chatq_core::board;
@@ -51,24 +51,23 @@ impl Ctx {
         &self.env.culture
     }
 
-    /// [Test-ChatqWatcherAlive](src/alerts.ps1)
+    /// Whether a watcher holds its lock.
     pub fn alive(&self) -> bool {
         watch::alive(&self.p.lock())
     }
 
-    /// [Get-ChatqBlocks](src/alerts.ps1)
+    /// The lanes' usage blocks.
     pub fn blocks(&self) -> Vec<(String, board::Block)> {
         let paths = OverlayPaths::from_data(&self.p.data);
         collect_queue::get_blocks(&paths, &|| self.alive(), self.now, &self.env)
     }
 
-    /// [Get-ChatqSlots](src/alerts.ps1)
+    /// The slots in force.
     pub fn slots(&self) -> u32 {
         board::slots(fsx::read_json(&self.p.state(), self.fl).as_ref())
     }
 
-    /// [Write-ChatqBoard](src/alerts.ps1): data/queue.md, where its text can
-    /// be made.
+    /// data/queue.md, where its text can be made.
     pub fn write_board(&self) {
         let jobs = self.jobs();
         let queued: Vec<Value> = jobs

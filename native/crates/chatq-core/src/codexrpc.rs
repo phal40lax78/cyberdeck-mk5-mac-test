@@ -1,10 +1,7 @@
 //! What `codex app-server` and a Codex rollout say of the account's limits,
 //! read as chatq reads it: the JSON-RPC lines of the one request chatq asks
 //! (`account/rateLimits/read`), a received line's reading, the refusal of a
-//! request the server makes, and the reply's windows. Ports
-//! [Receive-ChatqCodexRpc](src/codex-appserver.ps1)'s reading,
-//! [ConvertFrom-ChatqCodexRateLimitsReply](src/queue.ps1) and
-//! [ConvertFrom-ChatqCodexLimits](src/queue.ps1). Moved here from the
+//! request the server makes, and the reply's windows. Moved here from the
 //! overlay's collector, which keeps its own process code, as chatqd
 //! will: every message either reads or writes goes through here, so a line
 //! reads the same in both.
@@ -103,8 +100,8 @@ fn id_of_unreadable(line: &str) -> Option<String> {
         .map(|m| m[1].to_string())
 }
 
-/// A received line, read as [Receive-ChatqCodexRpc](src/codex-appserver.ps1)
-/// reads it while it waits on `want`: a request from the server is for
+/// A received line, read while waiting on `want`: a request from the server
+/// is for
 /// [refusal]; a notification is skipped; a line that is no JSON is skipped,
 /// or, where its id can be read and is the wanted one, an answer with an
 /// error.
@@ -145,7 +142,7 @@ pub fn hear(line: &str, want: &str) -> Heard {
     })
 }
 
-/// One window of ConvertFrom-ChatqCodexLimits.
+/// One window of the limits.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Window {
     /// `5h`, `week` or `month`
@@ -156,7 +153,7 @@ pub struct Window {
     pub resets_at: Option<Instant>,
 }
 
-/// ConvertFrom-ChatqCodexLimits: primary and secondary, each named by its
+/// The limits: primary and secondary, each named by its
 /// length (or, with none, by its place); one with no used percent left out.
 /// Err where `[double]` of the percent or `[int]` of the minutes throws; a
 /// reset that does not convert is none, as PowerShell's own `try` makes it.
@@ -217,7 +214,7 @@ pub struct RateLimits {
     pub credits: bool,
 }
 
-/// ConvertFrom-ChatqCodexRateLimitsReply: what `account/rateLimits/read`
+/// The rate limits reply: what `account/rateLimits/read`
 /// answered. `rateLimits` is the single-bucket view the rollouts carry; the
 /// per-limit view's `codex` bucket stands in for it if empty. The plan, the
 /// reached type and the credits are the snapshot's; `ordinaryUsageAllowed` is

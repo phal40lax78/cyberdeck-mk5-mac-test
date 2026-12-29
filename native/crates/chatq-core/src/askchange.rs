@@ -1,6 +1,5 @@
 //! Turning on and off what the plugin chatq-ask holds, for the setup window:
-//! [Set-ChatqAskChanges](src/ask.ps1) and
-//! [Set-ChatqPermitChats](src/ask.ps1), in PowerShell's order. The order is
+//! in a fixed order. The order is
 //! the point: a key that makes a hook act is set only once the hook is
 //! installed, and cleared before it is taken out, so a step that fails leaves
 //! no chat waiting on a hook that is not there and no hook acting for a
@@ -116,8 +115,8 @@ pub fn set_ask_wait(s: &Setup, minutes: u32) -> Result<Vec<Line>, String> {
 }
 
 /// The hooks block `-Manual` prints for the user's own Claude settings:
-/// `command` is the PowerShell hook's line, which
-/// `Get-ChatqAskHookState -Manual` looks for.
+/// `command` is the PowerShell hook's line, which is what reading the ask
+/// hook's state for `-Manual` looks for.
 pub fn manual_block(command: &str) -> Value {
     json!({"hooks": {"PermissionRequest": [{"matcher": "AskUserQuestion", "hooks": [{
         "type": "command",
@@ -153,7 +152,7 @@ pub fn set_ask_manual(s: &Setup, cli: Cli, command: &str) -> Result<Vec<Line>, S
     Ok(out)
 }
 
-/// `Get-ChatqPluginHoldsText -Verb`.
+/// The plugin verb those holds read as in the message.
 fn holds_verb(w: &Want) -> String {
     let t = askplugin::holds_text(w);
     let verb = if t.ends_with("hooks") { "are" } else { "is" };

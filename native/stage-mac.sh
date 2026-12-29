@@ -21,7 +21,7 @@
 # - Each universal file is signed after lipo, as native/SPEC.md 4.7 asks.
 # - --watcher stages the same file as chatqd too, in bin/<version>/ and
 #   bin/current/. Without it no chatqd: a runnable one there takes over the
-#   queue (src/watcher.ps1 Get-ChatqWatcherEngine).
+#   queue.
 # - Each name is asked its version before anything is copied.
 # - Each copy is made beside its target and moved over it: a running exe
 #   keeps its old file, and no half copy is ever found.

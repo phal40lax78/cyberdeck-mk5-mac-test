@@ -1,7 +1,7 @@
-//! What -Paste finds on the clipboard, read only
-//! ([Get-ChatqClipboard](src/queue.ps1)): the files copied, else a picture as
-//! the bytes of a .png, and the text where there is neither. Windows reads its
-//! clipboard, a Mac its general pasteboard.
+//! What -Paste finds on the clipboard, read only (the queue's paste rules):
+//! the files copied, else a picture as the bytes of a .png, and the text where
+//! there is neither. Windows reads its clipboard, a Mac its general
+//! pasteboard.
 //!
 //! Under the test variable the real one is never opened: CHATQ_CLI_CLIPBOARD
 //! names a JSON file standing for it, {"files": [paths], "text": "...",

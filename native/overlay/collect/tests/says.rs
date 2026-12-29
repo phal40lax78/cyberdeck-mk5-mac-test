@@ -1,4 +1,4 @@
-//! native/vectors/overlay-says.json (tests/vectors/overlay-says.ps1): an
+//! native/vectors/overlay-says.json: an
 //! open's end in words ([says::open_balloon], [says::raise_words],
 //! [says::open_say]), the row a key names ([says::find_row]), and the
 //! panel's `opened` verbs carried out as the host loop carries them out

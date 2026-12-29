@@ -1,4 +1,5 @@
 {
+  "frozen": "1.6.48",
   "about": "What agy's own files say of an Antigravity chat: Get-ChatqJobInfo and Get-ChatqRowById (src/commands.ps1) over Get-AgySummaries (src/providers.ps1): {id, in, db, wal, last, transcript, step} -> {info: {error, cwd, mode, model}, row: {id, title, titled, group, whenMs} or null}; `step` names the answers Rust leaves to PowerShell",
   "cases": [
     {

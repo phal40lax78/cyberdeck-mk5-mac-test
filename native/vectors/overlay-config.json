@@ -1,4 +1,5 @@
 {
+  "frozen": "1.6.48",
   "about": "Get-ChatOverlayConfig (src/overlay-data.ps1) of data/config.json: the overlay block defaulted, cast and clamped ([int] rounds half to even and parses text as each edition does), theme, usageView and panel lowercased to their words, autoContinue and autoContinueCrash from the top level (Get-ChatqAutoContinue, Get-ChatqAutoContinueCrash in src/queue.ps1), keys found case-blind, lists unrolled as a pipeline unrolls them. The answer is the object in its key order, a NaN as the string NaN, or null where a refused cast fails the function.",
   "cases": [
     {

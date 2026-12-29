@@ -1529,6 +1529,114 @@ fn a_real_run_ends_with_its_exit() {
     assert!(String::from_utf8_lossy(&seen_in).contains("say hi"));
 }
 
+const CHAT: &str = "11111111-2222-4333-8444-555555555555";
+
+/// `j1` as a prompt for a chat that is at work in this test's own process,
+/// under a config dir of its own.
+fn queue_for_open_chat(c: &mut Ctx) {
+    // not a process named claude
+    c.seams.alive = Some(true);
+    queue_job(c, "do it");
+    let home = Path::new(&c.args.root).join("home");
+    let pid = std::process::id();
+    let entry = json!({"pid": pid, "sessionId": CHAT, "status": "busy", "kind": "interactive",
+        "entrypoint": "claude-vscode", "name": "the chat", "messagingSocketPath": "p"});
+    fs::create_dir_all(home.join("sessions")).unwrap();
+    fs::write(
+        home.join("sessions").join(format!("{pid}.json")),
+        entry.to_string(),
+    )
+    .unwrap();
+    let chat = home.join("chat.jsonl");
+    fs::write(&chat, "").unwrap();
+    edit_job(c, |j| {
+        j["kind"] = json!("resume");
+        j["sessionId"] = json!(CHAT);
+        j["home"] = json!(home.to_string_lossy());
+        j["path"] = json!(chat.to_string_lossy());
+    });
+}
+
+/// The run of `j1` with `script` played in place of `chatqd live-run`; the
+/// arguments it was to start with.
+fn live_go(c: &Ctx, h: &mut StubHost, script: &str) -> Vec<String> {
+    let mut start = fake(c, script);
+    let seen = RefCell::new(Vec::new());
+    let mut spawn = |at: &SpawnAt| {
+        let mut l = at.launch.clone();
+        seen.borrow_mut().clone_from(&l.args);
+        l.exe = fakecli::exe().to_string_lossy().into_owned();
+        l.cmd_line = format!("\"{}\"", l.exe);
+        start(&SpawnAt { launch: &l, ..*at })
+    };
+    go(c, h, &mut spawn, &[], None);
+    seen.into_inner()
+}
+
+#[test]
+fn a_prompt_for_a_chat_at_work_goes_into_it() {
+    let mut c = ctx("live-ok");
+    queue_for_open_chat(&mut c);
+    let mut h = StubHost::new(&c);
+    let script = format!("wait-stdin\nout-text {INIT}\\n\nout-text {DONE}\\n\nexit 0\n");
+    let args = live_go(&c, &mut h, &script);
+    assert_eq!(args[0], "live-run", "{args:?}");
+    let j = job_file(&c);
+    assert_eq!(j["state"], "done", "{j}");
+    assert_eq!(j["liveOff"], Value::Null);
+    let why = j["history"][0]["why"].as_str().unwrap();
+    assert_eq!(why, "attempt 1 - sent into the open chat");
+    let seen_in = fs::read(Path::new(&c.args.root).join("fake/rec/stdin.bin")).unwrap();
+    assert_eq!(seen_in, b"do it");
+}
+
+/// One try: the job is back as it was, and the next look waits for the chat.
+#[test]
+fn a_prompt_that_did_not_get_in_waits_for_the_chat() {
+    let mut c = ctx("live-not-sent");
+    queue_for_open_chat(&mut c);
+    let mut h = StubHost::new(&c);
+    live_go(
+        &c,
+        &mut h,
+        "wait-stdin\nerr-text no agent of that name\\n\nexit 80\n",
+    );
+    let j = job_file(&c);
+    assert_eq!((&j["state"], &j["attempts"]), (&json!("queued"), &json!(0)));
+    assert_eq!(j["liveOff"], true, "{j}");
+    assert_eq!(
+        j["history"][1]["why"],
+        "not sent into the open chat (no agent of that name) - waits for it"
+    );
+    assert!(
+        !h.seen.sent.iter().any(|(_, a, _)| a.event == "failed"),
+        "no alert of it"
+    );
+
+    let args = live_go(&c, &mut h, "exit 0\n");
+    assert!(args.is_empty(), "it is not tried again: {args:?}");
+    let j = job_file(&c);
+    assert_eq!(j["state"], "queued");
+    assert!(j["deferUntil"].is_string(), "{j}");
+}
+
+#[test]
+fn a_prompt_that_may_have_got_in_is_never_sent_again() {
+    for (code, state) in [(81, "needs-input"), (82, "failed")] {
+        let mut c = ctx(&format!("live-{code}"));
+        queue_for_open_chat(&mut c);
+        let mut h = StubHost::new(&c);
+        live_go(
+            &c,
+            &mut h,
+            &format!("err-text look there\\n\nexit {code}\n"),
+        );
+        let j = job_file(&c);
+        assert_eq!(j["state"], state, "{j}");
+        assert_eq!(j["result"]["reason"], "look there");
+    }
+}
+
 #[test]
 fn the_cancel_file_ends_a_real_run() {
     let c = ctx("real-cancel");
@@ -2049,6 +2157,23 @@ fn only_a_job_that_ended_asks_for_its_next_copy() {
     io.write_job(&job, "");
     assert_eq!(h.seen.repeats, ["finished"]);
     assert!(repeat::owed(&c.p, c.fl).is_empty(), "nothing ended");
+}
+
+/// A run's end keeps how long its chat's transcript was then.
+#[test]
+fn a_jobs_end_keeps_its_transcripts_length() {
+    use chatq_core::runpost::PostIo;
+    let c = ctx("endlen");
+    queue_job(&c, "say hi");
+    let chat = c.p.queue_dir().join("chat.jsonl");
+    fs::write(&chat, "0123456789").unwrap();
+    let mut h = StubHost::new(&c);
+    let mut io = RunWorld::new(&mut h, &c);
+    let mut job = job_file(&c);
+    job["path"] = json!(chat.to_str().unwrap());
+    let result = json!({"kind": "done"});
+    PostIo::complete_job(&mut io, &mut job, "done", &result, "finished");
+    assert_eq!(job["endLen"], json!(10));
 }
 
 #[test]

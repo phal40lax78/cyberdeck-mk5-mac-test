@@ -1,20 +1,17 @@
-//! A job for a chat from the phone, as [New-ChatqPhoneJob](src/phone-board.ps1)
-//! makes a prompt's or a continue's, and the acts around it: the `prompt` of
-//! [Invoke-ChatqReply](src/phone.ps1) and the board's `send`, `continue` and
-//! `new` of [Invoke-ChatqCompose](src/phone-board.ps1), the last by
-//! [New-ChatqPhoneNewChat](src/phone-board.ps1). And a finished job queued
-//! again, the reply's `retry` and `allow`, by
-//! [Reset-ChatqPhoneJob](src/phone.ps1) ([plan_requeue]). The board's `now`,
+//! A job for a chat from the phone, as a prompt's or a continue's, and the
+//! acts around it: the reply's `prompt` and the board's `send`, `continue` and
+//! `new`. And a finished job queued again, the reply's `retry` and `allow`
+//! ([plan_requeue]). The board's `now`,
 //! `skip`, `stop`, `retry` and `allow` are [plan_job_act]'s. Vectors:
+//! native/vectors/phone-job.json, reply-receive.json and compose-receive.json.
 //! native/vectors/phone-job.json, reply-receive.json and compose-receive.json.
 //!
 //! All of it is planned before the message is saved: [plan_reply],
 //! [plan_send], [plan_continue], [plan_new_chat] and [plan_requeue] write
-//! nothing, and None hands the message to the `reply` step unsaved, which says
-//! why in PowerShell's words. So no refusal of a new job is worded here;
-//! [plan_requeue]'s are few and are. A message once saved is never handed
-//! over, or its job could be made twice; a job that then does not write is
-//! said as such ([ReplyPlan::run], [BoardPlan::run], [RequeuePlan::run]).
+//! nothing, and what they refuse comes back with the words that say why. A
+//! message once saved is not planned again, or its job could be made twice; a
+//! job that then does not write is said as such ([ReplyPlan::run],
+//! [BoardPlan::run], [RequeuePlan::run]).
 
 use crate::askhook::config::{KEEP, mode_rank};
 use crate::askpending::pending_ask;
@@ -54,7 +51,7 @@ use std::path::Path;
 /// The most a text from the phone may be, in UTF-16 units.
 const MOST: usize = 8000;
 
-/// What [New-ChatqPhoneJob](src/phone-board.ps1) is given.
+/// What a phone job is made from.
 pub struct Ask<'a> {
     /// what the text was: `message`, or an alert's `reply`
     pub noun: &'static str,
@@ -121,10 +118,10 @@ pub(crate) struct Limited {
     pub(crate) capped: bool,
 }
 
-/// [Limit-ChatqPhoneMode](src/phone.ps1): `mode` where it is within the cap,
-/// always under `keep` (no cap given is keep), else the cap. Copilot CLI has
-/// no flag for most caps, so there a capped mode is `plan` under a plan cap,
-/// else `default`; `provider` is empty for allow, which is Claude's.
+/// `mode` where it is within the cap, always under `keep` (no cap given is
+/// keep), else the cap. Copilot CLI has no flag for most caps, so there a
+/// capped mode is `plan` under a plan cap, else `default`; `provider` is empty
+/// for allow, which is Claude's.
 pub(crate) fn limit_phone_mode(mode: &str, cap: &str, provider: &str) -> Limited {
     let cap = if cap.is_empty() { KEEP } else { cap };
     if mode_rank(mode) <= mode_rank(cap) {
@@ -140,8 +137,7 @@ pub(crate) fn limit_phone_mode(mode: &str, cap: &str, provider: &str) -> Limited
     }
 }
 
-/// [Test-ChatqPhoneSandbox](src/phone.ps1): may a Codex job from the phone
-/// keep this sandbox?
+/// May a Codex job from the phone keep this sandbox?
 pub(crate) fn phone_sandbox_ok(sandbox: &str, cap: &str) -> bool {
     sandbox.is_empty()
         || cap.is_empty()
@@ -151,10 +147,10 @@ pub(crate) fn phone_sandbox_ok(sandbox: &str, cap: &str) -> bool {
             .any(|s| ieq(sandbox, s))
 }
 
-/// [Get-ChatqMovedOn](src/phone.ps1) as [Invoke-ChatqReply](src/phone.ps1)
-/// asks it for a prompt (`loose`: its job may run on), a retry or an allow:
-/// the chat's transcript is the job's, else the alert's, found again by the
-/// chat's id where it is gone. None where this cannot tell.
+/// Did the chat or its job move on, as a reply asks it for a prompt (`loose`:
+/// its job may run on), a retry or an allow: the chat's transcript is the
+/// job's, else the alert's, found again by the chat's id where it is gone.
+/// None where this cannot tell.
 fn moved_since(
     p: &Paths,
     env: &Env,
@@ -218,13 +214,12 @@ pub struct Requeued {
     pub moved: bool,
 }
 
-/// The `retry` and `allow` branches of [Invoke-ChatqReply](src/phone.ps1) and
-/// [Reset-ChatqPhoneJob](src/phone.ps1) up to their write, in that order: a
-/// chat you run yourself is refused, a chat or job that went on at the PC
-/// since the alert does nothing, then the job's own refusals, the mode under
-/// the cap, and [requeue::judge]. `name` is the act as the phone sent it.
-/// Nothing of the message picks the job or the mode. Where this PC cannot
-/// judge it, the words say so.
+/// The reply's `retry` and `allow` up to their write, in this order: a chat
+/// you run yourself is refused, a chat or job that went on at the PC since
+/// the alert does nothing, then the job's own refusals, the mode under the
+/// cap, and [requeue::judge]. `name` is the act as the phone sent it. Nothing
+/// of the message picks the job or the mode. Where this PC cannot judge it,
+/// the words say so.
 pub fn plan_requeue(
     p: &Paths,
     entry: &AlertEntry,
@@ -252,8 +247,8 @@ pub fn plan_requeue(
     if let Some(why) = moved.why {
         let said = match (why, job) {
             (Why::Answered, Some(job)) => {
-                // PowerShell's write throws with no history, so it never says
-                // the job is closed
+                // the write would fail with no history, so it never says the
+                // job is closed
                 if get(Some(job), "history").is_none() {
                     return unable(NO_HISTORY);
                 }
@@ -293,7 +288,7 @@ pub fn plan_requeue(
     }
 }
 
-/// Set-ChatqJobState throws with no history.
+/// A job's state cannot be set with no history.
 const NO_HISTORY: &str = "the job's file has no history";
 
 /// What [requeue::judge] leaves unjudged.
@@ -309,7 +304,7 @@ struct Requeueing {
     known: Known,
 }
 
-/// [Reset-ChatqPhoneJob](src/phone.ps1) of `job`, found in a state the act
+/// A job queued again, from `job`, found in a state the act
 /// takes, up to its write: the mode under `cap`, [requeue::judge] and the
 /// words, the alert's reply and the board's alike. Err is the queue's
 /// refusal; None where this PC cannot judge it.
@@ -512,12 +507,12 @@ fn not_queued(job: &Value) -> String {
     )
 }
 
-/// [Invoke-ChatqJobAct](src/phone-board.ps1) up to its write, on the job of
+/// A board's job act up to its write, on the job of
 /// the handle `pick`: found by its id and `#n`, not gone on since the board
 /// showed it ([moved_on]; `now`, `skip` and `stop` read no transcript), then
 /// the act's own state check, in the board's words. `act` is as the phone
 /// sent it; `cap` is `reply.maxMode`. A job this cannot judge, or whose write
-/// PowerShell would throw on, is refused with why.
+/// would fail, is refused with why.
 pub fn plan_job_act(
     p: &Paths,
     pick: &Pick,
@@ -561,7 +556,7 @@ pub fn plan_job_act(
     let n = field("seq");
     let refuse = |say: String| plan(Some(job), JobDo::Refuse(say));
     let cannot_act = |why: &str| refuse(cannot(&act.to_ascii_lowercase(), why));
-    // Set-ChatqJobState throws with no history
+    // a job's state cannot be set with no history
     let writes = || get(Some(job), "history").is_some();
     let Some(moved) = moved_on(p, &shown, fl, zone, now) else {
         return cannot_act("the job or its chat cannot be read");
@@ -624,8 +619,8 @@ pub fn plan_job_act(
     }
 }
 
-/// The phone's words for what this PC cannot do, where
-/// [Invoke-ChatqCompose](src/phone-board.ps1) has none of its own.
+/// The phone's words for what this PC cannot do, where the board's acts have
+/// none of their own.
 fn cannot(verb: &str, why: &str) -> String {
     format!("cannot {verb} it from here: {why}")
 }
@@ -673,7 +668,7 @@ impl JobActPlan {
                 let n = to_ps_string(get(Some(&job), "seq"));
                 match set_first(p, &id, fl, now)? {
                     Updated::Saved(job) => {
-                        // [Send-ChatqWake](src/watcher.ps1), with no throttle
+                        // the watcher woken, with no throttle
                         let trouble = write_ascii_line(&p.wake(), "now")
                             .err()
                             .map(|e| format!("data/wake not written: {e}"));
@@ -727,7 +722,7 @@ impl JobActPlan {
     }
 }
 
-/// [New-ChatqPhoneJob](src/phone-board.ps1) up to its write: a prompt's text
+/// A phone job up to its write: a prompt's text
 /// and the same words still to run (a continue has neither), the chat's info,
 /// and its mode (a Codex chat's sandbox) brought down to the cap. Err is its
 /// refusal in its words, and why where the chat cannot be read. `chat` is
@@ -803,7 +798,7 @@ pub fn plan_prompt(
         }
         jm
     };
-    // New-ChatqJobRecord's home
+    // the job record's home
     let home = match &ask.home {
         Some(given) => given.clone(),
         None if ieq(&row.provider, "codex") => var("CODEX_HOME"),
@@ -826,7 +821,7 @@ pub fn plan_prompt(
     }
 }
 
-/// [New-ChatqPhoneJob](src/phone-board.ps1)'s checks of a text: not empty,
+/// A phone job's checks of a text: not empty,
 /// [MOST] UTF-16 units at most. `noun` is what it was.
 fn check_text(text: &str, noun: &str) -> Result<(), String> {
     if net_trim(text).is_empty() {
@@ -861,7 +856,7 @@ pub struct PromptGo {
     live: bool,
 }
 
-/// The `prompt` branch of [Invoke-ChatqReply](src/phone.ps1) up to its job,
+/// The reply's `prompt` up to its job,
 /// for the alert `entry`: the chat did not move on at the PC since it
 /// ([moved_on]), and [plan_prompt] takes it; else the words that say why
 /// not. `cap` is [max_mode](crate::askhook::config::max_mode).
@@ -900,7 +895,7 @@ pub fn plan_reply(
         const TAIL: &str = "nothing queued; answer this push if it still stands";
         let said = match (why, job) {
             (Why::Answered, Some(_)) => {
-                // PowerShell's write throws with no history
+                // the write would fail with no history
                 if get(job, "history").is_none() {
                     return say(&format!("nothing queued: {NO_HISTORY}"));
                 }
@@ -1011,7 +1006,7 @@ fn row_of(p: &Paths, pick: &Pick, env: &Env, now: Instant) -> Result<NewRow, Str
     }
 }
 
-/// The `send` branch of [Invoke-ChatqCompose](src/phone-board.ps1) up to its
+/// The board's `send` up to its
 /// job, for the handle's record `pick`: its chat is as the board showed it
 /// ([row_of]), and [plan_prompt] takes the text. Nothing else of the payload
 /// is read: the chat and its config dir are the pick's, the mode the chat's
@@ -1043,7 +1038,7 @@ pub fn plan_send(
     Ok(SendPlan { plan })
 }
 
-/// The chat a board's `open` is for, as Show-ChatFresh is given it.
+/// The chat a board's `open` is for, as the open is given it.
 #[derive(Debug, PartialEq)]
 pub struct OpenChat {
     pub sid: String,
@@ -1063,8 +1058,8 @@ pub enum OpenPlan {
     Chat(Box<OpenChat>),
 }
 
-/// The `open` of [Invoke-ChatqPhoneChatAct](src/phone-board.ps1) up to
-/// Show-ChatFresh: `act` as the phone sent it, the handle's record `pick`.
+/// The board's `open` up to the open itself: `act` as the phone sent it, the
+/// handle's record `pick`.
 /// `env.claude_home` is the home of a pick that names none.
 pub fn plan_open(p: &Paths, act: &str, pick: &Pick, env: &Env) -> OpenPlan {
     let held = |v: &Option<String>| v.clone().unwrap_or_default();
@@ -1093,7 +1088,7 @@ pub struct ContinuePlan {
     plan: Plan,
 }
 
-/// The `continue` branch of [Invoke-ChatqCompose](src/phone-board.ps1) up to
+/// The board's `continue` up to
 /// its job: the chat of `pick` is as the board showed it ([row_of]) and no job
 /// of it is queued or running. Nothing of the payload is read. Err is the
 /// refusal in its words.
@@ -1106,7 +1101,7 @@ pub fn plan_continue(
     now: Instant,
 ) -> Result<ContinuePlan, String> {
     let row = row_of(p, pick, env, now)?;
-    // of any kind, rule or provider, as PowerShell asks
+    // of any kind, rule or provider, as the refusal asks
     let jobs = get_jobs(&p.queue_dir(), env.fl, env.zone);
     let busy = jobs.iter().find(|j| {
         ieq(&to_ps_string(get(Some(j), "sessionId")), &row.id)
@@ -1159,12 +1154,12 @@ impl ContinuePlan {
     }
 }
 
-/// The cut-off answered, as the reset ask's own answers mark it
-/// ([Save-ChatqAskAnswer](src/queue.ps1)): the automatic mode and the ask then
+/// The cut-off answered, as the reset ask's own answers mark it: the
+/// automatic mode and the ask then
 /// read the job, skipped later, as declined. Nothing for a chat whose last
 /// turn is no cut-off. Written after the job: a mark with no job would stop
 /// the chat from ever being continued. A marker that cannot be made or is
-/// there already is passed over, as PowerShell passes it.
+/// there already is passed over.
 fn mark_cut(
     p: &Paths,
     row: &NewRow,
@@ -1284,7 +1279,7 @@ pub struct NewPlan {
     capped: bool,
 }
 
-/// [New-ChatqPhoneNewChat](src/phone-board.ps1) up to its write: a text, the
+/// A new chat from the phone up to its write: a text, the
 /// folder of the handle `pick` - never one the payload names - a title of the
 /// name or a neutral one, and `reply.newMode` brought down to the cap, in the
 /// default config dir. Err is each of its refusals in its words, and that of
@@ -1318,7 +1313,7 @@ pub fn plan_new_chat(
     let spaced = blank_controls(&name, env.fl)
         .or_else(|| blank_controls(&name, Flavour::Core))
         .unwrap_or(name);
-    // Limit-ChatqText $title 60: UTF-16 units, never half of a pair
+    // the title cut to 60: UTF-16 units, never half of a pair
     let mut units = 0;
     let cut: String = net_trim(&spaced)
         .chars()
@@ -1332,7 +1327,7 @@ pub fn plan_new_chat(
     if held {
         title = format!("phone chat {}", ask.culture.hh_mm(&env.zone.wall(now)));
     }
-    // [Limit-ChatqPhoneMode](src/phone.ps1)
+    // the mode under the cap
     let cap = if ask.cap.is_empty() { KEEP } else { ask.cap };
     let capped = mode_rank(ask.mode) > mode_rank(cap);
     let mode = if capped { cap } else { ask.mode };
@@ -1405,7 +1400,7 @@ impl NewPlan {
         };
         let field = |n: &str| to_ps_string(get(Some(&made.job), n));
         let (title, cwd) = (field("title"), field("cwd"));
-        // Split-Path -Leaf of the folder, its trailing separators cut
+        // the folder's last part, its trailing separators cut
         let cwd = cwd.trim_end_matches(['\\', '/']);
         let leaf = cwd.rsplit(['\\', '/']).next().unwrap_or(cwd);
         let capped = if self.capped {
@@ -1453,7 +1448,7 @@ impl BoardPlan {
             BoardPlan::New(new) => new.run(p, fl, zone, now),
             BoardPlan::Refused { say, new } => Replied {
                 say: say.clone(),
-                // New-ChatqJob's own words can name the folder, which the
+                // A new job's own words can name the folder, which the
                 // push never carries
                 push: (*new && say.starts_with("nothing queued:"))
                     .then(|| "no new chat queued - the folder could not be used".into()),
@@ -1465,9 +1460,8 @@ impl BoardPlan {
 }
 
 /// The words for a new job whose chat is on a prompt at the PC, which the
-/// text cannot answer: it waits until someone there does. On a question
-/// ([Set-ChatqBehindAsk](src/ask.ps1)) `job` is also marked to ask before it
-/// sends.
+/// text cannot answer: it waits until someone there does. On a question `job`
+/// is also marked to ask before it sends.
 fn held_at_pc(p: &Paths, id: &str, job: &mut Value, note: &str, fl: Flavour, zone: Zone) -> String {
     let field = |n: &str| to_ps_string(get(Some(job), n));
     let (seq, title, path) = (field("seq"), field("title"), field("path"));
@@ -1694,7 +1688,7 @@ mod tests {
     }
 }
 
-/// What [Invoke-ChatqReadAct](src/phone-board.ps1) sends the answer of: the
+/// What a read act sends the answer of: the
 /// alert's job, else the chat it names in a job's shape. None for an alert
 /// about neither.
 pub fn read_job(p: &Paths, entry: &AlertEntry, fl: Flavour, zone: Zone) -> Option<Value> {

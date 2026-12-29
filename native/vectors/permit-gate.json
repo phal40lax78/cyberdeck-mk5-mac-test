@@ -1,6 +1,6 @@
 {
   "frozen": "1.6.48",
-  "about": "A run's permission requests over a series of ticks (Update-ChatqPermitRequests of src/permit.ps1). input: start, runId, waitMinutes, config (on or off), pushFails, askedBefore (pushes this process made ten minutes before), ticks: each {at (seconds from start), ops, quiet (the gate must say no)}. An op is write (file, and body, a JSON value, or text, as the file holds it), delete (file), tool (id, name: a tool_use the stream showed) or gone (the folder is removed). expect.ticks, one per tick: {acted (a call recorded, a sent.json that came or went, or Open's keys changed), asking, seen, open (after the tick), lines (the stubs' calls: push, entry, line, save), sent (each sent.json's text by its name)}. Rust: permitgate and permittick",
+  "about": "A run's permission requests over a series of ticks (Update-ChatqPermitRequests of src/permit.ps1). input: start, runId, waitMinutes, config (on or off), pushFails, askedBefore (pushes this process made ten minutes before), ticks: each {at (seconds from start), ops, quiet (the gate must say no)}. An op is write (file, and body, a JSON value, or text, as the file holds it), delete (file), tool (id, name: a tool_use the stream showed) or gone (the folder is removed). expect.ticks, one per tick: {acted (a call recorded, a sent.json that came or went, or Open's keys changed), asking, seen, open (after the tick), lines (the stubs' calls: push, entry, line, save), sent (each sent.json's text by its name)}. Rust: permitgate and permittick Hand-edited after the freeze (CHANGELOG: the PowerShell engine is deleted): a file a run writes takes Windows PowerShell 5.1's layout whatever wrote its inputs, so Core's expected file texts are Desktop's.",
   "cases": [
     {
       "name": "sent at once, then answered",
@@ -125,7 +125,7 @@
               "open": {"r1": {"until": "2026-10-15T09:10:00.0000000Z", "tool": "Bash"}},
               "lines": ["push r1", "save", "line r1 asked, alert aid-r1, until 09:10"],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:10:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:10:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             },
             {
@@ -135,7 +135,7 @@
               "open": {"r1": {"until": "2026-10-15T09:10:00.0000000Z", "tool": "Bash"}},
               "lines": [],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:10:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:10:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             },
             {
@@ -145,7 +145,7 @@
               "open": {},
               "lines": ["entry r1 allowed", "line r1 allowed", "save"],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:10:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:10:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             },
             {
@@ -155,7 +155,7 @@
               "open": {},
               "lines": [],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:10:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:10:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             }
           ]
@@ -274,7 +274,7 @@
               "open": {"r1": {"until": "2026-10-15T09:10:00.0000000Z", "tool": "Bash"}},
               "lines": ["push r1", "save", "line r1 asked, alert aid-r1, until 09:10"],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:10:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:10:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             },
             {
@@ -284,7 +284,7 @@
               "open": {},
               "lines": ["entry r1 refused", "line r1 refused", "save"],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:10:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:10:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             },
             {
@@ -294,7 +294,7 @@
               "open": {},
               "lines": [],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:10:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:10:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             }
           ]
@@ -418,7 +418,7 @@
               "open": {"r1": {"until": "2026-10-15T09:10:00.0000000Z", "tool": "Bash"}},
               "lines": ["push r1", "save", "line r1 asked, alert aid-r1, until 09:10"],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:10:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:04.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:10:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:04.0000000Z\"\n}"
               }
             },
             {
@@ -428,7 +428,7 @@
               "open": {"r1": {"until": "2026-10-15T09:10:00.0000000Z", "tool": "Bash"}},
               "lines": [],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:10:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:04.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:10:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:04.0000000Z\"\n}"
               }
             }
           ]
@@ -539,7 +539,7 @@
               "open": {},
               "lines": ["line r1 declined not a tool call of this run's"],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"declined\": \"not a tool call of this run's\",\n  \"at\": \"2026-10-15T09:00:10.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"declined\":  \"not a tool call of this run\\u0027s\",\n    \"at\":  \"2026-10-15T09:00:10.0000000Z\"\n}"
               }
             },
             {
@@ -549,7 +549,7 @@
               "open": {},
               "lines": [],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"declined\": \"not a tool call of this run's\",\n  \"at\": \"2026-10-15T09:00:10.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"declined\":  \"not a tool call of this run\\u0027s\",\n    \"at\":  \"2026-10-15T09:00:10.0000000Z\"\n}"
               }
             }
           ]
@@ -634,7 +634,7 @@
               "open": {},
               "lines": ["line r1 declined not a tool call of this run's"],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"declined\": \"not a tool call of this run's\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"declined\":  \"not a tool call of this run\\u0027s\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             },
             {
@@ -644,7 +644,7 @@
               "open": {},
               "lines": [],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"declined\": \"not a tool call of this run's\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"declined\":  \"not a tool call of this run\\u0027s\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             }
           ]
@@ -752,7 +752,7 @@
               "open": {},
               "lines": ["line r1 declined not a tool call of this run's"],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"declined\": \"not a tool call of this run's\",\n  \"at\": \"2026-10-15T09:00:10.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"declined\":  \"not a tool call of this run\\u0027s\",\n    \"at\":  \"2026-10-15T09:00:10.0000000Z\"\n}"
               }
             }
           ]
@@ -837,7 +837,7 @@
               "open": {},
               "lines": ["line r1 declined not a request of this run's"],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"declined\": \"not a request of this run's\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"declined\":  \"not a request of this run\\u0027s\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             },
             {
@@ -847,7 +847,7 @@
               "open": {},
               "lines": [],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"declined\": \"not a request of this run's\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"declined\":  \"not a request of this run\\u0027s\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             }
           ]
@@ -921,7 +921,7 @@
               "open": {},
               "lines": ["line r1 declined not a request of this run's"],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"declined\": \"not a request of this run's\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"declined\":  \"not a request of this run\\u0027s\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             }
           ]
@@ -995,7 +995,7 @@
               "open": {},
               "lines": ["line r1 declined not a request of this run's"],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"declined\": \"not a request of this run's\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"declined\":  \"not a request of this run\\u0027s\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             }
           ]
@@ -1069,7 +1069,7 @@
               "open": {"r1": {"until": "2026-10-15T09:10:30.0000000Z", "tool": "Bash"}},
               "lines": ["push r1", "save", "line r1 asked, alert aid-r1, until 09:10"],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:10:30.0000000Z\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:10:30.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             }
           ]
@@ -1143,7 +1143,7 @@
               "open": {},
               "lines": ["line r1 declined not a request of this run's"],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"declined\": \"not a request of this run's\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"declined\":  \"not a request of this run\\u0027s\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             }
           ]
@@ -1217,7 +1217,7 @@
               "open": {},
               "lines": ["line r1 declined the request changed on disk after it was asked"],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"declined\": \"the request changed on disk after it was asked\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"declined\":  \"the request changed on disk after it was asked\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             }
           ]
@@ -1302,7 +1302,7 @@
               "open": {},
               "lines": ["push r1", "line r1 declined could not reach the phone - no phone"],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"declined\": \"could not reach the phone - no phone\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"declined\":  \"could not reach the phone - no phone\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             },
             {
@@ -1312,7 +1312,7 @@
               "open": {},
               "lines": [],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"declined\": \"could not reach the phone - no phone\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"declined\":  \"could not reach the phone - no phone\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             }
           ]
@@ -1386,7 +1386,7 @@
               "open": {},
               "lines": ["line r1 declined permissions from the phone are off"],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"declined\": \"permissions from the phone are off\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"declined\":  \"permissions from the phone are off\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             }
           ]
@@ -1517,8 +1517,8 @@
                 "line r2 declined 20 permission alerts went out in the last hour"
               ],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:10:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}",
-                "r2.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r2\",\n  \"declined\": \"20 permission alerts went out in the last hour\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:10:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}",
+                "r2.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r2\",\n    \"declined\":  \"20 permission alerts went out in the last hour\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             },
             {
@@ -1531,8 +1531,8 @@
               "open": {"r1": {"until": "2026-10-15T09:10:00.0000000Z", "tool": "Bash"}},
               "lines": [],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:10:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}",
-                "r2.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r2\",\n  \"declined\": \"20 permission alerts went out in the last hour\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:10:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}",
+                "r2.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r2\",\n    \"declined\":  \"20 permission alerts went out in the last hour\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             }
           ]
@@ -1816,7 +1816,7 @@
               "open": {"r1": {"until": "2026-10-15T09:10:00.0000000Z", "tool": "Bash"}},
               "lines": ["push r1", "save", "line r1 asked, alert aid-r1, until 09:10"],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:10:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:10:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             },
             {
@@ -1826,7 +1826,7 @@
               "open": {},
               "lines": ["entry r1 gone", "line r1 gone - claude stopped waiting", "save"],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:10:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:10:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             },
             {
@@ -1836,7 +1836,7 @@
               "open": {},
               "lines": [],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:10:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:10:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             }
           ]
@@ -1945,7 +1945,7 @@
               "open": {"r1": {"until": "2026-10-15T09:10:00.0000000Z", "tool": "Bash"}},
               "lines": ["push r1", "save", "line r1 asked, alert aid-r1, until 09:10"],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:10:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:10:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             },
             {
@@ -1955,7 +1955,7 @@
               "open": {},
               "lines": ["entry r1 allowed", "line r1 allowed", "save"],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:10:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:10:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             }
           ]
@@ -2073,7 +2073,7 @@
               "open": {"r1": {"until": "2026-10-15T09:02:00.0000000Z", "tool": "Bash"}},
               "lines": ["push r1", "save", "line r1 asked, alert aid-r1, until 09:02"],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:02:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:02:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             },
             {
@@ -2083,7 +2083,7 @@
               "open": {"r1": {"until": "2026-10-15T09:02:00.0000000Z", "tool": "Bash"}},
               "lines": [],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:02:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:02:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             },
             {
@@ -2093,7 +2093,7 @@
               "open": {"r1": {"until": "2026-10-15T09:02:00.0000000Z", "tool": "Bash"}},
               "lines": [],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:02:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:02:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             },
             {
@@ -2103,7 +2103,7 @@
               "open": {},
               "lines": ["entry r1 timeout", "line r1 timeout", "save"],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:02:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:02:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             },
             {
@@ -2113,7 +2113,7 @@
               "open": {},
               "lines": [],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:02:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:02:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             }
           ]
@@ -2231,7 +2231,7 @@
               "open": {"r1": {"until": "2026-10-15T09:10:00.0000000Z", "tool": "Bash"}},
               "lines": ["push r1", "save", "line r1 asked, alert aid-r1, until 09:10"],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:10:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:10:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             },
             {
@@ -2241,7 +2241,7 @@
               "open": {"r1": {"until": "2026-10-15T09:10:00.0000000Z", "tool": "Bash"}},
               "lines": [],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:10:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:10:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             },
             {
@@ -2251,7 +2251,7 @@
               "open": {"r1": {"until": "2026-10-15T09:10:00.0000000Z", "tool": "Bash"}},
               "lines": [],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:10:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:10:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             }
           ]
@@ -2371,7 +2371,7 @@
               "open": {"r1": {"until": "2026-10-15T09:10:00.0000000Z", "tool": "Bash"}},
               "lines": ["push r1", "save", "line r1 asked, alert aid-r1, until 09:10"],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:10:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:10:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             },
             {
@@ -2381,7 +2381,7 @@
               "open": {"r1": {"until": "2026-10-15T09:10:00.0000000Z", "tool": "Bash"}},
               "lines": [],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:10:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:10:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             },
             {
@@ -2391,7 +2391,7 @@
               "open": {"r1": {"until": "2026-10-15T09:10:00.0000000Z", "tool": "Bash"}},
               "lines": [],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:10:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:10:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             }
           ]
@@ -2511,7 +2511,7 @@
               "open": {"r1": {"until": "2026-10-15T09:02:00.0000000Z", "tool": "Bash"}},
               "lines": ["push r1", "save", "line r1 asked, alert aid-r1, until 09:02"],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:02:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:02:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             },
             {
@@ -2521,7 +2521,7 @@
               "open": {"r1": {"until": "2026-10-15T09:02:00.0000000Z", "tool": "Bash"}},
               "lines": [],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:02:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:02:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             },
             {
@@ -2531,7 +2531,7 @@
               "open": {"r1": {"until": "2026-10-15T09:02:00.0000000Z", "tool": "Bash"}},
               "lines": [],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:02:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:02:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             },
             {
@@ -2541,7 +2541,7 @@
               "open": {},
               "lines": ["entry r1 timeout", "line r1 timeout", "save"],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:02:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:02:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             }
           ]
@@ -2637,7 +2637,7 @@
               "open": {"r1": {"until": "2026-10-15T09:02:00.0000000Z", "tool": "Bash"}},
               "lines": ["push r1", "save", "line r1 asked, alert aid-r1, until 09:02"],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:02:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:02:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             },
             {
@@ -2872,7 +2872,7 @@
               "open": {"r1": {"until": "2026-10-15T09:10:00.0000000Z", "tool": "Bash"}},
               "lines": ["push r1", "save", "line r1 asked, alert aid-r1, until 09:10"],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:10:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:10:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             },
             {
@@ -2885,7 +2885,7 @@
               "open": {"r1": {"until": "2026-10-15T09:10:00.0000000Z", "tool": "Bash"}},
               "lines": [],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:10:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:10:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             },
             {
@@ -2901,8 +2901,8 @@
               },
               "lines": ["push r2", "save", "line r2 asked, alert aid-r2, until 09:10"],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:10:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}",
-                "r2.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r2\",\n  \"aid\": \"aid-r2\",\n  \"until\": \"2026-10-15T09:10:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:05.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:10:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}",
+                "r2.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r2\",\n    \"aid\":  \"aid-r2\",\n    \"until\":  \"2026-10-15T09:10:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:05.0000000Z\"\n}"
               }
             },
             {
@@ -2921,8 +2921,8 @@
                 "save"
               ],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:10:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}",
-                "r2.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r2\",\n  \"aid\": \"aid-r2\",\n  \"until\": \"2026-10-15T09:10:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:05.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:10:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}",
+                "r2.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r2\",\n    \"aid\":  \"aid-r2\",\n    \"until\":  \"2026-10-15T09:10:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:05.0000000Z\"\n}"
               }
             },
             {
@@ -2935,8 +2935,8 @@
               "open": {},
               "lines": [],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:10:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}",
-                "r2.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r2\",\n  \"aid\": \"aid-r2\",\n  \"until\": \"2026-10-15T09:10:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:05.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:10:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}",
+                "r2.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r2\",\n    \"aid\":  \"aid-r2\",\n    \"until\":  \"2026-10-15T09:10:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:05.0000000Z\"\n}"
               }
             }
           ]
@@ -3037,7 +3037,7 @@
               "open": {"r1": {"until": "2026-10-15T09:10:00.0000000Z", "tool": "Bash"}},
               "lines": ["push r1", "save", "line r1 asked, alert aid-r1, until 09:10"],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:10:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:01.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:10:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:01.0000000Z\"\n}"
               }
             },
             {
@@ -3047,7 +3047,7 @@
               "open": {"r1": {"until": "2026-10-15T09:10:00.0000000Z", "tool": "Bash"}},
               "lines": [],
               "sent": {
-                "r1.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"r1\",\n  \"aid\": \"aid-r1\",\n  \"until\": \"2026-10-15T09:10:00.0000000Z\",\n  \"at\": \"2026-10-15T09:00:01.0000000Z\"\n}"
+                "r1.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"r1\",\n    \"aid\":  \"aid-r1\",\n    \"until\":  \"2026-10-15T09:10:00.0000000Z\",\n    \"at\":  \"2026-10-15T09:00:01.0000000Z\"\n}"
               }
             }
           ]
@@ -3189,7 +3189,7 @@
               "open": {},
               "lines": ["line a declined not a request of this run's"],
               "sent": {
-                "a.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"a\",\n  \"declined\": \"not a request of this run's\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "a.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"a\",\n    \"declined\":  \"not a request of this run\\u0027s\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             },
             {
@@ -3199,7 +3199,7 @@
               "open": {},
               "lines": [],
               "sent": {
-                "a.sent.json": "{\n  \"v\": 1,\n  \"rid\": \"a\",\n  \"declined\": \"not a request of this run's\",\n  \"at\": \"2026-10-15T09:00:00.0000000Z\"\n}"
+                "a.sent.json": "{\n    \"v\":  1,\n    \"rid\":  \"a\",\n    \"declined\":  \"not a request of this run\\u0027s\",\n    \"at\":  \"2026-10-15T09:00:00.0000000Z\"\n}"
               }
             }
           ]

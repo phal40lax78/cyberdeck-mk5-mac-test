@@ -25,10 +25,10 @@
 // so the list is also looked at once after activation, and a window that
 // came back up older than what is installed gets the notice.
 //
-// "Working" is chatq-cli host-work's word (Get-ChatHostWork's port): the
+// "Working" is chatq-cli host-work's word: the
 // chats whose claude runs under this extension host, each one busy, waiting
 // on a prompt, with a workflow or background agent out, or with a queued
-// run going into it - Test-ChatIdle's judgement, made of one window. The
+// run going into it - the idle judgement, made of one window. The
 // reloads chatq itself asks for go through the same word (guardReload).
 const fs = require('fs');
 const path = require('path');
@@ -173,7 +173,7 @@ function hostWorkArgs(hostPid, home, start) {
 }
 
 // When this extension host started, in epoch ms: what the note names it by
-// beside its pid (Test-ChatHostAlive allows 5 s either way)
+// beside its pid (the reader allows 5 s either way)
 function hostStart() { return Math.round(Date.now() - process.uptime() * 1000); }
 
 const WHYS = ['', 'turn', 'prompt', 'run', 'background'];
@@ -350,7 +350,7 @@ function movedSince(v, since) {
 }
 
 // When a chat was last at work, in ms: the last "timestamp" in text, as
-// Get-ChatLastStamp (src/core.ps1) reads it - opening a chat writes records
+// chatq reads it - opening a chat writes records
 // that carry none. Never later than cap; NaN when text holds none. Pure.
 function lastStamp(text, cap) {
     const re = /"timestamp"\s*:\s*"([^"]+)"/g;
@@ -361,7 +361,7 @@ function lastStamp(text, cap) {
 }
 
 // When a transcript was last written by a chat at work, in ms (lastStamp),
-// as Get-ChatLastWritten (src/chatrm.ps1) reads it - a tab a reload brought
+// as chatq reads it - a tab a reload brought
 // back touches its file, and read as written it held the reload for
 // nothing. The last 64 KB only; no timestamp there, the file's own time.
 // Never later than that. Throws when the file cannot be read.

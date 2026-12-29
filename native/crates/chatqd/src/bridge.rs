@@ -1,6 +1,5 @@
 //! `chatqd hub-run` and `chatqd sidebar-run`: what the watcher starts in
-//! agy's or codex's place for a chat an IDE holds, in place of
-//! src/agy-hub-run.ps1 and src/codex-sidebar-run.ps1. The prompt comes on
+//! agy's or codex's place for a chat an IDE holds. The prompt comes on
 //! stdin; stream lines go to stdout, one flushed line each; the exit code is
 //! the CLI's. `--cancel` runs no turn: the watcher starts it after it has
 //! killed a run, which had no chance to run code.
@@ -283,7 +282,7 @@ impl SidebarIo for Sidebar {
         }
     }
 
-    /// [Invoke-ChatCodexHeadless](src/codex-appserver.ps1): the launch's own
+    /// A headless Codex run: the launch's own
     /// line, the prompt on its stdin, its stdout lines passed through and its
     /// stderr copied to this process's.
     fn headless(&mut self) -> Result<i32, String> {

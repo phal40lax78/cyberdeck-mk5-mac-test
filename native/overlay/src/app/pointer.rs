@@ -79,8 +79,7 @@ use slint::{ComponentHandle, TimerMode};
 
 use super::{
     ASIDE, App, BAR, CARD, CHIP, EDGES, FLAT, GAUGE, HOVER_FAST, HOVER_SLOW, Hold, LOG, MENU,
-    NOTES, OLDER_GAP, PANEL, PANEL_ONLY, QUESTS, REST, SAY, SaidSlot, card_verb, demo_files,
-    older_of, rect_of,
+    NOTES, OLDER_GAP, PANEL, PANEL_ONLY, QUESTS, REST, SAY, SaidSlot, card_verb, older_of, rect_of,
 };
 use serde_json::Value;
 
@@ -2131,9 +2130,10 @@ impl App {
             return;
         };
         // as their items were not there, or greyed: a panel-only build has
-        // no skin to ask for, and Demo mode needs a checkout
+        // no skin to ask for, and a drive starts Demo mode in a checkout
+        // alone: elsewhere it could ask to install Python
         if (PANEL_ONLY && matches!(pick, Pick::Demo | Pick::Refresh))
-            || (pick == Pick::Demo && demo_files(&self.data).is_none())
+            || (pick == Pick::Demo && super::demorun::checkout_tool(&self.data).is_none())
         {
             return;
         }

@@ -70,7 +70,7 @@ pub fn is_chatqd(pid: u32) -> bool {
 }
 
 /// `nohup <exe> <args…> > D/logs/watcher.out 2> D/logs/watcher.err`, as
-/// [Start-ChatqWatcherProcess](src/watcher.ps1) starts one. Unlike Windows,
+/// a watcher is started. Unlike Windows,
 /// the child is already running when its pid is known, so a fast ack can
 /// come before pending.json does. In a session of its own, so Ctrl+C in the
 /// terminal that started it does not reach it.

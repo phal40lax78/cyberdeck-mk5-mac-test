@@ -14,8 +14,7 @@
 #     skins/, tests/ and tools/, so that anyone can build the exe and
 #     the extension from it.
 # The planning and working docs stay here: FUTURE_WORK.md, DEFERRED.md,
-# TESTING.md, CLAUDE.md, docs/testing-by-hand.md, docs/overlay-demo.md (demo
-# mode's scenes are in design/, which is private), every spec
+# TESTING.md, CLAUDE.md, docs/testing-by-hand.md, every spec
 # (docs/*-spec.md, SPEC.md in any folder), the tests' own notes
 # (tests/**/*.md) and the full changelog. So do the other files of
 # .github/workflows/: publish.yml releases from this repo, and a tag there
@@ -196,7 +195,7 @@ try {
     $paths = @('.gitattributes', 'CHANGELOG.md', 'Chat-Session-Agent-Mk5.ps1', 'LICENSE', 'README.md', 'install.ps1',
         'SECURITY.md', 'CONTRIBUTING.md', '.github/ISSUE_TEMPLATE/*', '.github/workflows/build.yml',
         'docs/.nojekyll', 'docs/reply.html', 'docs/sw.js', 'docs/app.webmanifest', 'docs/hero.png', 'docs/icon-*.png', 'docs/demo-*',
-        'docs/skin-pack.md', 'docs/guide-*.md', 'src/*.ps1')
+        'docs/skin-pack.md', 'docs/overlay-demo.md', 'docs/guide-*.md', 'src/*.ps1')
     # the source: every file under these, at any depth, but the specs and
     # the tests' notes
     $roots = 'native', 'extension', 'device', 'skins', 'tests', 'tools'
@@ -218,7 +217,7 @@ try {
     $files = @($blobs.Keys)
     $src = @($files | Where-Object { $_ -like 'src/*' }).Count
     # an empty src/ would break every new install: this once went out
-    if ($src -lt 10) { throw "only $src src/*.ps1 found in $Ref - nothing pushed" }
+    if ($src -lt 3) { throw "only $src src/*.ps1 found in $Ref - nothing pushed" }
 
     # the files themselves, through a zip in data/: read from disk, not
     # git's output, which the console's code page decodes. The whole commit:

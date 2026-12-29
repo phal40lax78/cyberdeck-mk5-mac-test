@@ -1,14 +1,14 @@
-//! Get-ChatqAlertFooter, and the usage readers it stands on (spec 4.3): the
+//! The alert footer, and the usage readers it stands on (spec 4.3): the
 //! phone alert's last line, "Claude 5h 42% (2h10m), week 18% (3d4h) · 3
 //! working, 1 waiting".
 //!
-//! This is the Rust twin of [Get-ChatqUsage](src/alerts.ps1) and its footer.
+//! This is the footer's text and the usage it reads.
 //! What the overlay's collector reads too is chatq-core's
 //! ([chatq_core::usage]): Claude's utilisation, the block of `.claude.json`
 //! that caches it and the walk back through a Codex rollout. Here are the
 //! rest - the overlay's live figures, which rollouts are walked, and the one
 //! rule from a window to its text. Every reader is a `Result` that its
-//! caller swallows, as each is in its own `try { } catch {}` in PowerShell:
+//! caller swallows, so that one failing costs only its own:
 //! an `Err` is where PowerShell throws (a `[double]` of text, a date out of
 //! range), and drops that one entry.
 //!
@@ -35,10 +35,10 @@ use chrono::Duration;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-/// Read-ChatqTail's size for a rollout: the last 256 KiB.
+/// The tail read for a rollout: the last 256 KiB.
 const TAIL: u64 = 262_144;
 
-/// One of Get-ChatqUsage's `Windows`.
+/// One usage window.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UsageWindow {
     pub label: String,
@@ -48,7 +48,7 @@ pub struct UsageWindow {
     pub limited: bool,
 }
 
-/// One provider's line of Get-ChatqUsage: its parts (`5h 42%`) and when the
+/// One provider's usage line: its parts (`5h 42%`) and when the
 /// figure was read, which decides whether a live one replaces an older one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UsageEntry {
@@ -61,7 +61,7 @@ pub struct UsageEntry {
     pub at: Option<Instant>,
 }
 
-/// [Format-ChatqTimeLeft](src/phone.ps1): `3d4h`, `2h10m`, `25m`, up to the
+/// The time left: `3d4h`, `2h10m`, `25m`, up to the
 /// next minute; None once `until` has passed.
 fn time_left(until: Instant, now: Instant) -> Option<String> {
     let ms = (until - now).num_milliseconds();
@@ -79,7 +79,7 @@ fn time_left(until: Instant, now: Instant) -> Option<String> {
     })
 }
 
-/// [Get-ChatqLimitedLabels](src/alerts.ps1): the window labels `blocks` hold
+/// The window labels `blocks` hold
 /// limited for `provider`, on any of its lanes.
 fn limited_labels(blocks: &[(String, Block)], provider: &str) -> Vec<&'static str> {
     let held = |kinds: &[&str]| {
@@ -115,7 +115,7 @@ pub struct Footer<'a> {
     pub user_home: &'a Path,
     /// `$env:CLAUDE_CONFIG_DIR`: where `.claude.json` is when set
     pub claude_config_dir: Option<&'a str>,
-    /// `$env:CODEX_HOME` (`$script:ChatCodexHome`): the Codex home when set
+    /// `$env:CODEX_HOME`: the Codex home when set
     pub codex_home: Option<&'a str>,
     /// `Get-Date`
     pub now: Instant,
@@ -167,7 +167,7 @@ fn live_reset(w: &Value) -> Result<Option<Instant>, String> {
     from_ms(ps_int64(r)?).map(Some)
 }
 
-/// [Read-ChatqCachedUtilization](src/queue.ps1): the `cachedUsageUtilization`
+/// The `cachedUsageUtilization`
 /// block of the `.claude.json` at `path`, parsed, or None (for one with no
 /// `fetchedAtMs` too). Only that block is lifted out: the rest of the file
 /// holds the account.
@@ -179,7 +179,7 @@ pub fn cached_utilization(path: &Path) -> Option<Value> {
 }
 
 impl Footer<'_> {
-    /// `& $label $d` of Get-ChatqUsage: `HH:mm` (the culture's separator)
+    /// A time's label: `HH:mm` (the culture's separator)
     /// when `d` is today, else `ddd HH:mm` invariant.
     fn clock_label(&self, d: Instant) -> String {
         let w = self.zone.wall(d);
@@ -192,7 +192,7 @@ impl Footer<'_> {
 
     /// One window of any of the four sources as its part: `<label> 0%`
     /// once its reset has passed (the figure can be days old), else
-    /// `<label> p%`. It is `Windows[].Text` of Get-ChatqUsage: the
+    /// `<label> p%`: the window's text. The
     /// `, resets 13:00` its `Parts` give a full one is chatqlist's alone.
     /// Err where `[int]` of the percent throws.
     fn part(
@@ -228,7 +228,7 @@ impl Footer<'_> {
         Ok((text, window))
     }
 
-    /// `Get-ChatqHomeDir 'codex' $CodexHome`: the set home, else `~/.codex`.
+    /// Codex's home: the set home, else `~/.codex`.
     fn codex_home_dir(&self) -> String {
         match self.codex_home.filter(|h| !h.is_empty()) {
             Some(h) => h.to_string(),
@@ -236,12 +236,12 @@ impl Footer<'_> {
         }
     }
 
-    /// `Read-ChatqJson $script:ChatOverlayPath`
+    /// overlay.json as read
     fn overlay(&self) -> Option<Value> {
         ps_return(read_json(&self.paths.overlay(), self.fl), self.fl)
     }
 
-    /// Get-ChatqUsage's Claude block over the cache `.claude.json` keeps,
+    /// The usage's Claude block over the cache `.claude.json` keeps,
     /// its windows read as [from_utilization] reads them for the panel.
     fn claude_cached(&self) -> Result<Option<UsageEntry>, String> {
         let path = match self.claude_config_dir.filter(|d| !d.is_empty()) {
@@ -319,8 +319,8 @@ impl Footer<'_> {
         Ok(codex_snapshot(text)?.map(|(w, start)| (w, record_time(text, start, self.fl))))
     }
 
-    /// Get-ChatqUsage's Codex block over the newest rollout:
-    /// [Find-ChatqCodexLimitSnapshot](src/queue.ps1)'s walk of the 10
+    /// The usage's Codex block over the newest rollout:
+    /// the walk of the 10
     /// rollouts written last, the first with a snapshot winning.
     fn codex_rollout(&self) -> Result<Option<UsageEntry>, String> {
         let root = PathBuf::from(join(&self.codex_home_dir(), "sessions"));
@@ -384,7 +384,7 @@ impl Footer<'_> {
         }))
     }
 
-    /// [Get-ChatqUsage](src/alerts.ps1)'s parts: Claude's from the cache
+    /// The usage's parts: Claude's from the cache
     /// `.claude.json` keeps, Codex's from the newest rollout, each replaced
     /// by the overlay's live answer where that is newer (or, for a Claude
     /// the cache lacks, put first), each reader on its own so one that
@@ -416,11 +416,11 @@ impl Footer<'_> {
         out
     }
 
-    /// [Get-ChatqChatCounts](src/alerts.ps1)'s first branch: `(busy,
+    /// The chat counts' first branch: `(busy,
     /// waiting)` from `overlay.json` while it is fresh (`schema` 1, an `at`
     /// within 2 minutes either way, `counts`). None otherwise, and for any
-    /// field that does not read: PowerShell then rebuilds the counts from
-    /// the session registry, which D8 leaves out.
+    /// field that does not read: rebuilding the counts from
+    /// the session registry is left out (D8).
     // Deferred: DEFERRED.md "The alert footer's counts without the overlay"
     pub fn counts(&self) -> Option<(i64, i64)> {
         let s = self.overlay()?;
@@ -433,7 +433,7 @@ impl Footer<'_> {
         Some((int(get(c, "busy"))?, int(get(c, "waiting"))?))
     }
 
-    /// [Get-ChatqBlocks](src/alerts.ps1): the lanes the watcher holds, from
+    /// The lanes the watcher holds, from
     /// its state.json, or a scan while it only listens and so learns nothing
     /// about limits. Whether a watcher runs is not asked: only one sends
     /// through here.
@@ -451,7 +451,7 @@ impl Footer<'_> {
         blockscan::lanes(&jobs, self.now, &env).unwrap_or_default()
     }
 
-    /// [Format-ChatqUsageEntry](src/alerts.ps1), the phone's Status and the
+    /// One provider's usage entry, the phone's Status and the
     /// footer alike: `"Claude 5h 42% (2h10m), week limited (3d4h), as of
     /// 09:00"`, with the time left until each reset that is known, `limited`
     /// for a window in `held`, and when the figure was read once that is 10
@@ -482,7 +482,7 @@ impl Footer<'_> {
         format!("{} {}{old}", u.provider, windows.join(", "))
     }
 
-    /// chatqlist's usage line ([Write-ChatqList](src/alerts.ps1)) after its
+    /// chatqlist's usage line after its
     /// `usage`: each provider's windows, a full one with when it resets,
     /// `limited` for one `blocks` hold, the time left, when it runs out at
     /// the pace so far (not from a figure 10 minutes old), and when the
@@ -540,7 +540,7 @@ impl Footer<'_> {
         format!("{} {windows}{as_of}", u.provider)
     }
 
-    /// The usage line of [Get-ChatqPhoneStatusReport](src/phone.ps1): every
+    /// The usage line of the phone's status report: every
     /// provider's [Footer::entry], one at 0% everywhere too, held by
     /// `blocks`, the lanes the report's status line was made of. None where
     /// there is no figure.
@@ -553,7 +553,7 @@ impl Footer<'_> {
         (!all.is_empty()).then(|| all.join(" \u{00B7} "))
     }
 
-    /// [Get-ChatqAlertFooter](src/alerts.ps1) after its seam: the usage of
+    /// The footer past its seam: the usage of
     /// each provider in use ([Footer::entry]; one at 0% everywhere with no
     /// limit held is left out), then `"3 working, 1 waiting"`, joined by the
     /// middle dot; None when neither has anything to say.
@@ -933,6 +933,51 @@ mod tests {
         );
         let f = footer(&home, &home.0, &c);
         assert_eq!(f.usage()[0].parts, ["5h 0%", "week 30%", "month 0%"]);
+    }
+
+    #[test]
+    fn only_a_window_truly_full_says_its_reset_and_reads_limited() {
+        let home = Dir::new();
+        let c = Culture::invariant();
+        claude_json(
+            &home,
+            at(11, 0),
+            json!([
+                { "kind": "session", "percent": 100, "resets_at": "2026-12-10T15:30:00Z" },
+                { "kind": "weekly_all", "percent": 99.6, "resets_at": "2026-12-10T15:30:00Z" },
+                { "kind": "weekly_scoped", "percent": 90, "resets_at": "2026-12-10T08:00:00Z",
+                  "scope": { "model": { "display_name": "Opus" } } }
+            ]),
+        );
+        let f = footer(&home, &home.0, &c);
+        let limited: Vec<bool> = f.usage()[0].windows.iter().map(|w| w.limited).collect();
+        assert_eq!(limited, [true, false, false]);
+        let line = f.list_usage(&[]).unwrap();
+        assert!(line.contains("5h 100%, resets 15:30 (3h30m)"), "{line}");
+        assert!(line.contains("week 100% (3h30m)"), "{line}");
+        assert!(line.contains("Opus week 0%"), "{line}");
+        assert_eq!(line.matches("resets").count(), 1, "{line}");
+        // live: a passed one is not limited whatever it says, and the
+        // overlay's own flag stands below 100
+        home.write(
+            "overlay.json",
+            &live_json(
+                json!([{ "provider": "Claude", "source": "live", "at": ms(at(11, 58)),
+                "windows": [
+                    { "label": "5h", "percent": 100, "limited": true, "resetsAt": ms(at(11, 0)) },
+                    { "label": "week", "percent": 100, "resetsAt": ms(at(15, 30)) },
+                    { "label": "Opus week", "percent": 40, "limited": true, "resetsAt": ms(at(15, 30)) }
+                ] }]),
+            ),
+        );
+        let got: Vec<(f64, bool)> = f.usage()[0]
+            .windows
+            .iter()
+            .map(|w| (w.percent, w.limited))
+            .collect();
+        assert_eq!(got, [(0.0, false), (100.0, true), (40.0, true)]);
+        let line = f.list_usage(&[]).unwrap();
+        assert!(line.contains("week 100%, resets 15:30"), "{line}");
     }
 
     #[test]

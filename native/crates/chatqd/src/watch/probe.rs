@@ -59,9 +59,8 @@ pub(crate) fn parent_env() -> Vec<(String, String)> {
         .collect()
 }
 
-/// [Get-ChatqExePick](src/queue.ps1)'s view of the world: the overrides,
-/// PATH, `$HOME` as [home] reads it, and [claude_home], the watcher's and not
-/// the job's.
+/// What the exe pick sees of the world: the overrides, PATH, `$HOME` as [home]
+/// reads it, and [claude_home], the watcher's and not the job's.
 pub(super) fn find_env(ctx: &Ctx) -> clifind::Env {
     clifind::Env::process(Path::new(&home(ctx)), &claude_home(ctx))
 }
@@ -86,11 +85,11 @@ pub(super) fn copilot_home(var: Option<String>, user_home: &str) -> PathBuf {
         .unwrap_or_else(|| Path::new(user_home).join(".copilot"))
 }
 
-/// The CLI a run of `provider` starts, as [Find-ChatqExe](src/queue.ps1)
-/// finds it, and, for Claude, its version. A provider chatq cannot run is
-/// found nowhere, never as claude, which is what the probe takes it for.
-/// Only Claude's version is asked, the one a run and its permission check
-/// have a floor for: `agy --version` would start agy.
+/// The CLI a run of `provider` starts, as the exe pick finds it, and, for
+/// Claude, its version. A provider chatq cannot run is found nowhere, never as
+/// claude, which is what the probe takes it for. Only Claude's version is
+/// asked, the one a run and its permission check have a floor for:
+/// `agy --version` would start agy.
 pub(super) fn find_cli(provider: &str, env: &clifind::Env, versions: &mut Versions) -> ExeFound {
     let exe = clifind::exe_pick(provider, env).map(|p| p.path);
     let version = exe

@@ -1,7 +1,7 @@
 //! `cyberdeck -Print`: one pass of the panel's collector, drawn as
-//! [Write-ChatOverlayPrint](src/overlay-data.ps1) draws it. It takes no
-//! lock, sends nothing, queues nothing and saves nothing. A live usage
-//! figure is asked, and waited for, as that pass's `-Sync` does.
+//! the panel's print view. It takes no lock, sends nothing, queues nothing and
+//! saves nothing. A live usage figure is asked, and waited for, as that pass's
+//! `-Sync` does.
 
 use crate::out::{self, Colour, cell, cells, clipped};
 use crate::req::{self, Request};
@@ -96,9 +96,8 @@ fn collect(root: &Path, env: &Env) -> (Value, Vec<Value>) {
     (out.snap, tasks)
 }
 
-/// The live figures, as [Restore-ChatOverlayUsage](src/overlay-data.ps1) and
-/// a `-Sync` pass have them: the last snapshot's, and the asks then due,
-/// waited for. With them `usageWhy` and `liveHold`.
+/// The live figures, as a `-Sync` pass has them: the last snapshot's, and the
+/// asks then due, waited for. With them `usageWhy` and `liveHold`.
 fn usage(
     config: &Value,
     last: Option<&Value>,
@@ -158,8 +157,7 @@ fn at_ms(v: Option<&Value>) -> Option<Instant> {
     DateTime::from_timestamp_millis(ms as i64)
 }
 
-/// [Format-ChatOverlayReset](src/overlay-data.ps1): a countdown inside a
-/// day, a weekday after.
+/// A reset in words: a countdown inside a day, a weekday after.
 fn reset_in(w: &Value, now: Instant, zone: Zone) -> String {
     let Some(at) = at_ms(w.get("resetsAt")) else {
         return String::new();
@@ -181,8 +179,8 @@ fn reset_in(w: &Value, now: Instant, zone: Zone) -> String {
     }
 }
 
-/// [Get-ChatOverlayResetWindow](src/overlay-data.ps1): the latest window at
-/// its limit with a reset ahead, else 5h while its reset is ahead.
+/// The window a reset is shown for: the latest window at its limit with a
+/// reset ahead, else 5h while its reset is ahead.
 fn reset_window(windows: &[&Value], now: Instant) -> Option<String> {
     let ahead = |w: &Value| at_ms(w.get("resetsAt")).filter(|at| *at > now);
     let mut best: Option<(Instant, String)> = None;
@@ -289,8 +287,7 @@ fn usage_lines(u: &Value, bars: bool, now: Instant, zone: Zone, out: &mut Vec<Li
     }
 }
 
-/// [Write-ChatOverlayPrint](src/overlay-data.ps1)'s lines, pinned by
-/// native/vectors/overlay-print.json.
+/// The print view's lines, pinned by native/vectors/overlay-print.json.
 fn lines(snap: &Value, tasks: &[Value], width: usize, now: Instant, zone: Zone) -> Vec<Line> {
     use Colour::{Cyan, DarkCyan, DarkGray, Gray, Plain, Red, Yellow};
     let blank = || vec![(String::new(), Plain)];
@@ -421,7 +418,7 @@ mod tests {
         }
     }
 
-    /// native/vectors/overlay-print.json, Write-ChatOverlayPrint's own words
+    /// native/vectors/overlay-print.json, the print view's words
     /// and colours under both PowerShells.
     #[test]
     fn the_lines_are_the_powershells() {

@@ -316,8 +316,10 @@ Copy-Item -LiteralPath (Join-Path $chatManagerFrom 'Chat-Session-Agent-Mk5.ps1')
 # PowerShell watcher from before, which is waited for first
 & {
     param($Root, $From)
-    $gone = @(@('agy-hub-run', 'agyhub', 'ask-hook', 'codex-appserver', 'codex-sidebar-run', 'console', 'icon',
-        'native-step', 'overlay-host', 'overlay-mac', 'overlay-step', 'overlay-windows', 'phone-setup', 'phone-setup-ops') | Where-Object {
+    $gone = @(@('agy-hub-run', 'agyhub', 'alerts', 'ask', 'ask-hook', 'auto-continue', 'chatrm', 'codex-appserver',
+        'codex-sidebar-run', 'commands', 'console', 'core', 'host-work', 'icon', 'live-chats', 'native-step',
+        'overlay', 'overlay-data', 'overlay-host', 'overlay-mac', 'overlay-step', 'overlay-windows', 'permit', 'phone',
+        'phone-board', 'phone-down', 'phone-extras', 'phone-setup', 'phone-setup-ops', 'providers', 'queue', 'watcher') | Where-Object {
             (Test-Path -LiteralPath (Join-Path $Root "src/$_.ps1")) -and -not (Test-Path -LiteralPath (Join-Path $From "src/$_.ps1")) })
     if (-not $gone.Count) { return }
     $old = {

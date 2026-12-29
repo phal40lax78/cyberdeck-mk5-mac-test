@@ -1,11 +1,9 @@
 //! The phone's board out of the running overlay's snapshot, or with none out
-//! of the scan its exe makes (`--board-scan`, [Source::Scan]):
-//! [Get-ChatqPhoneBoard](src/phone-board.ps1) with what it reads,
-//! [ConvertTo-ChatqPhoneBoard](src/phone-board.ps1) and
-//! [Complete-ChatqDownHeader](src/phone-board.ps1).
+//! of the scan its exe makes (`--board-scan`, [Source::Scan]): what it reads,
+//! the rows made of it and the header sent down.
 //!
-//! An Err is a decline: something PowerShell throws on, or a text this
-//! PowerShell reads as something else (a date-shaped string under pwsh 7).
+//! An Err is a decline: a cast that fails, or a text PowerShell 7
+//! reads as something else (a date-shaped string under pwsh 7).
 //! A scan's own texts never went through ConvertFrom-Json, so that is not
 //! asked of them; the queue's and the settings' are.
 //! Vector: native/vectors/phone-board.json.
@@ -41,12 +39,12 @@ use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-/// Read-ChatChunk's size as [Get-ChatqPhoneChatMeta](src/phone-board.ps1)
-/// asks it.
+/// The read size of a transcript's end, as the chat's meta
+/// read asks it.
 const CHUNK: u64 = 262_144;
 
 /// `[string]$x` of a value read for its text: Err for what pwsh 7 reads as a
-/// time, which PowerShell would then word otherwise.
+/// time, which would then be worded otherwise.
 fn text(v: Option<&Value>, fl: Flavour) -> Result<String, String> {
     if fl == Flavour::Core
         && let Some(Value::String(s)) = v
@@ -71,7 +69,7 @@ fn items(v: Option<&Value>) -> &[Value] {
     }
 }
 
-/// [Test-ChatqRowMarkable](src/phone-board.ps1)
+/// Can a row be marked
 pub fn row_markable(row: &Value) -> bool {
     let text = |n: &str| to_ps_string(get(Some(row), n));
     ieq(&text("kind"), "session")
@@ -80,13 +78,13 @@ pub fn row_markable(row: &Value) -> bool {
             || truthy(get(Some(row), "background")))
 }
 
-/// [Test-ChatqJobHolds](src/phone-board.ps1)
+/// Does a job hold the chat
 pub(crate) fn job_holds(job: &Value) -> bool {
     let state = to_ps_string(get(Some(job), "state"));
     ieq(&state, "running") || (ieq(&state, "queued") && !truthy(get(Some(job), "auto")))
 }
 
-/// The test of [Read-ChatqFreshOverlay](src/phone-board.ps1): `schema` 1 and
+/// The snapshot's freshness test: `schema` 1 and
 /// an `at` within 2 minutes either way. Err where a cast throws. The alert
 /// footer's counts ask the same.
 pub fn overlay_fresh(s: &Value, now: Instant) -> Result<bool, String> {
@@ -101,8 +99,7 @@ pub fn overlay_fresh(s: &Value, now: Instant) -> Result<bool, String> {
     Ok((now - from_ms(ps_int64(at)?)?).abs() < Duration::minutes(2))
 }
 
-/// [Read-ChatqFreshOverlay](src/phone-board.ps1): the running overlay's
-/// snapshot, None when it is not running.
+/// The running overlay's snapshot, None when it is not running.
 pub fn fresh_overlay(p: &Paths, now: Instant, fl: Flavour) -> Result<Option<Value>, String> {
     let Some(s) = ps_return(read_json(&p.overlay(), fl), fl).filter(|s| truthy(Some(s))) else {
         return Ok(None);
@@ -110,9 +107,9 @@ pub fn fresh_overlay(p: &Paths, now: Instant, fl: Flavour) -> Result<Option<Valu
     Ok(overlay_fresh(&s, now)?.then_some(s))
 }
 
-/// [Get-ChatqJustGone](src/phone-board.ps1): the ids of the chats archived or
-/// deleted in the last 2 minutes. Err for an id Windows PowerShell's
-/// Get-Content, which reads ANSI, would spell otherwise.
+/// The ids of the chats archived or deleted in the last 2 minutes. Err for an
+/// id Windows PowerShell's Get-Content, which reads ANSI, would spell
+/// otherwise.
 fn just_gone(p: &Paths, now: Instant, fl: Flavour, zone: Zone) -> Result<Vec<String>, String> {
     let Ok(bytes) = fs::read(p.tombstones()) else {
         return Ok(Vec::new());
@@ -138,7 +135,7 @@ fn just_gone(p: &Paths, now: Instant, fl: Flavour, zone: Zone) -> Result<Vec<Str
 }
 
 /// The mode of a transcript's last 256 KB, or of all of one no longer than
-/// twice that: Read-ChatChunk's Tail, else its Head.
+/// twice that: the tail, else the head.
 fn chunk_mode(path: &Path) -> Option<String> {
     let mut f = fs::File::open(path).ok()?;
     let len = f.metadata().ok()?.len();
@@ -150,8 +147,8 @@ fn chunk_mode(path: &Path) -> Option<String> {
     last_mode(&String::from_utf8_lossy(&buf))
 }
 
-/// [Add-ChatqBoardModes](src/phone-board.ps1): the mode of each cut-off (10)
-/// and Recent chat (15) the snapshot has none for.
+/// The mode of each cut-off (10) and Recent chat (15) the snapshot has none
+/// for.
 fn add_modes(snap: &mut Value, claude_home: &Path, fl: Flavour) {
     let root = join(&claude_home.to_string_lossy(), "projects");
     let (mut cut, mut recent) = (0, 0);
@@ -195,7 +192,7 @@ fn add_modes(snap: &mut Value, claude_home: &Path, fl: Flavour) {
     }
 }
 
-/// [ConvertTo-ChatqIso](src/phone-board.ps1): epoch ms or a time as UTC ISO.
+/// Epoch ms or a time as UTC ISO.
 fn iso(v: Option<&Value>, fl: Flavour, zone: Zone) -> Value {
     let s = to_ps_string(v);
     let at = if s.len() >= 10 && s.bytes().all(|b| b.is_ascii_digit()) {
@@ -206,7 +203,7 @@ fn iso(v: Option<&Value>, fl: Flavour, zone: Zone) -> Value {
     at.map_or(Value::Null, |t| stamp_utc(t).into())
 }
 
-/// [Get-ChatqBoardLine](src/phone-board.ps1): the first line with text,
+/// The first line with text,
 /// whitespace folded, cut to `max` UTF-16 units without splitting a pair.
 fn board_line(s: &str, max: usize) -> String {
     let line = s.split('\n').find(|l| !l.trim().is_empty()).unwrap_or("");
@@ -222,7 +219,7 @@ fn board_line(s: &str, max: usize) -> String {
     format!("{}\u{2026}", String::from_utf16_lossy(&u[..n]).trim_end())
 }
 
-/// [Get-ChatFolderKey](src/overlay-data.ps1): `\` as `/`, no trailing slash,
+/// A folder's key: `\` as `/`, no trailing slash,
 /// ASCII letters lower-cased.
 pub fn group_key(path: &str) -> String {
     let k = path.replace('\\', "/");
@@ -272,13 +269,13 @@ pub(crate) fn split_path(c: &str, fl: Flavour) -> (String, Option<String>) {
     (leaf.to_string(), Some(parent))
 }
 
-/// [Test-ChatOverlayFolder](src/overlay-data.ps1): a folder on another
+/// A folder on another
 /// machine is not asked and counts as there.
 pub(crate) fn folder_there(path: &str) -> bool {
     !path.is_empty() && (network_path(path) || Path::new(path).is_dir())
 }
 
-/// [Get-ChatqAskWhat](src/ask.ps1)
+/// What a question asks, in words
 fn ask_what(view: &Value) -> String {
     let names: Vec<String> = items(get(Some(view), "q"))
         .iter()
@@ -302,9 +299,8 @@ fn ask_what(view: &Value) -> String {
 pub enum Source<'a> {
     /// the running overlay's overlay.json
     Overlay,
-    /// the scan made with no overlay running
-    /// ([Get-ChatqBoardScan](src/phone-board.ps1)): it keeps no unread dot,
-    /// so no row is offered `seen` or `unseen`
+    /// the scan made with no overlay running: it keeps no unread dot, so no
+    /// row is offered `seen` or `unseen`
     Scan {
         /// CutInfo: session id to the reset of a cut-off chat, epoch ms
         cut_info: &'a Map<String, Value>,
@@ -327,8 +323,7 @@ impl Source<'_> {
     }
 }
 
-/// What [convert] reads, the parameters of
-/// [ConvertTo-ChatqPhoneBoard](src/phone-board.ps1).
+/// What [convert] reads.
 pub struct Convert<'a> {
     pub snap: &'a Value,
     pub source: Source<'a>,
@@ -470,9 +465,8 @@ impl Rows<'_, '_> {
     }
 }
 
-/// [Get-ChatqPhoneChatActs](src/phone-board.ps1): what the page may offer for
-/// one Claude chat beside its messages, `new` its dot, None where there is
-/// none to mark.
+/// What the page may offer for one Claude chat beside its messages, `new` its
+/// dot, None where there is none to mark.
 pub(crate) fn chat_acts(
     new: Option<bool>,
     cwd: &str,
@@ -534,7 +528,7 @@ pub(crate) fn first8(s: &str) -> String {
     String::from_utf16_lossy(&u)
 }
 
-/// [ConvertTo-ChatqPhoneBoard](src/phone-board.ps1). Pure.
+/// The board made of what was read. Pure.
 pub fn convert(c: &Convert) -> Result<Board, String> {
     let (fl, zone) = (c.fl, c.zone);
     // the snapshot's texts are read as `sfl`, the queue's and console's as `fl`
@@ -839,7 +833,7 @@ pub struct Build<'a> {
     pub snap: Value,
     pub source: Source<'a>,
     pub jobs: &'a [Value],
-    /// the lanes the watcher holds ([Get-ChatqBlocks](src/alerts.ps1))
+    /// the lanes the watcher holds
     pub blocks: &'a [(String, Block)],
     pub reserve: &'a [(String, Hold)],
     pub spare: &'a [(String, Spare)],
@@ -850,7 +844,7 @@ pub struct Build<'a> {
     pub user_home: &'a Path,
     /// the reply config's `Links`
     pub links: bool,
-    /// [Test-ChatqAskHookAlive](src/ask.ps1)
+    /// Is the question's hook still waiting
     pub alive: &'a dyn Fn(&Value) -> bool,
     pub now: Instant,
     pub fl: Flavour,
@@ -858,9 +852,8 @@ pub struct Build<'a> {
     pub culture: &'a Culture,
 }
 
-/// The requests of `data/ask/` as they are once
-/// [Remove-ChatqAskLeftovers](src/ask.ps1) has been: without those an hour
-/// past their end. Nothing is written.
+/// The requests of `data/ask/` as they are once the leftovers are removed:
+/// without those an hour past their end. Nothing is written.
 fn requests(b: &Build) -> Vec<Value> {
     read_requests(&b.paths.ask_dir(), b.fl)
         .into_iter()
@@ -933,7 +926,7 @@ fn asks(b: &Build, snap: &Value, cfg: &Value) -> Result<Vec<(String, Value)>, St
     Ok(out)
 }
 
-/// [Get-ChatqPhoneBoard](src/phone-board.ps1) over a snapshot. Writes
+/// The board over a snapshot. Writes
 /// nothing: the tidy of `data/ask/` is the caller's, once it may write.
 pub fn build(mut b: Build) -> Result<Board, String> {
     let (fl, zone, now) = (b.fl, b.zone, b.now);
@@ -993,7 +986,7 @@ pub fn build(mut b: Build) -> Result<Board, String> {
     Ok(out)
 }
 
-/// [Set-ChatqBoardHandles](src/phone-board.ps1): the handles in place of the
+/// The handles in place of the
 /// keys the board was built with.
 pub fn set_handles(body: &mut Value, map: &[(String, String)]) {
     let handle = |h: &mut Value| {
@@ -1018,8 +1011,8 @@ pub fn set_handles(body: &mut Value, map: &[(String, String)]) {
     }
 }
 
-/// The theme word [Get-ChatOverlayConfig](src/overlay-data.ps1) gives, None
-/// where it throws: one of its numbers is no number.
+/// The theme word of the overlay's config, None
+/// where one of its numbers is no number.
 fn theme(cfg: &Value) -> Option<String> {
     let o = get(Some(cfg), "overlay").filter(|o| truthy(Some(o)));
     let val = |n: &str| get(o, n).filter(|v| !v.is_null());
@@ -1058,7 +1051,7 @@ fn is_hex_colour(s: &str) -> bool {
     })
 }
 
-/// [Get-ChatqPhoneLook](src/phone-board.ps1): the Panel view's theme, None
+/// The Panel view's theme, None
 /// where no look can be made.
 fn look(p: &Paths, cfg: &Value, fl: Flavour) -> Option<Value> {
     let t = theme(cfg)?;
@@ -1110,7 +1103,7 @@ fn look(p: &Paths, cfg: &Value, fl: Flavour) -> Option<Value> {
     Some(look)
 }
 
-/// [ChatqTunnelNameRx](src/phone-down.ps1)
+/// A tunnel's name, the pattern
 fn tunnel_name(s: &str) -> bool {
     let b = s.as_bytes();
     b.first().is_some_and(u8::is_ascii_alphanumeric)
@@ -1138,7 +1131,7 @@ pub struct Header<'a> {
     pub zone: Zone,
 }
 
-/// [Complete-ChatqDownHeader](src/phone-board.ps1), over a board built now or
+/// The header sent down, completed over a board built now or
 /// one kept for a resend.
 pub fn complete_header(body: &mut Value, h: &Header) {
     let cap = max_mode(h.cfg);
@@ -1189,8 +1182,8 @@ pub struct Mark {
     pub verb: Option<String>,
 }
 
-/// The `seen` and `unseen` of [Invoke-ChatqPhoneChatAct](src/phone-board.ps1)
-/// on the handle's chat, up to the line it writes.
+/// The `seen` and `unseen` of a chat act from the phone on the handle's chat,
+/// up to the line it writes.
 pub fn mark(p: &Paths, act: &str, pick: &Pick, now: Instant, fl: Flavour) -> Result<Mark, String> {
     let no = |say: String| {
         Ok(Mark {
@@ -1235,7 +1228,7 @@ pub fn mark(p: &Paths, act: &str, pick: &Pick, now: Instant, fl: Flavour) -> Res
     })
 }
 
-/// [Send-ChatOverlayCommand](src/overlay-data.ps1): `<utc time> <verb>` and
+/// A command to the overlay: `<utc time> <verb>` and
 /// LF appended to overlay-cmd.
 pub fn overlay_command(p: &Paths, verb: &str, now: Instant) -> std::io::Result<()> {
     fs::create_dir_all(&p.data)?;

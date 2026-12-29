@@ -1,6 +1,6 @@
 //! Codex's and Copilot CLI's hook files against the PowerShell that wrote
-//! the answers: native/vectors/permit-cli-hooks.json
-//! (tests/vectors/permit-cli-hooks.ps1). The user's own text is part of the
+//! the answers: native/vectors/permit-cli-hooks.json.
+//! The user's own text is part of the
 //! contract, so each file is compared byte for byte.
 #![cfg(windows)]
 

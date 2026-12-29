@@ -375,18 +375,18 @@ $script:ExtSpecs["$G.12"] = @{ Steps = '317'; What = 'the queue in the status ba
         $null = Set-RealSeams $sb
         $chat = New-RealChat $sb -Title 'Queued for later'
         $cmd = @"
-`$null = New-Item -ItemType Directory -Path `$script:ChatqData -Force
-`$lk = [System.IO.File]::Open(`$script:ChatqLockPath, 'OpenOrCreate', 'ReadWrite', 'None')
+`$d = Join-Path `$script:ChatRoot 'data'
+`$null = New-Item -ItemType Directory -Path `$d -Force
+`$lk = [System.IO.File]::Open((Join-Path `$d 'watcher.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
 try { chatq '$($chat.Id)' -Prompt 'run this later' -At 16:05 *> `$null } finally { `$lk.Dispose() }
-Write-ChatqBoard
-`$jobs = @(Get-ChatqJobs)
-'RESULT ' + (@{ jobs = `$jobs.Count; state = [string]`$jobs[0].state; notBefore = [string]`$jobs[0].notBefore; data = [string]`$script:ChatqData; board = (Test-Path -LiteralPath `$script:ChatqBoardPath) } | ConvertTo-Json -Compress)
+`$jobs = @(Get-ChildItem -LiteralPath (Join-Path `$d 'queue') -Filter '*.json' -File | ForEach-Object { [IO.File]::ReadAllText(`$_.FullName) | ConvertFrom-Json })
+'RESULT ' + (@{ jobs = `$jobs.Count; state = [string]`$jobs[0].state; notBefore = [string]`$jobs[0].notBefore; data = [string]`$d; board = (Test-Path -LiteralPath (Join-Path `$d 'queue.md')) } | ConvertTo-Json -Compress)
 "@
         $r = Invoke-RealPs $sb 'queue-at' $cmd -TimeoutSec 180
         $m = [regex]::Match($r.Out, 'RESULT (\{.*\})')
         if (-not $m.Success) { Write-RealFail $Id "chatq -At produced no RESULT: exit $($r.Exit) err: $(Get-ExtShort (($r.Err + ' ' + $r.Out) -replace '\s+', ' ') 300)"; return }
         $q = $m.Groups[1].Value | ConvertFrom-Json
-        $null = Assert-RealCheck $Id ($q.jobs -eq 1 -and $q.state -eq 'queued' -and $q.notBefore -and $q.board) "chatq -At 16:05 queued one job with a notBefore ($($q.notBefore)) and Write-ChatqBoard wrote data/queue.md"
+        $null = Assert-RealCheck $Id ($q.jobs -eq 1 -and $q.state -eq 'queued' -and $q.notBefore -and $q.board) "chatq -At 16:05 queued one job with a notBefore ($($q.notBefore)) and data/queue.md was written"
         $h = Invoke-ExtHarness $sb 'queue' @{ tool = $sb.Tool }
         if ($h.Failed) { Write-RealFail $Id $h.Why; return }
         $null = Assert-RealCheck $Id ($h.up -match '^\$\(clock\) 1 \S+ ((Sun|Mon|Tue|Wed|Thu|Fri|Sat) )?16:05$' -and $h.shown -and $h.command -eq 'chatManager.showQueue') "the status bar item reads the real job file: '$($h.up -replace '[^ -~]', '.')', shown, a click runs chatManager.showQueue"
@@ -528,7 +528,8 @@ function Invoke-ExtCloseTabs([string]$Id, [string]$Steps, [string]$BoxName, [str
     $cwd = $chat.Cwd.Replace("'", "''")
     $out = $sb.Out.Replace("'", "''")
     $cmd = @"
-`$dir = `$script:ChatOverlayOpenTabsDir
+`$dir = Join-Path `$script:ChatRoot 'data\open-tabs'
+`$reload = Join-Path `$script:ChatRoot 'data\reload-request'
 `$null = New-Item -ItemType Directory -Path `$dir -Force
 `$start = [DateTimeOffset]::new((Get-Process -Id `$PID).StartTime).ToUnixTimeMilliseconds()
 `$tabs = @(
@@ -539,8 +540,8 @@ function Invoke-ExtCloseTabs([string]$Id, [string]$Steps, [string]$BoxName, [str
 `$cnt = { param(`$id) @(Get-ChildItem -LiteralPath (Join-Path `$env:CLAUDE_CONFIG_DIR 'projects') -Recurse -Force -EA SilentlyContinue | Where-Object { `$_.Name -like "*`$id*" }).Count }
 `$before1 = & `$cnt '$($chat.Id)'
 chatrm '$($chat.Id)' -Force -NoWait *> `$null
-Copy-Item -LiteralPath `$script:ChatReloadPath -Destination '$out\req-chatrm.json' -Force
-Remove-Item -LiteralPath `$script:ChatReloadPath -Force
+Copy-Item -LiteralPath `$reload -Destination '$out\req-chatrm.json' -Force
+Remove-Item -LiteralPath `$reload -Force
 `$dl = (Get-Date).AddSeconds(30)
 do { `$left = & `$cnt '$($chat.Id)'; if (`$left -eq 0) { break }; Start-Sleep -Milliseconds 300 } while ((Get-Date) -lt `$dl)
 Start-Sleep -Seconds 2

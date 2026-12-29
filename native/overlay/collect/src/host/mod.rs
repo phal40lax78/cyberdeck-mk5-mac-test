@@ -1,9 +1,9 @@
 //! The Rust host, `chatq-overlay --host <data>` (SPEC 3.10): the Windows
-//! overlay's host, started by [Start-ChatOverlayProcess](src/overlay.ps1)
-//! (and the macOS one's, by its own entry). It keeps the lock and
-//! overlay.pid, overlay.log, a pass every 2 s with a look for a command
-//! every 250 ms between, the snapshot saved to overlay.json at each, and the
-//! panel as its child, its 3 starts in 10 minutes ([panel]).
+//! overlay's host, started by [launch] (and the macOS one's, by its own
+//! entry). It keeps the lock and overlay.pid, overlay.log, a pass every 2 s
+//! with a look for a command every 250 ms between, the snapshot saved to
+//! overlay.json at each, and the panel as its child, its 3 starts in 10
+//! minutes ([panel]).
 //!
 //! Its own: each pass under `catch_unwind`, a panic logged and the pass's
 //! state started afresh, [PANICS] in a row an unclean end; a watchdog that ends the process when no pass has
@@ -148,10 +148,9 @@ const HOURLY: Duration = Duration::from_secs(3600);
 const VERSION_HOLD: Duration = Duration::from_secs(5);
 /// How long something under way may hold a restart onto new code.
 const CODE_WAIT_MAX: Duration = Duration::from_secs(10 * 60);
-/// [Add-ChatqLogLine](src/queue.ps1)'s roll: past this, to overlay.log.1.
+/// The log's roll: past this, to overlay.log.1.
 const ROLL: u64 = 1024 * 1024;
-/// [Write-ChatOverlayLog](src/overlay-data.ps1)'s: the same line at most
-/// once in this long.
+/// A quiet log line: the same line at most once in this long.
 const QUIET: Duration = Duration::from_secs(300);
 /// Passes in a row that panic before the host ends unclean: they save no
 /// snapshot, yet still come round, so the watchdog would never end it.
@@ -738,13 +737,13 @@ fn live<S: PanelSpawn>(
         if std::mem::take(&mut switched) {
             b.switch_set();
         }
-        // the switch, as Invoke-ChatOverlayCycle sets it at every pass, the
-        // first too, and while a close by hand is on its way
+        // the switch, set at every pass, the first too, and while a close by
+        // hand is on its way
         if let Some(a) = &b.auto {
             queue(&mut lanes, act::auto_job(a, shut.on()), log);
         }
-        // a config.json that throws as Get-ChatOverlayConfig reads it is
-        // the PowerShell pass's error: the config kept, the rest of the pass
+        // a config.json that throws as it is read is the PowerShell pass's
+        // error: the config kept, the rest of the pass
         // - its commands too - not run, no snapshot saved
         let mut runs = true;
         if b.reload {
@@ -1065,11 +1064,10 @@ fn live<S: PanelSpawn>(
                 });
                 continue;
             }
-            // the Slint console's Continue ([Invoke-ChatConsoleContinue]
-            // (src/console.ps1 (gone at C5)) as D28 has it done): the chats its keys name
+            // the Slint console's Continue (D28): the chats its keys name
             // found in this host's own look, the job an answer to the reset
-            // ask, so the ask is kept out while it runs; none found is a
-            // stale answer, the console redrawn
+            // ask, so the ask is kept out while it runs; none found is a stale
+            // answer, the console redrawn
             if let Some(arg) = v.strip_prefix("continue ") {
                 let wanted: Vec<String> = arg
                     .split(',')
@@ -1353,14 +1351,13 @@ struct Between {
     pass_now: bool,
     /// the wait between passes ends here if sooner (`$Ctx.WakeAt`), one past
     /// giving none, as PowerShell's; set to the close by hand's end and
-    /// cleared by its undo, as Start-ChatOverlayHeadlessClose and
-    /// Undo-ChatOverlayHeadlessClose do
+    /// cleared by its undo, as the close by hand and its undo do
     wake_at: Option<Instant>,
 }
 
-/// config.json as the passes read it ([Get-ChatOverlayConfig](src/overlay-data.ps1)):
-/// at the host's start and at each `reload`; a file missing or unreadable
-/// is the defaults. None where Get-ChatOverlayConfig would throw.
+/// config.json as the passes read it: at the host's start and at each
+/// `reload`; a file missing or unreadable is the defaults. None where the read
+/// would throw.
 pub(crate) fn read_config<S: PanelSpawn>(
     paths: &OverlayPaths,
     rig: &Rig<S>,
@@ -1969,8 +1966,8 @@ fn own_ended(
             let timer = source == Some("timer");
             look.answer_back(stale, timer, &mut ctx.ask.timer, clock);
             // the console's Continue says what it did, as the status line
-            // of `Invoke-ChatConsoleContinue` does; a stale
-            // answer is the console's own words
+            // of the console's Continue does; a stale answer is the console's
+            // own words
             if source == Some("console") && !stale {
                 look.said = Some(match &e.answer {
                     Answer::Ok(a) => continue_said(&a.request, &e.job.args, slots),
@@ -2002,10 +1999,10 @@ fn own_ended(
 }
 
 /// What the console's Continue says once its job has ended, as
-/// `Invoke-ChatConsoleContinue` sets its status: the words
-/// of [crate::words::continue_say] for what was queued and what had a job
-/// already, then each failure, a key the pass no longer has among them;
-/// warned when there is one. On one line, as the console reads it.
+/// the console sets its status: the words of [crate::words::continue_say] for
+/// what was queued and what had a job already, then each failure, a key the
+/// pass no longer has among them; warned when there is one. On one line, as
+/// the console reads it.
 fn continue_said(
     request: &serde_json::Value,
     args: &serde_json::Value,
@@ -2240,8 +2237,7 @@ fn relaunch<S: PanelSpawn>(rig: &Rig<S>, paths: &OverlayPaths, open: bool, log: 
     }
 }
 
-/// data/logs/overlay.log, as [Write-ChatOverlayLog](src/overlay-data.ps1)
-/// writes it through Add-ChatqLogLine: a local `o` stamp, two spaces, the
+/// data/logs/overlay.log: a local `o` stamp, two spaces, the
 /// line; UTF-8, `\n`; moved to overlay.log.1 past 1 MB.
 pub struct HostLog {
     path: PathBuf,
@@ -2256,7 +2252,7 @@ impl HostLog {
         }
     }
 
-    /// Every time: Write-ChatOverlayLog -Always.
+    /// Every time.
     pub fn line(&self, text: &str) {
         if let Some(d) = self.path.parent() {
             let _ = std::fs::create_dir_all(d);
@@ -2696,6 +2692,28 @@ mod tests {
                 Some(w) => assert!(notes.contains(&w), "{notes:?}"),
                 None => assert!(snap["header"].get("watcherDown").is_none(), "{notes:?}"),
             }
+        }
+    }
+
+    /// The panel says chatqd's line while blocked.json is there and a watcher
+    /// runs; with none, the file is left from one that has gone.
+    #[test]
+    fn why_the_phone_is_not_read_is_a_line_on_the_panel_while_a_watcher_runs() {
+        for running in [true, false] {
+            let s = setup(&format!("collect-host-blocked-{running}"));
+            let file = s.paths.core.blocked();
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, r#"{"why":"a firewall blocks chatqd","told":true}"#).unwrap();
+            let _lock = running.then(|| {
+                chatq_core::fsx::try_lock(&s.paths.core.lock()).expect("the watcher's lock")
+            });
+            host(
+                &s.data.to_string_lossy(),
+                "0.11.22",
+                rig(&s, None, false, 3),
+            );
+            let text = snap(&s)["header"]["notes"].to_string();
+            assert_eq!(text.contains("a firewall blocks chatqd"), running, "{text}");
         }
     }
 
@@ -3735,7 +3753,7 @@ mod tests {
     #[test]
     fn a_reload_of_a_config_that_throws_skips_the_pass_said_once() {
         let s = setup("collect-host-reload-throws");
-        // [int]'abc' throws in Get-ChatOverlayConfig
+        // [int]'abc' throws as the config is read
         std::fs::write(
             s.paths.core.config(),
             r#"{ "overlay": { "width": "abc" } }"#,
@@ -4522,6 +4540,29 @@ mod tests {
         let text = std::fs::read_to_string(&p).unwrap();
         assert_eq!(text.matches("  one\n").count(), 1);
         assert!(p.with_extension("log.1").exists());
+    }
+
+    #[test]
+    fn the_log_writes_a_line_every_time_and_lets_old_held_texts_go() {
+        let s = setup("collect-host-log-held");
+        let p = s.paths.overlay_log();
+        let mut l = HostLog::new(p.clone());
+        l.line("always");
+        l.line("always");
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert_eq!(text.matches("  always\n").count(), 2);
+        let now = Instant::now();
+        let Some(old) = now.checked_sub(QUIET + Duration::from_secs(1)) else {
+            return; // a machine up for less than that
+        };
+        for i in 0..500 {
+            l.seen.insert(format!("old {i}"), old);
+        }
+        l.seen.insert("newer".into(), now);
+        l.quiet("one more");
+        let mut held: Vec<&str> = l.seen.keys().map(String::as_str).collect();
+        held.sort_unstable();
+        assert_eq!(held, ["newer", "one more"]);
     }
 
     // --- the acting verbs' steps ([act]), on fake steps ----------------------

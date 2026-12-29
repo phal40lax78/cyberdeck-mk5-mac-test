@@ -1,15 +1,9 @@
-//! Unread chats: ports [Update-ChatOverlayUnread](src/overlay-data.ps1),
-//! [Get-ChatOverlayProcessChain](src/overlay-data.ps1),
-//! [Test-ChatOverlayInFront](src/overlay-data.ps1) and
-//! [Get-ChatForegroundPid](src/overlay-data.ps1) (through `Seams::foreground`,
-//! [crate::sys::front] for real). Vector: native/vectors/overlay-unread.json
-//! (kind `unread`).
+//! Unread chats: the dots, a chat's process chain and whether it is in front
+//! (the front pid through `Seams::foreground`, [crate::sys::front] for
+//! real). Vector: native/vectors/overlay-unread.json (kind `unread`).
 //!
-//! What the shadow cannot see: the panel's `opened` and `delete` verbs
-//! clear a dot in the PowerShell host's memory alone (the row menu's
-//! `archive`, `read` and `unread` are the Rust host's own, and clear or set
-//! one in its memory), and which pass sees a chat go idle, and what window
-//! is in front then, is a matter of timing.
+//! The panel's verbs that clear or set a dot (`opened`, `delete`, `archive`,
+//! `read`, `unread`) are the host's ([crate::host]), not this pass's.
 
 use crate::types::{CiMap, CiSet, Entry, OpenTab, Proc, Seams, fold};
 use chatq_core::json::ieq;
@@ -47,7 +41,7 @@ pub(crate) fn is_code(name: &str) -> bool {
     n.eq_ignore_ascii_case("code") || n.eq_ignore_ascii_case("code - insiders")
 }
 
-/// Get-ChatOverlayProcessChain: the entry's pid, then up to five parents.
+/// The entry's pid, then up to five parents.
 /// Kept in `chains` by the entry's pid key, except where the pid is 0 or
 /// less, the listing failed or the pid is not in it.
 pub fn process_chain(
@@ -105,7 +99,7 @@ pub fn process_chain(
     chain
 }
 
-/// Test-ChatOverlayInFront: whether `front` (0 for none known) is in the
+/// Whether `front` (0 for none known) is in the
 /// chain of any of a chat's entries, walked in their order.
 pub fn in_front(
     chains: &mut HashMap<String, Vec<i32>>,
@@ -122,14 +116,14 @@ pub fn in_front(
         .any(|e| process_chain(chains, e, procs, seams).contains(&front))
 }
 
-/// Update-ChatOverlayUnread over the pass's `$live` (alive entries with a
+/// The unread dots over the pass's `$live` (alive entries with a
 /// session id, interactive or of no kind) and `tabs`, the VS Code tabs
-/// Read-ChatOpenTabs lists. A chat with a listed tab is judged by that tab
+/// [crate::tabs::read_open_tabs] lists. A chat with a listed tab is judged by that tab
 /// alone - but by its program where the tab is shared, which is never known
 /// to be in front: it finished unseen unless its tab was in front, and its tab
 /// coming to the front clears its dot - a coming, not a staying, so a Mark
 /// unread on the tab in front holds. Some(line) where the process listing
-/// took over 250 ms: the line PowerShell writes to overlay.log.
+/// took over 250 ms: the line for overlay.log.
 pub fn update_unread(
     st: &mut UnreadState,
     live: &[Entry],

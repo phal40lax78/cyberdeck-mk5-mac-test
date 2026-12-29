@@ -6,7 +6,7 @@
 //
 // What a row says: its status, since when (its `since`), a waiting row's
 // detail (the registry's waitingFor), a cut-off's stop (limit, overloaded,
-// oom, crash, restart: Get-ChatOverlayRows) and reset, and a job's seq.
+// oom, crash, restart, as the row has it) and reset, and a job's seq.
 // The header says the usage windows and the reload asks. From those:
 //
 // - start, queue, resume: a row goes to work - from a queued job (its seq
@@ -912,7 +912,7 @@ mod tests {
     }
 
     /// Every case of overlay-events.json: the rows PowerShell made for the
-    /// two passes (tests/sections/overlay.ps1 holds them to it), the first
+    /// two passes, the first
     /// a baseline that says nothing, the second the events the file says.
     #[test]
     fn every_events_vector_says_its_events() {

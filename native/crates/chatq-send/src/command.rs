@@ -1,6 +1,6 @@
-//! Invoke-ChatqAlertCommand: the plan and the spawn (spec 4.6). The plan is
-//! split from the spawn so a test can compare what would run, per caller,
-//! without a process.
+//! The alert command: the plan and the spawn (spec 4.6). The plan is split
+//! from the spawn so a test can compare what would run, per caller, without a
+//! process.
 
 use crate::alert::Caller;
 use chatq_core::json::{get, to_ps_string, truthy};
@@ -14,13 +14,13 @@ use std::process::{Command, Stdio};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-/// `$script:ChatqHookTimeoutSec`'s default: how long a command runs.
+/// How long, by default, a command runs.
 const HOOK_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A push a run waits on holds its command to this.
 const QUICK_TIMEOUT: Duration = Duration::from_secs(8);
 
-/// What [Invoke-ChatqAlertCommand](src/alerts.ps1) runs: the caller's own
+/// What the alert command runs: the caller's own
 /// PowerShell with the command as `-EncodedCommand`, so no chat title ever
 /// lands on a command line where cmd's `%VAR%` expansion or a stray `&` could
 /// make it code.
@@ -38,7 +38,7 @@ pub struct CommandPlan {
 
 /// What the function is given besides the config: `$Event`, `$Title`, `$Text`
 /// (the look's body), `$Priority`, `$Present`, `-Link` (empty for none),
-/// `-Quick`, and Test-ChatqQuietIn's answer, which the function asks of the
+/// `-Quick`, and whether quiet hours are on now, which the function asks of the
 /// clock itself.
 #[derive(Clone, Copy, Default)]
 pub struct Fields<'a> {
@@ -58,8 +58,8 @@ pub fn command_of(cfg: &Value) -> Option<String> {
     truthy(c).then(|| to_ps_string(c))
 }
 
-/// The plan of [Invoke-ChatqAlertCommand](src/alerts.ps1), None when no
-/// command is set (the function returns `$null`). The alert goes in as
+/// The plan of the alert command, None when no
+/// command is set . The alert goes in as
 /// `CHATQ_EVENT`, `CHATQ_TITLE`, `CHATQ_TEXT`, `CHATQ_PRIORITY`, `CHATQ_JOB`
 /// (the caller's `#<seq>` or empty), `CHATQ_PRESENT` (`1` or `0`),
 /// `CHATQ_LINK` and `CHATQ_QUIET` (`1` or `0`: quiet hours hold the phone's
@@ -104,8 +104,7 @@ fn drain<R: Read + Send + 'static>(s: Option<R>) -> JoinHandle<()> {
         }
     })
 }
-/// The spawn, as `New-ChatqProcessStartInfo` and `Invoke-ChatqProcess` do it
-/// (src/queue.ps1) with nothing to read from the command. No window,
+/// The spawn, with nothing to read from the command. No window,
 /// stdin an empty pipe closed at once, stdout and stderr piped and drained on
 /// threads (so a chatty command cannot fill a pipe and hang), the
 /// environment [child_env] makes, the cwd left as it is. Past the deadline

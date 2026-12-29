@@ -1,9 +1,8 @@
-//! native/vectors/ask-hook.json: [jsonraw] and [askhook] against
-//! src/permit.ps1's Get-ChatqJsonRaw and src/ask.ps1's Get-ChatqAskDigest,
-//! ConvertTo-ChatqJsonString, Get-ChatqAskQuestionsOf, Test-ChatqAskSame,
-//! ConvertTo-ChatqAskAnswers, New-ChatqAskDecision, Get-ChatqAskConfig,
-//! Test-ChatqAskGates and the request file the hook saves and
-//! Set-ChatqAskState rewrites, under both PowerShells.
+//! native/vectors/ask-hook.json: [jsonraw] and [askhook] against the answers
+//! of both PowerShells, frozen: the raw JSON of a value, the digest, the
+//! questions, their comparing and the answers, the decision, the config, the
+//! gates, and the request file the hook saves and then rewrites with its
+//! state.
 //!
 //! The request's text and the answers (whose Other text drops the format
 //! characters .NET's tables know) are checked for Windows PowerShell 5.1

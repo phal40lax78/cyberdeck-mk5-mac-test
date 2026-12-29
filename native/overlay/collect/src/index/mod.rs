@@ -1,9 +1,8 @@
-//! The chat index's writer in Rust: [Sync-ChatIndex](src/core.ps1) for the
-//! claude, codex, antigravity, copilotcli and gemini providers
-//! ([src/providers.ps1](src/providers.ps1)), byte for byte what Windows
-//! PowerShell 5.1 leaves in data/chat-index.csv. An [Ask] names which of them,
-//! their order, and -Force; its default is claude and codex. The shell reaches
-//! it through `--index-sync` (native/overlay/src/indexcli.rs).
+//! The chat index's writer in Rust, for the claude, codex, antigravity,
+//! copilotcli and gemini providers, byte for byte what Windows PowerShell 5.1
+//! leaves in data/chat-index.csv. An [Ask] names which of them, their order,
+//! and -Force; its default is claude and codex. The shell reaches it through
+//! `--index-sync` (native/overlay/src/indexcli.rs).
 //!
 //! [sync]: Discover each provider's transcripts, keep the row of one whose
 //! size and write time did not move ([plan]), Describe the rest ([claude],
@@ -15,8 +14,8 @@
 //! was and the next sync rebuilds.
 //!
 //! data/index.lock is held from a second read of the index to the write, as
-//! Sync-ChatIndexPs holds it ([Open-ChatIndexLock](src/core.ps1)): what another
-//! writer saved during the scan is not written over.
+//! the shell's index writes always did: what another writer saved during the
+//! scan is not written over.
 
 mod antigravity;
 mod claude;
@@ -43,7 +42,7 @@ pub(crate) use codex::{
 use scan::Found;
 use std::path::{Path, PathBuf};
 
-/// Save-ChatIndex's file, and the tombstones'.
+/// The index's file, and the tombstones'.
 const INDEX: &str = "chat-index.csv";
 const TOMB: &str = "rewritten.txt";
 /// The lock every writer of the index takes, PowerShell's two among them.
@@ -108,7 +107,7 @@ impl Provider {
     }
 }
 
-/// [Sync-ChatIndex](src/core.ps1)'s -Provider and -Force.
+/// A sync's -Provider and -Force.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ask {
     /// what to sync, each once: their rows are saved, and were read, in
@@ -144,8 +143,7 @@ pub struct Outcome {
     pub save_error: Option<String>,
 }
 
-/// What Describe gives of one transcript ([src/providers.ps1](src/providers.ps1)'s
-/// record).
+/// What Describe gives of one transcript.
 pub(crate) struct Rec {
     pub id: String,
     pub title: String,
@@ -159,10 +157,9 @@ pub(crate) struct Rec {
     pub last: Vec<String>,
 }
 
-/// [Sync-ChatIndex](src/core.ps1) for [Ask::default]'s providers, as `fl` (the
-/// PowerShell edition whose reads of JSON and of bad bytes to follow) runs
-/// it, in this machine's time zone; `data` is the folder holding
-/// chat-index.csv and rewritten.txt.
+/// The sync for [Ask::default]'s providers, as `fl` (the PowerShell edition
+/// whose reads of JSON and of bad bytes to follow) runs it, in this machine's
+/// time zone; `data` is the folder holding chat-index.csv and rewritten.txt.
 pub fn sync(data: &Path, homes: &Homes, fl: Flavour) -> Outcome {
     sync_named(data, homes, fl, &Ask::default())
 }
@@ -173,7 +170,7 @@ pub fn sync_named(data: &Path, homes: &Homes, fl: Flavour, ask: &Ask) -> Outcome
 }
 
 /// [sync_named] with the rows of the providers asked, in `ask`'s order: what
-/// Sync-ChatIndex hands its caller, a failed save or not.
+/// the shell's index sync hands its caller, a failed save or not.
 pub fn sync_rows(data: &Path, homes: &Homes, fl: Flavour, ask: &Ask) -> (Outcome, Vec<IndexRow>) {
     let mut rows = Vec::new();
     let env = env_of(homes, fl);
@@ -211,8 +208,7 @@ pub fn files(provider: Provider, homes: &Homes) -> Vec<(PathBuf, u64)> {
 }
 
 /// `When` of `row`'s chat as its file now says, None where the file is as the
-/// index has it, is gone or says nothing ([Get-ChatRowAge]
-/// (src/discoverability.ps1)). `data` is as [sync]'s.
+/// index has it, is gone or says nothing. `data` is as [sync]'s.
 pub fn moved(
     data: &Path,
     provider: Provider,
@@ -249,11 +245,10 @@ pub fn moved(
     Some(stamp_in(rec.when, env.zone))
 }
 
-/// [Remove-ChatTombstone](src/chatrm.ps1): the lines of `data`'s tombstone
-/// file that name `path` are taken out, the rest left as they lay. A chat
-/// restored from a backup calls it before its file goes back, or a ghost
-/// watch in some open shell takes the file for a stub. Returns how many
-/// lines went.
+/// The tombstone removed: the lines of `data`'s tombstone file that name
+/// `path` are taken out, the rest left as they lay. A chat restored from a
+/// backup calls it before its file goes back, or a ghost watch in some open
+/// shell takes the file for a stub. Returns how many lines went.
 pub fn forget_tomb(data: &Path, path: &Path) -> usize {
     tomb::forget(&data.join(TOMB), path)
 }
@@ -261,6 +256,11 @@ pub fn forget_tomb(data: &Path, path: &Path) -> usize {
 /// A stub the window wrote back: no message in it.
 pub(crate) fn claude_is_stub(path: &Path, len: i64, fl: Flavour) -> bool {
     claude::is_empty(path, len, fl)
+}
+
+/// A VS Code Copilot Chat session no prompt was ever sent in.
+pub fn copilot_is_empty(path: &Path, len: u64, fl: Flavour) -> bool {
+    copilot::is_empty(path, i64::try_from(len).unwrap_or(i64::MAX), fl)
 }
 
 /// Whether a chat of `provider` holds no message at all, as chatclean asks
@@ -299,7 +299,7 @@ fn full(home: &Path) -> PathBuf {
     full
 }
 
-/// The rows of the index's bytes as Get-ChatIndex reads them: none for no
+/// The rows of the index's bytes as the index reader takes them: none for no
 /// file or one that does not read (which includes a Size or an Mtime that is
 /// no number).
 fn rows_in(bytes: Option<&[u8]>, fl: Flavour) -> Vec<IndexRow> {

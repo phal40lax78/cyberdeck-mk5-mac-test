@@ -1,7 +1,6 @@
 //! What the commands that read the chats share: where the chats are, the
-//! index synced for the providers asked, "this project"
-//! ([Test-ChatInProject](src/chatrm.ps1)) and how a chat's time, size and
-//! prompts are written.
+//! index synced for the providers asked, "this project" (the in-project rule)
+//! and how a chat's time, size and prompts are written.
 
 use crate::out::{self, Colour};
 use crate::req::{self, Request};
@@ -82,7 +81,7 @@ impl Ctx {
         parse_text(&row.when, self.fl)
     }
 
-    /// [Get-ChatAge](src/core.ps1) of an instant.
+    /// The age in words of an instant.
     pub fn age(&self, at: Instant) -> String {
         words::chat_age((self.now - at).num_milliseconds())
     }
@@ -102,7 +101,7 @@ pub struct Synced {
     pub unknown: Vec<String>,
 }
 
-/// [Sync-ChatIndex](src/core.ps1): the rows of the providers asked (all for
+/// The index synced: the rows of the providers asked (all for
 /// none), in the order asked, each name once in any case.
 pub fn sync(ctx: &Ctx, asked: &[&str], force: bool) -> Synced {
     let asked: &[&str] = if asked.is_empty() { &PROVIDERS } else { asked };
@@ -140,7 +139,7 @@ pub fn sync_said(ctx: &Ctx, asked: &[&str], force: bool) -> Synced {
     done
 }
 
-/// [Get-ChatProjectScope](src/chatrm.ps1)
+/// This folder's project, as the rows are matched against it.
 pub struct Scope {
     pub slug: String,
     pub leaf: String,
@@ -183,8 +182,8 @@ pub fn in_project(row: &IndexRow, s: &Scope) -> bool {
     }
 }
 
-/// [Select-ChatInProject](src/chatrm.ps1): the rows of this folder's
-/// project; all of them where none is, or with `all`.
+/// The rows of this folder's project; all of them where none is, or with
+/// `all`.
 pub fn select_in_project(ctx: &Ctx, rows: Vec<IndexRow>, all: bool) -> Vec<IndexRow> {
     if all {
         return rows;
@@ -194,8 +193,7 @@ pub fn select_in_project(ctx: &Ctx, rows: Vec<IndexRow>, all: bool) -> Vec<Index
     if mine.is_empty() { rows } else { mine }
 }
 
-/// [Format-ChatMessages](src/core.ps1): each prompt at 100 UTF-16 units, one
-/// under the other.
+/// Each prompt at 100 UTF-16 units, one under the other.
 pub fn messages(all: &[String]) -> String {
     all.iter()
         .map(|m| {
@@ -228,7 +226,7 @@ pub fn tail(path: &Path, max: u64, fl: Flavour) -> Option<(String, bool)> {
     Some((chatq_core::live::tail::get_string(&bytes, fl), n >= len))
 }
 
-/// The chats a vector's case describes (tests/vectors/cli-find.ps1).
+/// The chats a vector's case describes.
 #[cfg(test)]
 pub mod test {
     use super::*;
@@ -236,7 +234,7 @@ pub mod test {
 
     /// Every case of native/vectors/`name`.json under both PowerShells:
     /// `answer` gets a folder of the case's own, its input and the made-up
-    /// now (tests/vectors/cli-find.ps1's clock).
+    /// now (the vector's clock).
     pub fn replay(name: &str, answer: impl Fn(&Path, Flavour, &Value, Instant) -> Value) {
         let file = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../vectors/{name}.json"));
         let file: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
@@ -325,5 +323,71 @@ pub mod test {
                 }
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(provider: &str, id: &str, group: &str, cwd: Option<&str>) -> IndexRow {
+        IndexRow {
+            provider: provider.into(),
+            id: id.into(),
+            group: group.into(),
+            cwd: cwd.map(str::to_string),
+            ..IndexRow::default()
+        }
+    }
+
+    #[test]
+    fn a_folders_chats_are_its_own_not_a_siblings() {
+        let fl = Flavour::Core;
+        let s = scope("/work/proja", fl);
+        assert!(in_project(&row("claude", "", &s.slug, None), &s));
+        let mobile = scope("/work/proja-mobile", fl).slug;
+        assert!(!in_project(&row("claude", "", &mobile, None), &s));
+        let nested = scope("/work/proja/Mobile", fl).slug;
+        assert!(!in_project(&row("claude", "", &nested, None), &s));
+        for p in ["gemini", "antigravity"] {
+            let own = row(p, "", "proja", Some("/work/proja"));
+            assert!(in_project(&own, &s), "{p}");
+            let sibling = row(p, "", "proja-mobile", Some("/work/proja-mobile"));
+            assert!(!in_project(&sibling, &s), "{p}");
+            // no folder known: the group is the provider's name
+            assert!(!in_project(&row(p, "", p, None), &s), "{p}");
+        }
+    }
+
+    #[test]
+    fn a_codex_chat_is_scoped_by_its_whole_folder() {
+        let s = scope("/work/sibA/app", Flavour::Core);
+        let at = |cwd| row("codex", "", "app", cwd);
+        assert!(in_project(&at(Some("/work/sibA/app")), &s));
+        assert!(!in_project(&at(Some("/work/sibB/app")), &s));
+        assert!(in_project(&at(Some("/WORK/SIBA/APP/")), &s));
+        if cfg!(windows) {
+            assert!(in_project(&at(Some("\\work\\sibA\\app\\")), &s));
+        }
+        // an old row with no folder goes by the leaf
+        assert!(in_project(&at(None), &s));
+        assert!(in_project(&at(Some("")), &s));
+        assert!(!in_project(&row("codex", "", "other", None), &s));
+
+        let share = scope(r"\\host\share\app", Flavour::Core);
+        assert!(in_project(&at(Some(r"\\host\share\app")), &share));
+        assert!(!in_project(&at(Some("/work/sibA/app")), &share));
+    }
+
+    #[test]
+    fn selecting_keeps_only_the_sibling_stood_in() {
+        let now = test::instant("2026-11-02T03:00:00Z");
+        let ctx = test::ctx(Path::new("unread"), Flavour::Core, "/work/sibA/app", now);
+        let chats = vec![
+            row("codex", "a", "app", Some("/work/sibA/app")),
+            row("codex", "b", "app", Some("/work/sibB/app")),
+        ];
+        let got = select_in_project(&ctx, chats, false);
+        assert_eq!(got.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["a"]);
     }
 }

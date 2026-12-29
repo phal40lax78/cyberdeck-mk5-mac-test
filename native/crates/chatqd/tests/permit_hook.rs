@@ -1,8 +1,7 @@
 //! `chatqd permit` as a process, the way claude starts a stdio MCP server:
 //! piped stdio, JSON lines on stdin (native/SPEC.md 5.5.2, 5.5.8). Throwaway roots
 //! under native/target/test-data (never %TEMP%). Calls the rule engine denies
-//! at once need no phone, so every case here ends by closing stdin; the
-//! answers of a held request are the bridge twin's (tests/sections/permit.ps1).
+//! at once need no phone, so every case here ends by closing stdin.
 #![cfg(any(windows, target_os = "macos"))]
 
 use chatq_core::paths::Paths;

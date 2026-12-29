@@ -9,8 +9,7 @@
 # spec's field map (8.1), written without looking at the Rust: a mistake in
 # one is a mismatch with the other. The only thing it takes from the host is
 # which `auto` states give a row the continue or the don't action (the chip's
-# table, src/overlay-data.ps1's Get-ChatOverlayChipActions, which the Rust
-# keeps in model::chip_actions).
+# table, which the Rust keeps in model::chip_actions).
 #
 # Cases are {op, ...}:
 #   build {file, [stale], [mood]}  -> the `snap` (stale defaults to false and

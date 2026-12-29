@@ -13,8 +13,7 @@
 //                  [jobstore::create_new_chat_job] for + New chat (the folder
 //                  made absolute against the user's home), each with the
 //                  staged files (moved in) and the links of the prompt file
-//                  ([chatq_core::attachsync],
-//                  [Sync-ChatqAttachments](src/queue.ps1)), on a thread of
+//                  ([chatq_core::attachsync]), on a thread of
 //                  its own: it copies files and waits on a lock. A chat the
 //                  index has not seen is read from its transcript. What
 //                  cannot be written is refused with the reason, and nothing
@@ -29,8 +28,8 @@
 //
 // The job writes run on a thread of their own, one at a time (4.3): a second
 // click while one runs says "a moment". What a write asks of the watcher
-// (`wake`) is done here ([Request-ChatqWatcher](src/commands.ps1) is
-// [request_watcher]). `underWay` is true while one runs (4.5).
+// (`wake`) is done here ([request_watcher]). `underWay` is true while one
+// runs (4.5).
 //
 // Test seams: CHATQ_CONSOLE_WATCH=<file> takes the watcher's start instead of
 // doing it - a line `<wake> alive=<bool> spawned=<bool>`, and `launch <exe>`
@@ -93,7 +92,7 @@ pub(crate) struct SendReq {
     pub files: Vec<String>,
 }
 
-/// The providers New-ChatqJob takes a prompt for (case-blind).
+/// The providers a new job takes a prompt for (case-blind).
 pub(super) fn can_queue(provider: &str) -> bool {
     ["claude", "codex", "antigravity", "copilotcli"]
         .iter()
@@ -101,7 +100,7 @@ pub(super) fn can_queue(provider: &str) -> bool {
 }
 
 /// The config dir a job into a chat of `provider` keeps as its `home`, from
-/// the environment as [New-ChatqJobRecord](src/commands.ps1) takes it:
+/// the environment as a new job's record takes it:
 /// CODEX_HOME for a Codex chat, CLAUDE_CONFIG_DIR for a Claude one,
 /// COPILOT_HOME for a Copilot CLI one; None for
 /// an Antigravity chat, whose CLI has no such variable, and where the user set
@@ -193,14 +192,13 @@ pub(super) struct Ctx<'a> {
     pub home: Option<&'a str>,
 }
 
-/// [New-ChatqJob](src/commands.ps1) for a picked chat: the When fields go
-/// through `set`, as its `-Set` puts them on the record after its 44 keys
-/// (spec 4.3), `first` as the stamp [New-ChatqJobRecord](src/commands.ps1)
-/// writes, `notBefore` as UTC ISO `o`, `sendNow` as a bool - the record the
-/// `send` cases of native/vectors/jobs-create.json hold. The staged files go
-/// in as `-Sources` with `-MoveSources`, as [Invoke-ChatOverlayConsoleSend]
-/// (src/overlay-host.ps1) gives them, and the prompt's links are synced
-/// (no `-NoLinks`): native/vectors/jobs-attach-sync.json.
+/// A new job for a picked chat: the When fields go
+/// through `set`, which puts them on the record after its 44 keys
+/// (spec 4.3), `first` as the stamp the record writes, `notBefore` as UTC
+/// ISO `o`, `sendNow` as a bool - the record the `send` cases of
+/// native/vectors/jobs-create.json hold. The staged files are its sources,
+/// moved in, and the prompt's links are synced:
+/// native/vectors/jobs-attach-sync.json.
 pub(super) fn write_native(
     c: &Ctx,
     row: &NewRow,
@@ -247,10 +245,9 @@ pub(super) fn write_native(
     jobstore::create_job_with(c.paths, &job, &att, c.fl, c.zone, c.now)
 }
 
-/// [New-ChatqJob](src/commands.ps1) `-Kind new` for + New chat, as
-/// [Invoke-ChatOverlayConsoleSend](src/overlay-host.ps1) calls it: no `-Rule`
-/// (so `new`), the When fields as [write_native] puts them, `-Cwd` and
-/// `-Title` as typed. A relative folder is made absolute against the user's
+/// A new job of kind `new` for + New chat: no rule
+/// (so `new`), the When fields as [write_native] puts them, the folder and
+/// title as typed. A relative folder is made absolute against the user's
 /// home (`env.user_home`). The jobs-create vector's `newChat`
 /// cases hold the record, the files and links among them.
 pub(super) fn write_new_chat(c: &Ctx, env: &Env, req: &SendReq) -> Result<Created, NewChatErr> {
@@ -310,7 +307,7 @@ pub(super) fn write_new_chat(c: &Ctx, env: &Env, req: &SendReq) -> Result<Create
 fn native_new_chat(c: &Ctx, env: &Env, req: &SendReq) -> Outcome {
     match write_new_chat(c, env, req) {
         Ok(made) => queued(&made, env),
-        // New-ChatqJob's own refusals ("no such folder: ..." among them)
+        // the new job's own refusals ("no such folder: ..." among them)
         Err(NewChatErr::Refused(e)) => Outcome::refused(e),
         Err(NewChatErr::Step(why)) => not_queued(why),
     }
@@ -321,10 +318,8 @@ fn not_queued(why: &str) -> Outcome {
     Outcome::refused(format!("{why} - nothing queued"))
 }
 
-/// The words and request of a Send's job, as
-/// [Invoke-ChatOverlayConsoleSend](src/overlay-host.ps1) says them: the files that
-/// went in as [Format-ChatqAttachSummary](src/queue.ps1) says them, and a
-/// warning for the links' files that could not be taken in.
+/// The words and request of a Send's job: the files that went in, summed up,
+/// and a warning for the links' files that could not be taken in.
 fn queued(c: &Created, env: &Env) -> Outcome {
     let t = |k: &str| s(&c.job, k);
     let with = if c.files.is_empty() {
@@ -351,8 +346,7 @@ fn queued(c: &Created, env: &Env) -> Outcome {
     }
 }
 
-/// What a Send into a chat with no row says, as
-/// [Invoke-ChatOverlayConsoleSend](src/overlay-host.ps1) says it: when a new
+/// What a Send into a chat with no row says: when a new
 /// chat of that id is made, or that the index has not seen it. None for a
 /// Codex, Antigravity or Copilot CLI chat whose `-Path` is there, which is
 /// described from what the request knows ([known_row]).
@@ -411,7 +405,7 @@ fn known_info(row: &NewRow, req: &SendReq) -> Option<Info> {
 /// transcript is there, what the request knows) and its info, then the write.
 /// A chat with no row ([no_row]), one of a provider no job can go into, one
 /// whose info is an error or cannot be told and a file or link that cannot be
-/// taken are refused, in New-ChatqJob's order.
+/// taken are refused, in the order the job's creation checks them.
 pub(super) fn native_send(c: &Ctx, env: &Env, req: &SendReq) -> Outcome {
     if req.new_chat {
         return native_new_chat(c, env, req);
@@ -423,7 +417,7 @@ pub(super) fn native_send(c: &Ctx, env: &Env, req: &SendReq) -> Outcome {
             None => known_row(req),
         },
     };
-    // New-ChatqJob's refusals of the chat and the words, which it makes before
+    // the job's refusals of the chat and the words, which it makes before
     // the one of the info
     let refusal = || {
         jobstore::refusal(&NewJob {
@@ -456,7 +450,7 @@ pub(super) fn native_send(c: &Ctx, env: &Env, req: &SendReq) -> Outcome {
     };
     match write_native(c, &row, &info, req) {
         Ok(made) => queued(&made, env),
-        // New-ChatqJob's own refusals, and a copy that failed, in its words
+        // the job's own refusals, and a copy that failed, in its words
         Err(Stop::Said(e)) => Outcome::refused(e),
         Err(Stop::Step(why)) => not_queued(why),
     }
@@ -487,9 +481,8 @@ pub(crate) fn send_whole(paths: &OverlayPaths, req: &SendReq) -> Outcome {
 
 /// `value` (always, never or default) as auto-continue's choice for the Claude
 /// chat `id`, from the card's tray, on the thread that asks
-/// ([autochat::console_auto], [Set-ChatqAutoChat](src/auto-continue.ps1)'s
-/// port). Nothing is set where [autochat::refusal] says its inputs will not
-/// read.
+/// ([autochat::console_auto]). Nothing is set where [autochat::refusal] says
+/// its inputs will not read.
 pub(crate) fn auto_whole(paths: &OverlayPaths, id: &str, title: &str, value: &str) -> Outcome {
     let args = json!({ "id": id, "title": title, "value": value });
     let env = Env::real(Flavour::Desktop);
@@ -502,8 +495,8 @@ pub(crate) fn auto_whole(paths: &OverlayPaths, id: &str, title: &str, value: &st
     outcome_of(&autochat::console_auto(&act, &args))
 }
 
-/// What a Send or a job button asks of the watcher
-/// ([Request-ChatqWatcher](src/commands.ps1)): the wake written and a watcher
+/// What a Send or a job button asks of the watcher:
+/// the wake written and a watcher
 /// started where none holds the lock. It does not wait; why, where one cannot
 /// be asked or started.
 pub(crate) fn wake_watcher(core: &Paths, wake: &str) -> Option<String> {
@@ -558,8 +551,8 @@ pub(crate) fn auto_now(core: &Paths, id: &str) -> &'static str {
 
 /// The choice a chat has in data/auto-continue.json's `chats`: `always` or
 /// `never` as the file keeps it, else `default`
-/// ([Get-ChatqAutoConfig](src/auto-continue.ps1) keeps only those two; its
-/// table is case-blind, as `$cfg.Chats[$id]` is).
+/// (only those two are kept; the
+/// table is case-blind).
 fn auto_choice(file: &Value, id: &str) -> &'static str {
     let said = file
         .get("chats")
@@ -675,7 +668,7 @@ impl SendState {
 }
 
 impl Shell {
-    /// Send (`Invoke-ChatConsoleSend`): written on a thread of its own (it
+    /// Send: written on a thread of its own (it
     /// copies files and can wait 3 s on a lock).
     pub(super) fn send(&self, req: SendReq) -> Answered {
         if self.send.borrow().busy() {
@@ -690,10 +683,10 @@ impl Shell {
         })
     }
 
-    /// The Send button (`Invoke-ChatConsoleSend`): what the new
+    /// The Send button: what the new
     /// chat's form holds, as a [SendReq]. Its checks come in WPF's order and
     /// say WPF's words; the job's own refusals (an empty prompt, a mode or a
-    /// model that is none) are New-ChatqJob's, said by [Shell::send].
+    /// model that is none) are the new job's, said by [Shell::send].
     pub(super) fn send_button(&self) -> Answered {
         // the second click of a double-click finds the box it just emptied
         if self.ui.get_prompt().trim().is_empty() && self.just_sent() {
@@ -768,8 +761,8 @@ impl Shell {
         self.said(&o);
     }
 
-    /// What a queued Send leaves of the window, as the end of
-    /// `Invoke-ChatConsoleSend` does: the new chat's folder kept (10), the
+    /// What a queued Send leaves of the window, at its
+    /// end: the new chat's folder kept (10), the
     /// form emptied and closed, its job picked in the queue so the details
     /// show it, the draft saved. WPF's Send ends inside the click; a step's
     /// ends later, so a form typed in meanwhile stays open as it is.
@@ -799,8 +792,7 @@ impl Shell {
         }
     }
 
-    /// `jobact:<what>[=<value>]:<job id>`: a job button
-    /// ([Invoke-ChatOverlayConsoleJob](src/overlay-host.ps1)).
+    /// `jobact:<what>[=<value>]:<job id>`: a job button.
     pub(super) fn job_act(&self, key: &str) -> Answered {
         let Some((what, value, id)) = job_key(key) else {
             return self.answer(&format!("no job button {key}"), "warn");
@@ -1474,7 +1466,7 @@ mod tests {
         );
         assert!(names(&p.queue_dir()).is_empty());
         // a Codex chat's mode is a sandbox word: a Claude mode is
-        // New-ChatqJob's refusal, said here once the folder is known
+        // the new job's refusal, said here once the folder is known
         let (st, p, r) = codex_stage("native-codex-refused", |w| {
             rollout(w, json!({ "type": "read-only" }))
         });
@@ -1575,7 +1567,7 @@ mod tests {
         assert_eq!(go(&unseen("claude", UNSEEN)).text, NO_ROW);
     }
 
-    /// Get-ChatqRowById reads such a chat off its `-Path`: a Codex chat's
+    /// Such a chat is read off its `-Path`: a Codex chat's
     /// folder and sandbox from its rollout, an Antigravity or Copilot CLI
     /// chat's folder from what it was listed with; with neither, nothing is
     /// queued on a guess.
@@ -1617,7 +1609,7 @@ mod tests {
         assert_eq!(o.text, NO_ROW);
     }
 
-    /// New-ChatqJob refuses the provider and the words before it gives the
+    /// The job's creation refuses the provider and the words before it gives the
     /// error of the chat's info.
     #[test]
     fn a_chat_whose_folder_or_transcript_is_gone_is_refused_in_powershells_order() {

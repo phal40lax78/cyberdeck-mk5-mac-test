@@ -1,9 +1,7 @@
 //! A Codex run through the VS Code Codex sidebar, what `chatqd sidebar-run`
 //! does: one prompt into a thread the sidebar has loaded, queued with
 //! thread/queue/add and followed in its rollout, written as codex exec
-//! --json writes a run, so the watcher reads it as it reads codex. Ports
-//! [Invoke-ChatCodexSidebarRun](src/codex-appserver.ps1) with what it calls:
-//! the rollout's reading and [Remove-ChatCodexQueued](src/codex-appserver.ps1).
+//! --json writes a run, so the watcher reads it as it reads codex.
 //! The rollout, the app-server, the clock, the headless codex and stdout are
 //! [SidebarIo]'s, so a vector scripts all of them.
 //!
@@ -22,7 +20,7 @@ use std::path::Path;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-/// The waits, `$script:ChatCodexSidebar*`.
+/// The waits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Waits {
     /// for the sidebar to take a queued item, in seconds the thread is not
@@ -47,8 +45,7 @@ impl Default for Waits {
     }
 }
 
-/// `$script:ChatCodexSidebarQuietMin`: a turn open this long with no record
-/// written is a dead one, not the user's.
+/// A turn open this long with no record written is a dead one, not the user's.
 const QUIET: TimeDelta = TimeDelta::minutes(10);
 /// How long a turn is looked for after the sidebar took the item.
 const TAKEN: TimeDelta = TimeDelta::seconds(60);
@@ -95,7 +92,7 @@ pub struct Ask<'a> {
 
 /// The Codex home a rollout lives under - the folder that holds its
 /// sessions/ or archived_sessions/ - or None for a path under neither.
-/// [Get-ChatCodexHomeOf](src/chatrm.ps1): the path is read, not the disk.
+/// The path is read, not the disk.
 pub fn home_of(path: &str) -> Option<String> {
     let cut = |p: &str| p.rfind(['\\', '/']);
     let mut end = cut(path)?;
@@ -112,7 +109,7 @@ pub fn home_of(path: &str) -> Option<String> {
 
 /// The complete lines a rollout holds from byte `from` on, and the offset
 /// after the last of them; None for its last `tail` bytes, from their first
-/// whole line. [Read-ChatCodexRolloutFrom](src/codex-appserver.ps1).
+/// whole line.
 pub fn read_from(path: &Path, from: Option<u64>, tail: u64) -> io::Result<(u64, Vec<String>)> {
     let mut f = File::open(path)?;
     let len = f.metadata()?.len();
@@ -169,7 +166,6 @@ pub struct Record {
 }
 
 /// One rollout line, or None for one the bridge does not read.
-/// [ConvertFrom-ChatCodexRolloutLine](src/codex-appserver.ps1).
 pub fn record(line: &str) -> Option<Record> {
     static WANTED: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
@@ -527,8 +523,8 @@ pub enum Removed {
     Unknown,
 }
 
-/// [Remove-ChatCodexQueued](src/codex-appserver.ps1): the thread's queue is
-/// listed, and the item with our clientUserMessageId deleted.
+/// Our queued item removed: the thread's queue is listed, and the item with our
+/// clientUserMessageId deleted.
 pub fn remove_queued(io: &mut dyn SidebarIo, thread: &str, msg_id: &str) -> Removed {
     let Rpc::Result(list) = io.rpc("thread/queue/list", &json!({ "threadId": thread })) else {
         return Removed::Unknown;

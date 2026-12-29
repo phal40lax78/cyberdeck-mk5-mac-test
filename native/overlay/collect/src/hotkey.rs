@@ -1,7 +1,7 @@
 //! The hotkey as config.json writes it, for the panel and for `cyberdeck`.
 
-/// ConvertFrom-ChatOverlayHotkey (src/overlay.ps1): RegisterHotKey's
-/// modifiers and key; None for none; Err with the words it throws.
+/// The hotkey text read: RegisterHotKey's modifiers and key; None for none;
+/// Err with the words it throws.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hotkey {
     pub mods: u32,

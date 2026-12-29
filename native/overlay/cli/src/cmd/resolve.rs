@@ -1,5 +1,5 @@
-//! Which chat a typed target means ([Resolve-ChatqTarget](src/queue.ps1)):
-//! chatq's pick with what it prints it by, and chatchanges' row.
+//! Which chat a typed target means: chatq's pick with what it prints it by,
+//! and chatchanges' row.
 
 use super::rows::{self, Ctx};
 use chatq_core::live::index::IndexRow;
@@ -20,7 +20,7 @@ fn nfc(text: &str) -> String {
     ComposingNormalizer::new_nfc().normalize(text).into_owned()
 }
 
-/// ConvertTo-ChatqNorm: composed, one space between words. macOS types Hangul
+/// A title's plain form: composed, one space between words. macOS types Hangul
 /// decomposed, the transcript holds it composed.
 fn norm(text: &str) -> String {
     nfc(text).split_whitespace().collect::<Vec<_>>().join(" ")
@@ -63,8 +63,8 @@ fn cosine(a: &HashMap<(char, char), i64>, b: &HashMap<(char, char), i64>) -> f64
     dot as f64 / (square(a).sqrt() * square(b).sqrt())
 }
 
-/// [Get-ChatqRelevance](src/queue.ps1): 0.6 on the title, 0.4 on the chat's
-/// own prompts against what was typed plus the prompt's first 2000 units.
+/// 0.6 on the title, 0.4 on the chat's own prompts against what was typed plus
+/// the prompt's first 2000 units.
 fn relevance(row: &IndexRow, typed: &str, prompt: &str) -> f64 {
     let asked = bigrams(typed);
     let more = if prompt.is_empty() {
@@ -84,7 +84,7 @@ fn relevance(row: &IndexRow, typed: &str, prompt: &str) -> f64 {
     (score * 1000.0).round_ties_even() / 1000.0
 }
 
-/// Test-ChatqTitleEquals: the index clips a long title with '...', so its
+/// Whether the typed words are the title: the index clips a long title with '...', so its
 /// stem counts.
 fn title_is(title: &str, typed: &str) -> bool {
     let t = norm(title).to_lowercase();
@@ -95,7 +95,7 @@ fn title_is(title: &str, typed: &str) -> bool {
                 .is_some_and(|stem| typed.starts_with(stem)))
 }
 
-/// The chat picked, and why: what [Write-ChatqPick](src/queue.ps1) prints.
+/// The chat picked, and why: what chatq prints it by.
 #[derive(Debug)]
 pub struct Pick {
     pub row: IndexRow,
@@ -312,5 +312,109 @@ mod tests {
     #[test]
     fn hangul_typed_decomposed_reads_composed() {
         assert_eq!(norm("  \u{1112}\u{1161}\u{11AB}  a "), "\u{D55C} a");
+    }
+
+    const CWD: &str = "/work/app";
+
+    fn chat(id: &str, title: &str, when: &str, first: &str) -> IndexRow {
+        IndexRow {
+            provider: "claude".into(),
+            id: id.into(),
+            title: title.into(),
+            group: rows::scope(CWD, chatq_core::time::Flavour::Core).slug,
+            when: when.into(),
+            first: vec![first.into()],
+            ..IndexRow::default()
+        }
+    }
+
+    fn asked(chats: &[IndexRow], target: &str, prompt: &str) -> Pick {
+        let now = rows::test::instant("2026-11-02T03:00:00Z");
+        let dir = std::path::Path::new("unread");
+        let ctx = rows::test::ctx(dir, chatq_core::time::Flavour::Core, CWD, now);
+        pick(&ctx, chats.to_vec(), target, prompt, false).unwrap()
+    }
+
+    #[test]
+    fn a_hangul_title_typed_decomposed_is_still_exact() {
+        let chats = [
+            chat("a", "\u{D55C}\u{AE00}", "2026-11-02T01:00:00Z", ""),
+            chat("b", "other", "2026-11-02T02:00:00Z", ""),
+        ];
+        let typed = "\u{1112}\u{1161}\u{11AB}\u{1100}\u{1173}\u{11AF}";
+        let got = asked(&chats, typed, "");
+        assert_eq!((got.row.id.as_str(), got.rule.as_str()), ("a", "exact"));
+    }
+
+    #[test]
+    fn within_five_hours_the_more_relevant_wins_past_them_the_newer() {
+        let old = |when| chat("old", "card UI", when, "");
+        let new = chat(
+            "new",
+            "card and a much longer redesign",
+            "2026-11-02T02:00:00Z",
+            "",
+        );
+        // 4 h 59 apart
+        let got = asked(&[new.clone(), old("2026-11-01T21:01:00Z")], "card", "");
+        assert_eq!(got.row.id, "old");
+        assert_eq!(got.rule, "contains/relevance");
+        assert_eq!(got.cluster, 2);
+        assert_eq!(got.runner.map(|r| r.id).as_deref(), Some("new"));
+        assert!(got.score > got.runner_score && got.runner_score.is_some());
+        // 5 h 03 apart
+        let got = asked(&[new, old("2026-11-01T20:57:00Z")], "card", "");
+        assert_eq!(got.row.id, "new");
+        assert_eq!(got.rule, "contains/newest");
+        assert_eq!(got.cluster, 1);
+    }
+
+    #[test]
+    fn the_prompt_decides_between_look_alikes() {
+        let chats = [
+            chat(
+                "cards",
+                "card UI",
+                "2026-11-02T02:00:00Z",
+                "colour of the cards",
+            ),
+            chat("tabs", "tabs UI", "2026-11-02T01:00:00Z", "merge the tabs"),
+        ];
+        assert_eq!(asked(&chats, "UI", "merge the tabs").row.id, "tabs");
+        assert_eq!(asked(&chats, "UI", "colour of the cards").row.id, "cards");
+    }
+
+    #[test]
+    fn a_codex_thread_name_resolves_to_its_row() {
+        let mut codex = chat("x", "login flow", "2026-11-02T01:00:00Z", "");
+        codex.provider = "codex".into();
+        codex.group = "app".into();
+        codex.cwd = Some(CWD.into());
+        let chats = [codex, chat("a", "other", "2026-11-02T02:00:00Z", "")];
+        let got = asked(&chats, "login flow", "");
+        assert_eq!(got.row.id, "x");
+        assert_eq!(got.rule, "exact");
+    }
+
+    #[test]
+    fn a_guess_never_reaches_the_nested_sibling() {
+        let mut sibling = chat("m", "mobile", "2026-11-02T02:00:00Z", "");
+        sibling.group = rows::scope("/work/app/Mobile", chatq_core::time::Flavour::Core).slug;
+        let chats = [sibling, chat("a", "desk", "2026-11-01T02:00:00Z", "")];
+        let got = asked(&chats, "zzzz", "");
+        assert_eq!(got.row.id, "a");
+        assert_eq!(got.tier, "nomatch");
+    }
+
+    #[test]
+    fn bigrams_score_likeness_hangul_too() {
+        let like = |a: &str, b: &str| cosine(&bigrams(a), &bigrams(b));
+        assert!((like("card UI redesign", "card UI redesign") - 1.0).abs() < 1e-9);
+        assert_eq!(like("card UI redesign", "zzz qqq"), 0.0);
+        // a Hangul word shared, and its syllables letters
+        assert!(like("\u{B85C}\u{ADF8}\u{C778} a", "\u{B85C}\u{ADF8}\u{C778} b") > 0.0);
+        assert_eq!(bigrams("\u{D55C}\u{AE00}").values().sum::<i64>(), 3);
+        assert_eq!(like("", ""), 0.0);
+        assert_eq!(like("", "card"), 0.0);
     }
 }

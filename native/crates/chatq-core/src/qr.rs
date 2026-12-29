@@ -1,9 +1,8 @@
-//! The pairing link as a QR code, as [New-ChatqQrCode](src/phone.ps1) makes
-//! it, module for module: byte mode, error correction L (a screen takes no
-//! print damage), versions 1 to 20 (858 bytes), the mask with the lowest
-//! penalty. Held to a known encoder's symbols by
-//! tests/fixtures/qr-vector.json and to PowerShell's by
-//! native/vectors/pair-qr.json.
+//! The pairing link as a QR code: byte mode, error correction L (a screen
+//! takes no print damage), versions 1 to 20 (858 bytes), the mask with the
+//! lowest penalty. Held to a known encoder's symbols by
+//! tests/fixtures/qr-vector.json and to the ones PowerShell made, module for
+//! module, by native/vectors/pair-qr.json.
 //!
 //! The text is a pairing link, which holds the reply topic: no error says
 //! any of it, and [Code] has no `Debug`.
@@ -350,10 +349,10 @@ impl Sheet {
     }
 }
 
-/// The ISO 18004 mask penalty, as [Get-ChatqQrPenalty](src/phone.ps1) counts
-/// it: 3 per run of five or more and 1 for each module past five; 3 per 2x2
-/// block of one colour; 40 per 10111010000 or 00001011101 inside a row or a
-/// column; 10 per 5 points of dark's share off half.
+/// The ISO 18004 mask penalty: 3 per run of five or more and 1 for each module
+/// past five; 3 per 2x2 block of one colour; 40 per 10111010000 or
+/// 00001011101 inside a row or a column; 10 per 5 points of dark's share off
+/// half.
 fn penalty(modules: &[u8], size: usize) -> usize {
     let mut score = 0;
     let dark: usize = modules.iter().map(|m| usize::from(*m)).sum();

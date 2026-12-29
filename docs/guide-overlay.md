@@ -1429,11 +1429,12 @@ or the two clash. On 2026-12-25 the device's rows came to the PC from another
 network this way, both networks using the same address range; the session was
 up 20 s after the address was saved.
 
-**Demo mode** works in a checkout only. A console of its own lists triggers,
-a key each, on this overlay as it is, with your real settings and skin
-(`tools/overlay_scene.py --menu --live`); **P** there plays the promo scene
-(`design/skippy/demo/promo.json`), and Q or Ctrl+C ends it. From a console
-you can also make the character say anything and trigger what normally comes
+**Demo mode** (**Settings... > Skin**, Windows only) needs Python 3.8 or
+later, and asks
+to install it with winget when it is not there. A console of its own lists triggers,
+a key each, on this overlay as it is, with your real settings and skin;
+**P** there plays an example scene, and Q or Ctrl+C ends it. From a copy of
+the repo ([the manual](overlay-demo.md)) you can also make the character say anything and trigger what normally comes
 by itself - a gauge moving, usage running out, a chat finishing - without
 waiting for it: `py tools/overlay_scene.py --lines on --usage claude 5h 91`,
 then `--end`. Every key has a command too (`--trigger 3`, `--triggers`,
@@ -1456,12 +1457,12 @@ offers the page that describes the format
 already have is replaced only if you say Yes, and the old one is kept in
 `data\skins\.replaced\`; a folder you have been editing by hand (a `.git`,
 drafts, videos, a README) is never replaced. **Export pack**, the icon at a pack's right on the same page, saves
-that pack as a .zip to share or keep; **Default**'s
+that pack as a .zip to share or keep; **Sparky**'s, the built-in's,
 saves the built-in skin as a starter named after the file you give it, to
 import and then edit. **Remove pack**, the bin beside it, asks and then
 moves the pack to `data\skins\.replaced\`; to have it back, move its folder
 to `data\skins\` and take the time off its name. The character goes back to
-Default if it wore that pack. **Download**, the ringed arrow at
+Sparky if it wore that pack. **Download**, the ringed arrow at
 **Ferris**, a crab free to copy and change, fetches that pack from this
 project's GitHub (2.8 MB), checks it is the very file this version knows,
 and wears it; nothing is fetched before you press it, and from then on
@@ -1787,7 +1788,7 @@ the native panel ignores `-Unlock` and `-Lock`.
 
 **Character view.** In Character view, the native panel is not a
 panel of tiles but a HUD with no frame: the skin's character in the
-middle - the built-in skin's badge, or your pack's - with no tags round
+middle - the built-in skin's star, or your pack's - with no tags round
 it (AUTO, ASK, the notes and MUTE live in the panel, the tray and the
 notes) and the panel's bar of buttons along its top. To the right of the
 bars (or alone, with no gauges) stand status boxes, a square tile
@@ -2201,8 +2202,9 @@ to the range.
 `chatq-overlay`, `chatq-overlay.exe` on Windows (native/SPEC.md 3.10 and 8): one
 process that collects the chats, carries out what you click and draws the
 panel in Rust and Slint, with the character's art in Character view
-(7.5 MiB for the built-in skin, up to 64 MiB for a pack, held only while
-that view shows it). It is the only overlay there is. What
+(up to 45 MiB for the built-in skin and 64 MiB for a pack, and 17 MiB more
+while the built-in's burst between faces plays; held only while that view
+shows it). It is the only overlay there is. What
 is still PowerShell on Windows: starting it where the exe cannot do that itself (a
 hidden `powershell.exe` then starts it and ends once it holds the lock: the
 exe is blocked or stale, a restart's exe is missing, or
@@ -2270,7 +2272,7 @@ compares with its own and logs to `data/logs/overlay-check.log`.
 load it yet. Skins it does load: a skin pack - the mascot's faces, lines and
 voice - goes in `data/skins/<id>/` and comes out by deleting that
 folder; its format is [docs/skin-pack.md](skin-pack.md), and
-`skins/default/` is the plain one built in. The Brain,
+`skins/default/` is Sparky, the one built in. The Brain,
 `chatq-brain.exe` in `data/brain/` ([native/brain/README.md](../native/brain/README.md)),
 asks Google's Gemini a few questions about a chat's last turns - did the
 assistant do more than asked, is a reply unread, is a prompt too thin -

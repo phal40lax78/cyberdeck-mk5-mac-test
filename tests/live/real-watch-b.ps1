@@ -11,12 +11,8 @@ HAND <id> : run with -Real (<what it calls>).
     pwsh       -NoProfile -File tests/live/real-watch-b.ps1
 
 Scenario (the by-hand step it stands in for)
-  overlay-missing-exe.1    S64: [Start-ChatOverlayAuto](src/overlay.ps1) in a child
-                           that loaded a sandbox copy with nothing staged: 'off', the miss
-                           line once, panel-missing.json, never 'failed'; a newer cargo
-                           build in native/overlay/target is not started.
   watcher-survival.1       S9: a real hidden chatqd started by
-                           [Start-ChatqWatcher](src/watcher.ps1) from a stand-in
+                           chatqrun from a stand-in
                            terminal shell, a far-off job making it wait; the shell is
                            killed alone (a closed terminal), then the shell's tree and then
                            a KILL_ON_JOB_CLOSE job are measured.
@@ -134,46 +130,6 @@ function Get-WbLog($Sb, [string]$Name) { Read-WbFile (Join-Path (Join-Path $Sb.D
 
 $S = [ordered]@{}
 
-# --- overlay-missing-exe.1 : S64, no staged exe -------------------------------------------------------------
-
-$S['overlay-missing-exe.1'] = @{ What = 'S64: a start with nothing staged says off, once, with what to do - never failed; a newer cargo build is not started'; Run = {
-        $sb = New-RealSandbox 'noexe'
-        Use-RealStubs $sb
-        $null = Set-RealSeams $sb
-        # the sandbox copy is a checkout (native/overlay/Cargo.toml) with a cargo build newer than anything, and no bin/<version>
-        $null = New-Item -ItemType Directory -Path (Join-Path $sb.Tool 'native\overlay\target\release') -Force
-        [System.IO.File]::WriteAllText((Join-Path $sb.Tool 'native\overlay\Cargo.toml'), '', $script:WbUtf8)
-        [System.IO.File]::WriteAllBytes((Join-Path $sb.Tool 'native\overlay\target\release\chatq-overlay.exe'), [byte[]](1, 2, 3))
-        $cmd = @"
-Write-Output ('VERSION ' + (Get-ChatOverlayPanelVersion))
-`$one = @(Start-ChatOverlayAuto *>&1 | ForEach-Object { "`$_" })
-Write-Output ('AUTO1 ' + (`$one -join '|'))
-`$two = @(Start-ChatOverlayAuto *>&1 | ForEach-Object { "`$_" })
-Write-Output ('AUTO2 ' + (`$two -join '|'))
-`$proc = @(Start-ChatOverlayProcess *>&1)
-Write-Output ('PROC ' + ((`$proc | ForEach-Object { if (`$_ -is [System.Management.Automation.InformationRecord]) { 'said:' + ([string]`$_.MessageData).Trim() } else { [string]`$_ } }) -join '|'))
-`$by = @(cyberdeck *>&1 | ForEach-Object { "`$_" })
-Write-Output ('BYNAME ' + (`$by -join '|'))
-Write-Output ('MISSFIX ' + (Get-ChatOverlayPanelMissing (Get-ChatOverlayPanelVersion)).Fix)
-"@
-        $r = Invoke-RealPs $sb 'noexe' $cmd -TimeoutSec 120
-        $line = { param($tag) $m = [regex]::Match($r.Out, "(?m)^$tag (.*)$"); if ($m.Success) { $m.Groups[1].Value.TrimEnd() } else { $null } }
-        $ver = & $line 'VERSION'
-        $a1 = & $line 'AUTO1'; $a2 = & $line 'AUTO2'; $proc = & $line 'PROC'; $by = & $line 'BYNAME'; $fix = & $line 'MISSFIX'
-        $null = Assert-RealCheck 'overlay-missing-exe.1' ($ver -match '^\d+\.\d+\.\d+' -and $a1 -ceq 'off' -and $a2 -ceq 'off') "Start-ChatOverlayAuto says '$a1' then '$a2' for $ver (never 'failed')"
-        $log = Get-WbLog $sb 'overlay.log'
-        $miss = @([regex]::Matches($log, "(?m)no overlay for $([regex]::Escape([string]$ver)) - ([^\r\n]+)"))
-        $null = Assert-RealCheck 'overlay-missing-exe.1' ($miss.Count -eq 1 -and $miss[0].Value -match 'is not there' -and $miss[0].Value -match 'native\\stage\.ps1') "overlay.log has the miss line once for $ver with the stage.ps1 command ($($miss.Count) line(s)): $(if ($miss.Count) { $miss[0].Value })"
-        $null = Assert-RealCheck 'overlay-missing-exe.1' ($log -notmatch 'auto-start failed' -and $log -notmatch 'failed to start') "overlay.log says nothing failed"
-        $pm = Join-Path $sb.Data 'native\panel-missing.json'
-        $pj = if (Test-Path -LiteralPath $pm) { Get-Content -LiteralPath $pm -Raw | ConvertFrom-Json } else { $null }
-        $null = Assert-RealCheck 'overlay-missing-exe.1' ($pj -and [string]$pj.version -ceq [string]$ver) "data/native/panel-missing.json keeps the version said ($(if ($pj) { $pj.version } else { 'no file' }))"
-        $null = Assert-RealCheck 'overlay-missing-exe.1' ($proc -match 'said:cannot start the overlay: no chatq-overlay.exe for' -and $proc -match '\|False$' -and $by -match 'cannot start the overlay: no chatq-overlay.exe for' -and $by -match 'native\\stage\.ps1') "at the shell: Start-ChatOverlayProcess returns false and says what to do; cyberdeck by name says it again: $proc"
-        $alive = @(Get-Process -Name 'chatq-overlay' -EA SilentlyContinue | Where-Object { try { $_.Path -and $_.Path.StartsWith($sb.Root, [StringComparison]::OrdinalIgnoreCase) } catch { $false } })
-        $null = Assert-RealCheck 'overlay-missing-exe.1' ($alive.Count -eq 0 -and $fix -match 'native\\stage\.ps1') "the checkout's own cargo build was not started ($($alive.Count) process from the sandbox); the fix is '$fix'"
-        Write-RealHand 'overlay-missing-exe.1' 'S64 items 1 and 3 (staged: the real tray, Ctrl+Alt+Shift+D) stay by hand; this was the not-staged half on a sandbox copy'
-    } }
-
 # --- processes: a stand-in terminal, a job, a sandbox's own ----------------------------------------
 
 function Get-WbCmdText($P) {
@@ -254,9 +210,9 @@ function Stop-WbWatcher($Sb) {
 
 function Add-WbQueuedJob($Sb, $Chat, [string]$In = '5h') {
     # one job a long way off, queued with the lock held so nothing starts a watcher
-    $cmd = "`$lk = [System.IO.File]::Open(`$script:ChatqLockPath, 'OpenOrCreate', 'ReadWrite', 'None')`r`n" +
+    $cmd = "`$d = Join-Path `$script:ChatRoot 'data'`r`n`$null = New-Item -ItemType Directory -Path `$d -Force`r`n`$lk = [System.IO.File]::Open((Join-Path `$d 'watcher.lock'), 'OpenOrCreate', 'ReadWrite', 'None')`r`n" +
     "try { chatq '$($Chat.Id)' -Prompt 'later' -In '$In' *> `$null } finally { `$lk.Dispose() }`r`n" +
-    "'RESULT ' + (@{ n = @(Get-ChatqJobs | Where-Object { `$_.state -eq 'queued' }).Count } | ConvertTo-Json -Compress)"
+    "'RESULT ' + (@{ n = @(Get-ChildItem -LiteralPath (Join-Path `$d 'queue') -Filter '*.json' -File | Where-Object { [IO.File]::ReadAllText(`$_.FullName) -match 'state.{0,4}queued' }).Count } | ConvertTo-Json -Compress)"
     $r = Invoke-RealPs $Sb 'queue-far' $cmd -TimeoutSec 90
     $x = @(Get-WbRows $r.Out)[0]
     return [bool]($x -and $x.n -ge 1)
@@ -296,7 +252,7 @@ $S['watcher-survival.1'] = @{ What = 'S9: a real hidden watcher waiting on a far
         try {
             $null = Assert-RealCheck 'watcher-survival.1' (Add-WbQueuedJob $sb $chat) 'a job queued -In 5h (the watcher has a wait to hold)'
             $lock = Join-Path $sb.Data 'watcher.lock'
-            $act = "`$ok = Start-ChatqWatcher`r`n[System.IO.File]::WriteAllText('$($sb.Out.Replace("'", "''"))\@@TAG@@.ready', ('' + `$PID + ' ' + `$ok))"
+            $act = "chatqrun *> `$null; `$ok = `$true`r`n[System.IO.File]::WriteAllText('$($sb.Out.Replace("'", "''"))\@@TAG@@.ready', ('' + `$PID + ' ' + `$ok))"
 
             # A: a terminal that closes - its shell alone ends
             $a = Start-WbShell $sb 'termA' $act.Replace('@@TAG@@', 'termA')
@@ -306,7 +262,7 @@ $S['watcher-survival.1'] = @{ What = 'S9: a real hidden watcher waiting on a far
             $up = Wait-WbFor { Test-WbLockHeld $lock } 30000
             $null = Wait-WbFor { (Get-WbWatcherPid $sb) -gt 0 } 15000
             $wp = Get-WbWatcherPid $sb
-            $null = Assert-RealCheck 'watcher-survival.1' ($ra -match '^\d+ True' -and $up -and $wp -gt 0 -and (Test-WbAlive $wp)) "Start-ChatqWatcher from the terminal's shell ($ra) started a hidden watcher that holds the lock (pid $wp)"
+            $null = Assert-RealCheck 'watcher-survival.1' ($ra -match '^\d+ True' -and $up -and $wp -gt 0 -and (Test-WbAlive $wp)) "chatqrun from the terminal's shell ($ra) started a hidden watcher that holds the lock (pid $wp)"
             $parent = Get-WbParentPid $wp
             $null = Assert-RealCheck 'watcher-survival.1' ($parent -eq $a.Proc.Id) "the watcher is the shell's child (parent $parent, shell $($a.Proc.Id)) - what a closing terminal could take with it"
             $waiting = Wait-WbFor { (Get-WbQueuedCount $sb) -ge 1 -and (Read-WbFile (Join-Path (Join-Path $sb.Data 'logs') 'watcher.log')) -match "watcher $wp started" } 20000
@@ -351,7 +307,7 @@ $S['watcher-survival.1'] = @{ What = 'S9: a real hidden watcher waiting on a far
                     [System.IO.File]::WriteAllText($c.Go, 'go')
                     $rc = Wait-WbShell $c
                     $up = Wait-WbFor { Test-WbLockHeld $lock } 30000
-                    $null = Assert-RealCheck 'watcher-survival.1' ($rc -match '^\d+ True' -and $up) "the next terminal's Start-ChatqWatcher starts a watcher again ($rc), which holds the lock"
+                    $null = Assert-RealCheck 'watcher-survival.1' ($rc -match '^\d+ True' -and $up) "the next terminal's chatqrun starts a watcher again ($rc), which holds the lock"
                 }
                 Stop-WbWatcher $sb
             }
@@ -379,7 +335,7 @@ function Get-WbOverlayExe {
 }
 
 function New-WbOverlayRig {
-    # a sandbox whose copy has the exe staged where Get-ChatOverlayPanelExe looks, and a config that reaches nothing
+    # a sandbox whose copy has the exe staged where the launch looks, and a config that reaches nothing
     param([string]$Name, [string]$Exe)
     $sb = New-RealSandbox $Name
     Use-RealStubs $sb
@@ -441,14 +397,14 @@ $S['overlay-survival.1'] = @{ What = 'S23.12: the overlay exe started by cyberde
         $sb = New-WbOverlayRig 'osurv' $exe
         $shells = @()
         try {
-            # A: started the way cyberdeck does, by Start-ChatOverlayProcess, from a terminal that then closes
-            $act = "`$ok = Start-ChatOverlayProcess`r`n[System.IO.File]::WriteAllText('$($sb.Out.Replace("'", "''"))\@@TAG@@.ready', ('' + `$PID + ' ' + `$ok))"
+            # A: started the way cyberdeck does, by cyberdeck, from a terminal that then closes
+            $act = "cyberdeck *> `$null; `$ok = `$true`r`n[System.IO.File]::WriteAllText('$($sb.Out.Replace("'", "''"))\@@TAG@@.ready', ('' + `$PID + ' ' + `$ok))"
             $a = Start-WbShell $sb 'termA' $act.Replace('@@TAG@@', 'termA')
             $shells += $a
             [System.IO.File]::WriteAllText($a.Go, 'go')
             $ra = Wait-WbShell $a
             $up = Wait-WbOverlayUp $sb
-            $null = Assert-RealCheck 'overlay-survival.1' ($ra -match '^\d+ True' -and $up) "Start-ChatOverlayProcess from the terminal's shell ($ra) brought up the overlay exe from the staged copy ($(@(Get-WbOverlayProcs $sb).Count) process(es))"
+            $null = Assert-RealCheck 'overlay-survival.1' ($ra -match '^\d+ True' -and $up) "cyberdeck from the terminal's shell ($ra) brought up the overlay exe from the staged copy ($(@(Get-WbOverlayProcs $sb).Count) process(es))"
             Start-Sleep -Seconds 2
             Stop-Process -Id $a.Proc.Id -Force
             Start-Sleep -Seconds 4

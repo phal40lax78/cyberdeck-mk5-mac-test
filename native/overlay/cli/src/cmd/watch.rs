@@ -34,7 +34,7 @@ pub fn run(r: &Request) -> i32 {
     }
 }
 
-/// [Write-ChatqWatchLog](src/watcher.ps1)'s console line.
+/// The console form of a watcher.log line.
 fn said(line: &str) {
     let now = chrono::Local::now().format("%H:%M:%S");
     out::say(&format!("  {now}  {line}"), Colour::DarkGray);

@@ -525,6 +525,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_status_asked_three_minutes_ago_with_nothing_to_show_is_not_read_yet() {
+        let exe = std::env::current_exe().unwrap();
+        let root = exe.parent().unwrap().join("tmp").join("doctor-status");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("data")).unwrap();
+        let c = Ctx::new(&Request {
+            cmd: "chatdoctor".into(),
+            args: Default::default(),
+            cwd: root.display().to_string(),
+            loader: "1.0.0".into(),
+            root: root.display().to_string(),
+            claude: root.join("claude").display().to_string(),
+            core: true,
+        });
+        let asked = c.now.timestamp_millis() - 180_000;
+        let snap = serde_json::json!({"header": {"service":
+            {"on": true, "checkedAt": asked, "providers": []}}});
+        std::fs::write(c.p.overlay(), snap.to_string()).unwrap();
+        let _overlay = fsx::try_lock(&root.join("data").join("overlay.lock")).unwrap();
+        let mut out = Findings::default();
+        service(&c, &mut out);
+        assert_eq!(out.0.len(), 1);
+        assert_eq!(out.0[0].tag, Tag::Ok);
+        assert!(out.0[0].text.starts_with("service status: not read yet"));
+    }
+
+    #[test]
     fn the_shells_lines_and_the_installed_extensions() {
         let mut out = Findings::default();
         out.given(&["warn", "no line", "chatinstall"]);

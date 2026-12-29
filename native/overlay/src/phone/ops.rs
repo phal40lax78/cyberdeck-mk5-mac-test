@@ -533,9 +533,9 @@ pub fn start(
 // ---------------------------------------------------------------------------
 // the native poll and the first sketch (4.6, 14)
 
-/// [Get-ChatqPhoneSetupCandidates](src/phone-setup.ps1) over config's pairing
-/// and the replies state: none when there is no pairing or it ran out (as
-/// Get-ChatqPairCandidates checks first), else
+/// The pairing's candidates, over config's pairing
+/// and the replies state: none when there is no pairing or it ran out (checked
+/// first), else
 /// [ReplyState::pair_candidates](chatq_core::replystate::ReplyState::pair_candidates),
 /// which already makes the code `123 456` and the label `a phone`.
 pub fn candidates(

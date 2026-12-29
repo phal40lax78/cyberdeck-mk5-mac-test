@@ -4813,6 +4813,7 @@ var ChatqBoard = (function () {
         if (show !== 'all') return;
         var more = older.list ? +older.list.more || 0 : bd.b.more;
         if (more > 0) list.appendChild(el('p', 'bmore', '+' + more + ' older chats are not listed.'));
+        if (older.list && older.list.note) list.appendChild(el('p', 'bmore', older.list.note));
         // the rest of the PC's chats, Codex's too, one tap away
         if (!older.list && bd.b.compose) {
             var ob = el('button', 'linkish', older.asking ? 'Asking for older chats\u2026' : 'Older chats');
@@ -4836,7 +4837,7 @@ var ChatqBoard = (function () {
             older.asking = false;
             if (!live()) return;
             var p = res && res.payload;
-            if (p && p.kind === 'list') older.list = { chats: p.chats || [], more: p.more || 0 };
+            if (p && p.kind === 'list') older.list = { chats: p.chats || [], more: p.more || 0, note: p.note || '' };
             else if (!failed && mode === 'board') bShow('bad', p && p.say ? p.say : 'No list from the PC.', false);
             if (mode === 'board' && bd.b) drawRows();
         }, null, ['list']);

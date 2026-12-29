@@ -2,7 +2,7 @@
 // board: lifts the page's crypto and board blocks
 // out and holds them to tests/fixtures/down-vector.json and
 // compose-vector.json - made by Node's own crypto and zlib, as the watcher is
-// held to them in tests/sections/phone-board.ps1 - then drives what the board
+// held to them in native/crates/chatq-send - then drives what the board
 // block decides (the answer's blocks, the search, each chat's acts), and last
 // the whole page under a small fake DOM, a clock and timers it moves by
 // hand, and a fake ntfy server: the board drawn from a sealed answer, a tap,
@@ -114,11 +114,11 @@ check('the board block runs on top of the other two, under Node\'s webcrypto', !
 
 // the watcher's own lists, read from its source: every act the page sends is
 // one it takes, and every one it takes is one the page can send
-const psBoard = fs.readFileSync(path.join(root, 'src', 'phone-board.ps1'), 'latin1');
-const actsBlock = (/\$script:ChatqComposeActs = @\{([\s\S]*?)\n\}/.exec(psBoard) || [])[1] || '';
-const watcherActs = [...actsBlock.matchAll(/^\s+(\w+) = @\{ Age/gm)].map((m) => m[1]).sort();
-const psPhone = fs.readFileSync(path.join(root, 'src', 'phone.ps1'), 'latin1');
-const psDown = fs.readFileSync(path.join(root, 'src', 'phone-down.ps1'), 'latin1');
+const rs = (...p) => fs.readFileSync(path.join(root, 'native', 'crates', ...p), 'utf8');
+const rsState = rs('chatq-core', 'src', 'replystate.rs');
+const actsBlock = (/const COMPOSE_ACTS[\s\S]*?\n\};/.exec(rsState) || [''])[0];
+const watcherActs = [...actsBlock.matchAll(/^\s+row\("(\w+)"/gm)].map((m) => m[1]).sort();
+const rsDown = rs('chatq-send', 'src', 'down.rs');
 
 (async () => {
     if (!B) { finish(); return; }
@@ -145,11 +145,11 @@ const psDown = fs.readFileSync(path.join(root, 'src', 'phone-down.ps1'), 'latin1
     // push (notifications) is in the page whether or not the PC's side lists it
     // among the compose acts
     const wantActs = [...new Set(watcherActs.concat('push'))].sort().join();
-    check('the page\'s acts are the watcher\'s ($script:ChatqComposeActs) and push, both ways', watcherActs.length > 0 && B.ACTS.slice().sort().join() === wantActs, B.ACTS.slice().sort().join() + ' vs ' + wantActs);
-    const psFull = (/\$Event -notin ([^)]*)\) \{ \$script:ChatqReplyTextWhy = "a \$Event alert has no answer to send"/.exec(psDown) || [])[1] || '';
-    check('the events whose alert page asks for the whole answer (FULL_EVENTS) are the ones Send-ChatqReplyText sends it for - done, needs input, failed and limited, a turn the limit ended',
-        B.FULL_EVENTS.join() === 'done,needs input,failed,limited' && psFull.split(',').map((e) => e.trim().replace(/'/g, '')).join() === B.FULL_EVENTS.join(), B.FULL_EVENTS.join() + ' vs ' + psFull);
-    check('and read, the alert act the page adds, is one Invoke-ChatqReply takes', B.ALERT_ACTS.join() === 'read' && /^\s+'read' \{/m.test(psPhone));
+    check('the page\'s acts are the watcher\'s (COMPOSE_ACTS) and push, both ways', watcherActs.length > 0 && B.ACTS.slice().sort().join() === wantActs, B.ACTS.slice().sort().join() + ' vs ' + wantActs);
+    const rsFull = (/if !\[([^\]]*)\]\s*\.iter\(\)\s*\.any\(\|e\| ieq\(event, e\)\)\s*\{\s*return refused\(format!\("a \{event\} alert has no answer to send"/.exec(rsDown) || [])[1] || '';
+    check('the events whose alert page asks for the whole answer (FULL_EVENTS) are the ones send_reply_text sends it for - done, needs input, failed and limited, a turn the limit ended',
+        B.FULL_EVENTS.join() === 'done,needs input,failed,limited' && rsFull.split(',').map((e) => e.trim().replace(/"/g, '')).join() === B.FULL_EVENTS.join(), B.FULL_EVENTS.join() + ' vs ' + rsFull);
+    check('and read, the alert act the page adds, is one the watcher takes', B.ALERT_ACTS.join() === 'read' && actsBlock.includes('row("read"'));
     check('answer is in both ACTS - the board\'s and the alert page\'s', B.ACTS.indexOf('answer') >= 0 && P.ACTS.indexOf('answer') >= 0);
     check('earlier is a board act only, and a pull is a number in the payload, not text', B.ACTS.indexOf('earlier') >= 0 && P.ACTS.indexOf('earlier') < 0 &&
         JSON.parse(B.buildComposePayload('earlier', B.fieldsFor('earlier', { h: 'abcdef', from: 1048576 }), 'n', 1)).from === 1048576);

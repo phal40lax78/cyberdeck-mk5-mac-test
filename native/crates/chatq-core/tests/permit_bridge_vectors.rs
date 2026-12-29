@@ -1,7 +1,7 @@
-//! native/vectors/permit-bridge.json: [permitbridge] against src/permit.ps1's
-//! Invoke-ChatqMcpRequest, Invoke-ChatqPermitCall, Get-ChatqPermitRule,
-//! Get-ChatqPermitDigest, Update-ChatqPermitPending and Read-ChatqMcpLine,
-//! plus PowerShell's `-like` on the tools list, under both PowerShells.
+//! native/vectors/permit-bridge.json: [permitbridge] against the frozen
+//! answers of both PowerShells: the MCP requests and their lines, the permit
+//! call, its rule and digest, the pending request, plus PowerShell's `-like`
+//! on the tools list.
 //!
 //! The generator's world is rebuilt here: a data folder under a home folder
 //! (the placeholders in a case name its paths), the working directory the
@@ -295,7 +295,7 @@ fn run_like(input: &Value) -> Value {
     }
 }
 
-/// Read-ChatqMcpLine over a StringReader: the first line, its byte-order
+/// The first line of a text, its byte-order
 /// marks off; None at the end of the text.
 fn run_frame(input: &Value) -> Value {
     let text = s(input, "text");

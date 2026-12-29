@@ -1,6 +1,5 @@
 //! chatchanges: the files each turn of a Claude chat changed
-//! ([Get-ChatTurnChanges](src/chatrm.ps1) and its kin, which stay as the
-//! oracle of native/vectors/cli-changes.json).
+//! (the oracle is native/vectors/cli-changes.json).
 
 use super::digest::{clip, since};
 use super::resolve;
@@ -38,8 +37,8 @@ static SAID: LazyLock<Regex> =
     LazyLock::new(|| regex(r#""(?:content|text)":"((?:[^"\\]|\\.){1,2000})"#));
 static STAMP: LazyLock<Regex> = LazyLock::new(|| regex(r#""timestamp":"([^"]*)""#));
 
-/// [Get-ChatTurnRoot](src/chatrm.ps1): the cwd of the transcript whose slug
-/// is the folder it is filed in, else the first one.
+/// The chat's root: the cwd of the transcript whose slug is the folder it is
+/// filed in, else the first one.
 fn root_of(path: &Path, fl: Flavour) -> String {
     let Ok(mut f) = chatq_core::live::tail::open_read(path) else {
         return String::new();
@@ -258,8 +257,8 @@ fn prompt_line(line: &str, fl: Flavour, out: &mut Read) {
     }
 }
 
-/// [Read-ChatTurnFile](src/chatrm.ps1): a subagent's first "prompt" is its
-/// task, not a turn, so only the chat's own file (`main`) gives prompts.
+/// One file's turns: a subagent's first "prompt" is its task, not a turn, so
+/// only the chat's own file (`main`) gives prompts.
 fn read_file(path: &Path, fl: Flavour, main: bool, out: &mut Read) {
     let Ok(f) = chatq_core::live::tail::open_read(path) else {
         return;
@@ -323,8 +322,8 @@ pub struct Turn {
     pub files: Vec<File>,
 }
 
-/// Get-ChatTurnChanges: the turns that changed a file, oldest first; `from`
-/// counts only the calls made from then on.
+/// The turns that changed a file, oldest first; `from` counts only the calls
+/// made from then on.
 pub fn turns(path: &Path, fl: Flavour, from: Option<Instant>) -> Vec<Turn> {
     let root = root_of(path, fl);
     let root = root.replace('/', "\\");

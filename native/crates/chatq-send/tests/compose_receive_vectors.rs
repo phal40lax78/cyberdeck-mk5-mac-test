@@ -1,4 +1,4 @@
-//! native/vectors/compose-receive.json (tests/vectors/compose-receive.ps1):
+//! native/vectors/compose-receive.json:
 //! the board's `send`, `continue`, `new`, `status`, `list`, `open`,
 //! `answer` and job buttons: an open's planned by
 //! [chatq_core::phonejob::plan_open] and its words by

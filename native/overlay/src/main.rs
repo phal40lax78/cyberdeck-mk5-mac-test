@@ -1,5 +1,5 @@
 // The overlay's UI in Slint (M9), on Slint's software renderer on winit +
-// softbuffer. Its own run is the panel the headless PowerShell host starts
+// softbuffer. Its own run is the panel the headless host starts
 // (app.rs); the M9 spike's modes, carried over from native/spikes/overlay,
 // stay beside it until the panel has what they proved.
 //
@@ -26,7 +26,7 @@
 //   --host DATA        the collector as the overlay's host, no window: the
 //                      lock, a pass every 2 s saved to DATA/overlay.json,
 //                      this exe as its panel (collect/src/host/, SPEC 3.10);
-//                      started only by Start-ChatOverlayProcess, --launch and --relaunch
+//                      started only by --start, --launch and --relaunch
 //   --launch DATA [--open console]
 //                      the overlay's launcher at a start, no window: starts
 //                      this exe as --host and watches it until it holds the
@@ -35,7 +35,7 @@
 //                      the overlay's launcher after a restart, no window:
 //                      waits for the host PID to end, starts the loader's
 //                      version's exe as --host and watches it until it holds
-//                      the lock; 0 good or handed to PowerShell, 4 it did not
+//                      the lock; 0 a good start, 4 it did not
 //                      start (overlay.log says why), 5 the watch failed after
 //                      the start, 64 usage; started only by the ending host
 //                      (launchcli.rs, collect/src/host/launch.rs)
@@ -74,16 +74,16 @@
 //             [--grace N] [--host-pid N] [--started-before TEXT]
 //                      the extension's Show it, no window: one JSON verdict
 //                      line and an exit code (0 answered; 2 nothing ended,
-//                      PowerShell may judge; 3 a process was ended first)
+//                      no verdict; 3 a process was ended first)
 //                      (showcli.rs)
 //   --open-chat --root R --sid S --cwd C --home H --transcript T [--title X]
 //                      the phone's open of a chat, no window and no output:
-//                      the exit code is the open's (Show-ChatFresh's codes; 2
+//                      the exit code is the open's (2
 //                      nothing written; 1 failed after the write; 64 usage)
 //                      (openchatcli.rs)
 //   --index-sync --format N --data DIR --claude-home DIR --codex-home DIR
 //             --gemini-home DIR --copilot-home DIR [--force] --provider NAMES
-//                      the shell's chat index sync, no window: one JSON line
+//                      the chat index sync, for chatqd, no window: one JSON line
 //                      and an exit code (0 done; 1 not saved; 3 refused,
 //                      nothing written; 64 usage) (indexcli.rs)
 //   --board-scan --format 1 --data DIR --claude-home DIR --codex-home DIR
@@ -97,8 +97,8 @@
 //                      the phone board's archive or delete of one chat, for
 //                      chatqd, no window (0 gone; 1 kept; 3 another format;
 //                      64 usage) (chatactcli.rs)
-//   --recycle PATH...  files and folders into the Recycle Bin, for the
-//                      shell's chatrm, no window: an exit code (0 gone; 1
+//   --recycle PATH...  files and folders into the Recycle Bin,
+//                      no window: an exit code (0 gone; 1
 //                      one is still there; 64 usage) (recyclecli.rs)
 //   --console-of PID   (Windows) the window and the title of PID's console,
 //                      for a click on a terminal's chat (terminal.rs)
@@ -153,7 +153,7 @@
 // The spike's modes log to <exe dir>/data/spike.log, the panel to <data
 // folder>/logs/overlay-panel.log (selflog.rs). Windows only.
 
-// No console window on start, from the PowerShell host or a click: a panic
+// No console window on start, from the host or a click: a panic
 // still reaches the log (selflog::start's hook). Not the test exe: with no
 // console of its own, each `cmd` a test starts got a new one, and Windows
 // handed every one of them to Windows Terminal as a tab.
@@ -406,7 +406,7 @@ fn parse_args() -> Args {
 }
 
 /// `--host <data> [--open console]`, the arguments after the exe: the
-/// data folder ([Start-ChatOverlayProcess](src/overlay.ps1) gives it), and
+/// data folder (the launcher gives it), and
 /// whether the console opens with it (its -Open console); None for any
 /// other run, and for no folder. Anything else after the folder is let be.
 fn host_args(mut argv: impl Iterator<Item = String>) -> Option<(String, bool)> {
@@ -483,7 +483,7 @@ fn overlay() {
     if packcli::wants(&argv) {
         std::process::exit(packcli::main(&argv));
     }
-    // `--index-sync ...`: the shell's chat index sync (indexcli.rs)
+    // `--index-sync ...`: the chat index sync (indexcli.rs)
     if indexcli::wants(&argv) {
         std::process::exit(indexcli::main(&argv));
     }
@@ -495,7 +495,7 @@ fn overlay() {
     if chatactcli::wants(&argv) {
         std::process::exit(chatactcli::main(&argv));
     }
-    // `--recycle ...`: the shell's deleted chats into the bin (recyclecli.rs)
+    // `--recycle ...`: deleted chats into the bin (recyclecli.rs)
     if recyclecli::wants(&argv) {
         std::process::exit(recyclecli::main(&argv));
     }

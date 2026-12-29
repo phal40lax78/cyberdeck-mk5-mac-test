@@ -7,7 +7,7 @@ use std::io;
 use std::time::Duration;
 
 /// A watcher started to outlive this process
-/// ([Start-ChatqWatcherProcess](src/watcher.ps1)): `exe args` in `cwd`,
+/// (a launch): `exe args` in `cwd`,
 /// suspended, `before_run` called with its pid, then resumed - as chatqd's own
 /// respawn does it - so a native launch can leave pending.json before its
 /// child could ack it. No job object, no handle kept: the watcher is no one's
@@ -339,7 +339,7 @@ mod kept {
 }
 
 /// The Windows command line of a launch: the exe always quoted, as .NET
-/// quotes it, then [ConvertTo-ChatqArgLine](src/queue.ps1)'s line.
+/// quotes it, then the arguments' line.
 pub fn command_line(exe: &str, args: &[String]) -> String {
     format!("\"{exe}\" {}", chatq_core::argline::arg_line(args))
 }
@@ -410,11 +410,9 @@ mod tests {
         ended(&k);
         let read = |n: &str| std::fs::read_to_string(dir.join(n)).unwrap_or_default();
         assert_eq!(read("a.txt"), "", "SystemDrive reached the child");
-        assert!(
-            read("b.txt").starts_with("SystemRoot="),
-            "{}",
-            read("b.txt")
-        );
+        // any case: Git Bash hands its children SYSTEMROOT
+        let kept = read("b.txt").to_lowercase();
+        assert!(kept.starts_with("systemroot="), "{kept}");
     }
 
     #[test]

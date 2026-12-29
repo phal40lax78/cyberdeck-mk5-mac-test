@@ -1,8 +1,6 @@
-//! What Save writes into config.json:
-//! [Set-ChatqNotifyConfig](src/phone.ps1) for the keys the setup window
-//! sends, with [Set-ChatqDownChanges](src/phone-board.ps1),
-//! [Set-ChatqNotifyExtras](src/phone-extras.ps1) and
-//! [Set-ChatqPermitChanges](src/permit.ps1), in PowerShell's order. Every
+//! What Save writes into config.json for the keys the setup window sends:
+//! the notify settings, the board's, the extras' and the permit's, in that
+//! order. Every
 //! check comes before the first edit. Nothing is read from or written to
 //! disk: [edit] changes the object
 //! [configfile::change](crate::configfile::change) hands it, and says what
@@ -27,11 +25,11 @@ use serde_json::{Map, Value, json};
 use std::fmt;
 use std::sync::LazyLock;
 
-/// `$script:ChatqTunnelNameRx`.
+/// What a tunnel's name may be.
 static TUNNEL_NAME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,59}$").expect("a pattern"));
 
-/// [ConvertFrom-ChatqJoinPaste](src/phone.ps1): a whole push URL is taken
+/// A pasted Join key: a whole push URL is taken
 /// apart, anything else is the key.
 #[derive(Clone, PartialEq, Eq)]
 pub struct JoinPaste {
@@ -147,7 +145,7 @@ fn msg(text: impl Into<String>, code: Option<&'static str>) -> Msg {
     }
 }
 
-/// What [Reset-ChatqReplyCursor](src/phone.ps1) is asked for.
+/// What a reset of the reply cursor is asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cursor {
     /// `-Close`: replies went off
@@ -175,7 +173,7 @@ pub struct Edited {
     pub changed: bool,
     /// the last Yellow line, the op's `warn`
     pub warn: Option<Msg>,
-    /// every line PowerShell says of the edit, in its order and colours:
+    /// every line said of the edit, in its order and colours:
     /// chatnotify prints them
     pub messages: Vec<Line>,
     pub due: Due,
@@ -183,7 +181,7 @@ pub struct Edited {
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum Stop {
-    /// PowerShell is to do the save; what was not taken
+    /// the save is declined; what was not taken
     Theirs(&'static str),
     /// nothing is saved: the op's `error`, its one line, and what the log may
     /// say of it (no tunnel name or address)
@@ -229,7 +227,7 @@ pub fn held_not_sent(err: &str) -> Msg {
     )
 }
 
-/// [Reset-ChatqReplyCursor](src/phone.ps1) failed.
+/// The reply cursor's reset failed.
 pub fn cursor_not_reset(why: &str) -> Msg {
     msg(format!("could not reset data/replies.json: {why}"), None)
 }
@@ -243,8 +241,7 @@ fn protected(text: &str) -> Result<Value, Stop> {
 }
 
 /// `$o = if ($Cfg.<name>) { $Cfg.<name> } else { @{} }`: a copy to edit, or
-/// None when it is not set. A value that is no object PowerShell edits its
-/// own way.
+/// None when it is not set. A value that is no object is not edited here.
 fn block(cfg: &Map<String, Value>, name: &str) -> Result<Option<Map<String, Value>>, Stop> {
     let v = key_of(cfg, name)
         .and_then(|k| cfg.get(&k))
@@ -679,7 +676,7 @@ impl Edit<'_> {
         Ok(())
     }
 
-    /// [Set-ChatqDownChanges](src/phone-board.ps1).
+    /// The board's changes.
     fn down(&mut self, c: &Changes) -> Result<(), Stop> {
         if c.full.is_none()
             && c.compose.is_none()
@@ -803,9 +800,8 @@ impl Edit<'_> {
                     ),
                 );
             }
-            // `$was -cne $D.Relay -and $rcWas.Paired -and
-            // [string](ConvertTo-ChatqRelayUrl $rp.pairedRelay) -cne $D.Relay`:
-            // back to the relay the pairing carried, nothing to pair again for
+            // The relay changed, a phone is paired, and it goes back to the
+            // relay the pairing carried: nothing to pair again for
             let noted = key_of(&rp, "pairedRelay").and_then(|k| rp.get(&k));
             let noted = relay_url(&json::to_ps_string(noted), self.fl).unwrap_or_default();
             again = was != new && rc.paired && noted != new;
@@ -851,7 +847,7 @@ impl Edit<'_> {
         Ok(was != on)
     }
 
-    /// [Set-ChatqNotifyExtras](src/phone-extras.ps1): usage, tasks, quiet
+    /// The extras: usage, tasks, quiet
     /// hours, what is read aloud.
     fn extras(&mut self, c: &Changes) -> Result<(), Stop> {
         if c.usage_alerts.is_some() || c.usage_at.is_some() || c.usage_reset.is_some() {
@@ -865,7 +861,7 @@ impl Edit<'_> {
             if let Some(v) = c.usage_reset {
                 set(&mut u, "reset", json!(v));
             }
-            // Get-ChatqUsageAlertConfig: on unless the file says false
+            // usage alerts: on unless the file says false
             let on =
                 |name: &str| key_of(&u, name).and_then(|k| u.get(&k)) != Some(&Value::Bool(false));
             let (alerts, reset) = (on("alerts"), on("reset"));
@@ -1043,7 +1039,7 @@ impl Edit<'_> {
         Ok(())
     }
 
-    /// [Set-ChatqPermitChanges](src/permit.ps1): the `permit` block but
+    /// The permit changes: the `permit` block but
     /// `chats`, which is set with the plugin.
     fn permit(&mut self, c: &Changes) -> Result<(), Stop> {
         if c.permit.is_none()
@@ -1116,7 +1112,7 @@ impl Edit<'_> {
     }
 }
 
-/// `Get-ChatqUsageAlertConfig`'s SoonMinutes: `usage.soonMinutes` up to 120,
+/// The usage alerts' "soon" minutes: `usage.soonMinutes` up to 120,
 /// else 10.
 pub fn soon_minutes(cfg: &Value) -> u32 {
     let v = get(get(Some(cfg), "usage"), "soonMinutes").filter(|v| !v.is_null());
@@ -1227,7 +1223,7 @@ pub fn edit(
             held_summary: c.quiet_hours.as_deref() == Some("off"),
             permit_chats: c.permit_chats,
             cursor,
-            // PowerShell counts approvals as a change, saved or not
+            // approvals count as a change, saved or not
             listen_always: c.listen.filter(|_| changed || c.permit_chats.is_some()),
         },
     })

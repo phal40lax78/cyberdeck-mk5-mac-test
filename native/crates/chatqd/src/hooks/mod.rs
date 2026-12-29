@@ -28,7 +28,7 @@ use std::sync::OnceLock;
 /// Bad arguments, as in main: claude reports a failed MCP server.
 const USAGE: u8 = 64;
 
-/// [Read-ChatqAskStdin](src/ask.ps1)'s ceiling: 64 KiB reads until EOF or
+/// [read_stdin]'s ceiling: 64 KiB reads until EOF or
 /// until this many bytes are held.
 const STDIN_HOLD: usize = 262_144;
 
@@ -154,7 +154,7 @@ pub fn permit(args: &[String]) -> ExitCode {
     permit::run(root, job, run, wait)
 }
 
-/// [Read-ChatqAskStdin](src/ask.ps1): 64 KiB reads until EOF or until
+/// A hook's stdin: 64 KiB reads until EOF or until
 /// [STDIN_HOLD] bytes are held, UTF-8 with U+FFFD for a bad sequence, a
 /// leading U+FEFF trimmed.
 pub fn read_stdin() -> String {

@@ -1,6 +1,6 @@
 //! What the setup window's Save does to config.json, against the PowerShell
-//! that wrote the answers: native/vectors/phone-save.json
-//! (tests/vectors/phone-save.ps1). The plan, the edit under config.json's
+//! that wrote the answers: native/vectors/phone-save.json.
+//! The plan, the edit under config.json's
 //! lock and what is left to do after it, put together as the save op
 //! answers. An input marked `declines` is one this side hands back.
 #![cfg(windows)]

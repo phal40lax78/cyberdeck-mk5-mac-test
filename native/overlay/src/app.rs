@@ -49,6 +49,7 @@ mod choice;
 mod compose;
 mod cue;
 pub(crate) mod demo;
+pub(crate) mod demorun;
 mod dialog;
 mod dock;
 mod next;
@@ -1081,15 +1082,6 @@ pub(crate) fn worn_skin(state: &Value, packs: &[skin::Pack]) -> String {
 /// Whether overlay-state.json reads as disguised (read_place).
 pub(crate) fn disguised(state: &Value) -> bool {
     read_place(state).disguise.is_some()
-}
-
-/// Demo mode's director and scene, in a checkout: the data folder's parent
-/// holds tools/ and design/. None in an install, which has neither.
-pub(crate) fn demo_files(data: &std::path::Path) -> Option<(PathBuf, PathBuf)> {
-    let root = data.parent()?;
-    let tool = root.join("tools").join("overlay_scene.py");
-    let scene = root.join("design/skippy/demo/promo.json");
-    (tool.is_file() && scene.is_file()).then_some((tool, scene))
 }
 
 /// A Skin menu pick: the state's skin, any disguise let go - the pick is
@@ -2464,35 +2456,14 @@ impl App {
     /// Demo mode: a console of its own holds the trigger menu, a key per
     /// scenario laid on this overlay as it is - its chats, settings and
     /// skin (tools/overlay_scene.py --menu --live, over `<data>/scene-in`:
-    /// cue.rs); `p` there plays the promo scene. The director stands in for
+    /// cue.rs); `p` there plays a scene. With no Python the user is
+    /// asked to install it (demorun.rs). The director stands in for
     /// no host, so nothing it draws can fall behind the real one. Q, Esc or
     /// Ctrl+C there, the console closed or End demo (App::demo_end) gives
     /// the skin its lines back; the console stays for the director's log.
     #[cfg(windows)]
     fn demo(&self) {
-        use std::os::windows::process::CommandExt as _;
-        let Some((tool, _scene)) = demo_files(&self.data) else {
-            return;
-        };
-        let q = |p: &std::path::Path| format!("'{}'", p.display().to_string().replace('\'', "''"));
-        let line = format!("py -I -X utf8 {} --menu --live {}", q(&tool), q(&self.data));
-        const CREATE_NEW_CONSOLE: u32 = 0x10;
-        // Not this process's handles: its stdin is the host's pipe, held
-        // by the quit watcher's blocking read, and py.exe stuck behind that
-        // read at its start; its stdout is NUL. The director takes its
-        // window's own console (overlay_scene.own_console).
-        use std::process::Stdio;
-        let r = std::process::Command::new("powershell.exe")
-            .args(["-NoLogo", "-NoProfile", "-NoExit", "-Command", &line])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(CREATE_NEW_CONSOLE)
-            .spawn();
-        match r {
-            Ok(_) => selflog::line("ui: demo mode started"),
-            Err(e) => selflog::line(&format!("ui: demo mode not started: {e}")),
-        }
+        demorun::start(self.data.clone());
     }
 
     /// Its console is Windows' own: no demo mode elsewhere.
@@ -5598,9 +5569,9 @@ mod tests {
     }
 
     /// The Settings window's Refresh comes back through the host as a bare
-    /// verb and reads data/skins/ again; Demo mode outside a checkout does
-    /// nothing; every other bare verb from the host is still dropped, and a
-    /// panel-only build ignores both.
+    /// verb and reads data/skins/ again; every other bare verb from the host
+    /// but Demo mode's, which would open its console here, is still dropped,
+    /// and a panel-only build ignores both.
     #[test]
     fn the_host_may_refresh_the_skins_and_nothing_else_bare() {
         let mut a = test_app("host-bare-verbs");
@@ -5608,7 +5579,6 @@ mod tests {
         std::fs::create_dir_all(a.data.join("skins").join("late")).unwrap();
         let listed = |a: &App| a.skins.iter().any(|p| p.id == "late");
         assert!(!listed(&a));
-        a.act("demo", true);
         a.act("phone", true);
         a.act("restart-now", true);
         assert!(!a.data.join("overlay-cmd").exists());
@@ -6183,6 +6153,7 @@ mod tests {
                 assert!(a.swap_at.is_some());
                 a.redraw_hud(t + 100);
                 assert!(a.swap_at.is_none(), "over");
+                assert_eq!(a.anim.swap_bytes(), 0, "its sheet let go");
                 assert_eq!(pic(&a), (6, [0, 0, 8, 6], 1.0), "the face, from frame 0");
                 // the end's own redraw is the face at rest, not a pop's step
                 let rect = |a: &App| {

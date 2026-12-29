@@ -1,4 +1,4 @@
-//! native/vectors/overlay-jobrow.json (tests/vectors/overlay-jobrow.ps1):
+//! native/vectors/overlay-jobrow.json:
 //! what New-ChatqJob is given for a chat it continues, against Get-ChatIndex,
 //! Get-ChatqRowById (the index, else the claude Describe), Get-ChatqJobInfo
 //! and Get-ChatqRestartPrompt, under both flavours. Each case's index and

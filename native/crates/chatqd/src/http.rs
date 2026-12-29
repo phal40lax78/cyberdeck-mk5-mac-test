@@ -1,5 +1,5 @@
 //! The ntfy poll's one HTTPS GET (SPEC 7 "M3: Native listening"), as
-//! [Get-ChatqReplyFeed](src/phone.ps1) makes it: no Authorization header,
+//! the reply poll makes it: no Authorization header,
 //! the body read whole and decoded once, never a throw. A fresh agent per
 //! poll burst, dropped after it, so nothing of TLS stays between polls.
 

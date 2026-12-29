@@ -68,8 +68,8 @@ pub fn rename_new(from: &std::path::Path, to: &std::path::Path) -> std::io::Resu
     std::fs::rename(from, to)
 }
 
-/// `[Environment]::MachineName`: the NetBIOS name ([Test-ChatqSessionAlive](src/live-chats.ps1)'s
-/// pidDomain test).
+/// `[Environment]::MachineName`: the NetBIOS name (a session's pidDomain
+/// test).
 #[cfg(windows)]
 pub fn machine_name() -> String {
     use windows::Win32::System::WindowsProgramming::GetComputerNameW;
@@ -106,7 +106,7 @@ pub fn machine_name() -> String {
 }
 
 /// `[System.IO.DriveInfo]::new($letter).DriveType -eq 'Network'`
-/// ([Test-ChatOverlayNetworkPath](src/overlay-data.ps1)).
+/// (the Recent list's network-path test).
 #[cfg(windows)]
 pub fn is_network_drive(letter: char) -> bool {
     use windows::Win32::Storage::FileSystem::GetDriveTypeW;
@@ -226,9 +226,9 @@ pub fn own_threads() -> Option<u32> {
 }
 
 /// `[System.IO.File]::GetLastWriteTimeUtc($f).Ticks` where the file is
-/// there, else 0, as [Get-ChatOverlayCredStamp](src/overlay-data.ps1) has
-/// it: through the file's attributes, as .NET reads them, so the file
-/// itself is never opened - the usage asks' look at `.credentials.json`.
+/// there, else 0: through the file's attributes, as .NET reads them, so the
+/// file itself is never opened - the usage asks' look at
+/// `.credentials.json`.
 #[cfg(windows)]
 pub fn write_ticks(path: &std::path::Path) -> i64 {
     use std::os::windows::ffi::OsStrExt;
@@ -270,7 +270,7 @@ pub fn write_ticks(path: &std::path::Path) -> i64 {
 }
 
 /// `[CultureInfo]::CurrentCulture`'s block for a native watcher's launch
-/// ([Get-ChatqWatcherLaunch](src/watcher.ps1)): the user's locale as Windows
+/// (a native watcher's launch): the user's locale as Windows
 /// has it, with the user's own overrides - the name, the time separator, the
 /// digit group separator and the group sizes. Its sizes are .NET's
 /// `ConvertWin32GroupString` of the locale's grouping (`3;0` is `[3]`,
@@ -357,7 +357,7 @@ pub fn group_sizes(win32: &str) -> Vec<u32> {
 }
 
 /// Is there a live process at `pid`? One we may not open is there
-/// ([Test-ChatqNativeAlive](src/watcher.ps1)).
+/// (a native process's liveness test).
 #[cfg(windows)]
 pub fn alive(pid: u32) -> bool {
     use windows::Win32::Foundation::CloseHandle;
@@ -391,8 +391,7 @@ pub fn alive(_pid: u32) -> bool {
 }
 
 /// Is the live process at `pid` a chatqd? By its image's file name, so a
-/// reused pid is not taken for one ([Test-ChatqNativeAlive](src/watcher.ps1)
-/// -Chatqd).
+/// reused pid is not taken for one.
 #[cfg(windows)]
 pub fn is_chatqd(pid: u32) -> bool {
     use windows::Win32::Foundation::CloseHandle;

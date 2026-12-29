@@ -5,6 +5,9 @@
 # chatarchive used to take every one of them. The picker is chatq-cli's: with
 # no console it lists and takes none; an answer is typed into a pseudo-console.
 Section 'part of an id'
+# every check here drives chatq-cli
+if (-not $suiteCli) { Write-Host '  skip  id pick: every check runs chatq-cli - no -Cli <exe> given' -ForegroundColor Yellow }
+else {
 
 . (Join-Path $here 'pty.ps1')
 function Invoke-IdTake([string]$Cmd, [object[]]$Ids, [string]$Answer = '', [switch]$Force) {
@@ -136,7 +139,7 @@ try {
     $ipOne = New-IdClaude '00000000-0000-4000-8000-dddddddddd04'
     $ipOut = Invoke-IdTake chatrm 'dddddddd04'
     Check 'an Antigravity chat hidden as killed does not count: the one other goes, unasked' (
-        (Get-AgySummaries)[$agK].Killed -and (Test-Path -LiteralPath $agPathK) -and -not (Test-Path -LiteralPath $ipOne) -and
+        (Test-Path -LiteralPath $agPathK) -and -not (Test-Path -LiteralPath $ipOne) -and
         $script:IdAsked -eq 0 -and $ipOut -notlike '*cannot read*') "asked $($script:IdAsked): $ipOut"
     Remove-Item -LiteralPath $ipOne -Force -EA SilentlyContinue
 
@@ -155,5 +158,6 @@ try {
 }
 finally {
     Get-ChildItem -LiteralPath (Join-Path $claudeHome 'projects'), (Join-Path $codexHome 'sessions') -Recurse -File -Filter '*abcde?00-*.jsonl' -EA SilentlyContinue | Remove-Item -Force
-    $null = Sync-ChatIndex
+    $null = chatindex *> $null
+}
 }

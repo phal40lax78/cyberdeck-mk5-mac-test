@@ -1,11 +1,8 @@
-//! Codex's windows, asked of `codex app-server` as
-//! [Start-ChatqCodexUsageFetch](src/overlay-data.ps1) asks it
+//! Codex's windows, asked of `codex app-server`
 //! (`account/rateLimits/read`: no model turn, and Codex's own login, never
-//! handed to chatq) over the JSON-RPC of
-//! [src/codex-appserver.ps1](src/codex-appserver.ps1): one JSON object a
-//! line each way, initialize and initialized, the one request, its reply -
-//! and the server ended, always, answered or not. Read as
-//! [Complete-ChatqCodexUsageFetch](src/overlay-data.ps1) reads it. stdin
+//! handed to chatq) over its JSON-RPC: one JSON object a line each way,
+//! initialize and initialized, the one request, its reply - and the server
+//! ended, always, answered or not. stdin
 //! stays open until the reply is in: the server exits the moment it ends,
 //! and a reply still being worked out is never sent.
 
@@ -22,7 +19,7 @@ use std::process::{Child, ChildStdin};
 use std::sync::{LazyLock, mpsc};
 use std::time::Duration;
 
-/// `$script:ChatqCodexAppServerMin`: an older codex is never started.
+/// An older codex than this is never started.
 pub const MIN_VERSION: &str = "0.159.0";
 
 /// How long the server gets to leave by itself once its stdin ends, before
@@ -34,7 +31,7 @@ static QUIET: LazyLock<Regex> = LazyLock::new(|| {
         .expect("a valid pattern")
 });
 
-/// [ConvertFrom-ChatqCodexRateLimitsReply](src/queue.ps1): the windows and
+/// The windows and
 /// the plan of what `account/rateLimits/read` answered. `rateLimits` is the
 /// single-bucket view the rollouts carry; the per-limit view's `codex`
 /// bucket stands in for it if empty. None when there is no window.

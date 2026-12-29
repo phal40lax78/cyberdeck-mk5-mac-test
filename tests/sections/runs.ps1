@@ -100,7 +100,7 @@ Check 'the CHANGELOG has the runs entry, TESTING''s "Runs and job options" table
 Check 'chatrun and chatruns have help, a stand-in in a lazy shell, and a line in the cheat sheet' (
     (Get-Help chatrun).Synopsis -like 'Run a long command in the background*not chatqrun*' -and (Get-Help chatruns).Synopsis -like 'The runs chatrun started*' -and
     'chatrun' -in $script:ChatShellCommands -and 'chatruns' -in $script:ChatShellCommands -and
-    (chat *>&1 | Out-String -Width 400).Contains('chatrun "cmd" [-Name n]')) ''
+    (-not $suiteCli -or (chat *>&1 | Out-String -Width 400).Contains('chatrun "cmd" [-Name n]'))) ''
 
 if (-not $script:ChatqIsWindows) { Write-Host '  skip  runs: Windows only for now' -ForegroundColor Yellow; return }
 if (-not $suiteCli) { Write-Host '  skip  runs: chatrun and chatruns run in chatq-cli - no -Cli <exe> given' -ForegroundColor Yellow; return }

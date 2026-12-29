@@ -2,9 +2,7 @@
 //! commands as the PowerShell host takes them; host-starts.json, the
 //! crash-loop guard on the host's starts; the loader's version; and the
 //! relaunch, which starts this exe as the launcher ([super::launch]), so
-//! that the next host is the exe of whichever version is then on disk -
-//! and PowerShell's ([Start-ChatOverlayProcess](src/overlay.ps1)) where
-//! that cannot be done.
+//! that the next host is the exe of whichever version is then on disk.
 
 use super::verbs;
 use crate::paths::OverlayPaths;
@@ -30,9 +28,8 @@ pub const FUSE_WINDOW_MS: i64 = 10 * 60 * 1000;
 /// host-starts.json keeps this many.
 const STARTS_KEPT: usize = 10;
 
-/// The overlay's lock, opened with FileShare None, as
-/// [Test-ChatOverlayAlive](src/overlay.ps1) looks for it: `tries` tries `gap`
-/// apart. Held while the file lives.
+/// The overlay's lock, opened with FileShare None, as the overlay's alive
+/// check looks for it: `tries` tries `gap` apart. Held while the file lives.
 pub fn lock(path: &Path, tries: u32, gap: Duration) -> Option<File> {
     for t in 1..=tries {
         if let Ok(f) = fsx::try_lock(path) {
@@ -142,7 +139,7 @@ impl Starts {
     }
 }
 
-/// [Get-ChatqStamp](src/queue.ps1): UTC, `o`.
+/// UTC, `o`.
 pub fn utc_stamp(t: chrono::DateTime<chrono::Utc>) -> String {
     format!(
         "{}.{:07}Z",
@@ -151,8 +148,7 @@ pub fn utc_stamp(t: chrono::DateTime<chrono::Utc>) -> String {
     )
 }
 
-/// What shells and the panel asked for since the last look, taken as
-/// [Receive-ChatOverlayCommands](src/overlay-data.ps1) takes them: the file
+/// What shells and the panel asked for since the last look: the file
 /// renamed to `overlay-cmd.<pid>` first, read, deleted; its lines read as
 /// [verbs::read] reads them. A file that cannot be taken is left, tried
 /// again at each look and said once, and [Commands::waiting] does not wake
@@ -315,8 +311,8 @@ impl CodeHold {
     }
 }
 
-/// Test-ChatOverlayUiUnderWay (removed in 0.12.0): the panel says
-/// something is under way, in a word under 10 s old.
+/// The UI under way: the panel says something is under way, in a word under 10
+/// s old.
 pub fn under_way(ui: Option<&Value>, now_ms: i64) -> bool {
     let Some(ui) = ui else { return false };
     if !truthy(ui.get("underWay")) {
@@ -582,7 +578,7 @@ mod tests {
     }
 
     /// The lock against PowerShell's own: a Windows PowerShell that holds it
-    /// as [Test-ChatOverlayAlive](src/overlay.ps1) looks keeps the host out, and the host's keeps
+    /// as the alive check looks keeps the host out, and the host's keeps
     /// that PowerShell's open from taking it.
     #[cfg(windows)]
     #[test]

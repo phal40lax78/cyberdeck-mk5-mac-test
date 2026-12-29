@@ -232,7 +232,7 @@ ps_run() {
     wait "$p" 2>/dev/null
 }
 lock_held() {
-    ps_run 60 lock 'if (Test-ChatOverlayAlive) { "HELD" } else { "FREE" }'
+    ps_run 60 lock "if (Test-ChatqLockHeld '$ROOT/data/overlay.lock') { 'HELD' } else { 'FREE' }"
     grep -q HELD "$LOGS/lock.txt"
 }
 stop_overlay() {
@@ -500,7 +500,7 @@ stop_watcher
 rm -rf "$ROOT/data/queue"
 forget_native
 : > "$SMOKE/ntfy.log"
-ps_run 120 listen 'Start-ChatqWatcher'
+ps_run 120 listen 'Start-ChatShellDuties'
 until_true 60 grep -q '^GET /TOPIC/json?poll=1' "$SMOKE/ntfy.log" || no 'no poll reached the server'
 w=$(watcher_pid)
 [ -n "$w" ] && [ "$(name_of "$w")" = chatqd ] || no "the watcher is $(name_of "$w"), not chatqd"
@@ -534,7 +534,7 @@ else
         no 'the proxy could not be set'
     forget_native
     config https://chatq-smoke.invalid
-    ps_run 120 listen-proxy 'Start-ChatqWatcher'
+    ps_run 120 listen-proxy 'Start-ChatShellDuties'
     until_true 60 grep -q '^CONNECT chatq-smoke.invalid:443' "$SMOKE/proxy.log" || no 'no CONNECT reached the proxy'
     w=$(watcher_pid)
     [ -n "$w" ] && [ "$(name_of "$w")" = chatqd ] || no "the watcher is $(name_of "$w"), not chatqd"
@@ -578,7 +578,7 @@ done
 rm -f "$exe"
 cp -p "$SMOKE/keep/overlay" "$exe"
 
-# chatqd: the shell says why in one line and no watcher runs
+# chatqd: chatq says in one line and no watcher runs
 cur=$ROOT/bin/current/$T/chatqd
 ver=$ROOT/bin/$V/$T/chatqd
 cp -p "$cur" "$SMOKE/keep/chatqd-current"
@@ -595,13 +595,14 @@ for how in noexec exits missing; do
             missing) rm -f "$f" ;;
         esac
     done
-    ps_run 120 "bad-chatqd-$how" 'Start-ChatqWatcher'
-    grep -qF -- 'cannot start the watcher: ' "$LOGS/bad-chatqd-$how.txt" || no "$how: the shell does not say why"
+    rm -rf "$ROOT/data/queue"
+    ps_run 120 "bad-chatqd-$how" "chatq -New '$SMOKE/proj' -Prompt 'nine-$how'"
+    grep -qF -- 'the watcher did not start' "$LOGS/bad-chatqd-$how.txt" || no "$how: chatq does not say the watcher did not start"
     sleep 3
     [ -z "$(watcher_pid)" ] || no "a watcher runs: $(name_of "$(watcher_pid)")"
     stop_watcher
     show "$LOGS/bad-chatqd-$how.txt" "$ROOT/data/logs/chatqd.log"
-    verdict "9 chatqd $how" 'the shell says why and no watcher starts'
+    verdict "9 chatqd $how" 'chatq says the watcher did not start and none runs'
 done
 rm -f "$cur" "$ver"
 cp -p "$SMOKE/keep/chatqd-current" "$cur"
@@ -611,7 +612,7 @@ cp -p "$SMOKE/keep/chatqd-version" "$ver"
 forget_native
 config "$server"
 ps_run 120 deck10 'cyberdeck'
-ps_run 120 watch10 'Start-ChatqWatcher'
+ps_run 120 watch10 'Start-ChatShellDuties'
 sleep 60
 echo 'case 10: after 60 s (not judged)'
 for p in $(overlays) $(watcher_pid); do

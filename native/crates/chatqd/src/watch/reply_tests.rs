@@ -567,6 +567,22 @@ fn a_state_that_does_not_read_is_left_alone_and_said_once() {
     }
 }
 
+/// Replies switched off: nothing is kept from being read, so blocked.json
+/// goes and the panel says nothing of it.
+#[test]
+fn a_block_is_dropped_once_replies_are_off() {
+    let fake = Fake::body(b"");
+    let ctx = ctx("off-unblocked", Some(&fake.base));
+    fs::create_dir_all(ctx.p.blocked().parent().unwrap()).unwrap();
+    fs::write(ctx.p.blocked(), r#"{"why":"w"}"#).unwrap();
+    fs::write(ctx.p.config(), "{}").unwrap();
+    let mut w = WatchState::default();
+    let args = PollArgs::loop_poll();
+    Poller::default().poll(&ctx, &mut w, 0, &args, Utc::now(), &mut NoAct);
+    assert!(!ctx.p.blocked().exists());
+    assert!(fake.lines().is_empty());
+}
+
 /// The same where reply.hours is no plain number: nothing is saved by it.
 #[test]
 fn hours_that_are_no_plain_number_stop_the_replies() {
@@ -2149,7 +2165,7 @@ fn a_retry_chatqd_cannot_judge_is_refused_and_leaves_the_job() {
     let line = msg("aaa1", &retry("n1"));
     let (_f, ctx) = prompt_ctx("requeue-unjudged", std::slice::from_ref(&line));
     finished(&ctx, "failed", json!({}));
-    // Set-ChatqJobState throws with no history
+    // a job with no history must not make the requeue fail
     let mut j = job_of(&ctx);
     j.as_object_mut().unwrap().remove("history");
     fs::write(ctx.p.queue_dir().join(format!("{JOB}.json")), j.to_string()).unwrap();
@@ -2874,8 +2890,8 @@ fn a_send_powershell_would_refuse_makes_no_job() {
 
 #[test]
 fn a_send_sealed_as_version_1_is_refused() {
-    // only a `push` may be `v` 1:
-    // [Unprotect-ChatqComposeMessage](src/phone-down.ps1) refuses this one
+    // only a `push` may be `v` 1: the sealed message's opening refuses this
+    // one
     let line = msg("aaa1", &send_of("n1", json!({"v": 1})));
     let (_f, ctx) = send_ctx("send-v1", std::slice::from_ref(&line));
     let (mut w, mut rec) = (WatchState::default(), Rec::new(&ctx));

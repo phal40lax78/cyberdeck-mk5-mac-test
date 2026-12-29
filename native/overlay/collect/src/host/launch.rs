@@ -1,10 +1,9 @@
 //! The overlay's launcher: a short process of this exe that starts the host
-//! and watches it until it holds `overlay.lock` or ends, as
-//! [Watch-ChatOverlayRustStart](src/overlay.ps1) does from a hidden
-//! PowerShell. A process of its own at a restart too, not the ending host:
-//! the watchdog's host still holds the lock and has a stuck thread, so
-//! something must outlive it, and the next version's exe may lack the verb
-//! or be blocked, which the old one can see and hand over.
+//! and watches it until it holds `overlay.lock` or ends. A process of its own
+//! at a restart too, not the ending host: the watchdog's host still holds the
+//! lock and has a stuck thread, so something must outlive it, and the next
+//! version's exe may lack the verb or be blocked, which the old one can see
+//! and hand over.
 //!
 //! Nothing to start, or something started that died: a line in overlay.log.
 //! There is no other host.
@@ -32,8 +31,7 @@ pub const PID_WAIT: Duration = Duration::from_secs(10);
 
 /// A good start.
 pub const DONE: i32 = 0;
-/// `--launch` started nothing: Start-ChatOverlayLauncher starts it the old
-/// way, which logs Windows' own words.
+/// `--launch` started nothing.
 pub const NOT_SPAWNED: i32 = 1;
 /// The host did not start, and the line is in overlay.log. Not 1, which a
 /// killed process returns too.
@@ -58,9 +56,9 @@ pub fn exe_path(p: &Paths, version: &str) -> PathBuf {
     ))
 }
 
-/// [Get-ChatOverlayPanelExe](src/overlay.ps1) for a restart: the version the
-/// loader on disk says, its exe there. None where either is not. On Unix it needs its exec
-/// bit too; on a Mac it must also say that version to `--version`.
+/// The exe for a restart: the version the loader on disk says, its exe there.
+/// None where either is not. On Unix it needs its exec bit too; on a Mac it
+/// must also say that version to `--version`.
 pub fn wanted(paths: &OverlayPaths) -> Option<PathBuf> {
     wanted_on(paths, cfg!(target_os = "macos"), &|exe| {
         cli_version(exe, true)
@@ -82,7 +80,7 @@ fn wanted_on(
     ok.then_some(exe)
 }
 
-/// [Get-ChatOverlayRustArgs](src/overlay.ps1) as words.
+/// The host's args as words.
 pub fn host_words(data: &str, open: bool) -> Vec<String> {
     let mut w = vec!["--host".to_string(), data.trim_end_matches('\\').into()];
     if open {
@@ -132,11 +130,10 @@ fn counted(starts: &Path, pid: u32) -> bool {
         .any(|r| to_ps_string(json::get(Some(r), "pid")) == pid)
 }
 
-/// [Wait-ChatOverlayRustStart](src/overlay.ps1): None where the start is
-/// good, else why not. Good: the lock is held (by it, or by a host already
-/// running), it exited 0, or it exited otherwise after writing its start to
-/// host-starts.json, which its own count has. One that takes no lock within
-/// `limit` is killed.
+/// The wait for the start: None where the start is good, else why not. Good:
+/// the lock is held (by it, or by a host already running), it exited 0, or it
+/// exited otherwise after writing its start to host-starts.json, which its own
+/// count has. One that takes no lock within `limit` is killed.
 pub fn wait(
     c: &mut dyn Started,
     held: &dyn Fn() -> bool,
@@ -165,7 +162,7 @@ pub fn wait(
     Some(format!("it took no lock in {s} s"))
 }
 
-/// The line [Watch-ChatOverlayRustStart](src/overlay.ps1) logs.
+/// The line logged for a start that failed.
 pub fn failed_line(why: &str) -> String {
     format!("the Rust host did not start ({why}) - cyberdeck tries again")
 }
@@ -244,9 +241,9 @@ fn start_wanted(paths: &OverlayPaths, data: &str, open: bool) -> i32 {
 }
 
 /// `--start` with none running: a start asked for by name, as
-/// `cyberdeck` makes one. It always tries, so the count of
-/// unclean starts goes first (Clear-ChatOverlayHostFuse), and so does a
-/// close by hand, which a start that fails should not leave.
+/// `cyberdeck` makes one. It always tries, so the count of unclean starts goes
+/// first (the fuse cleared), and so does a close by hand, which a start that
+/// fails should not leave.
 pub fn by_name(data: &str) -> i32 {
     let paths = OverlayPaths::from_data(data);
     let _ = std::fs::remove_file(paths.host_starts());

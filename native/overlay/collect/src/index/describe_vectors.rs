@@ -1,4 +1,4 @@
-//! native/vectors/index-describe.json (tests/vectors/index-describe.ps1):
+//! native/vectors/index-describe.json:
 //! [super::gemini], [super::copilotcli], [super::antigravity] and
 //! [super::copilot] against their
 //! providers' Discover, Describe and Test-ChatIndexRowCurrent, and

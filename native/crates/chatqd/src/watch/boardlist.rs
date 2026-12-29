@@ -1,8 +1,8 @@
 //! The compose acts that are about the board's own lists: `board`,
-//! [Get-ChatqPhoneBoardAnswer](src/phone-board.ps1) out of the running
+//! answered out of the running
 //! overlay's snapshot, or with none out of the scan the overlay's exe makes
 //! ([phoneboard::build]); and `list`,
-//! [Get-ChatqPhoneListAnswer](src/phone-board.ps1) out of the chat index
+//! answered out of the chat index
 //! ([chatq_core::phonelist]), which the overlay's exe syncs first
 //! ([super::panelexe]). The plan and the run of each are here, the
 //! [Plan](super::boardact::Plan) arms in [super::boardact].
@@ -121,7 +121,7 @@ impl Poller {
 }
 
 /// The chats open now in `claude_home`, as
-/// `Get-ChatqLiveSessions -RegistryOnly` has them; none where the registry or
+/// the session registry alone has them; none where the registry or
 /// the processes cannot be read.
 fn open_sessions(ctx: &Ctx, claude_home: &Path) -> Vec<Entry> {
     let dir = registry_dir(&claude_home.to_string_lossy(), claude_home);
@@ -474,7 +474,7 @@ impl Phone<'_, '_> {
     }
 
     /// The tidy of `data/ask/` once a minute, the handles registered
-    /// ([Register-ChatqPicks](src/phone-board.ps1)) and put into the body.
+    /// and put into the body.
     fn board_handles(
         &mut self,
         board: &Board,
@@ -495,7 +495,7 @@ impl Phone<'_, '_> {
     }
 
     /// The handles of `board` registered
-    /// ([Register-ChatqPicks](src/phone-board.ps1)) for `hours` and put into
+    /// for `hours` and put into
     /// its body.
     fn register_handles(
         &mut self,

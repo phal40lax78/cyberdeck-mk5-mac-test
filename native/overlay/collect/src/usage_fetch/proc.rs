@@ -1,7 +1,6 @@
 //! The child processes the usage fetch starts - `gh` and `codex` - found
-//! and started as chatq starts every CLI ([New-ChatqProcessStartInfo](src/queue.ps1)):
-//! no window, the session's own variables dropped, a tree ended whole
-//! ([Stop-ChatqTree](src/queue.ps1)).
+//! and started as chatq starts every CLI: no window, the session's own
+//! variables dropped, a tree ended whole.
 
 use super::Ctx;
 use chatq_core::live::procs::{KILL_BOUND, kill_tree_bounded};
@@ -181,7 +180,7 @@ static CLI_VERSIONS: LazyLock<Mutex<HashMap<PathBuf, Option<String>>>> =
 static SEMVER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(\d+\.\d+\.\d+)").expect("a valid pattern"));
 
-/// [Get-ChatqCliVersion](src/queue.ps1): `<exe> --version`'s first line's
+/// `<exe> --version`'s first line's
 /// x.y.z, cached by path for the process's life; `fresh` asks again. A
 /// version that will not come in 10 s is none.
 pub fn cli_version(exe: &Path, fresh: bool) -> Option<String> {

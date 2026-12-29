@@ -1,7 +1,6 @@
-//! native/vectors/compose-gate.json (tests/vectors/compose-gate.ps1): what
-//! [ReplyState::receive_compose] takes of each of the board's acts, and what
-//! it spends of the day's down messages, against both PowerShells'
-//! [Receive-ChatqCompose](src/phone-board.ps1).
+//! native/vectors/compose-gate.json: what [ReplyState::receive_compose] takes
+//! of each of the board's acts, and what it spends of the day's down messages,
+//! against both PowerShells' frozen answers.
 
 mod common;
 

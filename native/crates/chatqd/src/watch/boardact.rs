@@ -1,10 +1,10 @@
-//! The phone board's compose acts, [Invoke-ChatqCompose](src/phone-board.ps1):
+//! The phone board's compose acts, :
 //! the save they share with the board's `send`, `continue` and `new`
 //! ([Poller::keep_compose]), the end they share ([Phone::compose_done]), and
 //! the acts planned here, a [Plan] variant and a method each way a family:
 //! planned before the save ([Poller::plan_act]) and run after it
 //! ([Phone::composed]). `status` is the report as the ack's words, with no
-//! push; `answer` is [Invoke-ChatqAskReply](src/ask.ps1) of the handle's chat,
+//! push; `answer` is the question of the handle's chat answered,
 //! acked, and pushed only where refused; `read` and `earlier` send the handle's
 //! chat's last answer and the talk before it ([chatq_send::down::Look]), read
 //! before the save and acked only where refused; the job buttons are
@@ -161,7 +161,7 @@ pub(super) struct Saved {
 }
 
 impl Poller {
-    /// The one save [Receive-ChatqCompose](src/phone-board.ps1) makes of the
+    /// The one save there is of the
     /// message `payload`, ntfy's `id`, sealed under `cid`, before anything is
     /// acted on ([replystate::ReplyState::receive_compose]). `unread` is why
     /// one whose payload did not open. Err is what became of a message not
@@ -775,7 +775,7 @@ impl Phone<'_, '_> {
         })
     }
 
-    /// The end of [Invoke-ChatqCompose](src/phone-board.ps1): the words
+    /// The end of a compose act: the words
     /// logged, the board kept for a resend dropped, the ack on the down topic
     /// and the push ([acts::compose_end]). Err is where the ack could not be
     /// tried at all.

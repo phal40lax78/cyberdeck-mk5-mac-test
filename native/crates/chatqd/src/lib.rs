@@ -2,11 +2,11 @@
 //! launcher's preflight; `chatqd watch …` is the watcher; `chatqd vector …`
 //! answers the live contract checks (SPEC 6.1); `chatqd run …` starts and
 //! tracks runs (commands that outlive the chat); `chatqd push` sends the
-//! phone's browser an alert PowerShell made; `chatqd job` writes a job for
-//! the shell's chatq; `chatqd outbox` sends the alerts in data/outbox;
+//! phone's browser an alert; `chatqd outbox` sends the alerts in data/outbox;
 //! `chatqd pair` takes a step of pairing a phone; `chatqd phone` reads and
 //! saves the phone setup window's settings; `chatqd hub-run` and `chatqd
-//! sidebar-run` are a run's own process where an IDE holds the chat (Windows).
+//! sidebar-run` are a run's own process where an IDE holds the chat (Windows),
+//! `chatqd live-run` where a Claude chat is open and at work.
 //!
 //! A library, for two programs: chatqd itself (main.rs), which a Mac runs and
 //! the tests here start, and the one Windows exe (native/overlay), which is
@@ -28,9 +28,10 @@ mod fakecli;
 #[cfg(any(windows, target_os = "macos"))]
 mod hooks;
 mod http;
-mod jobcli;
 // chatnotify's side effects, for chatq-cli
 pub mod notify;
+// a prompt sent into an open chat, and its relay's hook
+mod livecli;
 // the outbox's sender, a one-shot
 mod outboxcli;
 // the dying pages: a push that writes no file (watch's panic and respawn)
@@ -74,7 +75,6 @@ pub fn wants(exe: &std::path::Path, first: Option<&str>) -> bool {
                     | "vector"
                     | "run"
                     | "push"
-                    | "job"
                     | "outbox"
                     | "pair"
                     | "phone"
@@ -84,6 +84,8 @@ pub fn wants(exe: &std::path::Path, first: Option<&str>) -> bool {
                     | "checkpoint-hook"
                     | "hub-run"
                     | "sidebar-run"
+                    | "live-run"
+                    | "live-hook"
             )
         )
 }
@@ -104,7 +106,6 @@ pub fn main() -> ExitCode {
         Some("unfuse") => unfuse(&args[1..]),
         Some("vector") => vector::run(&args[1..]),
         Some("push") => pushcli::run(&args[1..]),
-        Some("job") => jobcli::run(&args[1..]),
         Some("outbox") => outboxcli::run(&args[1..]),
         Some("pair") => paircli::run(&args[1..]),
         Some("phone") => phonecli::run(&args[1..]),
@@ -121,6 +122,8 @@ pub fn main() -> ExitCode {
         // a live chat's approval from the phone: Windows only
         #[cfg(windows)]
         Some("permit-hook") => hooks::permit_hook(&args[1..]),
+        Some("live-run") => livecli::live_run(&args[1..]),
+        Some("live-hook") => livecli::live_hook(),
         // off Windows it is an unknown word: 64, and no command names it there
         #[cfg(windows)]
         Some("checkpoint-hook") => hooks::checkpoint_hook(&args[1..]),
@@ -240,7 +243,6 @@ mod tests {
             "vector",
             "run",
             "push",
-            "job",
             "outbox",
             "pair",
             "phone",
@@ -250,6 +252,8 @@ mod tests {
             "checkpoint-hook",
             "hub-run",
             "sidebar-run",
+            "live-run",
+            "live-hook",
         ] {
             assert!(wants(panel, Some(word)), "{word}");
         }

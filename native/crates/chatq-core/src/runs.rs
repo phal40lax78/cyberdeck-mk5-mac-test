@@ -56,8 +56,7 @@ pub const KEEP_ENDED: usize = 20;
 /// Ended logs beyond this many bytes in all are removed, oldest first.
 pub const LOG_BYTES_MAX: u64 = 200 * 1024 * 1024;
 /// How far a command's start may differ from the recorded one for it to be
-/// the same process: the 30 s of
-/// [Test-ChatqClaudeProcess](src/watcher.ps1), in FILETIME ticks.
+/// the same process: 30 s, in FILETIME ticks.
 pub const START_TOLERANCE_TICKS: u64 = 30 * 10_000_000;
 /// The log is read in chunks this big.
 pub const CHUNK: usize = 64 * 1024;
@@ -212,9 +211,9 @@ pub struct View {
     pub unwatched: bool,
 }
 
-/// [Test-ChatqClaudeProcess](src/watcher.ps1)'s start test: a start that is
-/// unknown on either side passes, as everywhere here; else the two agree to
-/// within [START_TOLERANCE_TICKS].
+/// The start test of a Claude process: a start that is unknown on either side
+/// passes, as everywhere here; else the two agree to within
+/// [START_TOLERANCE_TICKS].
 pub fn start_matches(recorded: Option<u64>, actual: Option<u64>) -> bool {
     match (recorded, actual) {
         (Some(a), Some(b)) => a.abs_diff(b) <= START_TOLERANCE_TICKS,

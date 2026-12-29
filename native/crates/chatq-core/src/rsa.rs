@@ -1,13 +1,10 @@
-//! The pairing's RSA-2048 key on the system's own crypto, as
-//! [New-ChatqRsa](src/phone.ps1) uses it: the phone's answer opened by
-//! RSA-OAEP with SHA-256 for the hash and for MGF1 and an empty label
-//! ([open]), as WebCrypto's `RSA-OAEP-256` seals it, by CNG on Windows and by
-//! Security.framework on a Mac. A new pair ([generate]) is made by the same
-//! two, into no keychain; elsewhere it is unsupported. The private half is
-//! kept as
-//! [Start-ChatqReplyPairing](src/phone.ps1) writes it and
-//! [ConvertTo-ChatqRsaParameters](src/phone.ps1) reads it, so a pairing one
-//! engine began the other can finish.
+//! The pairing's RSA-2048 key on the system's own crypto: the phone's answer
+//! opened by RSA-OAEP with SHA-256 for the hash and for MGF1 and an empty
+//! label ([open]), as WebCrypto's `RSA-OAEP-256` seals it, by CNG on Windows
+//! and by Security.framework on a Mac. A new pair ([generate]) is made by the
+//! same two, into no keychain; elsewhere it is unsupported. The private half
+//! is kept in the one JSON form, so a pairing the PowerShell engine began can
+//! still be finished.
 //!
 //! Nothing here logs, and no error says anything of a key.
 //! Vector: native/vectors/pair-crypto.json.
@@ -496,9 +493,8 @@ mod win {
         ]))
     }
 
-    /// [Resize-ChatqBigEndian](src/phone.ps1): padded or trimmed at the
-    /// front to `len`, which leaves the value alone. None where there is
-    /// more than zeros to trim.
+    /// `bytes` padded or trimmed at the front to `len`, which leaves the value
+    /// alone. None where there is more than zeros to trim.
     fn resize(bytes: &[u8], len: usize) -> Option<Zeroizing<Vec<u8>>> {
         let mut out = Zeroizing::new(vec![0u8; len]);
         if bytes.len() > len {
@@ -513,8 +509,8 @@ mod win {
         Some(out)
     }
 
-    /// The stored key as CNG imports it, and the modulus's length, as
-    /// [ConvertTo-ChatqRsaParameters](src/phone.ps1) sizes the fields.
+    /// The stored key as CNG imports it, and the modulus's length, by which
+    /// the fields are sized.
     pub(super) fn to_blob(text: &str) -> Option<(Zeroizing<Vec<u8>>, usize)> {
         let o: Value = serde_json::from_str(text).ok()?;
         let field = |name: &str| -> Option<Zeroizing<Vec<u8>>> {
@@ -580,8 +576,7 @@ mod win {
         Some((key, n))
     }
 
-    /// `sealed` opened with the stored key `text` (the JSON
-    /// [Unprotect-ChatqPairMessage](src/phone.ps1) takes): the plain bytes.
+    /// `sealed` opened with the stored key `text` (its JSON): the plain bytes.
     /// It must be exactly as long as the modulus. Every failure is one text.
     pub fn open(text: &str, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
         decrypt(text, sealed).ok_or_else(|| NOT_OPENED.to_string())

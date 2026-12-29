@@ -1,8 +1,8 @@
 // The chats as the shell works them (K15 to K28, K51):
 // the list rebuilt from the snapshot, the index's pool, the search and the
-// pick ([chats]); the pick made ([target], the WPF console's `Select-ChatConsoleTarget`);
+// pick ([chats]); the pick made (the target);
 // the index read on a worker thread each time its file changes and brought up
-// to date on a thread of its own every 10 minutes ([index], `Update-ChatConsoleIndex`);
+// to date on a thread of its own every 10 minutes ([index]);
 // and the watcher's word under the queue. Everything that reads a file the
 // window's thread should not wait for - the index, a chat's transcript, the
 // queue's jobs - runs on a thread of its own and comes back through
@@ -28,7 +28,7 @@ use crate::model::{self as nv, eq, get, s};
 use crate::{clock, selflog, ui};
 
 /// How long the index's sync may run before it is given up on: far past what
-/// [Sync-ChatIndex](src/core.ps1) takes for thousands of transcripts, short of
+/// the sync takes for thousands of transcripts, short of
 /// forever.
 const SYNC_MAX: Duration = Duration::from_secs(600);
 
@@ -223,7 +223,7 @@ impl Shell {
         }
     }
 
-    /// The watcher's word under the queue, from the snapshot (`Update-ChatConsoleWatcher`):
+    /// The watcher's word under the queue, from the snapshot:
     /// the console follows no request of its own (D15), so none is being
     /// followed; the watcher is up where the header says it runs, and a job
     /// waits where the counts say one is queued or the header says it stopped.
@@ -287,7 +287,7 @@ impl Shell {
 
     // ---- K51: the index ----------------------------------------------------
 
-    /// The index looked at (`Update-ChatConsoleIndex`): read
+    /// The index looked at: read
     /// again when its file's stamp is not the pool's, a sync step that ran
     /// seen to its end, and one started when the file is old.
     fn index_tick(&self) {
@@ -376,8 +376,8 @@ impl Shell {
     }
 
     /// The index brought up to date on a thread of its own: [chat_index::sync] for
-    /// Claude's and Codex's chats, as Windows PowerShell 5.1's `Sync-ChatIndex`
-    /// writes the file (the edition whose `When` strings the pool reads). The
+    /// Claude's and Codex's chats, writing the file as the Windows PowerShell
+    /// 5.1 edition does (its `When` strings are the ones the pool reads). The
     /// other two homes are for its tombstone step alone. The file it wrote is
     /// found by the next pass's stamp.
     ///

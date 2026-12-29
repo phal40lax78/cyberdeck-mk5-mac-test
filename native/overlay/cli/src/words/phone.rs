@@ -1,4 +1,4 @@
-//! `phone-setup`: [Start-ChatqPhoneSetup](src/phone-setup.ps1), what
+//! `phone-setup`, what
 //! `chatnotify -Setup` does: the Settings window's Phone alerts pages in a
 //! process of its own. `opening`, `starting`, `already` or `failed` with why.
 

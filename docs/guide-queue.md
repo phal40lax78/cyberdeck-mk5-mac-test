@@ -192,7 +192,32 @@ taken like any other.
   for a hook that exits 2 and, under the native watcher, for one that
   answers JSON `permissionDecision: "deny"` too; the PowerShell watcher
   takes the JSON kind for a rule's.
-- **Not while the chat's own work is out.** A chat whose own process - a
+- <a id="into-a-chat-at-work"></a>**Into a chat at work.** A prompt for a
+  Claude chat that is open in VS Code or a terminal, and busy with a turn, an
+  agent or a background command, goes into the open chat at once. The chat
+  reads it between two of its steps, as a message from another session, and
+  does it in its own window: a permission it needs is asked there. The job
+  runs until that turn ends, which includes what the chat was doing already,
+  and its history says `sent into the open chat`. A small Haiku run passes
+  the prompt on, for well under a cent.
+  - **These wait for the chat instead,** as the next point says: a continue; a
+    job with a mode, model or effort of its own; a `/command`; a prompt that
+    names `CLAUDE.md`, `.claude` or `settings.json`, which a chat will not
+    change for another session; a chat on Haiku, which often leaves such a
+    message undone; a chat that bypasses permissions; one that
+    waits for your answer; one open twice, or with the name of another open
+    chat; and any chat of Codex, Antigravity or Copilot CLI, which have no way
+    in while a turn runs. So does every job under the PowerShell watcher.
+  - **A prompt that did not get in** goes back to waiting, once: the history
+    says why. One that may have got in is never sent again: the job is `needs
+    input`, or `failed` where the chat was closed or stopped in the turn.
+  - **The chat may still say no,** as it knows the prompt came through another
+    session. The job is `done` all the same: its reply says what it did.
+  - **Cancelling** the job stops the watching. The chat has the prompt and
+    goes on: stop it there.
+  - With `parallel` set to 1, other jobs wait until that turn ends.
+- **Not while the chat's own work is out.** Where the prompt cannot go into
+  the open chat, a chat whose own process - a
   VS Code tab, a terminal - still has an agent or a workflow it started
   waits, as a busy chat does: the work would wake the chat and write beside
   the run. So does one with a background command still running under its
@@ -306,7 +331,7 @@ refused, as Codex's limit is not read here, and so is an Antigravity one
 (`-New -Provider antigravity -WhenSpare` says "nothing queued"). The minutes are read from
 the line as typed, so a call from a splat or a wrapper has none to read
 and gets 30, and says so. Both watchers hold it alike
-([Get-ChatqSpareHold](../src/queue.ps1),
+(Get-ChatqSpareHold,
 [spare::hold](../native/crates/chatq-core/src/spare.rs)).
 
 ## The files a turn changed
@@ -321,7 +346,7 @@ For each turn, newest last: the time and the first line of the prompt,
 then each file it edited, by its path from the chat's folder, with the
 number of edits and `created` where a Write made it. A file a subagent
 changed is counted, in the turn that was current when it did, marked
-`(2 by subagent)` ([Get-ChatTurnChanges](../src/chatrm.ps1)). `-Since`
+`(2 by subagent)` (Get-ChatTurnChanges). `-Since`
 alone lists every turn since then. It reads the transcript's Edit,
 MultiEdit, Write and NotebookEdit calls that the tool did not refuse, so
 a file changed by a command - a Bash `sed`, a formatter, `git` - is not
@@ -342,7 +367,7 @@ cheap; once cold the whole of it is paid for again. The list is the
 chats still warm, soonest to run out first: the time left, which cache
 it is and the tokens in it, which a cold resume sends again; a chat at
 work is shown as that, with no countdown, and the cold ones are
-counted ([Get-ChatCacheState](../src/chatrm.ps1)). Read from the
+counted (Get-ChatCacheState). Read from the
 transcripts, so it is a good guess, not Claude's own clock. Claude only;
 `-Provider codex` says so.
 
@@ -404,8 +429,8 @@ or a copied file that has been changed there, the line naming the folder. Ignore
 the folder, and the line says how many. A folder deleted by hand is
 pruned. `chatqrm <n>` of a job that made one says its worktree stays.
 Both watchers do it alike
-([Initialize-ChatqWorktree](../src/queue.ps1),
-[Remove-ChatqWorktrees](../src/commands.ps1)). The list is
+(Initialize-ChatqWorktree,
+Remove-ChatqWorktrees). The list is
 `data/worktrees.json`.
 
 ## A checkpoint before the limit
@@ -446,8 +471,8 @@ the PATH, and refuses, changing nothing, where none is found. It says
 `checkpoint stays off` if the plugin cannot be installed. `-Checkpoint`
 goes alone, as `-Reserve` does. The setting is `usage.checkpoint` in
 `data/config.json`, its gate and told chats are under `data/checkpoint/`
-([Get-ChatqCheckpointNote](../src/queue.ps1),
-[Start-ChatqCheckpointHook](../src/ask.ps1)).
+(Get-ChatqCheckpointNote,
+Start-ChatqCheckpointHook).
 
 ## Usage by day
 
@@ -459,9 +484,9 @@ chatusage -Days 30 -ByProject -AllProjects
 The tokens spent each day: input, output, cache write, cache read and
 turns, with a total line, read from the Claude transcripts, subagents
 included, each message counted once
-([Get-ChatUsageHistory](../src/chatrm.ps1)). `-ByProject` gives a line per
+(Get-ChatUsageHistory). `-ByProject` gives a line per
 project folder instead. Counts read compact (`1.3k`,
-`2.4M`, [Format-ChatUsageCount](../src/chatrm.ps1)). Tokens only, no cost:
+`2.4M`, Format-ChatUsageCount). Tokens only, no cost:
 prices change, so multiply by the one you pay. Codex chats are not
 counted; `-Provider codex` says so.
 
@@ -476,7 +501,7 @@ The schedule is `2h` or `90m` (15 minutes or more), `daily 09:00`,
 `weekdays 09:00` or `mon,thu 09:00`, on the local clock. `-In` or `-At`
 set the first run. Each run that ends done or failed queues the next
 copy, the same prompt for the same chat
-([Add-ChatqRepeat](../src/commands.ps1)). A run that came late (the PC
+(Add-ChatqRepeat). A run that came late (the PC
 slept) queues one copy for the next slot, not one per slot missed.
 
 Cancelling a run, `chatqrm` on the waiting copy, or the chat going away
@@ -497,13 +522,13 @@ chatq 'card redesign' -Use review    # queue it
 
 A name is 1 to 40 letters, digits, `.`, `_` or `-`; case does not matter,
 and saving a name again overwrites it. They live in `data/prompts.json`
-([Get-ChatqSavedPrompts](../src/commands.ps1)). `-Use` goes wherever
+(Get-ChatqSavedPrompts). `-Use` goes wherever
 `-Prompt` does (`-New`, `-In`, `-At`, `-Every`), not with `-Prompt`
 itself, and Tab completes the names. A queued job keeps the text it was
 queued with, so saving the name again changes no job already waiting.
 A `-Every` series is the one exception: each repeat takes the saved
 prompt's current text while the name exists
-([Add-ChatqRepeat](../src/commands.ps1)).
+(Add-ChatqRepeat).
 
 ## When the limit is over
 
@@ -815,7 +840,7 @@ card, **Don't continue** in the console, **Don't continue** on the phone, or
   <title> (since 13:40) · <link>`, red for a major outage, grey for
   maintenance, yellow otherwise, one a provider. Nothing when all is
   well, when no overlay runs or it does not ask, or when its last reading
-  is over 10 minutes old ([Get-ChatqServiceStatus](../src/alerts.ps1), which
+  is over 10 minutes old (Get-ChatqServiceStatus, which
   asks no network: it reads the overlay's `data/overlay.json`).
   `chatdoctor` has the same as its `service status` line.
 - **Job numbers** start again at #1 once no open job holds one. A failed job

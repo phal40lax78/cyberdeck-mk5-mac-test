@@ -1,8 +1,7 @@
-//! native/vectors/ask-plugin.json: [chatq_core::askplugin] against
-//! src/ask.ps1's Get-ChatqAskHookPsLine, Get-ChatqAskHookCommand,
-//! Get-ChatqCheckpointHookCommand, Get-ChatqSaverHookCommand,
-//! Get-ChatqPluginWant, Get-ChatqAskPluginVersion and the files
-//! Write-ChatqAskPlugin writes, under both PowerShells (native/SPEC.md 5.5.3).
+//! native/vectors/ask-plugin.json: [chatq_core::askplugin] against the frozen
+//! answers of both PowerShells: the hooks' command lines, what the plugin
+//! should hold, its version and the files written for it (native/SPEC.md
+//! 5.5.3).
 //! The hooks' decision is the case's: native names input.exe, else
 //! PowerShell. The version is compared after its `<chatq version>-`.
 //!

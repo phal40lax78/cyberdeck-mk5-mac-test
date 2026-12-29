@@ -1,6 +1,5 @@
 //! chatcache: which Claude chats' prompt cache is still warm
-//! ([Get-ChatCacheState](src/chatrm.ps1) and Read-ChatCacheUsage, which stay
-//! as the oracle of native/vectors/cli-cache.json).
+//! (the oracle is native/vectors/cli-cache.json).
 
 use super::digest::{clip, leaf_of, live_status};
 use super::rows::{self, Ctx};
@@ -37,7 +36,7 @@ struct Usage {
     wrote_1h: bool,
 }
 
-/// [Read-ChatCacheUsage](src/chatrm.ps1): the last 512 KB, walked backwards.
+/// The cache use of a transcript: the last 512 KB, walked backwards.
 fn usage(ctx: &Ctx, path: &Path) -> Option<Usage> {
     let (text, whole) = rows::tail(path, 524_288, ctx.fl)?;
     let mut lines: Vec<&str> = text.split('\n').collect();
@@ -136,9 +135,8 @@ pub struct Chat {
     pub tokens: Option<i64>,
 }
 
-/// [Get-ChatCacheState](src/chatrm.ps1) over the last 24 hours; `busy` is the
-/// ids, in lower case, of the sessions at work. Busy, then warm by the time
-/// left, then cold.
+/// The caches over the last 24 hours; `busy` is the ids, in lower case, of the
+/// sessions at work. Busy, then warm by the time left, then cold.
 pub fn state(ctx: &Ctx, rows: Vec<IndexRow>, all: bool, busy: &HashSet<String>) -> Vec<Chat> {
     let mut chats: Vec<Chat> = rows::select_in_project(ctx, rows, all)
         .into_iter()

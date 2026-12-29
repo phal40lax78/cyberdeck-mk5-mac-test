@@ -74,3 +74,30 @@ fn foreground_takes_the_watchers_lock() {
     drop(chatq_core::fsx::try_lock(&data.join("watcher.lock")).unwrap());
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// The words the loop starts its own program with, which here is this exe.
+#[test]
+fn a_live_runs_words_are_the_watchers() {
+    let dir = std::env::temp_dir().join(format!("chatq-live-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let msg = dir.join("j1.json");
+    std::fs::write(&msg, r#"{"the":"answer"}"#).unwrap();
+    let exe = |word: &str| {
+        Command::new(env!("CARGO_BIN_EXE_chatq-cli"))
+            .arg(word)
+            .env("CHATQ_LIVE_MSG", &msg)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+    let got = exe("live-hook");
+    assert_eq!(got.status.code(), Some(0));
+    let said = String::from_utf8_lossy(&got.stdout);
+    assert_eq!(said.trim(), r#"{"the":"answer"}"#);
+    // no arguments: the watcher's own usage code, with nothing of a request said
+    let got = exe("live-run");
+    assert_eq!(got.status.code(), Some(64));
+    assert!(got.stdout.is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}

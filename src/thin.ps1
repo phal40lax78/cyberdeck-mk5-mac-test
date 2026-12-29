@@ -145,6 +145,159 @@ function Get-ChatCliCompletion {
     }
 }
 
+function Get-ChatqWidth {
+    $w = 0
+    try { $w = $Host.UI.RawUI.WindowSize.Width } catch {}
+    if (-not $w -or $w -lt 40) { $w = 100 }
+    return $w
+}
+
+function Get-ChatqCultureArg {
+    # this shell's culture as chatqd's --culture takes it (native/SPEC.md 2.11)
+    $ci = [System.Globalization.CultureInfo]::CurrentCulture
+    $cj = [ordered]@{ name = $ci.Name; timeSep = $ci.DateTimeFormat.TimeSeparator; groupSep = $ci.NumberFormat.NumberGroupSeparator
+        groupSizes = @($ci.NumberFormat.NumberGroupSizes) } | ConvertTo-Json -Compress
+    return [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($cj)).TrimEnd('=').Replace('+', '-').Replace('/', '_')
+}
+
+function Get-ChatqLoaderVersion {
+    # The version of the scripts a launch starts: the loader on disk, read
+    # as extension/setup.js readVersion and launch.rs read_loader_version
+    # read it (latin1, the first line that begins with it, after CR or LF).
+    # Not this process's $script:ChatVersion, which a shell or a watcher
+    # loaded before an update and keeps: its restart would pick the old
+    # bin/ folder, or none, for the new scripts. $null when it cannot be read.
+    param([string]$Path)
+    if (-not $Path) { return $null }
+    try { $t = [System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::GetEncoding(28591)) }
+    catch { return $null }
+    $m = [regex]::Match($t, '(?<![^\r\n])\$script:ChatVersion = ''(\d+\.\d+\.\d+)''')
+    if ($m.Success) { return $m.Groups[1].Value }
+    return $null
+}
+
+function Resolve-ChatqWhenSpare {
+    # chatq -WhenSpare [<minutes>]: the minutes, and -Target without them.
+    # -WhenSpare is a switch - PowerShell has no option with an optional
+    # value - so a number typed after it has been taken for a word of the
+    # chat's title. -Line is the command as typed ($MyInvocation.Line) and
+    # -Offset where it starts ($MyInvocation.OffsetInLine): the line is parsed,
+    # the chatq command with a -WhenSpare in it found (the name or any
+    # unambiguous start of it, as PowerShell binds it, so -WhenS too), and a
+    # whole number right after the switch is the minutes - taken out of
+    # -Target at the place it holds there, wherever in the title it stands.
+    # -Parameters: chatq's parameter table (Get-Command chatq).Parameters,
+    # which says which parameters take a value. A call that gives no minutes
+    # is the default, 30; one whose line cannot be read (a splat, a wrapper)
+    # has Note set and is the default too; a number that is there but cannot
+    # be told from the title is Error - never a title with the minutes in it.
+    # Returns @{ Minutes; Target; Error; Note }; Error also for minutes
+    # outside 5 to 120. Pure.
+    param([string[]]$Target, [string]$Line, [int]$Offset = 0, $Parameters)
+    $words = @($Target | Where-Object { $_ -ne $null })
+    $minutes = $script:ChatqSpareDefault
+    $err = $null
+    $note = $null
+    if ($null -eq $Parameters) { $Parameters = (Get-Command chatq -CommandType Function).Parameters }
+    $names = @($Parameters.Keys)
+    # the parameter a typed name binds to: itself, else the one it starts
+    $resolve = {
+        param([string]$n)
+        $hit = @($names | Where-Object { $_ -eq $n })
+        if (-not $hit.Count) { $hit = @($names | Where-Object { $_.StartsWith($n, [System.StringComparison]::OrdinalIgnoreCase) }) }
+        if ($hit.Count -eq 1) { return [string]$hit[0] }
+        return $null
+    }
+    $cmds = @()
+    if ($Line) {
+        $tokens = $null; $perrs = $null
+        $tree = [System.Management.Automation.Language.Parser]::ParseInput($Line, [ref]$tokens, [ref]$perrs)
+        $cmds = @($tree.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] }, $true) | Where-Object {
+                @($_.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] -and (& $resolve $_.ParameterName) -eq 'WhenSpare' }).Count })
+        # more than one command on the line with the switch: the one that is
+        # running starts where the shell says
+        if ($cmds.Count -gt 1 -and $Offset -gt 0) { $cmds = @($cmds | Where-Object { $_.Extent.StartColumnNumber -eq $Offset }) }
+    }
+    if ($cmds.Count -ne 1) {
+        if ($cmds.Count -gt 1) { $err = '-WhenSpare is on more than one command in this line - one chatq to a line, then' }
+        else { $note = "-WhenSpare gave no minutes to read from this call - $($script:ChatqSpareDefault) used" }
+        return @{ Minutes = $minutes; Target = $words; Error = $err; Note = $note }
+    }
+    $els = @($cmds[0].CommandElements)
+    # the words of the title the line gives, counted ahead of the number and
+    # after it; a word that is not a plain constant ($title, a call) counts
+    # for sure only once the number is out of the way
+    $ahead = 0; $aheadKnown = $true; $behind = 0; $behindKnown = $true
+    $digits = $null
+    for ($i = 1; $i -lt $els.Count; $i++) {
+        $e = $els[$i]
+        if ($e -is [System.Management.Automation.Language.CommandParameterAst]) {
+            $p = & $resolve $e.ParameterName
+            if (-not $p) { if ($digits) { $behindKnown = $false } else { $aheadKnown = $false }; continue }
+            if ($p -eq 'WhenSpare' -and -not $digits) {
+                $nx = if ($i + 1 -lt $els.Count) { $els[$i + 1] }
+                if ($nx -is [System.Management.Automation.Language.ConstantExpressionAst]) {
+                    $txt = if ($nx -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $nx.Value } else { $nx.Extent.Text }
+                    # [0-9], not \d: \d takes other scripts' digits, which [int] refuses
+                    if ($txt -match '^[0-9]{1,6}$') { $digits = $txt; $i++; continue }
+                }
+                break
+            }
+            # a switch, or -Name:value, takes no word after it; any other does
+            if ($null -eq $e.Argument -and -not $Parameters[$p].SwitchParameter) { $i++ }
+            continue
+        }
+        $n = if ($e -is [System.Management.Automation.Language.ConstantExpressionAst]) { 1 }
+        elseif ($e -is [System.Management.Automation.Language.ArrayLiteralAst] -and
+            @($e.Elements | Where-Object { $_ -isnot [System.Management.Automation.Language.ConstantExpressionAst] }).Count -eq 0) { $e.Elements.Count }
+        else { -1 }
+        if ($digits) { if ($n -lt 0) { $behindKnown = $false } else { $behind += $n } }
+        else { if ($n -lt 0) { $aheadKnown = $false } else { $ahead += $n } }
+    }
+    if ($digits) {
+        $minutes = [int]$digits
+        # its place is counted from the front, or - with nothing after it -
+        # it is the last word; either way the word has to be the number
+        $at = if ($aheadKnown -and $ahead -lt $words.Count -and $words[$ahead] -eq $digits) { $ahead }
+        elseif ($behindKnown -and $behind -eq 0 -and $words.Count -and $words[-1] -eq $digits) { $words.Count - 1 }
+        else { -1 }
+        if ($at -ge 0) { $words = @(for ($i = 0; $i -lt $words.Count; $i++) { if ($i -ne $at) { $words[$i] } }) }
+        else { $err = "-WhenSpare $digits - which word of the title it is cannot be told from this line; put -WhenSpare $digits after the title and the other options" }
+    }
+    if (-not $err -and ($minutes -lt 5 -or $minutes -gt 120)) { $err = "-WhenSpare takes 5 to 120 minutes ($($script:ChatqSpareDefault) when you give none)" }
+    return @{ Minutes = $minutes; Target = $words; Error = $err; Note = $note }
+}
+
+function Write-ChatqCheatSheet {
+    Write-Host ''
+    Write-Host '  chatq <title> [-Prompt s]   queue a prompt for that chat (no -Prompt: editor)' -ForegroundColor Cyan
+    Write-Host '  chatq <title> -Prompt s -Every 2h|daily 09:00|weekdays 09:00|mon,thu 09:00  repeat it on a schedule' -ForegroundColor Cyan
+    Write-Host '  chatq <title> -Prompt s -WhenSpare [30]  run it only in the last 30 min (5-120) of the 5h window, if quota is left' -ForegroundColor Cyan
+    Write-Host '  chatq <title> -Continue     queue "continue" for a chat the limit cut off' -ForegroundColor Cyan
+    Write-Host '  chatq -New <folder> [<name>] [-Prompt s]  queue a prompt for a new chat there (. = this folder)' -ForegroundColor Cyan
+    Write-Host '  chatq -New <folder> -Worktree [-Prompt s]  a new chat on a branch of its own, in a worktree beside the repo' -ForegroundColor Cyan
+    Write-Host '  chatq [<title>] -AutoContinue ask|on|off|never  what the limit cuts off: ask, continue by itself, or leave' -ForegroundColor Cyan
+    Write-Host '  chatq -Reserve 5h=20,week=15|off  keep that % of the usage windows free for you: queued jobs wait' -ForegroundColor Cyan
+    Write-Host '  chatq -Checkpoint 90|off    near the usage limit, chats at work write a handoff note the continue quotes' -ForegroundColor Cyan
+    Write-Host '  chatq <n>                   open queued prompt n' -ForegroundColor Cyan
+    Write-Host '  chatqlist [-Board]          the queue; -Board = live board in VS Code' -ForegroundColor Cyan
+    Write-Host '  chatqrm <n> [-Force]        drop a job; -Force cancels a running one' -ForegroundColor Cyan
+    Write-Host '  chatqrm -Worktrees          remove the clean worktrees of finished jobs' -ForegroundColor Cyan
+    Write-Host '  chatqrun [<n>] [-Now]       requeue n / stop waiting and try now' -ForegroundColor Cyan
+    Write-Host '  chatqlog <n>                what a run did' -ForegroundColor Cyan
+    Write-Host '  chatnotify                  alerts: toast here, Join or ntfy on the phone' -ForegroundColor Cyan
+    Write-Host '  cyberdeck                       every open chat, the queue and usage, always on top' -ForegroundColor Cyan
+    Write-Host '  chatconsole                 all of the above in a window: write, drop files, new chats' -ForegroundColor Cyan
+    Write-Host ''
+    Write-Host '  -WhatIf shows the pick only   -Mode auto|acceptEdits|...   -At 13:00 / -In 2h' -ForegroundColor DarkGray
+    Write-Host '  -Sandbox read-only|workspace-write|danger-full-access   a Codex chat''s, in place of -Mode' -ForegroundColor DarkGray
+    Write-Host '  -Attach a.png, spec.pdf / -Paste   send files, a screenshot or the clipboard with it' -ForegroundColor DarkGray
+    Write-Host '  Tab fills in a title from any part of it, like chatrm: chatq card red<Tab>' -ForegroundColor DarkGray
+    Write-Host '  chat = every command, find and delete included' -ForegroundColor DarkGray
+    $stamp = Get-ChatBuildStamp
+    Write-Host "  Cyberdeck Mk.5 $script:ChatVersion$(if ($stamp) { " ($stamp)" }) $($script:ChatqDot) $script:ChatqScriptPath" -ForegroundColor DarkGray
+}
+
 function chatqlog {
     <#
     .SYNOPSIS

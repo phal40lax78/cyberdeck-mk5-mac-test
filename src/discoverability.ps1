@@ -1,19 +1,40 @@
 # Cyberdeck Mk.5, src/discoverability.ps1: dot-sourced by Chat-Session-Agent-Mk5.ps1
 # in its turn, never on its own - see the list there.
 
-#region discoverability -------------------------------------------------------
+# The tool's folders and system, set as this part loads: the two parts after
+# shell.ps1 read them. This file stays pure ASCII: Windows PowerShell 5.1 reads
+# a .ps1 without a BOM in the ANSI code page - 949 on a Korean machine - so a
+# literal middle dot or Hangul in a string is mangled before a line of it runs.
+$script:ChatClaudeHome = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME '.claude' }
+$script:ChatCodexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
+# $IsMacOS exists only on pwsh 6+. On 5.1 it is undefined, and under StrictMode
+# reading an undefined variable throws outright rather than yielding $false -
+# this file is dot-sourced into whatever session the user already has, so it
+# cannot assume strict mode is off. Get-Variable answers without touching it.
+$script:ChatIsMac = [bool](Get-Variable -Name IsMacOS -ValueOnly -EA SilentlyContinue)
+$script:ChatqIsWindows = [System.Environment]::OSVersion.Platform -eq 'Win32NT'
+# the bin/ folder's name, not the compiled triple: both slices of the Mac's
+# universal binary say universal-apple-darwin. None on Linux: no program of
+# this tool runs there.
+$script:ChatqNativeTarget = if ($script:ChatqIsWindows) { 'x86_64-pc-windows-msvc' } elseif ($script:ChatIsMac) { 'universal-apple-darwin' } else { $null }
+$script:ChatIndexPath = Join-Path (Join-Path $script:ChatRoot 'data') 'chat-index.csv'
+$script:ChatTombPath = Join-Path (Join-Path $script:ChatRoot 'data') 'rewritten.txt'
+$script:ChatqScriptPath = $script:ChatScriptPath
+$script:ChatqDot = [string][char]0x00B7
+$script:ChatqSpareDefault = 30       # minutes, what -WhenSpare alone means
+# tests: where the VS Code extensions are looked for in place of $HOME, which
+# a test cannot move
+$script:ChatqExtHomeSeam = $null
+$script:ChatGhostWatcher = $null
+$script:ChatNoIndex = $false
+# kept across a second load: Get-ChatArrowWas needs what the first recorded
+$script:ChatArrowWas = $ExecutionContext.SessionState.PSVariable.GetValue('ChatArrowWas')
+if ($script:ChatArrowWas -isnot [hashtable]) { $script:ChatArrowWas = @{} }
+# set by the tests: a FileSystemWatcher event firing between their statements
+# would delete fixtures out from under them
+$script:ChatNoGhostWatch = $false
 
-function Compare-ChatVersion {
-    # -1 A older, 0 same, 1 A newer, $null if either side will not parse.
-    # $null is not "equal" - a stamp written by hand, or by some future format,
-    # has to read as a change rather than silently as "unchanged".
-    param([string]$A, [string]$B)
-    $pa = $null
-    $pb = $null
-    if (-not [version]::TryParse($A, [ref]$pa)) { return $null }
-    if (-not [version]::TryParse($B, [ref]$pb)) { return $null }
-    return $pa.CompareTo($pb)
-}
+#region discoverability -------------------------------------------------------
 
 function Get-ChatBuildStamp {
     <#
@@ -347,8 +368,8 @@ function Test-ChatProfileLine {
 function Get-ChatExtensionInstalled {
     # The VS Code extension's folders still installed, as full paths: this
     # ID's and the one before 0.11.20 (extension/setup.js RENAMED_FROM),
-    # each <id>-<version>[-<platform>], in every editor's extensions folder
-    # Find-ChatqBundledExe looks in. Either one's next window puts the
+    # each <id>-<version>[-<platform>], in every editor's extensions folder.
+    # Either one's next window puts the
     # scripts back in the tool folder and starts the overlay. A folder VS
     # Code has uninstalled stays until its next start, named in .obsolete
     # meanwhile, and one it is deleting ends .vsctmp: neither counts.
@@ -591,51 +612,6 @@ Register-ArgumentCompleter -CommandName chatfind, chatdigest, chatrm, chatarchiv
     }
 }
 
-function Get-ChatCells {
-    # width in console cells, not characters: Hangul and CJK draw two cells
-    # each, so String.Length leaves a column of Korean titles ragged
-    param([string]$Text)
-    $n = 0
-    foreach ($c in $Text.ToCharArray()) {
-        $u = [int]$c
-        if (($u -ge 0x1100 -and $u -le 0x115F) -or ($u -ge 0x2E80 -and $u -le 0x303E) -or
-            ($u -ge 0x3041 -and $u -le 0x33FF) -or ($u -ge 0x3400 -and $u -le 0x4DBF) -or
-            ($u -ge 0x4E00 -and $u -le 0x9FFF) -or ($u -ge 0xA000 -and $u -le 0xA4CF) -or
-            ($u -ge 0xAC00 -and $u -le 0xD7A3) -or ($u -ge 0xF900 -and $u -le 0xFAFF) -or
-            ($u -ge 0xFE30 -and $u -le 0xFE6F) -or ($u -ge 0xFF00 -and $u -le 0xFF60) -or
-            ($u -ge 0xFFE0 -and $u -le 0xFFE6)) { $n += 2 } else { $n++ }
-    }
-    return $n
-}
-
-function Format-ChatCell {
-    # clip to exactly $Cells console cells, padding short text out to the same
-    # unless -NoPad, which callers use when they are joining pieces themselves
-    param([string]$Text, [int]$Cells, [switch]$NoPad)
-    # a narrow terminal can hand in zero or less, and ' ' * -1 throws
-    if ($Cells -le 0) { return '' }
-    $w = Get-ChatCells $Text
-    if ($w -le $Cells) {
-        if ($NoPad) { return $Text }
-        return $Text + (' ' * ($Cells - $w))
-    }
-    # three ASCII dots, not U+2026: the ellipsis and the middle dot draw two
-    # cells wide in a CP949 console, which throws off every in-place redraw
-    if ($Cells -le 3) { return '.' * $Cells }
-    # one character at a time rather than re-measuring a growing prefix
-    $len = 0
-    $used = 0
-    while ($len -lt $Text.Length) {
-        $cw = Get-ChatCells $Text.Substring($len, 1)
-        if ($used + $cw -gt $Cells - 3) { break }
-        $used += $cw
-        $len++
-    }
-    $out = $Text.Substring(0, $len) + '...'
-    if ($NoPad) { return $out }
-    return $out + (' ' * [Math]::Max(0, $Cells - $used - 3))
-}
-
 $script:ChatTitleCompleter = {
     # One completer for chatrm, chatarchive, chatfind and chatq. All five
     # parameters, because the last one - the switches already typed - is how
@@ -675,6 +651,24 @@ Register-ArgumentCompleter -CommandName chatprompts -ParameterName Remove -Scrip
 # never gets a keystroke. Rewriting the buffer needs no keyboard at all.
 
 $script:ChatCycle = $null
+
+# What Format-ChatPickTail writes, anchored, so Enter can take it back off.
+# It has to come off: "#1/3" alone was a comment and harmless to leave, but
+# "(5d)" in front of it is not - PowerShell would run it as an expression.
+$script:ChatTailPattern = '\s*(\([^)]*\))?\s*#\d+/\d+\s*$'
+# The same tail with more typed after it. Narrow on purpose - only an age as
+# the list writes it - so text in a prompt is never mistaken for one.
+$script:ChatMidTailPattern = '\s(?:\((?:now|\d+(?:mo|m|h|d|y))\)\s)?#\d+/\d+(?=\s)'
+
+function Format-ChatPickTail {
+    # The decoration every path shares: the age, then where you are in the run.
+    # Tab puts this straight into the command line, so Enter strips it again
+    # before running - see the Enter handler.
+    param([string]$Age, [int]$Index, [int]$Count)
+    $t = ''
+    if ($Age) { $t = " ($Age)" }
+    return "$t #$Index/$Count"
+}
 
 function Get-ChatCycleRows {
     # The cycler's candidates, chatq-cli's (`complete cycle`): CompletionText

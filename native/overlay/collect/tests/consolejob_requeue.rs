@@ -1,5 +1,5 @@
-//! native/vectors/overlay-consolejob-requeue.json
-//! (tests/vectors/overlay-consolejob-requeue.ps1): the Requeue button of the
+//! native/vectors/overlay-consolejob-requeue.json:
+//! the Requeue button of the
 //! Slint console's details pane answered by the console itself
 //! ([chatq_overlay_collect::consolejob::answer], act requeue) against
 //! Invoke-ChatOverlayConsoleJob, under both flavours: the words, tone, done

@@ -1,9 +1,8 @@
 //! A run through the Antigravity sidebar's hub, what `chatqd hub-run` does:
 //! one prompt into a chat the hub has, written as agy -p
 //! --output-format stream-json writes a run - init, one step_update per
-//! planner reply, result - so the watcher reads it as it reads agy. Ports
-//! [Invoke-ChatAgyHubRun](src/agyhub.ps1) and
-//! [Invoke-ChatAgyHubCancel](src/agyhub.ps1). The hub, the clock, the note
+//! planner reply, result - so the watcher reads it as it reads agy: the run, and
+//! its cancel. The hub, the clock, the note
 //! and stdout are [HubIo]'s, so a vector scripts all four.
 //!
 //! Never sent twice: the prompt goes in one call, and nothing after it sends

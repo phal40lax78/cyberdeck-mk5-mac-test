@@ -1,11 +1,10 @@
-//! [Save-ChatArchive](src/chatrm.ps1) of a Claude chat. On the archive's own
+//! The archive of a Claude chat. On the archive's own
 //! volume the manifest is written first and the files are then renamed into
 //! `archive/claude/<id>`, the transcript first: nothing is copied, nothing is
 //! deleted, and a late append goes along. On another volume they are copied,
 //! compared and flushed, and the originals go to the Recycle Bin. A kill at
 //! any step leaves every byte in the home or the archive, for the next
-//! archive or `chatrestore` to put
-//! right. PowerShell writes the manifest last.
+//! archive or `chatrestore` to put right.
 
 use super::{Cx, guard, leftovers, store};
 use chatq_core::json::{get, ieq};
@@ -233,8 +232,8 @@ struct Source {
 
 impl Source {
     fn item(&self, transcript: bool) -> Value {
-        // `files\` on every system, as PowerShell's manifest says, whose
-        // Join-Path reads it anywhere; off Windows a `\` in a path we join is
+        // `files\` on every system, as the manifest writes it, and its
+        // readers take it anywhere; off Windows a `\` in a path we join is
         // part of the file's name
         json!({ "from": self.from.to_string_lossy(),
             "stored": format!("files\\{}", self.leaf), "transcript": transcript })

@@ -3,8 +3,8 @@
 //! native/vectors/overlay-says.json.
 //!
 //! Codes 22 and 23 are the native chip's alone (a console of the overlay's
-//! own), and so is 28 (the chat's terminal shown): PowerShell has no twin,
-//! and the vector has none.
+//! own), and so is 28 (the chat's terminal shown): the frozen vector has
+//! none.
 
 /// What the phone is told when the open could not be run, or ended with a
 /// code that is none of an open's own.
@@ -12,10 +12,8 @@ pub const COULD_NOT_OPEN: &str = "could not open it - data/logs/watcher.log at t
 
 /// The phone's answer for `open`, by the exit code of
 /// `chatq-overlay.exe --open-chat` (None: not started, or not ended in
-/// time): whether it opened, and the words, as
-/// [Invoke-ChatqPhoneChatAct](src/phone-board.ps1) has them for
-/// Show-ChatFresh's code. 1, 2, 64 and 101 are the exe's alone and say it
-/// could not be opened, PowerShell's words for a throw.
+/// time): whether it opened, and the words ([open_balloon]'s). 1, 2, 64 and
+/// 101 are the exe's alone and say it could not be opened.
 pub fn open_answer(code: Option<i32>) -> (bool, String) {
     match code {
         None | Some(1 | 2 | 64 | 101) => (false, COULD_NOT_OPEN.into()),
@@ -32,9 +30,8 @@ pub fn is_open_end(code: i32) -> bool {
     matches!(code, 0 | 10 | 15 | 16 | 20..=23 | 25 | 26 | 28 | 30 | 40..=43 | 50)
 }
 
-/// [Get-ChatOverlayOpenBalloon](src/overlay-host.ps1): what the tray says
-/// when an open ends, by its child's exit code; None for 0, and for 28, whose
-/// terminal is in front of the user.
+/// What the tray says when an open ends, by its child's exit code; None for
+/// 0, and for 28, whose terminal is in front of the user.
 pub fn open_balloon(code: i32) -> Option<String> {
     let t = match code {
         0 | 28 => return None,

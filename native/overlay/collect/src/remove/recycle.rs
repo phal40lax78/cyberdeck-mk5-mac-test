@@ -1,7 +1,6 @@
 //! A chat's files into the Recycle Bin or the Mac's Trash, from where the
 //! file manager puts them back: for the overlay's and the phone's delete
-//! ([super]) and, through `chatq-overlay --recycle`, the shell's
-//! [Remove-ChatSession](src/chatrm.ps1).
+//! ([super]) and `chatq-overlay --recycle`.
 //!
 //! What cannot go there stays: a link, a path too long for the shell, a
 //! drive with no bin or with the bin off, a volume with no Trash. Off

@@ -1,5 +1,5 @@
-//! native/vectors/overlay-live-alert.json
-//! (tests/vectors/overlay-live-alert.ps1): one alert about a chat you run
+//! native/vectors/overlay-live-alert.json:
+//! one alert about a chat you run
 //! yourself, as the PowerShell step sends it and the host does itself
 //! ([chatq_overlay_collect::phonesteps::live_alert]).
 //!

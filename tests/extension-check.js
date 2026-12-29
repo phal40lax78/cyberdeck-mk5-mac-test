@@ -479,7 +479,7 @@ check('watch: the page - a policy that loads nothing and runs only its own nonce
     page.includes('api.setState({jobId:"job\\u003c/script>"})') && (page.match(/<\/script>/g) || []).length === 1 &&
     page.includes('api.postMessage({type:"ready"})'), page.slice(0, 300));
 check('watch: times as the panel says them', wv.fmtDur(45000) === '45 s' && wv.fmtDur(372000) === '6m 12s' && wv.fmtDur(3840000) === '1h 04m' && wv.hhmm('') === '');
-// a retry appends to the same log (Invoke-ChatqProcess opens it to append),
+// a retry appends to the same log (the watcher opens it to append),
 // and an attempt cut off - cancelled, its watcher gone - wrote no result
 const wTu = (id) => JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name: 'Bash', input: { command: 'npm test' } }] } });
 const wInit = JSON.stringify({ type: 'system', subtype: 'init', model: 'm' });
@@ -728,7 +728,7 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
         calls.join() === 'ask' && newButtons.join() === '0', calls.join() + ' ' + newButtons.join());
 
     // two requests inside one poll: the newest is the file, the one before it
-    // under earlier (Save-ChatRequest) - each taken once, oldest first
+    // under earlier - each taken once, oldest first
     const del = (id, title, x) => Object.assign({ id, kind: 'deleted', title, busy: false, cwd: path.resolve('/work/projA'), at: new Date().toISOString() }, x);
     const saidDel = [];
     stub.window.showInformationMessage = async (m) => { calls.push('ask'); saidDel.push(m); };
@@ -3915,8 +3915,8 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
     ext._procIo = realProcIo;
 
     // --- the queue, in the status bar ------------------------------------------
-    // data/ of a tool folder of the sandbox's own: job files as New-ChatqJobSlot
-    // names them, data/state.json as Save-ChatqWatchState writes it
+    // data/ of a tool folder of the sandbox's own: job files and
+    // data/state.json as the tool names and writes them
     const qTool = path.join(pk, 'qtool'), qData = path.join(qTool, 'data');
     cfgVals['chatManager.folder'] = qTool;
     fs.rmSync(qTool, { recursive: true, force: true });
@@ -4005,8 +4005,8 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
     check('queue: a wait of no time in the board\'s words - and the tooltip promises no send time',
         qtw.text === '$(clock) 1' + dotSp + 'waits for you to leave its tab' && /waits for you to leave its tab/.test(qtw.tooltip) && !/sends at/.test(qtw.tooltip),
         qtw.text + ' | ' + qtw.tooltip);
-    // a Codex lane's outage is Codex's, never Claude's - as Get-ChatqEta
-    // says it on the board and in chatqlist; both down, both named
+    // a Codex lane's outage is Codex's, never Claude's - as the board and
+    // chatqlist say it; both down, both named
     const qcx = qn([{ state: 'queued', provider: 'codex' }], { codex: { type: 'overloaded' } });
     const qcxh = qn([{ state: 'queued', provider: 'codex', home: '/c2' }], { 'codex|/c2': { type: 'overloaded' } });
     const qboth = qn([{ state: 'queued', provider: 'codex' }, { state: 'queued', provider: 'claude' }], { codex: { type: 'overloaded' }, claude: { type: 'overloaded' } });
@@ -4344,9 +4344,8 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
         aliveSet.add(RUNNER);
         const jobF = path.join(rdata, 'queue', JOB + '.json'), logF = path.join(rdata, 'logs', JOB + '.jsonl');
         let rsN = 0;
-        // handoverId as Write-ChatRunState (src/chatrm.ps1) gives it: a
-        // handover's own id, else null unless the write passes the one
-        // before it
+        // handoverId as chatq gives it: a handover's own id, else null unless
+        // the write passes the one before it
         const putRs = (x) => {
             const id = 'rs-' + (++rsN);
             const o = Object.assign({ id, kind: 'prompt', phase: 'handover', jobId: JOB, seq: 15,
@@ -5066,7 +5065,7 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
             const jobF2 = path.join(rdata, 'queue', JOB2 + '.json'), rsDirT = path.join(rdata, 'run-states');
             const iso = (ms) => new Date(ms).toISOString();
             const putJob2 = (x) => putJob(Object.assign({ seq: 17, sessionId: SID2x, title: 'U' }, x), JOB2);
-            // as Write-ChatRunState writes: the job's own file, and the slot unless slot is false
+            // as chatq writes it: the job's own file, and the slot unless slot is false
             const putRsOf = (jobId, x, slot) => {
                 const id = 'rs-' + (++rsN), two = jobId === JOB2;
                 const o = Object.assign({ id, kind: 'prompt', phase: 'running', jobId, seq: two ? 17 : 15, provider: 'claude', sessionId: two ? SID2x : SID, title: two ? 'U' : 'T',
@@ -7379,7 +7378,7 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
         bj._svgImages('![a](x/demo.svg) ![b](y.png) [c](z.svg) <img alt="w" src="w.SVG">').join() === 'x/demo.svg,w.SVG');
     const realLoader = fs.readFileSync(path.join(__dirname, '..', su.LOADER), 'latin1');
     const realParts = bj._partsOf(realLoader);
-    check('build: the real loader lists 21 parts, each one in src/', realParts.length === 21 &&
+    check('build: the real loader lists 3 parts, each one in src/', realParts.join() === 'shell,discoverability,thin' &&
         realParts.every(p => fs.existsSync(path.join(__dirname, '..', 'src', p + '.ps1'))), realParts.join());
     // the VSIX once left out a script a native window starts by path (the
     // loader does not load it): a script in src/ that is neither a loader part
@@ -9518,7 +9517,7 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
         await sk.exportPack(skCtx);
         const stSave = dialogs.find(d => d[0] === 'save')[1];
         check('skins: the Default row asks for a new pack - its own title and my-pack.zip - and a starter says its name and id, with Import it, Pack format and Show in folder',
-            stSave.title === 'Export Default as a new pack - the file name is its name' && stSave.defaultUri.fsPath === path.join(require('os').homedir(), 'my-pack.zip') &&
+            stSave.title === 'Export Sparky as a new pack - the file name is its name' && stSave.defaultUri.fsPath === path.join(require('os').homedir(), 'my-pack.zip') &&
             msgs[0].m === 'Saved ' + out + ': a new pack, "My Pack" (id my-pack), from the built-in Default. Import it to wear it, then edit it in ' + skSkins +
                 '\\my-pack\\ - Pack format says what each file is.' && msgs[0].b.join() === 'Import it,Pack format,Show in folder', msgs[0].m);
         check('skins: Show in folder reveals the zip',

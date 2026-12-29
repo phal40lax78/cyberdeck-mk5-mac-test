@@ -54,6 +54,7 @@ pub mod jsonraw;
 pub mod lane;
 pub mod launch;
 pub mod live;
+pub mod livesend;
 pub mod log;
 pub mod movedon;
 pub mod openwords;

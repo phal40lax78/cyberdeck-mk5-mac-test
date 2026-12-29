@@ -6,9 +6,9 @@ use chatq_core::log::add_alert_line;
 use chatq_core::paths::Paths;
 use chatq_core::time::{Instant, Zone};
 
-/// The `try` in [Send-ChatqAlert](src/alerts.ps1) that writes
-/// `<local o>\t<event>\t<text, \s+ as one space>` to data/logs/alerts.log
-/// and swallows any error: a log that cannot be written never stops an alert.
+/// Writes `<local o>\t<event>\t<text, \s+ as one space>` to
+/// data/logs/alerts.log and swallows any error: a log that cannot be written
+/// never stops an alert.
 pub fn write(paths: &Paths, event: &str, text: &str, now: Instant, zone: Zone) {
     let _ = add_alert_line(&paths.log_dir(), event, text, now, zone);
 }

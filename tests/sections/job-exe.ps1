@@ -19,7 +19,6 @@ foreach ($n in 'ChatRoot', 'ChatqData', 'ChatqQueueDir', 'ChatqLogDir', 'ChatqSe
 $jxEnv = @{ Editor = $env:CHATQ_EDITOR; Clip = $env:CHATQ_CLI_CLIPBOARD; Engine = $env:CHATQ_ENGINE_JOBS; Stop = $env:CHATQ_CLI_TEST_STOP }
 # what chatq's PowerShell writer left for each case, before it was removed
 $jxFrozen = (Read-ChatqJson (Join-Path $root 'tests\vectors\job-exe-ps.json')).cases
-$jxWatch = ${function:Start-ChatqWatcher}
 $jxMade = [System.Collections.Generic.List[string]]::new()
 
 function Clear-JxQueue { Remove-Item -LiteralPath $script:ChatqQueueDir -Recurse -Force -EA SilentlyContinue }
@@ -117,7 +116,6 @@ try {
     $script:ChatqStatePath = Join-Path $script:ChatqData 'state.json'
     Remove-Item env:CHATQ_ENGINE_JOBS -EA SilentlyContinue
     Remove-Item env:CHATQ_CLI_CLIPBOARD, env:CHATQ_CLI_TEST_STOP -EA SilentlyContinue
-    ${function:Start-ChatqWatcher} = { param([string]$Wake) $true }
 
     # a chat with no title record, no sandbox and no model known, in a folder
     # with Hangul and a space; and one renamed by hand
@@ -137,7 +135,7 @@ try {
     New-JxChat $jxPlain
     New-JxChat $jxNamed 'named by hand'
     foreach ($id in $jxPlain, $jxNamed, $idCard) { Set-ChatqHeldTitleMark $id 'phone chat' }
-    $null = Sync-ChatIndex
+    chatindex *> $null
 
     $jxAtt = Join-Path $jxProj (U 'note \uD55C\uAE00.txt')
     [System.IO.File]::WriteAllText($jxAtt, 'a note', $utf8)
@@ -303,7 +301,6 @@ for ($i = 0; $p -and $i -lt 4; $i++) {
     Check 'a file that cannot be copied: said, exit 1, no job' ($jx.Jobs -eq 0 -and $LASTEXITCODE -eq 1 -and $jx.Said -like '*nothing queued*') "exit ${LASTEXITCODE}: $($jx.Said)"
 }
 finally {
-    ${function:Start-ChatqWatcher} = $jxWatch
     foreach ($n in $jxWas.Keys) { Set-Variable -Name $n -Value $jxWas[$n] -Scope Script }
     $env:CHATQ_EDITOR = $jxEnv.Editor
     $env:CHATQ_CLI_CLIPBOARD = $jxEnv.Clip

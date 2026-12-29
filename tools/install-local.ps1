@@ -168,8 +168,11 @@ function Remove-RetiredParts([string]$Folder, [string]$Payload) {
     # src/ files of releases before that this build has none of, by name, as
     # install.ps1 removes them: a PowerShell watcher from before is asked to
     # stop and waited for first; while it runs they stay
-    $gone = @(@('agy-hub-run', 'agyhub', 'ask-hook', 'codex-appserver', 'codex-sidebar-run', 'console', 'icon',
-            'native-step', 'overlay-host', 'overlay-mac', 'overlay-step', 'overlay-windows', 'phone-setup', 'phone-setup-ops') | Where-Object {
+    $gone = @(@('agy-hub-run', 'agyhub', 'alerts', 'ask', 'ask-hook', 'auto-continue', 'chatrm', 'codex-appserver',
+            'codex-sidebar-run', 'commands', 'console', 'core', 'host-work', 'icon', 'live-chats', 'native-step',
+            'overlay', 'overlay-data', 'overlay-host', 'overlay-mac', 'overlay-step', 'overlay-windows', 'permit',
+            'phone', 'phone-board', 'phone-down', 'phone-extras', 'phone-setup', 'phone-setup-ops', 'providers',
+            'queue', 'watcher') | Where-Object {
             (Test-Path -LiteralPath (Join-Path $Folder "src\$_.ps1")) -and -not (Test-Path -LiteralPath (Join-Path $Payload "src\$_.ps1")) })
     if (-not $gone.Count) { return }
     $old = {
@@ -302,7 +305,7 @@ if ($was -and [version]$v -lt [version]$was) { Write-Host "install: DOWNGRADE - 
 Install-Payload $payload $Folder $v $loaderName $target
 
 # 6. the folder's own chatinstall, then the overlay up
-& powershell -NoProfile -ExecutionPolicy Bypass -Command ". '$($there -replace "'", "''")'; chatinstall; if (-not (Test-ChatOverlayAlive)) { cyberdeck }"
+& powershell -NoProfile -ExecutionPolicy Bypass -Command ". '$($there -replace "'", "''")'; chatinstall; if (-not (Test-ChatqLockHeld (Get-ChatShellPaths).OverlayLock)) { cyberdeck }"
 # the files are in either way: a failure here is the restart's, said above
 if ($LASTEXITCODE) { Write-Host "install: chatinstall ended with exit $LASTEXITCODE - see above" -ForegroundColor Yellow }
 

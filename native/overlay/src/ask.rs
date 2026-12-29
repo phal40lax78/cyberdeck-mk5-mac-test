@@ -1,5 +1,5 @@
 // A waiting chat's question in the hover card, and the answer picked there.
-// Claude in VS Code: its ask hook (src/ask.ps1, chatqd/src/hooks/ask.rs) holds
+// Claude in VS Code: its ask hook (chatqd/src/hooks/ask.rs) holds
 // the question and takes the same sealed `answer` the phone sends, so this PC
 // seals one with the phone's key it holds and leaves it at
 // data/ask/<rid>.ans.json. Everything else is shown only, with why.
@@ -216,7 +216,7 @@ fn claude(
     Some(c)
 }
 
-/// [Get-ChatqAskMatch](src/ask.ps1): the newest request of this chat whose
+/// The newest request of this chat whose
 /// questions are the call's, with its id, or else made at or after it.
 fn matching(ask_dir: &Path, session: &str, p: &askpending::Pending, fl: Flavour) -> Option<Value> {
     let mut best: Option<(Option<Instant>, Value)> = None;

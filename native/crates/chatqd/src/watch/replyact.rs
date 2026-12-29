@@ -1,15 +1,12 @@
 //! What a phone reply chatqd saved comes to ([reply::Reply]), through a
-//! [Live]: [Invoke-ChatqReply](src/phone.ps1)'s ping, skip, stop and wake,
-//! [Invoke-ChatqPermitReply](src/permit.ps1) and
-//! [Invoke-ChatqAskReply](src/ask.ps1), its retry and allow, and the push
-//! that says how it went; its status, the queue and the usage in that push;
-//! its read, which sends the chat's answer down and pushes nothing;
-//! and the board's `send`, `continue` and `new` as
-//! [Invoke-ChatqCompose](src/phone-board.ps1) ends them, with their ack. The
-//! words and the checks are [chatq_core::replyacts]'s; a prompt's, a send's,
-//! a continue's and a new chat's job, and a retry's and an allow's requeue,
-//! [chatq_core::phonejob]'s. The trusted pairing after a batch is
-//! [chatq_send::pairing]'s. The board's other acts are
+//! [Live]: the ping, skip, stop and wake, the permission and question answers,
+//! its retry and allow, and the push that says how it went; its status, the
+//! queue and the usage in that push; its read, which sends the chat's answer
+//! down and pushes nothing; and the board's `send`, `continue` and `new`, with
+//! their ack. The words and the checks are [chatq_core::replyacts]'s; a
+//! prompt's, a send's, a continue's and a new chat's job, and a retry's and an
+//! allow's requeue, [chatq_core::phonejob]'s. The trusted pairing after a
+//! batch is [chatq_send::pairing]'s. The board's other acts are
 //! [super::boardact]'s, which ends every one of them as `send` ends here.
 
 use super::boardact::Done;
@@ -232,7 +229,7 @@ impl Phone<'_, '_> {
         Ok(())
     }
 
-    /// [Get-ChatqPhoneStatusReport](src/phone.ps1): the jobs answered in their
+    /// The phone's status report: the jobs answered in their
     /// chats closed, then the queue and the usage in words.
     pub(super) fn status_say(
         &mut self,
@@ -289,8 +286,8 @@ impl Phone<'_, '_> {
         self.compose_done(w, &s.cid, &s.act, s.budget, done)
     }
 
-    /// [Write-ChatqPhoneLimited](src/phone-board.ps1)'s toast, once a day at
-    /// most; its line is logged already.
+    /// The limited phone's toast, once a day at most; its line is logged
+    /// already.
     pub(super) fn toast_limited(&mut self, n: i64) {
         let now = Utc::now();
         let day = TimeDelta::hours(24);
@@ -309,7 +306,7 @@ impl Phone<'_, '_> {
         }
     }
 
-    /// [Find-ChatqJob](src/queue.ps1) `-Exact` of the alert's job.
+    /// The alert's job, by its exact id.
     fn find(&self, entry: &AlertEntry) -> Option<Value> {
         let id = entry.job_id.as_deref().filter(|s| !s.is_empty())?;
         let ctx = self.live.ctx;
@@ -411,7 +408,7 @@ impl Phone<'_, '_> {
         Ok(acts::stop_done_say(&job, stopped))
     }
 
-    /// [Invoke-ChatqReplyWake](src/phone-extras.ps1)
+    /// The wake a phone reply asks for.
     fn wake(&mut self, entry: &AlertEntry, now: Instant) -> String {
         let ctx = self.live.ctx;
         let queued = || {
@@ -423,7 +420,7 @@ impl Phone<'_, '_> {
         match acts::wake(entry, self.live.wake_asked, now, queued) {
             Wake::Say(say) => say,
             Wake::Send(say) => {
-                // [Send-ChatqWake](src/watcher.ps1): the loop's look sees it
+                // the wake file: the loop's look sees it
                 if let Err(e) = write_ascii_line(&ctx.p.wake(), "now") {
                     ctx.dlog(&format!("data/wake not written: {e}"));
                 }
@@ -433,8 +430,8 @@ impl Phone<'_, '_> {
         }
     }
 
-    /// [Invoke-ChatqPermitReply](src/permit.ps1): the answer file is on disk
-    /// before the entry says answered, both under replies.lock.
+    /// A permission answer: the answer file is on disk before the entry says
+    /// answered, both under replies.lock.
     fn permit(&self, t: &Taken, now: Instant) -> String {
         if let Some(say) = acts::permit_none(&t.entry, &t.payload) {
             return say;
@@ -493,8 +490,7 @@ impl Phone<'_, '_> {
         }
     }
 
-    /// [Get-ChatqAskTranscript](src/ask.ps1): the chat's own transcript,
-    /// else where Claude Code keeps it.
+    /// The chat's own transcript, else where Claude Code keeps it.
     fn transcript(&self, source: &AskSource) -> Option<PathBuf> {
         let own = source.path.filter(|s| !s.is_empty());
         if let Some(p) = own.map(PathBuf::from).filter(|p| p.is_file()) {
@@ -517,7 +513,7 @@ impl Phone<'_, '_> {
         find_transcript_in(&home, cwd, sid, ctx.fl)
     }
 
-    /// [Invoke-ChatqAskReply](src/ask.ps1) of an answer to an alert.
+    /// The answer to a question, from an alert.
     fn answer(&mut self, w: &mut WatchState, t: &Taken, now: Instant) -> Result<String, String> {
         let e = &t.entry;
         let source = AskSource {
@@ -531,9 +527,8 @@ impl Phone<'_, '_> {
         Ok(say)
     }
 
-    /// [Invoke-ChatqAskReply](src/ask.ps1) of the answer `payload`, posted as
-    /// `raw`, to the chat `source`, `via` an alert or the board: whether it
-    /// went to the hook, and the words.
+    /// The answer `payload`, posted as `raw`, to the chat `source`, `via` an
+    /// alert or the board: whether it went to the hook, and the words.
     pub(super) fn ask(
         &mut self,
         w: &mut WatchState,
@@ -563,7 +558,7 @@ impl Phone<'_, '_> {
             culture: &ctx.culture,
             fl,
         };
-        // [Test-ChatqAskHookAlive](src/ask.ps1)
+        // whether the ask hook is still alive
         let alive = |r: &Value| {
             gates::alive_by_lock(r, &dir).unwrap_or_else(|| {
                 let table: HashMap<u32, Proc> = procs::table()

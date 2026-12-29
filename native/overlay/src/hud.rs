@@ -2158,8 +2158,7 @@ pub fn drain(start: i64, step: i64, now: i64) -> f64 {
 
 /// The ask's timer at `now`: its step from `from`, when the box first
 /// had its `deadline` (epoch ms), to that deadline. The host answers at
-/// the deadline: the box only shows it (Update-ChatOverlayAskTimer,
-/// src/overlay-data.ps1).
+/// the deadline: the box only shows it.
 pub fn ask_timer(deadline: i64, from: i64, now: i64) -> Timer {
     Timer {
         left: drain(from, deadline - from, now),
@@ -4411,19 +4410,19 @@ mod tests {
         }
     }
 
-    /// A swap atlas of the stock warp's shape - 16 frames of 320 x 256 at 30
+    /// A swap atlas of the stock warp's shape - 16 frames of 480 x 384 at 30
     /// a second on 4 x 4 - whose frames are cut to `art`; its image is
     /// another size than the face's, so a prim's image says whose it is.
     fn warp(art: [u32; 4]) -> Swap {
         Swap {
             img: slint::Image::from_rgba8(slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(
-                1280, 1024,
+                1920, 1536,
             )),
             meta: crate::skin::AtlasMeta {
                 frames: 16,
                 fps: 30,
-                w: 320,
-                h: 256,
+                w: 480,
+                h: 384,
                 cols: 4,
                 rows: 4,
                 play: crate::skin::Play::Loop,
@@ -4506,18 +4505,18 @@ mod tests {
         }
         // the swap sheet's own art box places it: a box half the frame,
         // in the middle, is half the rect the face's art is
-        let boxed = warp([80, 64, 240, 192]);
+        let boxed = warp([120, 96, 360, 288]);
         let st = drawn(Some(0), false, Some(&boxed));
         let p = pic(&st);
         let frame = character_rect(mm.w, mm.h);
-        let k = frame[2] / 320.0;
-        assert!((f64::from(p.x) - (frame[0] + 80.0 * k)).abs() < 0.01);
-        assert!((f64::from(p.y) - (frame[1] + 64.0 * k)).abs() < 0.01);
-        assert!((f64::from(p.w) - 160.0 * k).abs() < 0.01);
-        assert!((f64::from(p.h) - 128.0 * k).abs() < 0.01);
+        let k = frame[2] / 480.0;
+        assert!((f64::from(p.x) - (frame[0] + 120.0 * k)).abs() < 0.01);
+        assert!((f64::from(p.y) - (frame[1] + 96.0 * k)).abs() < 0.01);
+        assert!((f64::from(p.w) - 240.0 * k).abs() < 0.01);
+        assert!((f64::from(p.h) - 192.0 * k).abs() < 0.01);
         assert_eq!(
             (p.clip_x, p.clip_y, p.clip_w, p.clip_h),
-            (80, 64, 160, 128),
+            (120, 96, 240, 192),
             "frame 0's cell cut to the box"
         );
         assert_eq!(
@@ -4541,7 +4540,7 @@ mod tests {
         for (got, want) in boxed_reach.into_iter().zip(pad([px, py, pw, ph])) {
             assert!((got - want).abs() < 0.01, "{got} {want}");
         }
-        let whole = warp([0, 0, 320, 256]);
+        let whole = warp([0, 0, 480, 384]);
         let big = drawn(Some(0), false, Some(&whole));
         let frame = character_rect(mm.w, mm.h);
         let reach = big.reach.expect("the frame's rect");
@@ -5519,10 +5518,10 @@ mod tests {
         });
     }
 
-    /// The built-in skin in Character view: its badge fit in
+    /// The built-in skin in Character view: its star fit in
     /// the character's box as a pack's picture is, its skin.json's
     /// colours and anchor (App::redraw_hud's Colours::of and mouth_of),
-    /// and its box to the left level with that anchor - the badge's mouth -
+    /// and its box to the left level with that anchor - low in the star -
     /// as App::say_layout places it on a screen too short for it under the
     /// stage; on a ground.
     #[test]
@@ -5563,7 +5562,7 @@ mod tests {
         si.face = face(&m);
         si.label = sk.manifest.voice.clone();
         let laid = say_laid(&si, &m);
-        let w = 1000.0;
+        let w = 1100.0;
         let sx = w - st.w;
         let [ax, ay, aw, ah] = st.say_at;
         let stage_at = [sx + ax, ay, aw, ah];
@@ -5574,7 +5573,7 @@ mod tests {
             mouth_at,
             (laid.box_w, laid.box_h),
             [0.0, 0.0, laid.box_w, laid.box_h],
-            [0.0, 0.0, w, 440.0],
+            [0.0, 0.0, w, 400.0],
             1.0,
         );
         // too short for the box under the stage: it goes left, its top at

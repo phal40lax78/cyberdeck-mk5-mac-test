@@ -1,10 +1,9 @@
 // The token saver's switch (docs/maintenance-spec.md 8.4): `hook saver
 // <mode>`, from the Setup view's radio, the palette's quick pick, Import's
 // last step and Check's Apply. It writes `tokenSaver` into choices.json
-// first, then puts the Claude Code plugin chatq-ask as that choice says, as
-// [Set-ChatOverlaySaverPlugin](src/overlay-host.ps1) does: the plugin's files
-// by [askplugin], installed or removed by Claude Code's own CLI, and
-// data/ask/hook.json keeping the version.
+// first, then puts the Claude Code plugin chatq-ask as that choice says: the
+// plugin's files by [askplugin], installed or removed by Claude Code's own
+// CLI, and data/ask/hook.json keeping the version.
 //
 // warn to deny and deny to warn touch nothing while the plugin holds the
 // hook: it reads the mode on each call, so every chat that has it takes the
@@ -32,7 +31,7 @@ use chatq_core::paths::Paths;
 use chatq_core::time::{Flavour, Instant, stamp_utc};
 use chatq_core::{clifind, fsx, setupchoices};
 
-/// The longest one `claude plugin` command may take (Invoke-ChatqAskCli).
+/// The longest one `claude plugin` command may take.
 const CLI_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// What putting the plugin came to: `done` it is as chosen, `plugin` what was
@@ -63,8 +62,8 @@ impl Plugin for Claude {
     }
 }
 
-/// [Invoke-ChatqAskCli](src/ask.ps1): one `claude` command's exit code and
-/// both streams, trimmed; -1 and why where it did not run.
+/// One `claude` command's exit code and both streams, trimmed; -1 and why
+/// where it did not run.
 /// `CLAUDE_CONFIG_DIR` is set only off the default folder: at `~/.claude` it
 /// would move `~/.claude.json`.
 fn claude(runner: &dyn Runner, env: &Env, exe: Option<&str>, args: &[&str]) -> (i32, String) {
@@ -85,9 +84,8 @@ fn claude(runner: &dyn Runner, env: &Env, exe: Option<&str>, args: &[&str]) -> (
     }
 }
 
-/// [Set-ChatOverlaySaverPlugin](src/overlay-host.ps1) over `cli`. A
-/// config.json that will not read changes nothing: what else the plugin holds
-/// cannot be told from it.
+/// The put over `cli`. A config.json that will not read changes nothing: what
+/// else the plugin holds cannot be told from it.
 fn put_with(env: &Env, cli: askplugin::Cli) -> Result<Put, String> {
     put_at(env, hooks_exe, cli)
 }

@@ -83,7 +83,10 @@ pub struct Timing {
     pub pace: Pace,
     /// a dial gives up after this
     pub connect: Duration,
-    /// the name's lookup gives up after this
+    /// the name's lookup gives up after this. Windows takes 2.7 s to answer a
+    /// `.local` name it does not hold, found or not, and forgets the answer
+    /// within 16 s, so most rounds wait all of that (measured 2026-12-28): a
+    /// limit under it never finds a device whose address changed
     pub resolve: Duration,
     /// `ready` is due this long after the connect
     pub deadline: Duration,
@@ -125,7 +128,7 @@ impl Timing {
     pub const REAL: Timing = Timing {
         pace: Pace::REAL,
         connect: Duration::from_secs(2),
-        resolve: Duration::from_secs(2),
+        resolve: Duration::from_secs(5),
         deadline: Duration::from_secs(3),
         forwarded_deadline: Duration::from_secs(8),
         ssh_deadline: Duration::from_secs(10),
@@ -977,6 +980,11 @@ mod tests {
             got("192.168.0.31", Some(far), vec![ip(33)]),
             ["192.168.0.31", "100.64.0.7", "192.168.0.33"]
         );
+    }
+
+    #[test]
+    fn a_name_is_waited_for_longer_than_windows_takes() {
+        assert!(Timing::REAL.resolve > Duration::from_millis(2700 + 1000));
     }
 
     #[test]

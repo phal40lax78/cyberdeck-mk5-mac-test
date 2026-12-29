@@ -1,6 +1,6 @@
 //! What agy keeps of a chat outside its transcript: its title and its folder,
-//! in `<home>\conversation_summaries.db` ([summaries], the port of
-//! [Get-AgySummaries](src/providers.ps1) over a whole store; [summary] one
+//! in `<home>\conversation_summaries.db` ([summaries] reads a whole store,
+//! [summary] one
 //! chat of it). Vectors: native/vectors/agy-info.json, and the index's.
 //!
 //! The db is SQLite in WAL mode and agy has it open, so it is never opened
@@ -34,7 +34,7 @@ use std::sync::LazyLock;
 mod agydb;
 
 const DB: &str = "conversation_summaries.db";
-/// The columns [Get-AgySummaries](src/providers.ps1) asks for.
+/// The columns [summaries] asks for.
 const ALL: &CStr = c"SELECT conversation_id, title, last_modified_time, workspace_uris, killed FROM conversation_summaries";
 
 /// The first folder of `workspace_uris`, a JSON list read as text.
@@ -48,7 +48,7 @@ static LAST: LazyLock<Regex> = LazyLock::new(|| {
     .expect("last-conversations regex")
 });
 
-/// One chat of [Get-AgySummaries](src/providers.ps1)'s map.
+/// One chat of the map [summaries] gives.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Summary {
     /// empty where agy gave it none
@@ -58,8 +58,8 @@ pub struct Summary {
     pub modified: Option<Instant>,
 }
 
-/// [Get-AgySummaries](src/providers.ps1)'s map of one store, from one copy of
-/// its db. Ids are compared without case, as the keys of PowerShell's
+/// The chats of one store, by id, from one copy of
+/// its db. Ids are compared without case, as the keys of a PowerShell
 /// hashtable are.
 #[derive(Clone, Debug, Default)]
 pub struct Summaries {
@@ -219,7 +219,7 @@ fn read_all(path: &Path) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// [ConvertFrom-AgyFileUri](src/providers.ps1): `file:///c:/dir/my%20x/` as
+/// `file:///c:/dir/my%20x/` as
 /// `c:\dir\my x`, a drive alone as `c:\`, `file://host/share` as
 /// `\\host\share`. Off Windows an address with no drive and no host keeps its
 /// slashes: `file:///Users/me` is `/Users/me`. None for escapes that are no

@@ -64,7 +64,7 @@ function Write-Snap([int]$Rows = -1) {
     [IO.File]::WriteAllText($tmp, (ConvertTo-Json $snap -Depth 8 -Compress))
     Move-Item -LiteralPath $tmp (Join-Path $Data 'overlay.json') -Force
 }
-# chat-index.csv as the loader writes it (core.ps1's columns), the file stamped $Written; $Ids
+# chat-index.csv as the index sync writes it (its columns), the file stamped $Written; $Ids
 # name the chats, else recent-0, recent-1...
 function Write-Index([string[]]$Titles, [datetime]$Written, [string[]]$Ids = @()) {
     $rows = for ($i = 0; $i -lt $Titles.Count; $i++) {
@@ -238,8 +238,7 @@ function Test-Asked($R, [string]$Id) {
     [bool]($R.Stayed -and $R.Verbs -eq 1 -and $R.Ask.sessionId -eq $Id -and $R.Ask.kind -eq 'recent' -and $R.Ask.key -eq "recent:$Id" -and (Get-Log) -match "console: asked for the card of chat $([regex]::Escape($Id))")
 }
 # the PowerShell functions the console's state and look are held to, taken
-# from their files by their syntax tree and defined here: nothing of the WPF
-# console runs but them, and its own are the frozen copies in
+# from their file by its syntax tree and defined here: the frozen copies in
 # tests/vectors/oracle/console.ps1
 function Get-PsFunctionText([string]$File, [string]$Name) {
     $ast = [Management.Automation.Language.Parser]::ParseFile($File, [ref]$null, [ref]$null)
@@ -247,14 +246,10 @@ function Get-PsFunctionText([string]$File, [string]$Name) {
     if (-not $f) { throw "no function $Name in $File" }
     $f.Extent.Text
 }
-$src = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\src'))
 $oracle = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\vectors\oracle'))
-foreach ($spec in @(
-        @($oracle, 'console.ps1', 'Read-ChatConsoleState'), @($oracle, 'console.ps1', 'Save-ChatConsoleDraft'),
-        @($oracle, 'console.ps1', 'Get-ChatConsoleHeaderText'), @($src, 'live-chats.ps1', 'Get-ChatField'), @($src, 'alerts.ps1', 'Set-ChatqProp'),
-        @($oracle, 'console.ps1', 'Restore-ChatConsoleDraft'),
-        @($src, 'queue.ps1', 'New-ChatqDir'), @($src, 'queue.ps1', 'Read-ChatqJson'), @($src, 'queue.ps1', 'Save-ChatqText'), @($src, 'queue.ps1', 'Save-ChatqJson'))) {
-    . ([scriptblock]::Create((Get-PsFunctionText (Join-Path $spec[0] $spec[1]) $spec[2])))
+foreach ($name in 'Read-ChatConsoleState', 'Save-ChatConsoleDraft', 'Get-ChatConsoleHeaderText', 'Get-ChatField', 'Set-ChatqProp',
+    'Restore-ChatConsoleDraft', 'New-ChatqDir', 'Read-ChatqJson', 'Save-ChatqText', 'Save-ChatqJson') {
+    . ([scriptblock]::Create((Get-PsFunctionText (Join-Path $oracle 'console.ps1') $name)))
 }
 function Write-ChatOverlayLog { param($Message) }
 $stateFile = Join-Path $Data 'console-state.json'
@@ -1318,7 +1313,7 @@ try {
         (Get-Text 'status') -eq "queued #$($made[0].seq) for 'c3 new'" -and (Get-Text 'status-tone') -eq 'dim') "send $sendText jobs $($made.Count) status $(Get-Text 'status')"
     Check 'send asks the watcher with a poke natively, by the seam: no watcher starts' ((Get-Seam).Count -eq 1 -and (Get-Seam)[0] -match '^poke alive=') "seam $(Get-Seam)"
     $jid = $made[0].id
-    # a refusal is New-ChatqJob's own words, and queues nothing
+    # a refusal is the queue's own words, and queues nothing
     Send-Drive ('send ' + (@{ cwd = $Data; title = 'c3 new'; prompt = '   ' } | ConvertTo-Json -Compress))
     $null = Wait-For { (Get-Text 'status') -eq 'empty prompt - nothing queued' } 4000
     Check 'a send refused says why in warn and queues nothing' ((Get-Text 'status') -eq 'empty prompt - nothing queued' -and (Get-Text 'status-tone') -eq 'warn' -and (Get-Text 'send') -like "native`trefused`t" -and @(Get-QueueJobs).Count -eq 1 -and (Get-Seam).Count -eq 1) "status $(Get-Text 'status') tone $(Get-Text 'status-tone') send [$(Get-Text 'send')] jobs $(@(Get-QueueJobs).Count) seam $((Get-Seam).Count)"
@@ -1354,7 +1349,7 @@ try {
         $wl -and $wl.kind -eq 'new' -and [IO.File]::Exists((Join-Path $queueDir "$($wl.id)\shot.png")) -and -not [IO.File]::Exists((Join-Path $queueDir 'shot.png')) -and
         (Get-Content -LiteralPath (Join-Path $queueDir $wl.promptFile) -Raw).Contains("see [the shot]($($wl.id)/shot.png) now") -and
         (Get-Text 'status') -eq "queued #$($wl.seq) for 'a new one with a link' with 1 file (1 KB): shot.png" -and (Get-Text 'send') -eq "native`tqueued`t$($wl.id)" -and (Get-Seam).Count -eq 4) "job $($wl | ConvertTo-Json -Compress) status $(Get-Text 'status') send $(Get-Text 'send') seam $(Get-Seam)"
-    # + New chat written here: the folder trimmed, a session of its own, the path New-ChatqJob makes
+    # + New chat written here: the folder trimmed, a session of its own, the path a new job gets
     Send-Drive ('send ' + (@{ cwd = "$Data\"; title = 'a new one'; prompt = 'start here'; when = 'turn' } | ConvertTo-Json -Compress))
     $null = Wait-For { @(Get-QueueJobs).Count -eq 5 -and (Get-Text 'status') -like "*'a new one'" } 6000
     $wn = @(Get-QueueJobs | Where-Object { $_.title -eq 'a new one' })[0]
@@ -1672,7 +1667,7 @@ try {
         (Get-Text 'folder') -eq $attFolder -and (Get-Draft).newCwd -eq $attFolder -and (Get-Draft).target.Cwd -eq $attFolder -and (Get-Staged).Count -eq 1) "folder $(Get-Text 'folder') draft $(Get-Text 'draft')"
     $null = Move-To 'prompt'
 
-    # K33: Ctrl+V reads the clipboard in the order Get-ChatConsoleClipboard does
+    # K33: Ctrl+V with files on the clipboard
     Set-ClipSeam @{ files = @($attB) }
     Send-Drive 'key ctrl+v'
     $null = Wait-Copied

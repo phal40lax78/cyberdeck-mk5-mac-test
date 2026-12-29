@@ -1,4 +1,5 @@
 {
+  "frozen": "1.6.48",
   "about": "What $Ctx.Config holds after Get-ChatOverlayConfig (src/overlay-data.ps1) fails on a config it refuses, called five ways, each in a runspace of its own: bare, in a try, in a function called from a try (a reload under a collector loop), in New-ChatOverlayContext's hashtable literal, and that literal called from a try (the host's start). Each answer is new, null, old, threw (the catch ran, Config untouched) or none (no context made).",
   "cases": [
     {

@@ -1,42 +1,7 @@
 # tests/sections/native-step.ps1: dot-sourced by tests/run-tests.ps1 in its turn,
 # never on its own - it uses what the runner and the sections before it set.
 
-# --- what chatqd's move left PowerShell with (native/SPEC.md 3.6, 5.6) ---------
-Section 'native helper steps'
-
-# The parent check in Invoke-ChatqProcess's $check, only ever in a child:
-# its Stop-Process takes whichever process has the seam set. Each child
-# runs a 7 s command; one whose parent test says alive sees it to the end,
-# one whose test says dead ends itself at the first 5 s check, leaving
-# the command to finish on its own. Killed, not failed: Stop-Process's exit
-# code is -1 on Windows and 137 (SIGKILL) elsewhere.
-$nsKid = Join-Path $sb 'native-step-parent.ps1'
-$nsKidOut = Join-Path $sb 'native-step-parent'
-$nsPs = (Get-Process -Id $PID).Path
-[System.IO.File]::WriteAllText($nsKid, @"
-param([string]`$Say)
-`$ErrorActionPreference = 'Stop'
-. '$(Join-Path $sb 'tool\Chat-Session-Agent-Mk5.ps1')'
-`$script:ChatqStepParent = if (`$Say -eq 'alive') { { `$true } } else { { `$false } }
-`$r = Invoke-ChatqProcess -Exe '$nsPs' -ArgList @('-NoProfile', '-NonInteractive', '-Command', 'Start-Sleep -Seconds 7')
-[System.IO.File]::WriteAllText('$nsKidOut.' + `$Say, "returned `$(`$r.ExitCode)")
-"@, [System.Text.UTF8Encoding]::new($true))
-$nsKids = @{}
-foreach ($say in 'alive', 'dead') {
-    Remove-Item -LiteralPath "$nsKidOut.$say" -Force -EA SilentlyContinue
-    $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = $nsPs
-    $psi.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$nsKid`" $say"
-    $psi.UseShellExecute = $false
-    $psi.CreateNoWindow = $true
-    $nsKids[$say] = [System.Diagnostics.Process]::Start($psi)
-}
-foreach ($say in 'alive', 'dead') { $null = $nsKids[$say].WaitForExit(90000) }
-$nsAlive = Read-TestFile "$nsKidOut.alive"
-$nsDead = Read-TestFile "$nsKidOut.dead"
-Check 'a step whose parent is gone ends itself at the next check of a run; one whose parent lives runs it to the end' (
-    $nsKids['alive'].HasExited -and $nsAlive -eq 'returned 0' -and $nsKids['dead'].HasExited -and $null -eq $nsDead -and $nsKids['dead'].ExitCode -in -1, 137) "alive: '$nsAlive' / dead: '$nsDead' exit $(if ($nsKids['dead'].HasExited) { $nsKids['dead'].ExitCode })"
-Remove-Item -LiteralPath $nsKid, "$nsKidOut.alive", "$nsKidOut.dead" -Force -EA SilentlyContinue
+Section 'the parent-name audit'
 
 # --- the parent-name audit (native/SPEC.md 5.6) ------------------------------
 # chatqd is the parent of a probe's CLI from M4 (of a run's from M5), where a
@@ -90,18 +55,8 @@ $nsPnScan = {
     $found
 }
 $nsPnWant = [ordered]@{
-    # the process snapshot's columns, each process's parent among them: read,
-    # not judged by name
-    chain   = 'overlay-data.ps1: $script:ChatProcSnapCode ParentProcessId', 'overlay-data.ps1: $script:ChatProcTableCode ParentProcessId'
-    # is this process a chat's claude (or its node): the process itself
-    cli     = 'watcher.ps1: Test-ChatqClaudeProcess .ProcessName', 'watcher.ps1: Test-ChatqClaudeProcess a process name'
-    # the question hook's own process, not the watcher
-    hook    = 'ask.ps1: Test-ChatqAskHookAlive .ProcessName', 'ask.ps1: Test-ChatqAskHookAlive a process name'
-    # the watcher's own image, from the pid in its pid file: never an ancestor,
-    # so a chatqd above a CLI changes nothing for them
-    watcher = 'watcher.ps1: Test-ChatqNativeAlive .ProcessName'
     # no test at all: the sign-in's start
-    other   = 'shell.ps1: Get-ChatShellSignInAt a process name'
+    other = 'shell.ps1: Get-ChatShellSignInAt a process name'
 }
 $nsPnList = @{}
 foreach ($c in $nsPnWant.GetEnumerator()) { foreach ($k in $c.Value) { $nsPnList[$k] = $c.Key } }
@@ -109,7 +64,7 @@ $nsPnGot = & $nsPnScan @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Fil
 $nsPnNew = @($nsPnGot.Keys | Where-Object { -not $nsPnList.ContainsKey($_) } | Sort-Object)
 $nsPnGone = @($nsPnList.Keys | Where-Object { -not $nsPnGot.ContainsKey($_) } | Sort-Object)
 Check 'the parent-name audit: every test of a process by its name, and every read of a parent, in src\ is listed with its class; one not listed, or listed and gone, fails' (
-    -not $nsPnNew -and -not $nsPnGone -and $nsPnGot.Count -ge 8) "$($nsPnGot.Count) found; new: $($nsPnNew -join '; ') / gone: $($nsPnGone -join '; ')"
+    -not $nsPnNew -and -not $nsPnGone) "$($nsPnGot.Count) found; new: $($nsPnNew -join '; ') / gone: $($nsPnGone -join '; ')"
 
 # the check itself: each way of testing a name or reading a parent, planted in
 # a file, is found, and found as not listed
@@ -127,16 +82,6 @@ $nsPnPlantWant = 'native-step-planted.ps1: Test-Planted .ProcessName', 'native-s
 'native-step-planted.ps1: Test-PlantedShell a process name', 'native-step-planted.ps1: Get-PlantedTable calls Get-ChatProcessTable'
 Check 'a name test, a Get-Process by name, a parent read, a shell-name pattern and a process-table read planted in a file are each found, and none is listed' (
     @($nsPnPlantWant | Where-Object { $nsPnPlanted.ContainsKey($_) -and -not $nsPnList.ContainsKey($_) }).Count -eq $nsPnPlantWant.Count -and $nsPnPlanted.Count -eq $nsPnPlantWant.Count) ($nsPnPlanted.Keys -join '; ')
-
-# which process is a chat's claude, by the process's own name: chatqd, which
-# is above a CLI it runs and beside one as its hook or permit bridge, is none,
-# as no shell there is
-$nsPcT0 = Get-Date '2026-09-27T08:00:00'
-$nsPcAns = @(foreach ($pn in 'claude', 'node', 'chatqd', 'powershell', 'pwsh', 'bash') {
-        "$pn $(Test-ChatqClaudeProcess ([pscustomobject]@{ ProcessName = $pn; StartTime = $nsPcT0.AddMinutes(5) }) '')"
-    }) -join '|'
-Check 'a claude or node process is taken for a chat''s claude; a chatqd, a shell or a bash is not' (
-    $nsPcAns -ceq 'claude True|node True|chatqd False|powershell False|pwsh False|bash False') $nsPcAns
 
 # --- the probe capture tool and its scrub (tests/live) ----
 # Real probe outputs are kept as fixtures; what names this machine or this
@@ -288,39 +233,3 @@ Check 'probe-capture.ps1 -List names the ten cases; -Case writes the file and ex
     $pcapMadeCode -eq 0 -and (Test-Path -LiteralPath (Join-Path $pcapChildOut 'codex-appserver-made.json')) -and ("$($pcapMade[-1])" -like 'wrote *codex-appserver-made.json') -and
     $pcapAgainCode -eq 1 -and "$($pcapMadeAgain[-1])" -like '*exists (-Force to replace it)' -and $pcapNoSuchCode -eq 1 -and "$($pcapNoSuch[-1])" -like '*no such case ''nothing-such''*') (($pcapList + $pcapMade + $pcapMadeAgain + $pcapNoSuch) -join ' | ')
 Remove-Item -LiteralPath $pcapDir -Recurse -Force -EA SilentlyContinue
-
-# --- the outbox's sender, the real exe (chatqd outbox, native/SPEC.md 3.10) --
-# End to end: a file in data/outbox, the send taken by the seams file's
-# capture, its line in outbox.log. No PowerShell is started for it.
-$nsObExe = if ($suiteChatqd) { $suiteChatqd } else { Get-RealChatqd }
-$nsObRoot = Join-Path $sb 'native-step-outbox'
-$nsObCap = Join-Path $nsObRoot 'capture'
-Remove-Item -LiteralPath $nsObRoot -Recurse -Force -EA SilentlyContinue
-foreach ($d in (Join-Path $nsObRoot 'data\outbox'), $nsObCap) { $null = New-Item -ItemType Directory -Path $d -Force }
-[System.IO.File]::WriteAllText((Join-Path $nsObRoot 'data\config.json'), '{}', $utf8)
-[System.IO.File]::WriteAllText((Join-Path $nsObRoot 'data\outbox\a.json'), '{"event":"done","text":"it is done","priority":1}', $utf8)
-$nsObSeams = Join-Path $nsObRoot 'seams.json'
-[System.IO.File]::WriteAllText($nsObSeams, ([ordered]@{ capture = $nsObCap; spawn = $true } | ConvertTo-Json), $utf8)
-$nsObCode = $null
-if ($script:ChatqIsWindows -and (Test-Path -LiteralPath $nsObExe)) {
-    $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = $nsObExe
-    $psi.Arguments = 'outbox --root "' + $nsObRoot + '"'
-    $psi.UseShellExecute = $false
-    $psi.CreateNoWindow = $true
-    $psi.EnvironmentVariables['CHATQ_NATIVE_SEAMS'] = $nsObSeams
-    $p = [System.Diagnostics.Process]::Start($psi)
-    if ($p.WaitForExit(60000)) { $nsObCode = $p.ExitCode } else { $p.Kill(); $nsObCode = 'timed out' }
-}
-# exit 64 is a build from before `outbox` was one of its subcommands
-if ($null -eq $nsObCode -or $nsObCode -eq 64) {
-    Write-Host '  skip  native-step: no chatqd build with `outbox` at native\target\release or native\target\x86_64-pc-windows-msvc\release' -ForegroundColor Yellow
-}
-else {
-    $nsObLog = Join-Path $nsObRoot 'data\logs\outbox.log'
-    $nsObSaid = if (Test-Path -LiteralPath $nsObLog) { [System.IO.File]::ReadAllText($nsObLog) } else { '' }
-    Check 'chatqd outbox: the alert''s file is sent to the captured toast, deleted and logged' (
-        $nsObCode -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $nsObRoot 'data\outbox\a.json')) -and
-        (Test-Path -LiteralPath (Join-Path $nsObCap 'toast-1.json')) -and $nsObSaid -like '*a.json: done *') "exit $nsObCode, log: $nsObSaid"
-}
-Remove-Item -LiteralPath $nsObRoot -Recurse -Force -EA SilentlyContinue

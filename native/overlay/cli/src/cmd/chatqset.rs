@@ -1,7 +1,6 @@
 //! chatq's switches that set a setting and queue nothing: -Reserve,
-//! -Checkpoint ([Invoke-ChatqCheckpointCommand](src/queue.ps1) is what it
-//! was) and -AutoContinue. Each is refused beside anything that would queue,
-//! so a prompt typed with one is never taken as queued.
+//! -Checkpoint and -AutoContinue. Each is refused beside anything that would
+//! queue, so a prompt typed with one is never taken as queued.
 
 use crate::cmd::chatq::{is_number, no, pick_chat, print_pick};
 use crate::cmd::queue::Ctx;
@@ -291,8 +290,7 @@ fn short(title: &str) -> String {
     )
 }
 
-/// [Get-ChatqAutoSwitchSay](src/auto-continue.ps1): the switch's line, and
-/// under it what it still leaves running.
+/// The auto-continue switch's line, and under it what it still leaves running.
 fn switch_say(c: &Ctx, value: &str) -> Result<Vec<(String, Colour)>, String> {
     let mut say: Vec<(String, Colour)> = Vec::new();
     match value {

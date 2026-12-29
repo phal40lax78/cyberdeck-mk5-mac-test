@@ -1,4 +1,4 @@
-//! native/vectors/overlay-actions.json (tests/vectors/overlay-actions.ps1):
+//! native/vectors/overlay-actions.json:
 //! the panel's settings, the chip's reload answer, the crash and
 //! auto-continue switches and the answered-jobs close, as the PowerShell step
 //! does them and the host does them itself ([chatq_overlay_collect::actions]).

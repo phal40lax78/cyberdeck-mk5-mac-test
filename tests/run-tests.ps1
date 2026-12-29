@@ -8,14 +8,16 @@ to tests/fake-agent.ps1. The exit code is the number of failed checks.
     ... -Overlay native\overlay\target\debug\chatq-overlay.exe
     ... -Cli native\overlay\target\release\chatq-cli.exe
 
+What is left in PowerShell is checked here (the loader, the lazy shell,
+install and uninstall, the commands that hand over to chatq-cli, the build's
+scripts); the engine is Rust, and so are its tests.
+
 It builds a sandbox in tests/.sandbox - fake Claude and Codex homes whose chats
 are generated here with timestamps relative to now, so no fixture ever goes
 stale - copies the script and its src/ into it (its data/ follows the script,
 so the sandbox gets its own), and dot-sources that copy. -Keep leaves the
 sandbox behind. -Chatqd stages that chatqd.exe in the sandbox's bin/, as an
-install has it, so every section runs with the native engine there to pick;
-without it the sandbox has none and every section is the PowerShell
-engine's (docs/m7-spec.md 10.5). -Overlay names a chatq-overlay.exe for
+install has it; without it the sandbox has none. -Overlay names a chatq-overlay.exe for
 index-sync-exe alone, which copies it to a folder of its own, and
 board-scan-exe, which runs it over one of its own; without it each says it
 skipped the real exe. -Cli names a chatq-cli.exe, run where it is
@@ -78,15 +80,6 @@ function Check([string]$Name, [bool]$Ok, $Detail) {
     if ($Ok) { $script:Pass++; Write-Host "  ok    $Name" -ForegroundColor Green }
     else { $script:Fail++; Write-Host "  FAIL  $Name  $Detail" -ForegroundColor Red }
 }
-# chatdoctor's lines as objects: most are chatq-cli's, so only with -Cli
-function Get-DoctorLines {
-    $all = New-Object System.Collections.Generic.List[object]
-    foreach ($l in @((chatdoctor *>&1 | Out-String -Width 4096) -split "`r?`n")) {
-        if ($l -match '^  (ok|warn|fail) +(.*)$') { $all.Add([pscustomobject]@{ Tag = $Matches[1]; Text = $Matches[2].TrimEnd(); Hint = $null }) }
-        elseif ($l -match '^    -> (.*)$' -and $all.Count) { $all[$all.Count - 1].Hint = $Matches[1].TrimEnd() }
-    }
-    return $all.ToArray()
-}
 function Section([string]$Name) { Write-Host ''; Write-Host "  $Name" -ForegroundColor Cyan }
 # A file as a section found it - $null when there was none - and put back
 # just so: written again, or removed again. $Text stays untyped: [string]
@@ -133,37 +126,21 @@ function Get-RealChatqd {
     return $first
 }
 
-# A Join push's URL taken apart, for the sections that catch pushes in the
-# Join seam: its query, and its link's fragment, as hashtables. $U stays
-# untyped: no push at all fails on $null, never parses ''.
-function Get-JoinPush($U) {
-    $q = @{}
-    foreach ($p in ($U.Substring($U.IndexOf('?') + 1) -split '&')) { $k, $v = $p -split '=', 2; $q[$k] = [uri]::UnescapeDataString($v) }
-    $f = @{}
-    if ($q['url']) { foreach ($p in ($q['url'].Substring($q['url'].IndexOf('#') + 1) -split '&')) { $k, $v = $p -split '=', 2; $f[$k] = [uri]::UnescapeDataString($v) } }
-    [pscustomobject]@{ Url = $U; Q = $q; F = $f }
-}
-
-# A WPF check runs in an STA Windows PowerShell of its own, and gives back the
+# A load check runs in an STA Windows PowerShell of its own, and gives back the
 # last line it prints. Its script goes in a file, never on the command line:
 # -EncodedCommand doubles it as UTF-16 base64 around the sandbox's own paths,
 # and from a long enough checkout path that passed the 32,767 characters a
 # command line holds, aborting the whole run. The BOM makes 5.1 read it as UTF-8.
-# -Global dot-sources the file into the global scope instead, as a launch
-# runs its command (Get-ChatOverlayLaunch): the parts it loads there set
-# $script: in the global scope, which a -File script's own functions would
-# not read.
 # Its stderr is caught as text: under 'Stop' one stray line of it was a
 # NativeCommandError that ended the whole run. Now it fails one check, by
 # name, and the line it gives back is still its last on stdout.
-function Invoke-Sta([string]$Name, [string]$Script, [switch]$Global) {
+function Invoke-Sta([string]$Name, [string]$Script) {
     $f = Join-Path $sb "$Name.ps1"
     [IO.File]::WriteAllText($f, $Script, [System.Text.UTF8Encoding]::new($true))
-    $run = if ($Global) { '-Command', ". '$($f.Replace("'", "''"))'" } else { '-File', $f }
     $eap = $ErrorActionPreference
     try {
         $ErrorActionPreference = 'Continue'
-        $o = @(& (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass @run 2>&1)
+        $o = @(& (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File $f 2>&1)
         $ErrorActionPreference = $eap
         # an empty line reads as its exception's type name on 5.1, '' on pwsh
         $err = @($o | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } | ForEach-Object { if ("$_" -in '', 'System.Management.Automation.RemoteException') { '(an empty line)' } else { "$_" } })
@@ -172,43 +149,17 @@ function Invoke-Sta([string]$Name, [string]$Script, [switch]$Global) {
     }
     finally { $ErrorActionPreference = $eap; Remove-Item -LiteralPath $f -Force -EA SilentlyContinue }
 }
-# What those scripts start with, put into each one's text: the sandbox's
-# copy loaded as the overlay loads it.
-# The parent's Codex usage seam (sandbox.ps1) is set again: a child's pass
-# would otherwise ask the fake codex for --version, which waits on stdin.
-$staLoad = @"
-`$env:CHATQ_OVERLAY = '1'
-. '$(Join-Path $sb 'tool\Chat-Session-Agent-Mk5.ps1')'
-Set-StrictMode -Off
-`$script:ChatOverlayCodexUsageSeam = { param(`$h) @{ Ok = `$false; Why = 'no app-server in the tests'; Quiet = `$true } }
-`$script:ChatOverlayAgyUsageSeam = { @{ Ok = `$false; Status = 0; Why = 'no agy in the tests'; Quiet = `$true } }
-"@
-
 # The sandbox, then every section, from tests/sections/ in this order: one
 # scope, as the one file had, so a later section uses what an earlier one
 # built - the sandbox's chats, the script it loaded, helpers and seams.
-$testSections = 'sandbox', 'bigrams', 'resolver', 'metadata', 'limits', 'overload', 'review-regressions', 'process-runner', 'codex-appserver', 'watcher', 'native', 'native-step', 'job-core', 'new-chats', 'find-delete', 'id-pick', 'no-ask', 'index-lock', 'index-sync-exe', 'board-scan-exe', 'job-exe', 'agy-hub', 'codex-sidebar', 'lazy-shell', 'retries', 'model-order', 'attachments', 'alert-channels', 'usage', 'archive', 'reload-safety', 'background', 'status-alerts', 'overlay', 'overlay-host', 'reset-ask', 'show-fresh', 'phone', 'phone-extras', 'permit', 'phone-board', 'ask', 'auto-continue', 'host-work', 'handover', 'ultracode', 'public-split', 'runs', 'copilot-cli', 'deploy', 'versions', 'thin', 'words'
+$testSections = 'sandbox', 'help', 'native', 'native-step', 'find-delete', 'id-pick', 'no-ask', 'index-sync-exe', 'board-scan-exe', 'job-exe', 'lazy-shell', 'usage', 'archive', 'reload-safety', 'overlay', 'public-split', 'runs', 'deploy', 'versions', 'thin', 'words'
 # Each one's time goes out after it, so a slow or hung section shows by name.
 $suiteClock = [Diagnostics.Stopwatch]::StartNew()
-# Under -Chatqd, the sections after which the staged chatqd was no longer the
-# one picked: one that took it away would leave the rest passing on the
-# PowerShell engine. Asked of both choices: the hooks' looks at no strike and
-# no fuse, which send every watcher after them to PowerShell.
-$suiteLost = @()
 foreach ($testSection in $testSections) {
     $sectionClock = [Diagnostics.Stopwatch]::StartNew()
     . (Join-Path (Join-Path $here 'sections') "$testSection.ps1")
     Write-Host ("  [{0}: {1:n0} s]" -f $testSection, $sectionClock.Elapsed.TotalSeconds) -ForegroundColor DarkGray
-    if ($suiteChatqd) {
-        $suiteWe = Get-ChatqWatcherEngine
-        $suiteHe = Get-ChatqHookEngine
-        $suiteExe = Join-Path $suiteBin 'chatqd.exe'
-        if ($suiteWe.Exe -ne $suiteExe -or $suiteHe.Exe -ne $suiteExe) {
-            $suiteLost += "$testSection (watcher: $($suiteWe.Engine), $($suiteWe.Why)$($suiteWe.Exe); hooks: $($suiteHe.Engine), $($suiteHe.Why)$($suiteHe.Exe))"
-        }
-    }
 }
-if ($suiteChatqd) { Check 'the staged chatqd was still the one to pick after every section' (-not $suiteLost.Count) ($suiteLost -join '; ') }
 
 Set-Location -LiteralPath $here
 Write-Host ''

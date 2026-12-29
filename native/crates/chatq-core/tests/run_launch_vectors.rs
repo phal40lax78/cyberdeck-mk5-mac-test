@@ -1,7 +1,7 @@
-//! native/vectors/run-launch.json: [launch] against New-ChatqRunLaunch
-//! (src/queue.ps1) over the job, prompt, files, permit and carry of each
-//! case. The fake [LaunchIo] stands for what the PowerShell vector stubs
-//! (the CLI finder, Close-ChatqPermitRun) and for the files it lets the
+//! native/vectors/run-launch.json: [launch] against PowerShell's frozen
+//! answers over the job, prompt, files, permit and carry of each
+//! case. The fake [LaunchIo] stands for what the PowerShell vector stubbed
+//! (the CLI finder, the permit run's close) and for the files it let the
 //! tool write: the settings file Ultracode asks for, kept here as text.
 //!
 //! The PowerShell paths are Windows ones, so this runs only there.

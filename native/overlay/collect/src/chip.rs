@@ -1,13 +1,12 @@
-//! The chip's open, run in-process: Show-ChatFresh `-Via chip`
-//! ([src/live-chats.ps1]) unless `CHATQ_OPEN=ps`, with the same exit codes,
-//! the same request file and the same `show (chip)` line in watcher.log.
-//! Vector: native/vectors/overlay-chip.json (tests/vectors/overlay-chip.ps1);
+//! The chip's open, run in-process (`-Via chip`), with fixed exit codes,
+//! a request file and a `show (chip)` line in watcher.log.
+//! Vector: native/vectors/overlay-chip.json;
 //! runner: tests/chip.rs.
 //!
-//! What differs from the PowerShell, on purpose:
+//! What differs from the PowerShell open the vector froze, on purpose:
 //! - a registry or process table that will not read is a [Step::Fallback]
-//!   before anything is written, which the overlay answers by starting the
-//!   PowerShell child (a transcript not found is 30, as PowerShell says);
+//!   before anything is written, which the overlay answers as not opened
+//!   (a transcript not found is 30);
 //! - the head check runs before `code -n`, so [Step::Judged] can say 21;
 //! - the parent of a chat's process comes from the process table, not CIM;
 //! - the log line says `native` where PowerShell's says `start N`;
@@ -74,7 +73,7 @@ pub enum Outcome {
 }
 
 impl Outcome {
-    /// The child's exit code, `$codes` of Show-ChatFresh.
+    /// The child's exit code.
     pub fn code(self) -> i64 {
         match self {
             Outcome::Ok => 0,
@@ -150,8 +149,8 @@ pub struct ChipIn {
     /// is shown, with no Claude transcript or registry asked; empty for any
     /// other
     pub pids: Vec<i32>,
-    /// the chat's transcript where the caller knows it, as Show-ChatFresh
-    /// `-Transcript` (the phone's open); None searches for it
+    /// the chat's transcript where the caller knows it (the phone's open);
+    /// None searches for it
     pub transcript: Option<PathBuf>,
 }
 
@@ -538,7 +537,7 @@ fn is_unlisted(o: Outcome) -> bool {
     )
 }
 
-/// The Claude home: the one the overlay passes, else Get-ChatqHomeDir's.
+/// The Claude home: the one the overlay passes, else chatq's own.
 fn home_of(i: &ChipIn) -> PathBuf {
     if i.config_dir.is_empty() {
         crate::paths::user_home().join(".claude")
@@ -589,9 +588,9 @@ fn live_now(s: &ChipSeams, home: &Path) -> Result<Live, String> {
     Ok((live, table, map))
 }
 
-/// Show-ChatFresh `-Via chip`. `wrote` is set just before the request is
-/// written: until then a [Step::Fallback] is safe, after it every failure is a
-/// [Step::Done], since a second writer would open the chat twice.
+/// The open. `wrote` is set just before the request is written: until then a
+/// [Step::Fallback] is safe, after it every failure is a [Step::Done], since a
+/// second writer would open the chat twice.
 pub fn show(i: &ChipIn, s: &ChipSeams, wrote: &AtomicBool, tell: &dyn Fn(Step)) {
     let (fl, zone) = (Flavour::Desktop, Zone::Local);
     if !i.watch_job.is_empty() {
@@ -614,7 +613,7 @@ pub fn show(i: &ChipIn, s: &ChipSeams, wrote: &AtomicBool, tell: &dyn Fn(Step)) 
     };
     let home = home_of(i);
     let found = i.transcript.clone().or_else(|| {
-        // Find-ChatTranscriptPath: the index's folders, else the project folders
+        // the transcript's path: the index's folders, else the project folders
         let mut paths = Paths::new("");
         paths.data = i.data.to_string_lossy().into_owned();
         let f = find_chat_transcript_path(
@@ -1243,7 +1242,7 @@ mod tests {
         assert_eq!(steps, [Step::Judged(0), Step::Done(41)]);
     }
 
-    /// The index's rows as Get-ChatIndex reads them: (provider, path, id, group).
+    /// The index's rows as the index reader takes them: (provider, path, id, group).
     fn index(i: &ChipIn, rows: &[(&str, &Path, &str, &str)]) {
         let mut csv = String::from(
             "\"Provider\",\"Path\",\"Size\",\"Mtime\",\"Id\",\"Title\",\"Titled\",\"Group\",\"Hidden\",\"When\",\"First\",\"Last\",\"Cwd\",\"NoCwd\"\r\n",

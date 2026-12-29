@@ -1,13 +1,10 @@
-//! The words and decisions of the acts chatqd takes itself from a phone
-//! reply: [Invoke-ChatqReply](src/phone.ps1)'s ping, skip and stop,
-//! [Invoke-ChatqReplyWake](src/phone-extras.ps1),
-//! [Invoke-ChatqPermitReply](src/permit.ps1) and
-//! [Invoke-ChatqAskReply](src/ask.ps1). No effect is made here: the caller
-//! reads the job and the request, writes the answer file through what it
-//! passes in, finishes or stops the job, and sends the alert. A prompt's job
-//! is [crate::phonejob]'s, and so are a board send's and new chat's, whose
-//! log lines and rate limit report are here. Vectors:
-//! native/vectors/reply-receive.json and compose-receive.json.
+//! The words and decisions of the acts chatqd takes itself from a phone reply:
+//! ping, skip and stop, wake, and the answers to a permission request and to a
+//! question. No effect is made here: the caller reads the job and the request,
+//! writes the answer file through what it passes in, finishes or stops the job,
+//! and sends the alert. A prompt's job is [crate::phonejob]'s, and so are a
+//! board send's and new chat's, whose log lines and rate limit report are here.
+//! Vectors: native/vectors/reply-receive.json and compose-receive.json.
 
 use crate::askhook::config::ask_config;
 use crate::askhook::questions::{of_raw, same};
@@ -79,9 +76,9 @@ pub enum Route {
     Unknown,
 }
 
-/// [Invoke-ChatqReply](src/phone.ps1)'s switch, case-blind as it is.
-/// `moved-on` and `live-refused` are its own branch names, which an act so
-/// called reaches with nothing judged: each says its branch's words.
+/// The switch over a reply's act, case-blind. `moved-on` and `live-refused`
+/// are branch names of its own, which an act so called reaches with nothing
+/// judged: each says its branch's words.
 pub fn route(act: &str) -> Route {
     let native = [
         ("ping", Act::Ping),
@@ -116,16 +113,15 @@ pub fn route(act: &str) -> Route {
     }
 }
 
-/// The line [Invoke-ChatqReply](src/phone.ps1) logs for an act it has no
-/// branch for.
+/// The line logged for an act that has no branch.
 pub const UNKNOWN_ACT: &str = "unknown act - ignored";
 
 fn field(v: Option<&Value>, name: &str) -> String {
     to_ps_string(get(v, name))
 }
 
-/// [Receive-ChatqCompose](src/phone-board.ps1)'s line for a message it takes;
-/// `h` is the payload's, left out when it is nothing.
+/// replies.log's line for a board message it takes; `h` is the payload's, left
+/// out when it is nothing.
 pub fn compose_line(id: &str, act: &str, h: Option<&Value>) -> String {
     let h = h.filter(|h| truthy(Some(h)));
     let h = h.map_or(String::new(), |h| format!(" {}", to_ps_string(Some(h))));
@@ -144,7 +140,7 @@ pub fn limited_count(payload: &Value, fl: Flavour) -> Option<i64> {
     n.filter(|n| *n > 0).map(|n| i64::from(n).min(999))
 }
 
-/// [Write-ChatqPhoneLimited](src/phone-board.ps1)'s replies.log line for it.
+/// The replies.log line for a phone that hit its hourly limit.
 pub fn limited_line(n: i64) -> String {
     format!(
         "the phone was rate limited by ntfy.sh {n} time(s) since its last report - it waits a minute and sends again"
@@ -161,8 +157,7 @@ pub fn limited_toast(n: i64) -> String {
     )
 }
 
-/// What [Invoke-ChatqCompose](src/phone-board.ps1) does of an act once it has
-/// its outcome.
+/// What is done of a board act once it has its outcome.
 #[derive(Debug, PartialEq)]
 pub struct ComposeEnd {
     /// the board kept for a resend holds no more
@@ -214,13 +209,13 @@ fn entry_seq(entry: &AlertEntry) -> Option<i32> {
     entry.seq.filter(|n| *n != 0)
 }
 
-/// [Receive-ChatqReply](src/phone.ps1)'s line for a reply it takes.
+/// replies.log's line for a reply that is taken.
 pub fn reply_line(id: &str, entry: &AlertEntry, act: &str) -> String {
     let seq = entry_seq(entry).map_or(String::new(), |n| format!(" #{n}"));
     format!("reply {id} to {}{seq}: {act}", entry.event)
 }
 
-/// `$n`: how [Invoke-ChatqReply](src/phone.ps1) names the job.
+/// `$n`: how the pushes and the log name the job.
 pub fn job_label(job: Option<&Value>, entry: &AlertEntry) -> String {
     match (job, entry_seq(entry)) {
         (Some(j), _) => format!("#{}", field(Some(j), "seq")),
@@ -229,9 +224,8 @@ pub fn job_label(job: Option<&Value>, entry: &AlertEntry) -> String {
     }
 }
 
-/// [Get-ChatqMovedOn](src/phone.ps1) `-JobOnly`, for skip and stop about a
-/// chat that is not live: whether the job is not as the alert showed it.
-/// `mark` is the entry's, `now` the job's own now
+/// For skip and stop about a chat that is not live: whether the job is not as
+/// the alert showed it. `mark` is the entry's, `now` the job's own now
 /// (chatq_send::reply::job_mark). The watcher going on by itself - queued or
 /// running then and now, no new end - is not that. With no job (`now` empty)
 /// nothing moved.
@@ -269,8 +263,8 @@ pub fn gone_say(label: &str, act: Requeue) -> String {
     format!("{label} is gone - nothing to {}", act.word())
 }
 
-/// Retry's and allow's refusals of the job, in [Invoke-ChatqReply](src/phone.ps1)'s
-/// order: there, for allow a Claude job, and in a state the act takes.
+/// Retry's and allow's refusals of the job, in order: there, for allow a
+/// Claude job, and in a state the act takes.
 pub fn requeue_check(act: Requeue, job: Option<&Value>, label: &str) -> Result<(), String> {
     let Some(job) = job else {
         return Err(gone_say(label, act));
@@ -356,8 +350,7 @@ pub fn skip_result() -> Value {
 }
 
 /// The push for a job skipped; a continue auto-continue queued says what it
-/// will not be sent for ([Get-ChatqAutoSkipText](src/auto-continue.ps1),
-/// `when` from [crate::autoscan::scan::auto_when]).
+/// will not be sent for (`when` from [crate::autoscan::scan::auto_when]).
 pub fn skip_done_say(job: &Value, when: &str) -> String {
     let seq = field(Some(job), "seq");
     if truthy(get(Some(job), "auto")) {
@@ -396,14 +389,12 @@ pub fn stop_done_say(job: &Value, stopped: Stopped) -> String {
 pub enum Wake {
     /// nothing written
     Say(String),
-    /// write `now` to data/wake ([Send-ChatqWake](src/watcher.ps1)), keep the
-    /// time, then push this
+    /// write `now` to data/wake, keep the time, then push this
     Send(String),
 }
 
-/// [Invoke-ChatqReplyWake](src/phone-extras.ps1): `last` is the last wake
-/// this process sent, `queued` counts the queued jobs, asked only when
-/// wanted.
+/// The phone's wake: `last` is the last wake this process sent, `queued`
+/// counts the queued jobs, asked only when wanted.
 pub fn wake(
     entry: &AlertEntry,
     last: Option<Instant>,
@@ -457,7 +448,7 @@ pub struct PermitAsk<'a> {
     pub payload: &'a Value,
     /// the message as the phone posted it
     pub raw: &'a str,
-    /// [Find-ChatqJob](src/queue.ps1) `-Exact` of the entry's jobId
+    /// the job of the entry's jobId, found by that exact id
     pub job: Option<&'a Value>,
     pub now: Instant,
     pub zone: Zone,
@@ -475,9 +466,9 @@ fn verb(payload: &Value) -> &'static str {
     }
 }
 
-/// [Invoke-ChatqPermitReply](src/permit.ps1)'s check before the lock: what
-/// the push says for an alert that asked for nothing. None to go on into
-/// [permit_reply] under [crate::replystate::try_use_state].
+/// The permit reply's check before the lock: what the push says for an alert
+/// that asked for nothing. None to go on into [permit_reply] under
+/// [crate::replystate::try_use_state].
 pub fn permit_none(entry: &AlertEntry, payload: &Value) -> Option<String> {
     entry.permit.is_none().then(|| {
         format!(
@@ -487,14 +478,13 @@ pub fn permit_none(entry: &AlertEntry, payload: &Value) -> Option<String> {
     })
 }
 
-/// The block [Invoke-ChatqPermitReply](src/permit.ps1) runs under
-/// [Use-ChatqReplyState](src/phone.ps1): run it in
+/// The permit reply's block under the reply state's lock: run it in
 /// [crate::replystate::try_use_state]. `request` reads
-/// data/permit/<jobId>/<rid>.req.json as Read-ChatqJson does; `write` saves
-/// the answer file ([permit_answer_file]) as <rid>.ans.json beside it. The
-/// entry says answered only once `write` answered Ok; its Err saves nothing.
-/// An alert of a chat the user runs has no job: both are in data/permit-live
-/// (native/SPEC.md 5.5.9).
+/// data/permit/<jobId>/<rid>.req.json (None where it does not read); `write`
+/// saves the answer file ([permit_answer_file]) as <rid>.ans.json beside it.
+/// The entry says answered only once `write` answered Ok; its Err saves
+/// nothing. An alert of a chat the user runs has no job: both are in
+/// data/permit-live (native/SPEC.md 5.5.9).
 pub fn permit_reply<E>(
     st: &mut ReplyState,
     ask: &PermitAsk,
@@ -693,13 +683,12 @@ pub fn permit_reply<E>(
     said(say, Some(new))
 }
 
-/// [Write-ChatqPermitAnswer](src/permit.ps1)'s <rid>.ans.json.
+/// The permit answer file, <rid>.ans.json.
 pub fn permit_answer_file(rid: &str, aid: &str, act: &str, raw: &str, now: Instant) -> Value {
     json!({"v": 1, "rid": rid, "aid": aid, "act": act, "raw": raw, "at": stamp_utc(now)})
 }
 
-/// The answer file [Invoke-ChatqAskReply](src/ask.ps1) saves as
-/// data/ask/<rid>.ans.json.
+/// The answer file of a question, saved as data/ask/<rid>.ans.json.
 pub fn ask_answer_file(rid: &str, via: &str, raw: &str, now: Instant) -> Value {
     json!({"v": 1, "rid": rid, "via": via, "raw": raw, "at": stamp_utc(now)})
 }
@@ -718,7 +707,7 @@ pub struct AskSource<'a> {
     /// its title, "" for none
     pub title: &'a str,
     /// its transcript, folder and config dir, by which the caller finds the
-    /// transcript ([Get-ChatqAskTranscript](src/ask.ps1))
+    /// transcript of the question
     pub path: Option<&'a str>,
     pub cwd: Option<&'a str>,
     pub home: Option<&'a str>,
@@ -732,8 +721,8 @@ pub struct AskAsk<'a> {
     pub source: &'a AskSource<'a>,
     /// `-Via`: `alert` or `board`
     pub via: &'a str,
-    /// data/ask/<rid>.req.json as Read-ChatqJson read it; None for none, or
-    /// an rid [ask_rid_ok] refuses
+    /// data/ask/<rid>.req.json as read; None for none, or an rid [ask_rid_ok]
+    /// refuses
     pub req: Option<&'a Value>,
     pub now: Instant,
     pub zone: Zone,
@@ -762,10 +751,10 @@ pub enum AskSaid {
     },
 }
 
-/// [Invoke-ChatqAskReply](src/ask.ps1), its checks in its order. `alive` is
-/// Test-ChatqAskHookAlive of the request; `pending` is Get-ChatqPendingAsk of
-/// the chat's own transcript, read afresh. On [AskSaid::Send] the caller
-/// saves [ask_answer_file], records ChatqAskSent, then logs.
+/// A question's answer from the phone, its checks in order. `alive` is whether
+/// the request's ask hook still runs; `pending` is the question pending in the
+/// chat's own transcript, read afresh. On [AskSaid::Send] the caller saves
+/// [ask_answer_file], records the answer as sent, then logs.
 pub fn ask_reply(
     a: &AskAsk,
     alive: impl FnOnce(&Value) -> bool,
@@ -874,8 +863,8 @@ pub fn ask_reply(
     }
 }
 
-/// [ConvertTo-ChatqLiveJob](src/phone.ps1) of an alert: what a push about a
-/// chat you run yourself is about, in a job's shape.
+/// An alert as a job: what a push about a chat you run yourself is about, in a
+/// job's shape.
 pub fn live_job(entry: &AlertEntry) -> Value {
     let text = |v: &Option<String>| v.clone().filter(|s| !s.is_empty());
     json!({

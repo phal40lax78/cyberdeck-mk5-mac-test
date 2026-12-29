@@ -155,6 +155,15 @@ mod tests {
         let me = std::process::id();
         assert!(session_of(me).is_some());
         // a session with no shell (a service's) has none
+        let shell = snapshot().unwrap().iter().any(|p| {
+            ["sihost", "explorer"]
+                .iter()
+                .any(|n| p.name.eq_ignore_ascii_case(n))
+                && session_of(p.pid) == session_of(me)
+                && start_of(p.pid).is_some()
+        });
+        assert_eq!(sign_in_at().is_some(), shell);
+        assert_eq!(sign_in_at(), sign_in_at());
         if let Some(at) = sign_in_at() {
             let ft = start_of(me).unwrap();
             let mine = ((ft - FILETIME_UNIX) / 10_000) as i64;

@@ -1,15 +1,13 @@
-//! [New-ChatqRunLaunch](src/queue.ps1): everything a run's CLI is started
-//! with, and nothing of it started. The CLI, its argv, the environment delta, the prompt with its attachment footer, the
+//! Everything a run's CLI is started with, and nothing of it started. The CLI,
+//! its argv, the environment delta, the prompt with its attachment footer, the
 //! settings file an Ultracode run writes, the four refusals, and Codex's
 //! sandbox word with the jobs.log line for one it does not take.
 //!
-//! [launch] follows the PowerShell function line by line; each read or write
-//! it makes beyond the job's own fields is a method of [LaunchIo], named for
-//! the PowerShell function it stands for, so the vector's call to
-//! `New-ChatqRunLaunch` and this one are compared on the same inputs.
-//! Where PowerShell would throw, a method returns `Err` and [launch] returns
-//! it: the orchestration takes the catch path.
-//! Vector: native/vectors/run-launch.json.
+//! [launch] makes each read or write beyond the job's own fields through a
+//! method of [LaunchIo], so the vector's inputs and calls are compared on the
+//! same footing. Where a step fails, a method returns `Err` and [launch]
+//! returns it: the orchestration takes the catch path. Vector:
+//! native/vectors/run-launch.json.
 
 use crate::argline::{arg_line_for, cmd_arg_refusal, cmd_title, is_cmd_exe};
 use crate::clifind::version_ok;
@@ -22,17 +20,16 @@ use crate::time::{Flavour, Instant};
 use serde_json::{Value, json};
 use std::path::Path;
 
-/// `$script:ChatqClaudeMin` (src/queue.ps1): the oldest Claude Code a run's
-/// `--permission-prompts` is known to be in.
+/// The oldest Claude Code a run's `--permission-prompts` is known to be in.
 pub const CLAUDE_MIN: &str = "2.1.259";
 
-/// `$script:ChatqPermitTool` (src/permit.ps1): the MCP tool that decides.
+/// The MCP tool that decides.
 pub const PERMIT_TOOL: &str = "mcp__chatqpermit__decide";
 
-/// `$script:ChatqImageExt` (src/queue.ps1)
+/// The image attachments' extensions
 const IMAGE_EXT: [&str; 5] = [".png", ".jpg", ".jpeg", ".gif", ".webp"];
 
-/// `$script:ChatqDot`
+/// The dot between the parts of a line
 const DOT: char = '\u{00B7}';
 
 /// Whether an attachment is an image, which Codex takes with `-i`: a job with
@@ -41,28 +38,26 @@ pub fn is_image(path: &str) -> bool {
     IMAGE_EXT.contains(&extension(path).as_str())
 }
 
-/// A run's CLI: [Find-ChatqExe](src/queue.ps1)'s answer and, for Claude, [Get-ChatqCliVersion](src/queue.ps1). `exe` is None for
-/// no CLI (PowerShell's `-not $exe`, so an empty one too).
+/// A run's CLI and, for Claude, its version. `exe` is None for no CLI
+/// (PowerShell's `-not $exe`, so an empty one too).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ExeFound {
     pub exe: Option<String>,
     pub version: Option<String>,
 }
 
-/// What a run's launch reads of [Get-ChatqRunCarry](src/queue.ps1)'s answer:
-/// Ultracode held by the chat, and its effort level. `runcarry.rs`
-/// makes it.
+/// What a run's launch reads of the carry: Ultracode held by the chat, and its
+/// effort level. `runcarry.rs` makes it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Carry {
     pub ultracode: bool,
     pub effort: Option<String>,
 }
 
-/// What a run's launch reads of [New-ChatqPermitRun](src/permit.ps1)'s run:
-/// the two files `claude` is pointed at and the tool timeout. The run itself
-/// (its folder, its id, its settings) stays with whoever made it; the launch
-/// reaches it through [LaunchIo::permit_ultracode] and
-/// [LaunchIo::close_permit].
+/// What a run's launch reads of the permit run: the two files `claude` is
+/// pointed at and the tool timeout. The run itself (its folder, its id, its
+/// settings) stays with whoever made it; the launch reaches it through
+/// [LaunchIo::permit_ultracode] and [LaunchIo::close_permit].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PermitArgs {
     pub mcp_path: String,
@@ -80,44 +75,40 @@ pub struct Ctx<'a> {
     pub parent: &'a [(String, String)],
 }
 
-/// Every read and write [launch] makes, each the PowerShell function it is
-/// named for.
+/// Every read and write [launch] makes.
 pub trait LaunchIo {
     /// The CLI of the job's `provider`, found and its version read.
     fn exe(&mut self, provider: &str) -> Result<ExeFound, String>;
-    /// [Get-ChatAgyHub](src/agyhub.ps1) of a sidebar-store home: the hub a
+    /// The live Antigravity hub of a sidebar-store home: the hub a
     /// run goes through, None for none
     fn agy_hub(&mut self, home: &str) -> Option<AgyHub>;
     /// This program's own path: what a hub run and a Codex sidebar run are
-    /// started as, with `hub-run` or `sidebar-run` (PowerShell starts its
-    /// two bridge scripts, src/agy-hub-run.ps1 and src/codex-sidebar-run.ps1)
+    /// started as, with `hub-run` or `sidebar-run`
     fn own_exe(&mut self) -> String;
-    /// [Test-ChatCodexSidebar](src/codex-appserver.ps1) of a rollout: held
-    /// open for writing, and an extension's app-server runs
+    /// Whether the Codex sidebar holds a rollout: held open for writing, and an
+    /// extension's app-server runs
     fn codex_sidebar(&mut self, rollout: &str) -> bool;
-    /// [Test-ChatqFreshChat](src/queue.ps1): a new chat's job whose chat
-    /// does not exist yet.
+    /// A new chat's job whose chat does not exist yet.
     fn fresh_chat(&mut self, job: &Value) -> bool;
-    /// [Write-ChatqJobLog](src/queue.ps1): one line of jobs.log.
+    /// One line of jobs.log.
     fn jobs_log(&mut self, text: &str);
-    /// `Save-ChatqJson $ownSet ...`: the run's own settings file, `text` as
+    /// The run's own settings file saved, `text` as
     /// [own_set_text] gives it.
     fn save_own_set(&mut self, path: &Path, text: &str) -> Result<(), String>;
     /// `Remove-Item $ownSet -Force -EA SilentlyContinue`.
     fn remove_own_set(&mut self, path: &Path);
-    /// `$Permit.Settings['ultracode'] = $true; Save-ChatqJson
-    /// $Permit.SettingsPath $Permit.Settings`: the rules the permit's file
-    /// was written from, saved whole with Ultracode added.
+    /// `$Permit.Settings['ultracode'] = $true`, saved: the rules the permit's
+    /// file was written from, saved whole with Ultracode added.
     fn permit_ultracode(&mut self) -> Result<(), String>;
-    /// `$null = Close-ChatqPermitRun $Job $Permit`.
+    /// The permit run closed.
     fn close_permit(&mut self);
     /// `Get-Date`.
     fn now(&mut self) -> Instant;
 }
 
-/// The file `Save-ChatqJson` writes for `[ordered]@{ ultracode = $true }`:
-/// `ConvertTo-Json -Depth 8` as `fl`'s PowerShell lays it out, 5.1 with four
-/// spaces and two after the colon, pwsh 7 with two and one, both in the
+/// The run's own settings file, `[ordered]@{ ultracode = $true }` as
+/// `ConvertTo-Json -Depth 8` lays it out under `fl`'s PowerShell, 5.1 with
+/// four spaces and two after the colon, pwsh 7 with two and one, both in the
 /// platform's newline.
 pub fn own_set_text(fl: Flavour) -> String {
     let (indent, gap) = match fl {
@@ -127,7 +118,7 @@ pub fn own_set_text(fl: Flavour) -> String {
     format!("{{{NEWLINE}{indent}\"ultracode\":{gap}true{NEWLINE}}}")
 }
 
-/// [Get-ChatqCodexRunSandbox](src/queue.ps1)'s answer.
+/// A Codex run's sandbox.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunSandbox {
     pub sandbox: &'static str,
@@ -151,11 +142,11 @@ fn lower_invariant(c: char) -> char {
     }
 }
 
-/// [ConvertTo-ChatqCodexSandbox](src/queue.ps1): a sandbox word as codex's
-/// `sandbox_mode` takes it, the three kebab words whatever their case and the
-/// app-server's camelCase turned into them, else workspace-write with the
-/// word kept. `Trim()`, then `-creplace '([a-z])([A-Z])', '$1-$2'`, then
-/// `ToLowerInvariant()`, then `-cin`.
+/// A sandbox word as codex's `sandbox_mode` takes it, the three kebab words
+/// whatever their case and the app-server's camelCase turned into them, else
+/// workspace-write with the word kept. `Trim()`, then
+/// `-creplace '([a-z])([A-Z])', '$1-$2'`, then `ToLowerInvariant()`, then
+/// `-cin`.
 pub fn convert_codex_sandbox(value: &str) -> (&'static str, Option<String>) {
     let v = value.trim();
     if v.is_empty() {
@@ -178,8 +169,7 @@ pub fn convert_codex_sandbox(value: &str) -> (&'static str, Option<String>) {
 }
 
 /// The sandbox a Codex job runs in: its own pick in `mode`, else the chat's
-/// (`sandbox`), as the job read it when queued.
-/// [Get-ChatqCodexRunSandbox](src/queue.ps1), pure over the job.
+/// (`sandbox`), as the job read it when queued. Pure over the job.
 pub fn codex_run_sandbox(job: &Value) -> RunSandbox {
     let mode = field(job, "mode");
     if let Some(w) = Cli::Codex.mode(&mode) {
@@ -232,7 +222,7 @@ fn extension(full: &str) -> String {
     }
 }
 
-/// [Format-ChatqAttachFooter](src/queue.ps1)
+/// The attachment footer.
 fn footer(files: &[&str]) -> String {
     if files.is_empty() {
         return String::new();
@@ -258,10 +248,9 @@ fn no_cli(provider: &str) -> Value {
 /// it: Windows ends one at 32767 characters.
 const AGY_CMD_MAX: usize = 32000;
 
-/// [New-ChatqRunLaunch](src/queue.ps1): the job's run, made ready. `files`
-/// are the attachments' full names in their order, `permit` the run's
-/// permit and `carry` what [Get-ChatqRunCarry](src/queue.ps1) judged.
-/// The run's St, and the permit's, are the caller's.
+/// The job's run, made ready. `files` are the attachments' full names in their
+/// order, `permit` the run's permit and `carry` what [crate::runcarry::carry]
+/// judged. The run's St, and the permit's, are the caller's.
 pub fn launch<I: LaunchIo>(
     io: &mut I,
     cx: &Ctx,
@@ -383,10 +372,10 @@ pub fn launch<I: LaunchIo>(
         }
         l.set_env = run_delta(Cli::Codex, home.as_deref(), None, cx.parent, System::HERE);
         // A thread the VS Code Codex sidebar has loaded takes the prompt as a
-        // queued item (src/codex-appserver.ps1 "the Codex sidebar"); the
-        // sidebar-run starts the headless line above itself when the sidebar
-        // does not. The queue carries text alone, and the sidebar runs the
-        // thread on its own settings.
+        // queued item ([crate::sidebarrun]); the sidebar-run starts the
+        // headless line above itself when the sidebar does not. The queue
+        // carries text alone, and the sidebar runs the thread on its own
+        // settings.
         // Deferred: DEFERRED.md "Images, a run model or a sandbox pick go headless"
         if images.is_empty()
             && !sb.picked

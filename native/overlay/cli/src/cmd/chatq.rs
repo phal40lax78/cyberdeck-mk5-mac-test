@@ -291,9 +291,9 @@ impl Sources {
     }
 }
 
-/// [Read-ChatqAttachSources](src/queue.ps1): the files checked now - one
-/// found missing at 3 a.m. could only fail the job - and the clipboard read
-/// now, since by then it holds whatever was copied last.
+/// The attached files checked now - one found missing at 3 a.m. could only
+/// fail the job - and the clipboard read now, since by then it holds whatever
+/// was copied last.
 fn read_sources(cwd: &str, named: &[&str], paste: bool) -> Sources {
     let mut got = Sources::default();
     for name in named.iter().filter(|a| !a.is_empty()) {
@@ -361,7 +361,7 @@ fn unreadable(file: &Path) -> Option<String> {
         use std::os::windows::fs::MetadataExt as _;
         meta.file_attributes() & 2 != 0
     };
-    // as PowerShell's Get-Item reads it off Windows
+    // hidden by name off Windows
     #[cfg(not(windows))]
     let hidden = {
         let _ = &meta;
@@ -429,9 +429,8 @@ fn wildcard(pattern: &str) -> Option<Regex> {
     Regex::new(&re).ok()
 }
 
-/// [Read-ChatqPromptSources](src/commands.ps1): the sources, and the
-/// clipboard's text made the prompt or put under the one given. The third is
-/// the word about that.
+/// The prompt's sources, and the clipboard's text made the prompt or put under
+/// the one given. The third is the word about that.
 fn prompt_sources(
     r: &Request,
     prompt: Option<String>,
@@ -462,7 +461,7 @@ fn prompt_sources(
     })
 }
 
-/// [Write-ChatqPendingFiles](src/commands.ps1)
+/// The pending files said.
 fn pending_files(c: &Ctx, got: &Sources) {
     let now = SystemTime::now();
     let item = |name: String, length: u64| attach::Attachment {
@@ -490,7 +489,7 @@ fn pending_files(c: &Ctx, got: &Sources) {
     }
 }
 
-/// [Write-ChatqPick](src/queue.ps1)
+/// The pick, printed.
 pub fn print_pick(rc: &rows::Ctx, p: &Pick, lead: &str) {
     let r = &p.row;
     let age = |row: &chatq_core::live::index::IndexRow| {
@@ -547,8 +546,8 @@ pub fn print_pick(rc: &rows::Ctx, p: &Pick, lead: &str) {
     }
 }
 
-/// [Write-ChatqPromptHint](src/queue.ps1): a sentence that matched no title
-/// was likely meant as a prompt.
+/// The hint for a sentence that matched no title: it was likely meant as a
+/// prompt.
 fn prompt_hint(typed: &str, pick: &Pick) {
     static PATHISH: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)[\\/]|https?:").expect("the path pattern is valid"));
@@ -578,7 +577,7 @@ fn new_row(rc: &rows::Ctx, row: &chatq_core::live::index::IndexRow) -> NewRow {
     }
 }
 
-/// [Get-ChatqJobInfo](src/commands.ps1) of a chat picked.
+/// The job's facts of a chat picked.
 fn job_info(
     c: &Ctx,
     rc: &rows::Ctx,
@@ -636,7 +635,7 @@ fn ask_word(c: &Ctx, rc: &rows::Ctx, mode: &str) -> String {
     }
 }
 
-/// [Write-ChatqJobInfo](src/commands.ps1). `given`: -Mode, or a Codex chat's
+/// The job's facts printed. `given`: -Mode, or a Codex chat's
 /// -Sandbox. `path`: the chat's transcript, for -Continue.
 #[allow(clippy::too_many_arguments)]
 fn print_info(
@@ -1083,7 +1082,7 @@ fn register(c: &Ctx, making: &Making, prompt: &str, slot: Slot) -> Result<jobsto
     })
 }
 
-/// [Write-ChatqQueued](src/commands.ps1): its number, when it sends and why,
+/// What a queued job says: its number, when it sends and why,
 /// its files; then the watcher started and the board written.
 fn queued(c: &Ctx, r: &Request, made: &jobstore::Created) {
     for x in made.missed.iter().filter(|x| !x.is_empty()) {
@@ -1347,7 +1346,7 @@ fn existing(c: &Ctx, r: &Request, asked: Asked) -> Result<i32, i32> {
     Ok(0)
 }
 
-/// [Invoke-ChatqNewChat](src/commands.ps1): `chatq -New <folder>`.
+/// `chatq -New <folder>`.
 fn new_chat(c: &Ctx, r: &Request, asked: Asked) -> Result<i32, i32> {
     let mut providers: Vec<String> = r
         .list("Provider")

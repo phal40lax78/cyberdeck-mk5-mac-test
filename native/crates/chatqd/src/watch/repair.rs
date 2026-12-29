@@ -1,7 +1,7 @@
 //! What a watcher that stopped mid-run left behind, put right as the loop
-//! starts: [Repair-ChatqInterrupted](src/watcher.ps1), then the plugin's
-//! sync ([Sync-ChatqAskHook](src/ask.ps1)). Every start runs it: with
-//! nothing left it reads a few files and starts nothing.
+//! starts: the interrupted jobs are repaired, then the plugin's ask hook is
+//! synced. Every start runs it: with nothing left it reads a few files and
+//! starts nothing.
 
 use super::Ctx;
 use super::looping::{DOT, Host, text_of};
@@ -120,7 +120,6 @@ fn told(h: &mut dyn Host, ctx: &Ctx, live: &RunLive, job: &Value) {
             .first()
             .map(|n| p.queue_dir().join(n).to_string_lossy().into_owned())
             .unwrap_or_default(),
-        read: true,
     };
     runstate::end_left(p, fl, job, live.user_away(&live.config()), &at);
 }

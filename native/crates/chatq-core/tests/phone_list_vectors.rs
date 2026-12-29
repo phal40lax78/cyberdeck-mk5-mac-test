@@ -1,7 +1,6 @@
-//! native/vectors/phone-list.json (tests/vectors/phone-list.ps1): the list
+//! native/vectors/phone-list.json: the list
 //! [chatq_core::phonelist::build_list] makes, the handles it registers and its
-//! header, against both PowerShells'
-//! [Get-ChatqPhoneListAnswer](src/phone-board.ps1). The answer's paths are
+//! header, against both PowerShells' frozen answers. The answer's paths are
 //! written with `/`.
 
 #![cfg(windows)]

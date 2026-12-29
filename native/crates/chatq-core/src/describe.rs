@@ -1,9 +1,7 @@
-//! The claude provider's `Describe` ([src/providers.ps1](src/providers.ps1),
-//! [claude]) and antigravity's ([agy]), and what they share with codex's, from
-//! [src/core.ps1](src/core.ps1): [Get-ChatHeadTailPrompts]
-//! ([head_tail_prompts]), [Select-ChatDistinctRun] ([distinct_run]),
-//! [Read-ChatAllText] ([read_all_text]) and [Get-ChatTimestampFromText]
-//! ([when_of]).
+//! The claude provider's description of a chat ([claude]) and antigravity's
+//! ([agy]), and what they share with codex's: the prompts of the two ends
+//! ([head_tail_prompts]), the distinct runs ([distinct_run]), the whole-file
+//! read ([read_all_text]) and the time from the text ([when_of]).
 //!
 //! [claude]'s walk is shared by the overlay collector's index writer and the
 //! row a job is made from ([crate::autoscan::row::describe_claude]), so those
@@ -28,7 +26,7 @@ use std::sync::LazyLock;
 
 /// `$script:ChatPreview`: the prompts kept for `First` and for `Last`.
 const COUNT: usize = 3;
-/// Read-ChatChunk's default `-Size`.
+/// The default chunk size.
 const CHUNK: u64 = 524_288;
 
 /// .NET's `\w`, which Rust's is wider than.
@@ -158,7 +156,7 @@ pub fn agy(
     })
 }
 
-/// The text of a whole file as [Read-ChatAllText](src/core.ps1)'s
+/// The text of a whole file as PowerShell's
 /// StreamReader reads it: a UTF-16 or UTF-32 mark decoded as it names, a
 /// UTF-8 one dropped.
 pub fn read_all_text(path: &Path, fl: Flavour) -> Option<String> {
@@ -185,7 +183,7 @@ fn lower_invariant(c: char) -> char {
     }
 }
 
-/// Select-ChatDistinctRun: a text that is the one before it, by its first 80
+/// Distinct runs: a text that is the one before it, by its first 80
 /// UTF-16 units less everything that is no word character, lower-cased, is
 /// dropped. The first is always kept.
 pub fn distinct_run(texts: Vec<String>) -> Vec<String> {
@@ -218,7 +216,7 @@ pub struct Prompts {
     pub tail: String,
 }
 
-/// Get-ChatJsonLines for the first of `markers` the text holds (the lines'
+/// The JSONL lines for the first of `markers` the text holds (the lines'
 /// own skip words are the default three).
 fn lines(text: &str, markers: &[&str], back: bool, fl: Flavour) -> Vec<String> {
     let Some(m) = markers.iter().find(|m| text.contains(**m)) else {
@@ -232,7 +230,7 @@ fn lines(text: &str, markers: &[&str], back: bool, fl: Flavour) -> Vec<String> {
     }
 }
 
-/// Get-ChatHeadTailPrompts: the prompts of a transcript's two ends, and of
+/// The prompts of a transcript's two ends, and of
 /// the whole file where an end of a split one has none (a turn bigger than
 /// the chunk hid them). An empty prompt is none. None where the file will not
 /// read.
@@ -284,7 +282,7 @@ pub fn head_tail_prompts(
     })
 }
 
-/// Get-ChatTimestampFromText: the last `"timestamp"` of the tail, else of
+/// The last `"timestamp"` of the tail, else of
 /// the head, never later than the file's write time (compared as wall-clock
 /// time, as `-gt` on two DateTimes does); that time itself where there is
 /// none.

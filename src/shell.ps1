@@ -20,7 +20,7 @@ function Test-ChatqLockHeld {
     # for their whole life, and the OS lets go of it even when the process dies
     # hard - so being able to open it means nobody holds it. A pid file alone
     # would lie after a crash, and pids get reused.
-    # Here, not in alerts.ps1: a lazy shell asks it before the tool loads -
+    # Here: a lazy shell asks it before the tool loads -
     # so .NET's file test, not Test-Path, whose module that shell does not
     # load (Get-ChatShellPaths). Every path it is given is a full one.
     param([string]$Path)
@@ -55,7 +55,7 @@ function Start-ChatGhostWatch {
     # Here, not at the call sites: tombstones and the index sweep start it too,
     # and the background watcher runs both. That process is headless and
     # outlives the shell - a second watch there would only race this one.
-    # In this part, not chatrm.ps1: a lazy shell starts it before the tool
+    # In this part: a lazy shell starts it before the tool
     # loads, since data/rewritten.txt can stay for days after a delete.
     if ($env:CHATQ_WATCHER -or $env:CHATQ_OVERLAY -or $script:ChatNoGhostWatch) { return }
     if (Test-ChatGhostWatch) { return }
@@ -308,8 +308,8 @@ function Write-ChatShellBlocked {
 function Get-ChatCliPath {
     # The version-stable copy, else this version's own, beside the script.
     # CHATQ_CLI names another exe, for the tests. Here, and self-contained: a
-    # lazy shell asks before the tool loads, so what queue.ps1, core.ps1 and
-    # watcher.ps1 say is worked out again when they have not.
+    # lazy shell asks before the tool loads, so what the rest of the tool
+    # sets is worked out again when it has not.
     Set-StrictMode -Off
     if ($env:CHATQ_CLI) { return $env:CHATQ_CLI }
     $win = $script:ChatqIsWindows
@@ -329,7 +329,7 @@ function Get-ChatCliPath {
 }
 
 function Test-ChatRepeatOwed {
-    # Whether data/native holds a repeat-<id>.json (Add-ChatqRepeatOwed)
+    # Whether data/native holds a repeat-<id>.json, a repeat still owed
     $d = (Get-ChatShellPaths).Native
     return [System.IO.Directory]::Exists($d) -and [System.IO.Directory]::GetFiles($d, 'repeat-*.json').Length -gt 0
 }
@@ -356,9 +356,12 @@ function Get-ChatShellPaths {
 
 function Get-ChatShellSignInAt {
     # When this sign-in to Windows began, in epoch milliseconds, or $null:
-    # Get-ChatqSignInAt's reading, which says why these two processes. Here,
-    # and .NET's process list rather than Get-Process, because a lazy shell
-    # asks it before the tool loads, and the cmdlet would load its module.
+    # this session's sihost.exe, which Windows starts once a sign-in and keeps
+    # to its end; explorer's, which is restarted when it crashes, only where
+    # there is no sihost. A session id alone will not do: the next sign-in
+    # gets the same one. Here, and .NET's process list rather than
+    # Get-Process, because a lazy shell asks it before the tool loads, and the
+    # cmdlet would load its module.
     try {
         $sid = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
         foreach ($name in 'sihost', 'explorer') {
@@ -430,8 +433,8 @@ function Test-ChatShellDuty {
     $prop = { param($o, $n) if ($null -ne $o -and $o.PSObject.Properties[$n]) { $o.$n } else { $null } }
     $json = { param($f) [System.IO.File]::ReadAllText($f, [System.Text.Encoding]::UTF8) | ConvertFrom-Json }
     $watcher = Test-ChatqLockHeld $p.WatcherLock
-    # a job queued and no watcher to send it (Get-ChatqJobs reads each file;
-    # its text is enough to say none is queued)
+    # a job queued and no watcher to send it (a file's text is enough to say
+    # none is queued)
     if (-not $watcher -and [System.IO.Directory]::Exists($p.Queue)) {
         $fs = try { [System.IO.Directory]::GetFiles($p.Queue, '*.json') } catch { return $true }
         foreach ($f in $fs) {
@@ -450,9 +453,9 @@ function Test-ChatShellDuty {
         $st = $null
         if ([System.IO.File]::Exists($p.Replies)) { try { $st = & $json $p.Replies } catch { return $true } }
         $standing = (& $prop $st 'standing') -eq $true
-        # listening all the time and not marked so (Start-ChatqReplyStanding)
+        # listening all the time and not marked so
         if ((& $prop $rp 'key') -and [string](& $prop $rp 'listen') -eq 'always' -and -not $standing) { return $true }
-        # a reply still to listen for, and no watcher listening (Test-ChatqReplyOpen)
+        # a reply still to listen for, and no watcher listening
         if (-not $watcher) {
             if ($standing) { return $true }
             $u = & $prop $st 'openUntil'
@@ -468,17 +471,17 @@ function Test-ChatShellDuty {
     }
     # the overlay to start: where there is a panel to draw, on unless
     # -AutoStart off, not running, and not closed by hand since this sign-in
-    # (Start-ChatOverlayAuto). On by default on Windows, so a close by hand
-    # left to the tool would load it in every shell until the next sign-in.
-    # -AutoStart vscode is off to a shell (Test-ChatOverlayVsCodeOnly).
+    # (on by default on Windows, so a close by hand left to the tool would
+    # load it in every shell until the next sign-in). -AutoStart vscode is off
+    # to a shell.
     $win = [System.Environment]::OSVersion.Platform -eq 'Win32NT'
     if ($win -or $ExecutionContext.SessionState.PSVariable.GetValue('IsMacOS')) {
         $o = & $prop $cfg 'overlay'
         $a = & $prop $o 'autoStart'
         $auto = if ("$a" -eq 'vscode') { $false } elseif ($null -ne $a) { [bool]$a } else { $win }
         if ($auto -and -not (Test-ChatqLockHeld $p.OverlayLock)) {
-            # Test-ChatOverlayClosedByHand's test, a state that will not read
-            # being no close, as it is there
+            # closed by hand since this sign-in: a state that will not read is
+            # no close
             $st = $null
             if ([System.IO.File]::Exists($p.OverlayState)) { try { $st = & $json $p.OverlayState } catch {} }
             $was = & $prop $st 'closedSignIn'
@@ -614,7 +617,7 @@ function Enter-ChatShell {
     if (-not (Get-ChatShellScope)) { return $false }
     $again = [bool]$global:ChatShellLazy
     $global:ChatShellLazy = $true
-    # what core.ps1 sets for the ghost watch and the keys, as it sets them;
+    # what the tool sets for the ghost watch and the keys, as it sets them;
     # the self-test holds them to its own
     $script:ChatClaudeHome = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { [System.IO.Path]::Combine($HOME, '.claude') }
     $script:ChatTombPath = (Get-ChatShellPaths).Tomb

@@ -1,9 +1,9 @@
 //! The look at the reply topic (SPEC 3.7, 7 "M3: Native listening"):
-//! [Invoke-ChatqReplyPoll](src/phone.ps1) as the loop calls it. chatqd
-//! fetches, triages and logs a batch of junk itself, and writes where
-//! polling got to. A batch with anything worth acting on is walked line by
-//! line: each reply is planned ([chatq_core::phonejob], [super::boardact]),
-//! saved, and only then acted on. One this PC cannot do is refused in words.
+//! the reply poll as the loop calls it. chatqd fetches, triages and logs a
+//! batch of junk itself, and writes where polling got to. A batch with
+//! anything worth acting on is walked line by line: each reply is planned
+//! ([chatq_core::phonejob], [super::boardact]), saved, and only then acted on.
+//! One this PC cannot do is refused in words.
 //!
 //! A phone's answer to a pairing is chatqd's own too: opened here, judged and
 //! kept as a candidate, and after the batch paired at once where the pairing
@@ -86,7 +86,7 @@ pub struct PollArgs {
 }
 
 impl PollArgs {
-    /// The loop's poll: Invoke-ChatqReplyPoll's own defaults, no job.
+    /// The loop's poll: the poll's own defaults, no job.
     pub fn loop_poll() -> PollArgs {
         PollArgs {
             max_messages: MAX_MESSAGES,
@@ -116,8 +116,7 @@ pub struct Poller {
     pub(super) panel: Rc<Panel>,
 }
 
-/// Asking the relay for the phone's messages it kept
-/// ([Get-ChatqKeptReplies](src/phone.ps1)).
+/// Asking the relay for the phone's messages it kept.
 #[derive(Default)]
 struct Kept {
     /// `ChatqReplyKeptId`: the last one recorded, asked on from
@@ -285,8 +284,8 @@ pub struct Sending {
     pub plan: BoardPlan,
 }
 
-/// A reply [Receive-ChatqReply](src/phone.ps1) took, for one of chatqd's
-/// acts. The payload and the message are the phone's: no Debug.
+/// A reply the poll took, for one of chatqd's acts. The payload and the
+/// message are the phone's: no Debug.
 pub struct Taken {
     pub act: Act,
     /// the act as the phone sent it
@@ -382,7 +381,7 @@ impl Poller {
         }
     }
 
-    /// [Invoke-ChatqReplyPoll](src/phone.ps1) `-MinSeconds <min_seconds>`,
+    /// One poll of the reply topic, at least `min_seconds` after the last,
     /// the window already found open: how many messages were acted on.
     /// `args` is what the caller asked for. Never fails; acts go through
     /// `fx`, which the caller gives `args.alert_job`.
@@ -397,7 +396,7 @@ impl Poller {
     ) -> u32 {
         let zone = Zone::Local;
         let mut caches = w.poll_caches();
-        // (Get-Date) - $script:ChatqReplyPolledAt, by the wall clock
+        // the time since the last poll, by the wall clock
         let min = TimeDelta::seconds(i64::from(min_seconds));
         // taken whatever comes of it, so that it brings one poll forward
         let peeked = self.kept.peek.text.take();
@@ -411,6 +410,9 @@ impl Poller {
         let cfg = read_config(&ctx.p.config(), ctx.fl);
         let rc = replyconfig::read(&cfg, now, ctx.fl);
         if !rc.on {
+            // nothing is read, so nothing is kept from being read
+            self.blocked_said = None;
+            let _ = std::fs::remove_file(ctx.p.blocked());
             return 0;
         }
         caches.polled_at = Some(now);
@@ -509,9 +511,8 @@ impl Poller {
         }
     }
 
-    /// A batch with a message that checked out, line by line as
-    /// [Invoke-ChatqReplyPoll](src/phone.ps1)'s loop goes. `w` is written
-    /// only where a save was made. Where an answer to a pairing was
+    /// A batch with a message that checked out, walked line by line. `w` is
+    /// written only where a save was made. Where an answer to a pairing was
     /// taken, the trusted pairing is tried once, after the batch.
     fn walk(
         &mut self,
@@ -571,7 +572,7 @@ impl Poller {
                 continue;
             };
             // a pairing answer is opened before it is counted: one that does
-            // not open is junk, as Test-ChatqReplyMessage has it
+            // not open is junk, as a reply that does not check out
             let mut answer = None;
             if kind == Kind::Pair {
                 let key = pair_key.get_or_insert_with(|| {
@@ -681,9 +682,8 @@ impl Poller {
         acted
     }
 
-    /// One candidate: what it is, and the one save
-    /// [Receive-ChatqReply](src/phone.ps1) makes before anything is done.
-    /// Writes nothing into `w`.
+    /// One candidate: what it is, and the one save made before anything is
+    /// done. Writes nothing into `w`.
     fn take(
         &mut self,
         ctx: &Ctx,
@@ -841,8 +841,7 @@ impl Poller {
         }
     }
 
-    /// An opened answer to the pairing, as
-    /// [Receive-ChatqPairing](src/phone.ps1) takes it: judged, and kept as a
+    /// An opened answer to the pairing: judged, and kept as a
     /// candidate in the one save that also moves polling past it. It pairs
     /// nothing; `pair_in` is set where it waits to be confirmed.
     fn take_pair(
@@ -985,8 +984,8 @@ impl Poller {
     }
 
     /// [Poller::take] of the board's `send`, `continue` or `new`: planned
-    /// first, then the one save [Receive-ChatqCompose](src/phone-board.ps1)
-    /// makes. A replay this process has seen is only moved past.
+    /// first, then one save. A replay this process has seen is only moved
+    /// past.
     fn take_send(
         &mut self,
         ctx: &Ctx,
@@ -1146,10 +1145,10 @@ impl Poller {
         w.set_poll_caches(&caches);
     }
 
-    /// [Get-ChatqKeptReplies](src/phone.ps1): what the relay kept of the
-    /// phone's messages, in ntfy's lines; empty for no relay the phone uses
-    /// and for one that failed, as ntfy.sh is asked too. One that failed is
-    /// not asked again for a minute, one with no such route for 10.
+    /// What the relay kept of the phone's messages, in ntfy's lines; empty for
+    /// no relay the phone uses and for one that failed, as ntfy.sh is asked
+    /// too. One that failed is not asked again for a minute, one with no such
+    /// route for 10.
     fn fetch_kept(
         &mut self,
         ctx: &Ctx,
@@ -1250,8 +1249,8 @@ impl Poller {
         }
     }
 
-    /// [Step-ChatqKeptId](src/phone.ps1): the relay is asked on from the last
-    /// of its messages with every one before it recorded, as `w` has them.
+    /// The relay is asked on from the last of its messages with every one
+    /// before it recorded, as `w` has them.
     fn step_kept(&mut self, w: &WatchState, rc: &ReplyConfig, kept: &str) {
         if kept.is_empty() {
             return;

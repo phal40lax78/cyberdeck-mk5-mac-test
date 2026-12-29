@@ -48,7 +48,7 @@ pub struct Seams {
     /// the first pass panics, so the panic strike and handoff are tested
     pub panic: bool,
     /// `clock`: the time quiet hours are judged at, frozen, as
-    /// [Get-ChatqNow](src/phone-extras.ps1) gives `ChatqClockSeam`
+    /// the clock seam gives it
     pub clock: Option<Instant>,
     /// `ntfyBase`: the reply server when config names none, taken only for
     /// a loopback host, so no test can point a poll at the network
@@ -60,7 +60,7 @@ pub struct Seams {
     pub join_base: Option<String>,
     /// `statusUrl`: where the status page is read from instead of
     /// `chatq_core::lane::STATUS_URL`, as `[string]` of the value: an
-    /// `http(s)://` URL, or a file the lane reads (`ChatqStatusUrl`)
+    /// `http(s)://` URL, or a file the lane reads
     pub status_url: Option<String>,
     /// `connectForbidden`: every poll's and every status fetch's connect
     /// refused as a firewall refuses it
@@ -68,11 +68,10 @@ pub struct Seams {
     /// reaches any server
     pub connect_forbidden: bool,
     /// `idleSeconds`: the user's idle time in place of `GetLastInputInfo`, as
-    /// native-step.ps1 sets `ChatqIdleSeam` (`[double]` of the value)
+    /// native-step.ps1 did (`[double]` of the value)
     pub idle_seconds: Option<f64>,
     /// `alive`: every registry entry and every `Get-Process` asked of the
-    /// run's live reads answers this, as `ChatqAliveSeam` and
-    /// `ChatqAskAliveSeam` do (`[bool]` of the value)
+    /// run's live reads answers this (`[bool]` of the value)
     pub alive: Option<bool>,
     /// `handoverOff`: no run hands over to a window, as native-step.ps1 sets
     /// `ChatHandoverOff` (`[bool]` of the value)
@@ -84,7 +83,7 @@ pub struct Seams {
     pub handover_wait: Option<Waits>,
     /// `runTimeout` (M5): a deadline in seconds for a run, which has none
     /// ([chatq_core::run::RUN_TIMEOUT]), as native-step.ps1 sets
-    /// `ChatqRunTimeoutSec` (`[int]` of the value)
+    /// its run timeout (`[int]` of the value)
     pub run_timeout: Option<Duration>,
     /// `stDump` (M5): each run's stream state is written to
     /// `data/native/st-<id>.json` before its post-run, for the twin harness
@@ -103,10 +102,10 @@ pub struct Seams {
     pub die_at: Option<String>,
     /// `permitWait` (M5): the permit bridge's deadline in seconds in place of
     /// `permit.waitMinutes`, as native-step.ps1 sets
-    /// `ChatqPermitWaitSeconds` (`[int]` of the value, 0 is none)
+    /// its permit wait (`[int]` of the value, 0 is none)
     pub permit_wait: Option<u32>,
     /// `permitExe` (M5): the exe the permit bridge's launch names in place of
-    /// Windows PowerShell, as native-step.ps1 sets `ChatqPermitExeSeam`
+    /// Windows PowerShell, as native-step.ps1 set it
     /// (`[string]` of the value, empty is none)
     pub permit_exe: Option<String>,
     /// `parallel`: N, the runs the loop
@@ -116,9 +115,7 @@ pub struct Seams {
     /// to 1..=999 where it is read. No step reads it.
     pub parallel: Option<u32>,
     /// `codexSidebarProcs`: an extension's Codex app-server is taken to run
-    /// (true) or not (false) in place of the process table, as
-    /// `$script:ChatCodexSidebarProcsSeam` does for
-    /// [Test-ChatCodexSidebar](src/codex-appserver.ps1), so a twin run never
+    /// (true) or not (false) in place of the process table, so a twin run never
     /// sees this PC's own VS Code Codex; the rollout's own hold is still
     /// looked at.
     pub codex_sidebar_procs: Option<bool>,
@@ -179,7 +176,7 @@ impl Seams {
         let alert_capture = alert_dir.clone().map(Capture::new);
         let panic = json::truthy(json::get(v, "panic"));
         // native-step.ps1's reading: a number is seconds from now, else a
-        // stamp ConvertTo-ChatqDate takes
+        // stamp read as a date
         let clock = match json::get(v, "clock") {
             Some(Value::Number(n)) => n
                 .as_f64()
@@ -221,7 +218,7 @@ impl Seams {
             die_at: json::get(v, "dieAt")
                 .map(|d| json::to_ps_string(Some(d)))
                 .filter(|d| !d.is_empty()),
-            // `if ($script:ChatqPermitWaitSeconds) { [int]... } else { 0 }`
+            // The permit wait in seconds, 0 where unset
             permit_wait: json::get(v, "permitWait")
                 .and_then(|n| ps_double(Some(n)).ok())
                 .map(|s| s.round_ties_even().clamp(0.0, f64::from(u32::MAX)) as u32)

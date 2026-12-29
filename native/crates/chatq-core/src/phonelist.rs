@@ -1,6 +1,5 @@
-//! The phone's list of chats and folders, not as the overlay has them:
-//! [Get-ChatqPhoneList](src/phone-board.ps1) without its sync, with
-//! [Get-ChatqPhoneChatMeta](src/phone-board.ps1). The index is synced by the
+//! The phone's list of chats and folders, not as the overlay has them, with
+//! each chat's folder and mode. The index is synced by the
 //! caller.
 //!
 //! [build_list] writes nothing but the scratch copy of agy's database that
@@ -38,10 +37,10 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Read-ChatChunk's size as [Get-ChatqPhoneChatMeta](src/phone-board.ps1)
-/// asks it.
+/// The read size of a transcript's end, as the chat's meta
+/// read asks it.
 const CHUNK: u64 = 262_144;
-/// The CLI's store under `.gemini`, `$script:ChatAgyHome`.
+/// The CLI's store under `.gemini`.
 const AGY_CLI: &str = "antigravity-cli";
 
 /// A file's `LastWriteTimeUtc.Ticks`; None where it is not there.
@@ -52,14 +51,14 @@ fn written(path: &Path) -> Option<i64> {
 
 // ---------------------------------------------------------------- meta
 
-/// What [Get-ChatqPhoneChatMeta](src/phone-board.ps1) says of a chat.
+/// What a chat's meta says of it.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Meta {
     cwd: Option<String>,
     mode: Option<String>,
 }
 
-/// [Get-ChatqPhoneChatMeta](src/phone-board.ps1)'s cache, by path and write
+/// The chats' meta cache, by path and write
 /// time: kept from one [build_list] to the next, so an unchanged chat is read
 /// once. A chat whose meta is in doubt is not kept: a retry can clear it (a
 /// copy of agy's database that failed, say).
@@ -67,13 +66,13 @@ struct Meta {
 pub struct Metas {
     by_chat: HashMap<String, Meta>,
     /// agy's summaries by store, one copy of its db for all of a store's
-    /// chats; one that did not read is not kept, as PowerShell keeps none
+    /// chats; one that did not read is not kept
     agy: HashMap<String, Summaries>,
 }
 
 impl Metas {
-    /// The summary of the chat `id` of the store `home`; None where only
-    /// PowerShell can say.
+    /// The summary of the chat `id` of the store `home`; None where it cannot
+    /// be told.
     fn summary(&mut self, data: &Path, home: &Path, id: &str, fl: Flavour) -> Option<Summary> {
         let key = home.to_string_lossy().to_lowercase();
         if let Some(s) = self.agy.get(&key) {
@@ -95,7 +94,7 @@ pub struct ListIn<'a> {
     pub claude_home: &'a Path,
     /// `$HOME`
     pub user_home: &'a Path,
-    /// `$script:ChatGeminiHome`
+    /// the `.gemini` folder
     pub gemini_home: &'a Path,
     /// the registry's live sessions
     /// ([live_sessions](crate::live::registry::live_sessions) over
@@ -151,9 +150,8 @@ impl Row {
     }
 }
 
-/// The folder and mode of one chat, read as
-/// [Get-ChatqPhoneChatMeta](src/phone-board.ps1) reads them: a bounded read,
-/// never the whole transcript. Err where only PowerShell can say.
+/// The folder and mode of one chat: a bounded read, never the whole
+/// transcript. Err where they cannot be told.
 // Deferred: DEFERRED.md "Codex chats on the phone board"
 fn read_meta(i: &ListIn, r: &Row, metas: &mut Metas) -> Result<Meta, String> {
     let fl = i.fl;
@@ -181,8 +179,8 @@ fn read_meta(i: &ListIn, r: &Row, metas: &mut Metas) -> Result<Meta, String> {
                 path: r.path.clone(),
                 when: None,
             };
-            // Err too for a rollout that names no folder: PowerShell keeps
-            // its sandbox all the same, which this reader does not give
+            // Err too for a rollout that names no folder: its sandbox may be
+            // known all the same, which this reader does not give
             let info = chat_info(i.paths, &row, &env)
                 .and_then(Result::ok)
                 .ok_or("a Codex chat's info is PowerShell's to read")?;
@@ -271,17 +269,14 @@ fn open_chats(live: &[Entry]) -> Vec<Open> {
     out
 }
 
-/// [Get-ChatqPhoneList](src/phone-board.ps1) without its sync: the body with
-/// a key in every `h`, as [set_handles](crate::phoneboard::set_handles) takes
-/// it, and what each key stands for. With `strict`, a chat whose folder and
-/// mode are in doubt is an Err; without, an Antigravity one has the folder of
-/// its index row, as in PowerShell where agy's database does not read, and any
-/// other has neither. That differs from PowerShell where PowerShell does not
-/// throw, a known difference: a Codex rollout with no cwd (there
-/// workspace-write, and known) and a chat at a drive's root (keeps folder and
-/// mode). The strict build declines these, so it shows only for a chat that
-/// changed, or came into the index, between that build and this one. Any
-/// other Err is something PowerShell throws on, or reads otherwise.
+/// The list's body with a key in every `h`, as
+/// [set_handles](crate::phoneboard::set_handles) takes it, and what each key
+/// stands for. The index is not synced here. With `strict`, a chat whose
+/// folder and mode are in doubt is an Err; without, an Antigravity one has the
+/// folder of its index row, and any other has neither - even a Codex rollout
+/// with no cwd (whose sandbox is known) and a chat at a drive's root. The
+/// strict build declines these, so it shows only for a chat that changed, or
+/// came into the index, between that build and this one.
 pub fn build_list(i: &ListIn, metas: &mut Metas, strict: bool) -> Result<Board, String> {
     let (fl, zone) = (i.fl, i.zone);
     let cap = max_mode(&read_config(&i.paths.config(), fl));
@@ -476,7 +471,7 @@ mod tests {
         let p = Paths::new(root.to_str().unwrap());
         let data = PathBuf::from(&p.data);
         fs::create_dir_all(&data).unwrap();
-        // a rollout that names no folder. Not PowerShell's answer without
+        // a rollout that names no folder. Not the strict answer without
         // `strict` ([build_list]): it knows this one's sandbox
         let rollout = root.join("rollout.jsonl");
         fs::write(&rollout, "{}\n").unwrap();

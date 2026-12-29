@@ -1,9 +1,8 @@
-//! The outbox's sender started by the host
-//! ([Start-ChatqOutboxSender](src/phone.ps1)): `chatqd outbox` from the
+//! The outbox's sender started by the host (`chatqd outbox`), from the
 //! verified chatqd the watcher runs from ([sender_exe]), and nothing else:
-//! where it cannot be started, outbox.log says why and what is in
-//! data/outbox stays there. None while one runs already - its lock held means
-//! it looks at the folder again before it leaves.
+//! where it cannot be started, outbox.log says why and what is in data/outbox
+//! stays there. None while one runs already - its lock held means it looks at
+//! the folder again before it leaves.
 
 use crate::actions::ActEnv;
 use crate::respawn::{Launch, SpawnFn};
@@ -69,7 +68,7 @@ pub fn kick(env: &ActEnv) -> bool {
     }
 }
 
-/// Write-ChatqOutboxLog: one line, whatever the error says.
+/// outbox.log: one line, whatever the error says.
 fn not_started(env: &ActEnv, e: &str) {
     let why = e
         .split(['\r', '\n'])

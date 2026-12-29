@@ -1,8 +1,8 @@
-//! The phone's board scan while the overlay is closed: [Get-ChatqBoardScan]
-//! (src/phone-board.ps1) as one [cycle::pass](crate::cycle::pass) on a fresh
-//! context, for `chatq-overlay --board-scan`, which chatqd runs. Unlike the
-//! host it starts no panel, takes no lock, sends nothing and saves nothing:
-//! the caller writes the one file it asked for.
+//! The phone's board scan while the overlay is closed, as one
+//! [cycle::pass](crate::cycle::pass) on a fresh context, for
+//! `chatq-overlay --board-scan`, which chatqd runs. Unlike the host it starts
+//! no panel, takes no lock, sends nothing and saves nothing: the caller writes
+//! the one file it asked for.
 //!
 //! The snapshot is the host's shape, plus `cutInfo` (session id -> reset,
 //! epoch ms), the oracle's CutInfo.

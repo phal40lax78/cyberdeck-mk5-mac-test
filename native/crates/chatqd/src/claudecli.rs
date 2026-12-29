@@ -30,7 +30,7 @@ pub fn home(root: &str) -> String {
         .unwrap_or_else(|| root.to_string())
 }
 
-/// `$script:ChatClaudeHome`: `CLAUDE_CONFIG_DIR`, else `{home}/.claude`.
+/// Claude's home: `CLAUDE_CONFIG_DIR`, else `{home}/.claude`.
 pub fn claude_home(home: &str) -> PathBuf {
     std::env::var_os("CLAUDE_CONFIG_DIR")
         .filter(|v| !v.is_empty())
@@ -51,7 +51,7 @@ pub struct Claude {
 }
 
 impl Claude {
-    /// [Invoke-ChatqAskCli](src/ask.ps1): one `claude` command, with the
+    /// One `claude` command, with the
     /// config dir of the chats chatq watches, set only when it is not the
     /// default one: `CLAUDE_CONFIG_DIR` at `~/.claude` would move
     /// `~/.claude.json`.

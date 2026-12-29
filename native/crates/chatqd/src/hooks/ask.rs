@@ -1,4 +1,4 @@
-//! `chatqd ask-hook` (native/SPEC.md 5.5.1): [Start-ChatqAskHook](src/ask.ps1)
+//! `chatqd ask-hook` (native/SPEC.md 5.5.1): the question hook
 //! over the pure core in `chatq_core::askhook`, with the process, file and
 //! clock calls. One question, held for the phone beside the dialog: the
 //! gates, the request, the lock, a step a second for the phone's answer. A
@@ -95,7 +95,7 @@ impl Host {
         }
     }
 
-    /// [Get-ChatqAskClaudeHome](src/ask.ps1): the config dir of the chat that
+    /// The config dir of the chat that
     /// ran the hook, which has claude's own environment.
     fn claude_home(&self) -> PathBuf {
         if self.config_dir.is_empty() {
@@ -117,7 +117,7 @@ impl Host {
         }
     }
 
-    /// [Write-ChatqAskLog](src/ask.ps1): data/logs/ask.log, never failing.
+    /// data/logs/ask.log, never failing.
     fn log(&self, text: &str) {
         let _ = add_log_line(
             &self.paths.log_dir(),
@@ -136,7 +136,7 @@ pub fn run(root: &str) {
     go(&host, &text);
 }
 
-/// [Start-ChatqAskHook](src/ask.ps1) over `text`, never failing: a fault is
+/// The hook over `text`, never failing: a fault is
 /// logged as `hook failed`. The word it returns is what became of the
 /// question.
 pub fn go(h: &Host, text: &str) -> String {
@@ -157,7 +157,7 @@ pub(super) fn config_stamp(config: &Path) -> Option<SystemTime> {
 
 /// The hook's own lock: `<rid>.lock` opened with no sharing and deleted when
 /// its handle closes, held to the end. The OS lets go of it if the process
-/// dies, which is what [Test-ChatqAskHookAlive](src/ask.ps1) reads.
+/// dies, which is what tells whether the hook is alive.
 #[cfg(windows)]
 pub(super) type Lock = File;
 
@@ -197,7 +197,7 @@ pub(super) fn take_lock(path: &Path) -> std::io::Result<Lock> {
     })
 }
 
-/// [Get-ChatqAskTranscript](src/ask.ps1): where Claude Code keeps the chat's
+/// Where Claude Code keeps the chat's
 /// transcript, from its folder and id; None for either missing or no file.
 pub(super) fn transcript(home: &Path, sid: &str, cwd: &str, fl: Flavour) -> Option<PathBuf> {
     if sid.is_empty() || cwd.is_empty() {
@@ -213,7 +213,7 @@ pub(super) fn transcript(home: &Path, sid: &str, cwd: &str, fl: Flavour) -> Opti
     find_transcript_in(home, cwd, sid, fl)
 }
 
-/// [Set-ChatqAskState](src/ask.ps1): the request as the file holds it now,
+/// The request as the file holds it now,
 /// moved on and written back; nothing where it does not read.
 fn set_state(h: &Host, rid: &str, state: &str, more: &[(&str, Value)]) {
     let path = h.ask_dir().join(format!("{rid}.req.json"));
@@ -261,7 +261,7 @@ fn tell(h: &Host, cfg: &Value, rid: &str, sid: &str, at: Instant, state: &str) {
     }
 }
 
-/// [New-ChatqRandomName](src/phone.ps1) 10: ten letters of `[a-z2-7]`.
+/// A random name: ten letters of `[a-z2-7]`.
 pub(super) fn random_rid() -> String {
     const LETTERS: &[u8] = b"abcdefghijklmnopqrstuvwxyz234567";
     (0..10)

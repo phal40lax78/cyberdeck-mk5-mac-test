@@ -138,7 +138,7 @@ Section 'deploy'
     $dpLists = @((Get-DpNames 'install.ps1' '$gone = @(@(' 'Where-Object'), (Get-DpNames 'tools\install-local.ps1' '$gone = @(@(' 'Where-Object'), (Get-DpNames 'extension\setup.js' 'const RETIRED = [' '];'))
     $dpNames = @($dpLists[0] -split ' ')
     Check 'the three installers list the same retired parts, and src/ has none of them' (
-        $dpNames.Count -eq 14 -and @($dpLists | Select-Object -Unique).Count -eq 1 -and -not @($dpNames | Where-Object { Test-Path -LiteralPath (Join-Path $root "src\$_.ps1") }).Count) ($dpLists -join ' / ')
+        $dpNames.Count -eq 32 -and @($dpLists | Select-Object -Unique).Count -eq 1 -and -not @($dpNames | Where-Object { Test-Path -LiteralPath (Join-Path $root "src\$_.ps1") }).Count) ($dpLists -join ' / ')
 
     $dpShell = (Get-Process -Id $PID).Path
     $dpRuns = @(

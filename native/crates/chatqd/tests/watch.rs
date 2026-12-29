@@ -1,9 +1,6 @@
 //! The built chatqd against throwaway roots under native/target/test-data
 //! (never a real data folder, never %TEMP%). Every launch it makes is
-//! recorded through the `spawn` seam, so nothing is started by it. chatqd
-//! runs no PowerShell; a case with a job still lays a stub
-//! R/src/native-step.ps1 ([STUB]) down, the tripwire that would record a
-//! step, and is left out where there is no PowerShell to run it. The lane's
+//! recorded through the `spawn` seam, so nothing is started by it. The lane's
 //! probe runs the case's own fake CLIs ([write_fakes]), never a real one.
 
 use chatq_core::fsx::{lock_held, try_lock};
@@ -27,20 +24,6 @@ const VER: &str = env!("CARGO_PKG_VERSION");
 const PS: &str = r"C:\fake\WindowsPowerShell\v1.0\powershell.exe";
 const TARGET: &str = chatq_core::launch::TARGET;
 const ID: &str = "20261015-101500-ab12";
-
-/// A stand-in for src/native-step.ps1, which answers nothing but W.
-const STUB: &str = r#"param([string]$In, [string]$Out, [string]$Watcher, [string]$WatcherStart, [string]$Seams)
-$root = Split-Path -Parent $PSScriptRoot
-$raw = [IO.File]::ReadAllText($In)
-# not $in: names are case-blind, and [string]$In would take it as text
-$req = $raw | ConvertFrom-Json
-$log = Join-Path $root 'stub-steps'
-$null = New-Item -ItemType Directory -Force -Path $log
-$n = @(Get-ChildItem -LiteralPath $log).Count + 1
-[IO.File]::WriteAllText((Join-Path $log "$n.json"), $raw)
-$o = @{ v = 1; ok = $true; error = $null; w = $req.w; result = @{} }
-[IO.File]::WriteAllText($Out, ($o | ConvertTo-Json -Depth 12))
-"#;
 
 /// What a fake CLI prints unless a case says otherwise: one good `result`.
 const GOOD: &str = concat!(
@@ -105,22 +88,6 @@ fn fake_path(dir: &Path, name: &str) -> PathBuf {
         "fake-{name}.{}",
         if cfg!(windows) { "cmd" } else { "sh" }
     ))
-}
-
-/// The PowerShell a real step runs in: Windows PowerShell, or pwsh where
-/// there is none. None where neither is there.
-fn real_ps() -> Option<String> {
-    if cfg!(windows) {
-        let root = std::env::var("SystemRoot").ok()?;
-        return Some(format!(
-            r"{root}\System32\WindowsPowerShell\v1.0\powershell.exe"
-        ));
-    }
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|d| d.join("pwsh"))
-        .find(|f| f.is_file())
-        .map(|f| f.to_string_lossy().into_owned())
 }
 
 struct Root {
@@ -202,28 +169,6 @@ impl Root {
     }
 
     fn cmd_with(&self, s: &Value) -> Command {
-        self.cmd_ps(s, PS)
-    }
-
-    /// A run whose steps go to the stub under a real PowerShell; None, with a
-    /// note, where there is no PowerShell.
-    fn stepping(&self) -> Option<Command> {
-        self.stepping_with(json!({"spawn": true, "capture": self.capture()}))
-    }
-
-    /// [Root::stepping] with seams `s`.
-    fn stepping_with(&self, s: Value) -> Option<Command> {
-        let Some(ps) = real_ps() else {
-            eprintln!("no PowerShell here: the case runs no step and checks nothing");
-            return None;
-        };
-        let src = self.p.native_step();
-        fs::create_dir_all(src.parent().unwrap()).unwrap();
-        fs::write(&src, STUB).unwrap();
-        Some(self.cmd_ps(&s, &ps))
-    }
-
-    fn cmd_ps(&self, s: &Value, ps: &str) -> Command {
         let seams = self.dir.join("seams.json");
         // absent, N has no limit: a case is one
         // run at a time unless it names its N
@@ -240,7 +185,7 @@ impl Root {
         let mut c = Command::new(BIN);
         c.args(["watch", "--root", &self.p.root, "--script"])
             .arg(self.p.loader())
-            .args(["--ps", ps])
+            .args(["--ps", PS])
             .env("CHATQ_NATIVE_SEAMS", &seams)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -347,7 +292,7 @@ impl Root {
     /// Job ID, queued, with `more` over its fields.
     fn queue_job(&self, more: Value) {
         // a job names its provider: a probe asked of none finds no CLI
-        // (Invoke-ChatqProbe, as an unknown provider is no longer Claude)
+        // (the probe, as an unknown provider is no longer Claude)
         let mut job = json!({"id": ID, "seq": 1, "title": "fix it", "state": "queued",
             "provider": "claude", "history": []});
         for (k, v) in more.as_object().unwrap() {
@@ -355,15 +300,6 @@ impl Root {
         }
         fs::create_dir_all(self.p.queue_dir()).unwrap();
         fs::write(self.job_file(), job.to_string()).unwrap();
-    }
-
-    /// The op of each step, in the order the stub saw them.
-    fn ops(&self) -> Vec<String> {
-        (1..)
-            .map(|n| self.dir.join("stub-steps").join(format!("{n}.json")))
-            .take_while(|f| f.exists())
-            .map(|f| self.json(&f)["op"].as_str().unwrap().to_string())
-            .collect()
     }
 
     /// The next copy of job ID, which its `repeatNext` names.
@@ -375,12 +311,12 @@ impl Root {
 }
 
 /// A wait for real: a job queued not before an hour from now.
-fn waiting(name: &str) -> Option<(Root, Command)> {
+fn waiting(name: &str) -> (Root, Command) {
     let r = root(name);
-    let c = r.stepping()?;
+    let c = r.cmd();
     let later = stamp_utc(chrono::Utc::now() + chrono::Duration::hours(1));
     r.queue_job(json!({"notBefore": later}));
-    Some((r, c))
+    (r, c)
 }
 
 /// A job a run can start: a new chat with a prompt, `more` over its fields.
@@ -466,6 +402,18 @@ fn empty_queue_exits_and_lets_go() {
 }
 
 #[test]
+fn a_launch_by_id_acks_leaves_and_is_no_strike() {
+    let r = root("launch-id");
+    fs::create_dir_all(r.p.native_dir()).unwrap();
+    // no pid: only the id can ack it
+    let at = chrono::Utc::now();
+    chatq_core::launch::write_pending_id(&r.p, "the-id", None, VER, at).unwrap();
+    assert_eq!(r.run(r.cmd().args(["--launch-id", "the-id"])), 0);
+    assert!(!r.p.pending().exists(), "the ack");
+    assert!(!r.p.fuse().exists(), "no strike");
+}
+
+#[test]
 fn a_busy_lock_acks_and_leaves_last_alone() {
     let r = root("busy");
     let _held = try_lock(&r.p.lock()).unwrap();
@@ -510,12 +458,9 @@ fn a_start_with_no_hook_mark_installs_the_plugin() {
     if !cfg!(windows) {
         return;
     }
-    let Some((r, mut c)) = waiting("hook-mark") else {
-        return;
-    };
+    let (r, mut c) = waiting("hook-mark");
     c.env("CHATQ_CHATQD", BIN);
     to_the_wait(&r, &mut c);
-    assert!(r.ops().is_empty(), "{:?}", r.ops());
     let calls = r.plugin_calls();
     assert_eq!(calls.len(), 5, "{calls:?}");
     assert_eq!(
@@ -541,9 +486,7 @@ fn a_start_with_no_hook_mark_installs_the_plugin() {
 /// The token saver turned on makes the plugin due as well, on Windows.
 #[test]
 fn the_token_saver_makes_the_plugin_due() {
-    let Some((r, mut c)) = waiting("hook-saver") else {
-        return;
-    };
+    let (r, mut c) = waiting("hook-saver");
     fs::create_dir_all(r.p.setup_dir()).unwrap();
     fs::write(
         r.p.setup_dir().join("choices.json"),
@@ -637,9 +580,7 @@ fn a_job_left_running_is_failed_at_the_start() {
 #[test]
 fn a_repeating_job_left_running_goes_on() {
     let r = root("left-repeating");
-    let Some(mut c) = r.stepping() else {
-        return;
-    };
+    let mut c = r.cmd();
     left_running(&r, json!({"every": "2h"}));
     to_the_wait(&r, &mut c);
     let job = r.json(&r.job_file());
@@ -650,16 +591,14 @@ fn a_repeating_job_left_running_goes_on() {
     assert_eq!(copy["every"], "2h");
     assert_eq!(copy["sessionId"], "chat");
     assert!(r.log("jobs.log").contains("#1 repeats: queued #2 for "));
-    assert!(r.ops().is_empty(), "{:?}", r.ops());
     put_right(&r);
 
     let r = root("left-repeating-stopped");
-    let mut c = r.stepping().unwrap();
+    let mut c = r.cmd();
     left_running(&r, json!({"every": "2h"}));
     let cancel = r.p.queue_dir().join(format!("{ID}.cancel"));
     fs::write(&cancel, "").unwrap();
     assert_eq!(r.run(&mut c), 0);
-    assert!(r.ops().is_empty(), "{:?}", r.ops());
     assert!(!cancel.exists());
     let job = r.json(&r.job_file());
     assert_eq!(job["state"], "failed");
@@ -675,9 +614,7 @@ fn a_copy_a_dead_chatqd_owed_is_made_at_the_start() {
     let die = |r: &Root| json!({"spawn": true, "capture": r.capture(), "dieAt": "repeat"});
     for left in [true, false] {
         let r = root(if left { "owed-left" } else { "owed-gate" });
-        let Some(mut c) = r.stepping_with(die(&r)) else {
-            return;
-        };
+        let mut c = r.cmd_with(&die(&r));
         let missing = r.dir.join("no-such-claude");
         if left {
             // failed as the start found it running
@@ -697,7 +634,7 @@ fn a_copy_a_dead_chatqd_owed_is_made_at_the_start() {
         let note = r.p.native_file(&format!("repeat-{ID}.json"));
         assert!(note.exists(), "owed: {left}");
 
-        let mut c = r.stepping().unwrap();
+        let mut c = r.cmd();
         to_the_wait(&r, &mut c);
         assert_eq!(r.next_copy()["state"], "queued");
         assert!(!note.exists());
@@ -712,9 +649,7 @@ fn a_copy_a_dead_chatqd_owed_is_made_at_the_start() {
 #[test]
 fn a_stale_note_does_not_start_a_series_again() {
     let r = root("owed-stale");
-    let Some(mut c) = r.stepping() else {
-        return;
-    };
+    let mut c = r.cmd();
     let mut job = chat_of(&r);
     for (k, v) in [("every", "2h"), ("state", "done"), ("repeatNext", "gone")] {
         job[k] = json!(v);
@@ -735,9 +670,7 @@ fn a_stale_note_does_not_start_a_series_again() {
 #[test]
 fn a_job_that_cannot_be_failed_is_held_for_a_minute() {
     let r = root("unwritten");
-    let Some((mut c, _)) = no_cli(&r) else {
-        return;
-    };
+    let (mut c, _) = no_cli(&r);
     r.queue_job(json!({}));
     let mut job = r.json(&r.job_file());
     let history = job.as_object_mut().unwrap().remove("history").unwrap();
@@ -775,9 +708,7 @@ fn a_job_that_cannot_be_failed_is_held_for_a_minute() {
 #[cfg(unix)]
 #[test]
 fn a_watcher_takes_a_session_of_its_own() {
-    let Some((r, mut c)) = waiting("wait-session") else {
-        return;
-    };
+    let (r, mut c) = waiting("wait-session");
     let mut w = r.start(&mut c);
     r.until(60, || {
         r.p.state().exists() && r.json(&r.p.state())["next"].is_string()
@@ -791,9 +722,7 @@ fn a_watcher_takes_a_session_of_its_own() {
 
 #[test]
 fn stop_while_waiting() {
-    let Some((r, mut c)) = waiting("wait-stop") else {
-        return;
-    };
+    let (r, mut c) = waiting("wait-stop");
     let mut w = r.start(&mut c);
     r.until(60, || {
         r.p.state().exists() && r.json(&r.p.state())["next"].is_string()
@@ -816,17 +745,16 @@ fn stop_while_waiting() {
     assert!(r.spawns().is_empty());
     // the lane was scanned by chatqd itself, which starts no step, and then
     // the wait
-    assert!(r.ops().is_empty(), "{:?}", r.ops());
     let d = r.log("chatqd.log");
     assert!(!d.contains("block scan"), "no failed scan: {d}");
     assert!(!d.contains("helper step"), "a good answer: {d}");
 }
 
-/// The usage reserve (src/queue.ps1): a 5 h window at 95% with a 20% reserve,
+/// The usage reserve: a 5 h window at 95% with a 20% reserve,
 /// resetting in 2 hours, in the files the watcher reads.
-fn reserve_root(name: &str, more: Value) -> Option<(Root, Command)> {
+fn reserve_root(name: &str, more: Value) -> (Root, Command) {
     let r = root(name);
-    let c = r.stepping()?;
+    let c = r.cmd();
     let now = chrono::Utc::now();
     let figure = json!({"header": {"usage": [{
         "provider": "Claude", "source": "live", "stale": false,
@@ -841,14 +769,12 @@ fn reserve_root(name: &str, more: Value) -> Option<(Root, Command)> {
     )
     .unwrap();
     native_job(&r, more);
-    Some((r, c))
+    (r, c)
 }
 
 #[test]
 fn a_usage_reserve_holds_a_queued_job() {
-    let Some((r, mut c)) = reserve_root("reserve-holds", json!({})) else {
-        return;
-    };
+    let (r, mut c) = reserve_root("reserve-holds", json!({}));
     let mut w = r.start(&mut c);
     r.until(60, || {
         r.p.state().exists() && r.json(&r.p.state())["next"].is_string()
@@ -856,7 +782,6 @@ fn a_usage_reserve_holds_a_queued_job() {
     fs::write(r.p.stop(), "").unwrap();
     assert_eq!(w.exit_within(10), 0);
     // scanned, never picked
-    assert!(r.ops().is_empty(), "{:?}", r.ops());
     assert_eq!(r.json(&r.job_file())["state"], "queued");
     assert!(
         r.log("watcher.log").contains("stop requested"),
@@ -867,19 +792,14 @@ fn a_usage_reserve_holds_a_queued_job() {
 
 #[test]
 fn a_usage_reserve_does_not_hold_a_job_sent_now() {
-    let Some((r, mut c)) = reserve_root("reserve-send-now", json!({"sendNow": true})) else {
-        return;
-    };
+    let (r, mut c) = reserve_root("reserve-send-now", json!({"sendNow": true}));
     assert_eq!(r.start(&mut c).exit_within(240), 0);
-    assert!(r.ops().is_empty(), "{:?}", r.ops());
     assert_eq!(r.json(&r.job_file())["state"], "done");
 }
 
 #[test]
 fn wake_now_fresh_and_stale() {
-    let Some((r, mut c)) = waiting("wait-wake") else {
-        return;
-    };
+    let (r, mut c) = waiting("wait-wake");
     let mut w = r.start(&mut c);
     r.until(60, || {
         r.p.state().exists() && r.json(&r.p.state())["next"].is_string()
@@ -903,15 +823,12 @@ fn wake_now_fresh_and_stale() {
     fs::write(r.p.stop(), "").unwrap();
     assert_eq!(w.exit_within(10), 0);
     // no step ran: the scan is chatqd's own
-    assert!(r.ops().is_empty(), "{:?}", r.ops());
 }
 
 #[test]
 fn a_queued_job_is_run_the_now_taken() {
     let r = root("now-run");
-    let Some(mut c) = r.stepping() else {
-        return;
-    };
+    let mut c = r.cmd();
     let later = stamp_utc(chrono::Utc::now() + chrono::Duration::hours(1));
     native_job(&r, json!({"deferUntil": later}));
     fs::write(r.p.wake(), "now\r\n").unwrap();
@@ -925,7 +842,6 @@ fn a_queued_job_is_run_the_now_taken() {
     let job = r.json(&r.job_file());
     assert!(job["deferUntil"].is_null(), "the -Now's write");
     assert_eq!(job["state"], "done", "{job} {}", r.log("chatqd.log"));
-    assert!(r.ops().is_empty(), "{:?}", r.ops());
     assert_eq!(r.json(&r.p.state())["handoff"], false);
     assert_eq!(r.json(&r.p.last())["state"], "empty");
     assert!(r.spawns().is_empty(), "no handoff");
@@ -937,12 +853,9 @@ fn a_queued_job_is_run_the_now_taken() {
 #[test]
 fn a_job_runs_natively() {
     let r = root("native-run");
-    let Some(mut c) = r.stepping() else {
-        return;
-    };
+    let mut c = r.cmd();
     native_job(&r, json!({}));
     assert_eq!(r.start(&mut c).exit_within(240), 0);
-    assert!(r.ops().is_empty(), "{:?}", r.ops());
     assert!(r.dir.join("claude.ran").exists(), "the fake CLI ran");
     let asked = fs::read_to_string(r.dir.join("claude.asked")).unwrap_or_default();
     assert_eq!(asked.lines().count(), 1, "one version read a run: {asked}");
@@ -956,15 +869,15 @@ fn a_job_runs_natively() {
 
 /// A native run's case: the fake CLI found by its override, a job
 /// queued with a prompt, and `more` over the seams.
-fn native_case(name: &str, more: Value) -> Option<(Root, Command)> {
+fn native_case(name: &str, more: Value) -> (Root, Command) {
     let r = root(name);
     let mut seams = json!({"spawn": true, "capture": r.capture()});
     for (k, v) in more.as_object().unwrap() {
         seams[k] = v.clone();
     }
-    let c = r.stepping_with(seams)?;
+    let c = r.cmd_with(&seams);
     native_job(&r, json!({}));
-    Some((r, c))
+    (r, c)
 }
 
 /// The `spawnFail` seam: the run's spawn returns an
@@ -972,9 +885,7 @@ fn native_case(name: &str, more: Value) -> Option<(Root, Command)> {
 /// catch path with the seam's text.
 #[test]
 fn the_spawnfail_seam_fails_the_run_without_starting_the_cli() {
-    let Some((r, mut c)) = native_case("seam-spawnfail", json!({"spawnFail": true})) else {
-        return;
-    };
+    let (r, mut c) = native_case("seam-spawnfail", json!({"spawnFail": true}));
     assert_eq!(r.start(&mut c).exit_within(240), 0);
     let why = "seam spawnFail: the process was not started";
     let job = r.json(&r.job_file());
@@ -1000,9 +911,7 @@ fn the_spawnfail_seam_fails_the_run_without_starting_the_cli() {
 /// in `data/native/st-<id>.json`, for the twin harness.
 #[test]
 fn the_stdump_seam_writes_the_stream_state_of_the_run() {
-    let Some((r, mut c)) = native_case("seam-stdump", json!({"stDump": true})) else {
-        return;
-    };
+    let (r, mut c) = native_case("seam-stdump", json!({"stDump": true}));
     assert_eq!(r.start(&mut c).exit_within(240), 0);
     assert_eq!(
         r.json(&r.job_file())["state"],
@@ -1030,9 +939,7 @@ fn the_stdump_seam_writes_the_stream_state_of_the_run() {
 /// deadline the seam sets, which the first tick past it takes.
 #[test]
 fn the_runtimeout_seam_sets_the_deadline_of_a_run() {
-    let Some((r, mut c)) = native_case("seam-runtimeout", json!({"runTimeout": 1})) else {
-        return;
-    };
+    let (r, mut c) = native_case("seam-runtimeout", json!({"runTimeout": 1}));
     // the lane's probe is the fake's first call and answers; the run is its second
     let hang = if cfg!(windows) {
         concat!(
@@ -1115,9 +1022,7 @@ fn run_two_slow_jobs(r: &Root, c: &mut Command) -> (String, &'static str) {
 /// enough to make sure, and both end `done`.
 #[test]
 fn two_jobs_run_side_by_side_at_parallel_2() {
-    let Some((r, mut c)) = native_case("parallel-2", json!({"parallel": 2})) else {
-        return;
-    };
+    let (r, mut c) = native_case("parallel-2", json!({"parallel": 2}));
     let (d, _) = run_two_slow_jobs(&r, &mut c);
     let at = |s: &str| d.find(s).unwrap_or_else(|| panic!("no {s:?} in {d}"));
     assert!(at("run #2: started") < at("run #1: ended"), "{d}");
@@ -1128,9 +1033,7 @@ fn two_jobs_run_side_by_side_at_parallel_2() {
 /// the second job starts beside the first.
 #[test]
 fn by_default_every_chats_job_runs_at_once() {
-    let Some((r, mut c)) = native_case("parallel-default", json!({"parallel": null})) else {
-        return;
-    };
+    let (r, mut c) = native_case("parallel-default", json!({"parallel": null}));
     let (d, _) = run_two_slow_jobs(&r, &mut c);
     let at = |s: &str| d.find(s).unwrap_or_else(|| panic!("no {s:?} in {d}"));
     assert!(at("run #2: started") < at("run #1: ended"), "{d}");
@@ -1142,9 +1045,7 @@ fn by_default_every_chats_job_runs_at_once() {
 #[test]
 fn config_parallel_one_runs_one_at_a_time_and_two_two() {
     for (name, n) in [("parallel-config-1", 1), ("parallel-config-2", 2)] {
-        let Some((r, mut c)) = native_case(name, json!({"parallel": null})) else {
-            return;
-        };
+        let (r, mut c) = native_case(name, json!({"parallel": null}));
         fs::write(r.p.config(), json!({"parallel": n}).to_string()).unwrap();
         let (d, _) = run_two_slow_jobs(&r, &mut c);
         let at = |s: &str| d.find(s).unwrap_or_else(|| panic!("no {s:?} in {d}"));
@@ -1161,9 +1062,7 @@ fn config_parallel_one_runs_one_at_a_time_and_two_two() {
 /// again without the seam it finishes the post-run from the journal.
 #[test]
 fn the_dieat_seam_exits_at_a_post_run_call_and_the_restart_finishes_it() {
-    let Some((r, mut c)) = native_case("seam-dieat", json!({"dieAt": "write_job"})) else {
-        return;
-    };
+    let (r, mut c) = native_case("seam-dieat", json!({"dieAt": "write_job"}));
     assert_eq!(
         r.start(&mut c).exit_within(240),
         chatq_core::journal::DIE_EXIT
@@ -1185,12 +1084,12 @@ fn the_dieat_seam_exits_at_a_post_run_call_and_the_restart_finishes_it() {
 
 /// [Root::stepping] with a CLI that will not start, which fails the lane's
 /// gate and so the job, and what the job's reason then begins with.
-fn no_cli(r: &Root) -> Option<(Command, String)> {
-    let mut c = r.stepping()?;
+fn no_cli(r: &Root) -> (Command, String) {
+    let mut c = r.cmd();
     let missing = r.dir.join("no-such-claude");
     c.env("CHATQ_CLAUDE", &missing);
     let why = format!("chatq error: {} did not start: ", missing.display());
-    Some((c, why))
+    (c, why)
 }
 
 /// A gate that fails, for a job with `every`: the job failed, its next copy
@@ -1198,16 +1097,13 @@ fn no_cli(r: &Root) -> Option<(Command, String)> {
 #[test]
 fn a_repeating_job_failed_by_its_gate_has_its_next_copy_made() {
     let r = root("gate-fails-every");
-    let Some((mut c, why)) = no_cli(&r) else {
-        return;
-    };
+    let (mut c, why) = no_cli(&r);
     let mut job = chat_of(&r);
     job["seq"] = json!(3);
     job["every"] = json!("2h");
     native_job(&r, job);
     // the copy waits, so its lane is never asked for
     until_waiting(&r, &mut c);
-    assert!(r.ops().is_empty(), "{:?}", r.ops());
     let job = r.json(&r.job_file());
     assert_eq!(job["state"], "failed");
     let reason = job["result"]["reason"].as_str().unwrap();
@@ -1261,9 +1157,7 @@ fn ran(r: &Root, name: &str) -> bool {
 #[test]
 fn a_limited_probe_blocks_the_lane_and_runs_no_pick() {
     let r = root("lane-limited");
-    let Some(mut c) = r.stepping() else {
-        return;
-    };
+    let mut c = r.cmd();
     let reset = chrono::Utc::now().timestamp() + 3600;
     let out = format!(
         concat!(
@@ -1279,7 +1173,6 @@ fn a_limited_probe_blocks_the_lane_and_runs_no_pick() {
     fs::write(r.dir.join("claude.out"), out).unwrap();
     r.queue_job(json!({}));
     until_waiting(&r, &mut c);
-    assert!(r.ops().is_empty(), "{:?}", r.ops());
     assert_eq!(r.json(&r.job_file())["state"], "queued");
     let b = &r.json(&r.p.state())["blocked"]["claude"];
     assert_eq!(b["source"], "probe", "{b}");
@@ -1300,9 +1193,7 @@ fn a_limited_probe_blocks_the_lane_and_runs_no_pick() {
 #[test]
 fn a_cli_that_does_not_start_fails_the_job() {
     let r = root("lane-no-cli");
-    let Some((mut c, want)) = no_cli(&r) else {
-        return;
-    };
+    let (mut c, want) = no_cli(&r);
     r.queue_job(json!({}));
     assert_eq!(r.start(&mut c).exit_within(60), 0);
     let job = r.json(&r.job_file());
@@ -1318,7 +1209,6 @@ fn a_cli_that_does_not_start_fails_the_job() {
         r.log("jobs.log")
             .contains("  #1 failed - chatq error \u{b7} fix it")
     );
-    assert!(r.ops().is_empty(), "{:?}", r.ops());
     let toasts = r.toasts();
     assert_eq!(toasts.len(), 1, "{toasts:?}");
     // the title is the job's, the text the event and the reason
@@ -1334,9 +1224,7 @@ fn a_cli_that_does_not_start_fails_the_job() {
 #[test]
 fn a_value_that_does_not_convert_fails_the_job() {
     let r = root("lane-no-cast");
-    let Some(mut c) = r.stepping() else {
-        return;
-    };
+    let mut c = r.cmd();
     let out = concat!(
         r#"{"type":"result","subtype":"error","is_error":true,"api_error_status":"x","#,
         r#""result":"boom","num_turns":1,"session_id":"s1"}"#,
@@ -1350,7 +1238,6 @@ fn a_value_that_does_not_convert_fails_the_job() {
     let reason = job["result"]["reason"].as_str().unwrap();
     assert!(reason.starts_with("chatq error: "), "{reason}");
     assert!(!reason.contains("helper step"), "{reason}");
-    assert!(r.ops().is_empty(), "{:?}", r.ops());
     assert_eq!(r.toasts().len(), 1);
 }
 
@@ -1362,12 +1249,9 @@ fn a_refused_job_is_failed_and_alerted() {
         return;
     }
     let r = root("lane-refused");
-    let Some(mut c) = r.stepping() else {
-        return;
-    };
+    let mut c = r.cmd();
     r.queue_job(json!({"runModel": "a\"b"}));
     assert_eq!(r.start(&mut c).exit_within(60), 0);
-    assert!(r.ops().is_empty(), "{:?}", r.ops());
     assert!(!ran(&r, "claude"), "the CLI was run");
     let job = r.json(&r.job_file());
     assert_eq!(job["state"], "failed");
@@ -1390,14 +1274,11 @@ fn a_refused_job_is_failed_and_alerted() {
 #[test]
 fn a_probe_that_fails_backs_the_lane_off() {
     let r = root("lane-probe-failed");
-    let Some(mut c) = r.stepping() else {
-        return;
-    };
+    let mut c = r.cmd();
     fs::write(r.dir.join("claude.out"), "").unwrap();
     fs::write(r.dir.join("claude.exit"), "1").unwrap();
     r.queue_job(json!({}));
     until_waiting(&r, &mut c);
-    assert!(r.ops().is_empty(), "{:?}", r.ops());
     assert_eq!(r.json(&r.job_file())["state"], "queued");
     let lines = r.lines();
     assert!(
@@ -1410,20 +1291,17 @@ fn a_probe_that_fails_backs_the_lane_off() {
 }
 
 /// The usage-reset alert is the run's first send: the lane's old block is the
-/// `was` chatqd hands to chatq-send's usage_reset (Send-ChatqUsageReset),
-/// which sends it with a second prompt queued in the lane.
+/// `was` chatqd hands to chatq-send's usage_reset, which sends it with a
+/// second prompt queued in the lane.
 #[test]
 fn the_reset_alert_is_the_runs_first_send() {
     let r = root("lane-was");
-    let Some(mut c) = r.stepping() else {
-        return;
-    };
+    let mut c = r.cmd();
     // The block must outlive the start, which restores only a block still
-    // ahead (Restore-ChatqWatchState), yet be over by the pass after the
-    // first: pass 1 holds the job, then the loop waits at most 30 s
-    // (wait_slice), so pass 2 is 30 s or more after the start whatever the
-    // load. 20 s ahead holds for a start up to 20 s late; 3 s lost the block
-    // to a start 3 s late, and `was` came out null.
+    // ahead, yet be over by the pass after the first: pass 1 holds the job,
+    // then the loop waits at most 30 s (wait_slice), so pass 2 is 30 s or more
+    // after the start whatever the load. 20 s ahead holds for a start up to 20
+    // s late; 3 s lost the block to a start 3 s late, and `was` came out null.
     let until = stamp_utc(chrono::Utc::now() + chrono::Duration::seconds(20));
     let at = ago(90);
     // a lane named: PowerShell reads no state with a "" key
@@ -1480,9 +1358,7 @@ fn the_reminder_is_the_runs_first_alert() {
     .unwrap();
     let seams = json!({"spawn": true, "capture": r.capture(),
         "statusUrl": page.to_string_lossy()});
-    let Some(mut c) = r.stepping_with(seams) else {
-        return;
-    };
+    let mut c = r.cmd_with(&seams);
     handoff_state(
         &r,
         json!({"outage": {"claude": {"since": ago(7 * 60), "next": ago(1),
@@ -1526,9 +1402,7 @@ fn an_auto_job_after_a_529_waits_for_claude_to_be_back() {
     .unwrap();
     let seams = json!({"spawn": true, "capture": r.capture(),
         "statusUrl": page.to_string_lossy()});
-    let Some(mut c) = r.stepping_with(seams) else {
-        return;
-    };
+    let mut c = r.cmd_with(&seams);
     let cut_at = ago(5);
     let chat = r.dir.join("sess-1.jsonl");
     let said = json!({"type": "assistant", "uuid": "cut-1", "timestamp": cut_at,
@@ -1547,7 +1421,6 @@ fn an_auto_job_after_a_529_waits_for_claude_to_be_back() {
         "cutUuid": "cut-1", "path": chat.to_string_lossy()}),
     );
     until_waiting(&r, &mut c);
-    assert!(r.ops().is_empty(), "{:?}", r.ops());
     assert_eq!(r.json(&r.job_file())["state"], "queued");
     assert!(!ran(&r, "claude"), "probed before the 15 minutes were up");
     let o = &r.json(&r.p.state())["outage"]["claude"];
@@ -1571,9 +1444,7 @@ fn a_refused_status_page_is_no_answer() {
     let r = root("lane-firewall");
     let seams = json!({"spawn": true, "capture": r.capture(), "connectForbidden": true,
         "statusUrl": "http://127.0.0.1:9/components.json"});
-    let Some(mut c) = r.stepping_with(seams) else {
-        return;
-    };
+    let mut c = r.cmd_with(&seams);
     handoff_state(
         &r,
         json!({"outage": {"claude": {"since": ago(30), "next": ago(1),
@@ -1583,7 +1454,6 @@ fn a_refused_status_page_is_no_answer() {
     native_job(&r, json!({}));
     assert_eq!(r.start(&mut c).exit_within(240), 0);
     let d = r.log("chatqd.log");
-    assert!(r.ops().is_empty(), "{:?}: {d}", r.ops());
     assert!(ran(&r, "claude"));
     assert!(d.contains("status page: no answer ("), "{d}");
     assert_eq!(r.json(&r.job_file())["state"], "done", "{d}");
@@ -1627,9 +1497,7 @@ fn an_open_reply_window_is_listened_to_natively() {
     let message = json!({"id": "aaa1", "event": "message", "topic": TOPIC, "message": "hello"});
     let (base, seen) = fake_ntfy(message.to_string());
     let s = json!({"spawn": true, "capture": r.capture(), "ntfyBase": base});
-    let Some(mut c) = r.stepping_with(s) else {
-        return;
-    };
+    let mut c = r.cmd_with(&s);
     // no server named: the ntfyBase seam stands in for ntfy.sh
     let cfg = json!({"reply": {"on": true,
         "topic": {"value": TOPIC, "protected": false},
@@ -1673,11 +1541,6 @@ fn an_open_reply_window_is_listened_to_natively() {
     let polls = seen.lock().unwrap().clone();
     assert_eq!(polls.len(), 1, "one poll, then the wait");
     assert!(polls[0].starts_with(&format!("GET /{TOPIC}/json?poll=1&since=")));
-    let ops = r.ops();
-    assert!(
-        ops.is_empty(),
-        "no candidate, and the board native: {ops:?}"
-    );
     assert_eq!(r.json(&r.p.state())["handoff"], false);
     assert_eq!(r.json(&r.p.last())["state"], "stopped");
     assert!(!r.p.handoff().exists());
@@ -1702,9 +1565,7 @@ fn a_permission_is_asked_and_settled_natively() {
     let r = root("permit");
     let (base, _) = fake_ntfy(String::new());
     let s = json!({"spawn": true, "capture": r.capture(), "ntfyBase": base});
-    let Some(mut c) = r.stepping_with(s) else {
-        return;
-    };
+    let mut c = r.cmd_with(&s);
     // no `ask`: its plugin's sync would be the fake's first call, not the probe
     let cfg = json!({
         "permit": {"on": true},
@@ -1834,7 +1695,6 @@ fn a_permission_is_asked_and_settled_natively() {
     });
     fs::write(r.p.stop(), "").unwrap();
     assert_eq!(w.exit_within(60), 0);
-    assert!(r.ops().is_empty(), "{:?}", r.ops());
     let replies = r.log("replies.log");
     for what in [
         "asked, alert ",
@@ -2252,9 +2112,7 @@ fn four_jobs_leave_the_same_at_parallel_1_and_with_no_limit() {
     let ids = [ID, ID2, ID3, ID4];
     let mut both = Vec::new();
     for (name, n) in [("four-serial", json!(1)), ("four-at-once", Value::Null)] {
-        let Some((r, mut c)) = native_case(name, json!({"parallel": n})) else {
-            return;
-        };
+        let (r, mut c) = native_case(name, json!({"parallel": n}));
         let other = r.dir.join("home");
         for (i, id) in ids.iter().enumerate().skip(1) {
             let cwd = if i == 3 {
@@ -2285,9 +2143,7 @@ fn four_jobs_leave_the_same_at_parallel_1_and_with_no_limit() {
 /// A Claude job and a Codex job go at once, and both end done.
 #[test]
 fn a_claude_job_and_a_codex_job_run_at_once() {
-    let Some((r, mut c)) = native_case("claude-and-codex", json!({"parallel": null})) else {
-        return;
-    };
+    let (r, mut c) = native_case("claude-and-codex", json!({"parallel": null}));
     more_job(&r, ID2, 2, "codex", &r.p.root, "say more");
     slow_or_hung(&r);
     fs::write(
@@ -2311,9 +2167,7 @@ fn a_claude_job_and_a_codex_job_run_at_once() {
 /// Of three runs going, a cancel of one ends that one alone.
 #[test]
 fn a_cancel_of_one_run_of_three_leaves_the_others_to_end() {
-    let Some((r, mut c)) = native_case("cancel-one-of-three", json!({"parallel": null})) else {
-        return;
-    };
+    let (r, mut c) = native_case("cancel-one-of-three", json!({"parallel": null}));
     more_job(&r, ID2, 2, "claude", &r.p.root, "HANG");
     more_job(&r, ID3, 3, "claude", &r.p.root, "say more");
     slow_or_hung(&r);
@@ -2334,12 +2188,10 @@ fn a_cancel_of_one_run_of_three_leaves_the_others_to_end() {
 /// others end done.
 #[test]
 fn a_deadline_on_one_run_of_three_fails_that_one_alone() {
-    let Some((r, mut c)) = native_case(
+    let (r, mut c) = native_case(
         "deadline-one-of-three",
         json!({"parallel": null, "runTimeout": 45}),
-    ) else {
-        return;
-    };
+    );
     more_job(&r, ID2, 2, "claude", &r.p.root, "HANG");
     more_job(&r, ID3, 3, "claude", &r.p.root, "say more");
     slow_or_hung(&r);
@@ -2357,9 +2209,7 @@ fn a_deadline_on_one_run_of_three_fails_that_one_alone() {
 /// state.json says two slots.
 #[test]
 fn parallel_2_over_three_jobs_keeps_the_third_waiting() {
-    let Some((r, mut c)) = native_case("parallel-2-of-3", json!({"parallel": null})) else {
-        return;
-    };
+    let (r, mut c) = native_case("parallel-2-of-3", json!({"parallel": null}));
     fs::write(r.p.config(), json!({"parallel": 2}).to_string()).unwrap();
     more_job(&r, ID2, 2, "claude", &r.p.root, "say more");
     more_job(&r, ID3, 3, "claude", &r.p.root, "say more");
@@ -2380,9 +2230,7 @@ fn parallel_2_over_three_jobs_keeps_the_third_waiting() {
 /// watcher.pid name, and state.json's runs hold it alone.
 #[test]
 fn a_running_job_names_the_watcher_as_its_runner() {
-    let Some((r, mut c)) = native_case("runner-pid", json!({})) else {
-        return;
-    };
+    let (r, mut c) = native_case("runner-pid", json!({}));
     slow_or_hung(&r);
     let mut watcher = r.start(&mut c);
     r.until(60, || {
@@ -2424,10 +2272,10 @@ fn park(r: &Root, c: &mut Command, call: &str) -> Value {
 
 /// The job of [native_job] queued behind a question, once chatqd has taken
 /// it.
-fn parked_behind_a_question(name: &str) -> Option<(Root, Command, Value)> {
-    let (r, mut c) = native_case(name, json!({}))?;
+fn parked_behind_a_question(name: &str) -> (Root, Command, Value) {
+    let (r, mut c) = native_case(name, json!({}));
     let job = park(&r, &mut c, "toolu_behind1");
-    Some((r, c, job))
+    (r, c, job)
 }
 
 /// Continue, as the CLI and the phone requeue a job.
@@ -2452,9 +2300,7 @@ fn claude_runs(r: &Root) -> usize {
 /// job waits on the user, asking.
 #[test]
 fn a_prompt_behind_a_question_is_parked_asking_and_never_sent() {
-    let Some((_, _, job)) = parked_behind_a_question("behind-ask") else {
-        return;
-    };
+    let (_, _, job) = parked_behind_a_question("behind-ask");
     assert_eq!(job["state"], "needs-input", "{job}");
     assert_eq!(job["result"]["behindAsk"], true, "{job}");
     assert_eq!(
@@ -2468,9 +2314,7 @@ fn a_prompt_behind_a_question_is_parked_asking_and_never_sent() {
 /// again, so the clear the pre-run made in memory has to be made there too.
 #[test]
 fn a_job_parked_behind_a_question_keeps_no_behind_ask() {
-    let Some((_, _, job)) = parked_behind_a_question("behind-ask-cleared") else {
-        return;
-    };
+    let (_, _, job) = parked_behind_a_question("behind-ask-cleared");
     assert!(job["behindAsk"].is_null(), "{job}");
     assert_eq!(job["result"]["behindAsk"], true, "{job}");
 }
@@ -2478,9 +2322,7 @@ fn a_job_parked_behind_a_question_keeps_no_behind_ask() {
 /// Parked, then Continue: the prompt goes in once and is not parked again.
 #[test]
 fn a_parked_job_continued_is_sent_once() {
-    let Some((r, mut c, _)) = parked_behind_a_question("behind-ask-continued") else {
-        return;
-    };
+    let (r, mut c, _) = parked_behind_a_question("behind-ask-continued");
     let before = claude_runs(&r);
     continue_it(&r);
     let _ = fs::remove_file(r.p.stop());
@@ -2501,9 +2343,7 @@ fn a_parked_job_continued_is_sent_once() {
 /// Continue, and a new question in the way: it parks again, unsent.
 #[test]
 fn a_continued_job_behind_a_new_question_is_parked_again() {
-    let Some((r, mut c, _)) = parked_behind_a_question("behind-ask-twice") else {
-        return;
-    };
+    let (r, mut c, _) = parked_behind_a_question("behind-ask-twice");
     let before = claude_runs(&r);
     continue_it(&r);
     let job = park(&r, &mut c, "toolu_behind2");

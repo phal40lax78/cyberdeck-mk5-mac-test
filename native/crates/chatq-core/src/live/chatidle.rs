@@ -1,14 +1,10 @@
-//! Whether a project's chats are idle, as [Test-ChatIdle](src/chatrm.ps1)
-//! says it, with [Get-ChatLastWritten](src/chatrm.ps1),
-//! [Test-ChatWrittenSince](src/host-work.ps1) and
-//! [Test-ChatTranscriptBusy](src/chatrm.ps1) under it. Vector:
-//! native/vectors/chat-idle.json (tests/vectors/chat-idle.ps1).
+//! Whether a project's chats are idle. Vector: native/vectors/chat-idle.json
+//! (frozen).
 //!
-//! Test-ChatIdle is ported as it stands after the other session's merge:
-//! a chat that `live` names whose transcript is not among the project's
-//! files is looked for by its cwd (the entry's, else the registry's), so an
-//! open chat of this project at work is active whatever its file, and one
-//! at work whose cwd cannot be had leaves the answer at "cannot tell".
+//! A chat that `live` names whose transcript is not among the project's files
+//! is looked for by its cwd (the entry's, else the registry's), so an open
+//! chat of this project at work is active whatever its file, and one at work
+//! whose cwd cannot be had leaves the answer at "cannot tell".
 
 use super::background::{background_tasks, entry_start, print_live};
 use super::index::{last_stamp, read_tail};
@@ -23,24 +19,23 @@ use chrono::{Duration, NaiveDateTime};
 use serde_json::Value;
 use std::path::Path;
 
-/// `-Seconds`' default, `$script:ChatIdleSeconds`.
+/// How long a chat must be quiet to count as idle, by default.
 pub const IDLE_SECONDS: i64 = 60;
 
-/// A transcript's tail is read to this many bytes for its last record's time
-/// (Get-ChatLastWritten's `-Size`).
+/// A transcript's tail is read to this many bytes for its last record's time.
 const LAST_WRITTEN_BYTES: u64 = 65536;
 /// The chunk [transcript_busy] reads (`-Size 32768`).
 const BUSY_BYTES: u64 = 32768;
 
-/// Test-ChatIdle: `Some(true)` idle, `Some(false)` active, None when it
+/// `Some(true)` idle, `Some(false)` active, None when it
 /// cannot be told. None stays distinct, because "safe to reload" guessed
 /// wrong costs someone an answer.
 ///
 /// `p`, `env_home` and `cwd` find the project's files ([project_files]);
-/// `env_home` is `$script:ChatClaudeHome` (`CLAUDE_CONFIG_DIR`), and
-/// `claude_dir` the Claude home whose registry and projects the chats of
-/// `live` are asked about (`Get-ChatqHomeDir 'claude' $ConfigDir`, which
-/// never reads `CLAUDE_CONFIG_DIR`). `except` leaves one
+/// `env_home` is `CLAUDE_CONFIG_DIR`, and `claude_dir` the Claude home whose
+/// registry and projects the chats of `live` are asked about (the chat's
+/// config dir, else `~/.claude`; `CLAUDE_CONFIG_DIR` is never read for it).
+/// `except` leaves one
 /// transcript out of what the files alone say: the chat a queued run just
 /// wrote to. What `live` says of that chat's own open process still counts.
 /// `live` is the list already asked for, so one judgement never asks twice;
@@ -197,9 +192,9 @@ pub fn chat_idle(
     Some(true)
 }
 
-/// Test-ChatWrittenSince: whether a transcript was written after `cut` by a
-/// chat at work: the file's time first, which costs nothing, then its
-/// records' own ([last_written]) - only for a file touched since.
+/// Whether a transcript was written after `cut` by a chat at work: the file's
+/// time first, which costs nothing, then its records' own ([last_written]) -
+/// only for a file touched since.
 fn written_since(f: &ProjectFile, cut: NaiveDateTime, fl: Flavour, zone: Zone) -> bool {
     let wrote = zone.wall(f.wrote);
     if wrote <= cut {
@@ -208,8 +203,8 @@ fn written_since(f: &ProjectFile, cut: NaiveDateTime, fl: Flavour, zone: Zone) -
     last_written(&f.path, wrote, fl, zone) > cut
 }
 
-/// Get-ChatLastWritten: when a transcript was last written by a chat at
-/// work: its tail's newest record's timestamp (the last 64 KB, through
+/// When a transcript was last written by a chat at work: its tail's newest
+/// record's timestamp (the last 64 KB, through
 /// [last_stamp]), not the file's time. Claude writes an idle chat's file
 /// with no turn in it as its process starts or ends, so every tab a reload
 /// brought back read as written for a minute. `wrote` (local wall time) is
@@ -224,7 +219,7 @@ pub fn last_written(path: &Path, wrote: NaiveDateTime, fl: Flavour, zone: Zone) 
     }
 }
 
-/// Test-ChatTranscriptBusy: whether a transcript is parked mid-turn.
+/// Whether a transcript is parked mid-turn.
 /// `Some(true)` mid-turn, `Some(false)` finished, None cannot tell.
 ///
 /// Mtime is blind to the two states that matter most: a session waiting on

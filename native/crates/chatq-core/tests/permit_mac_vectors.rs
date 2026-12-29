@@ -1,7 +1,7 @@
 //! The permission guard's path rule on a Mac against
-//! native/vectors/permit-path-mac.json, written by hand from src/permit.ps1's
-//! non-Windows branches, which are gone. `canon_unix` is plain text work and runs on
-//! every target; what goes through the whole guard runs off Windows.
+//! native/vectors/permit-path-mac.json, written by hand from PowerShell's
+//! non-Windows branches, which are gone. `canon_unix` is plain text work and
+//! runs on every target; what goes through the whole guard runs off Windows.
 
 use chatq_core::permit::canon_unix;
 use serde_json::Value;

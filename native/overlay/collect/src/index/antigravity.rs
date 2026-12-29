@@ -1,8 +1,7 @@
-//! The antigravity provider of [src/providers.ps1](src/providers.ps1): its
-//! `Discover` and `Describe` ([chatq_core::describe::agy]) and its rule of
-//! [Test-ChatIndexRowCurrent] ([src/core.ps1](src/core.ps1)), over a
-//! `.gemini` folder given to them (native/vectors/index-describe.json; a
-//! whole sync's in index-sync.json). Each store's titles and folders are
+//! The antigravity provider of the index: its `Discover` and `Describe`
+//! ([chatq_core::describe::agy]) and its rule of when a row is still current,
+//! over a `.gemini` folder given to them (native/vectors/index-describe.json;
+//! a whole sync's in index-sync.json). Each store's titles and folders are
 //! [chatq_core::agysums]'s, read once a sync ([Sums]).
 
 use super::Rec;
@@ -114,7 +113,7 @@ pub(super) fn describe(f: &Found, env: &Env, sums: &mut Sums) -> Option<Rec> {
     })
 }
 
-/// Test-ChatIndexRowCurrent's antigravity rule. A chat agy killed since is
+/// The antigravity rule of a row still current. A chat agy killed since is
 /// read again, and Describe drops it. A row with no folder waits for one for
 /// as long as the store's db or its log was written after the chat.
 pub(super) fn row_current(row: &IndexRow, sums: &mut Sums, fl: Flavour) -> bool {

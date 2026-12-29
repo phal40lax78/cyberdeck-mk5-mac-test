@@ -182,8 +182,8 @@ function ConvertTo-SpMasked([string]$Text) {
     # stamps and clock times. Get-NvMask also masks the run's root and its one
     # known pid; two nights' logs carry no root, and each night has its own pid,
     # so the one EXTRA mask here is the pid in the watcher's own start line
-    # (`watcher <pid> started (<version>)`, Write-ChatqWatchLog in
-    # src/watcher.ps1). Nothing else is masked: a job number or path that
+    # (`watcher <pid> started (<version>)`, the watcher's own log line).
+    # Nothing else is masked: a job number or path that
     # differs between the nights is a difference and is reported.
     $t = $Text
     $t = $t -replace '\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)?', '<at>'
@@ -250,7 +250,7 @@ function New-SpShadowFixture([string]$Dir, [switch]$Dirty) {
     $ps = Join-Path $Dir 'overlay.log'
     # Line shapes from the real writers: `hostwork: <pid> agree` / `hostwork: <pid>
     # differ at chats` (native/overlay/collect/src/hostwork.rs), `diff <path> ps=..
-    # rust=..` (shadow.rs), PowerShell's old `phone: <ev> alert for <sid> (<title>)
+    # rust=..` (shadow.rs), the old PowerShell host's `phone: <ev> alert for <sid> (<title>)
     # handed to the outbox`, `phone: no done alert ..`, `phone: reset alert ..`.
     # INVENTED, the writer being gone (the
     # shadow was removed in 0.12.0): `alert candidate <event> <sid>`, and the
@@ -280,8 +280,8 @@ function New-SpNightFixture([string]$Dir, [switch]$Dirty) {
     $nd = Join-Path (Join-Path $Dir 'native') 'logs\chatqd.log'
     $t1 = [DateTimeOffset]::Now.AddHours(-12)
     $t2 = $t1.AddMinutes(7)
-    # watcher.log line shapes are the real writer's (Write-ChatqWatchLog in
-    # src/watcher.ps1; the native watcher writes the same): `watcher <pid> started
+    # watcher.log line shapes are the real writer's (the native watcher's):
+    # `watcher <pid> started
     # (<version>)`, `#<seq> running: <title>`, `#<seq> limited until HH:mm`,
     # `woken: -Now`, `#<seq> done`, `#<seq> failed: <reason>`. chatqd.log: `seam
     # spawn: launches recorded in <path>` (seams.rs) and `step <n> <op> exited

@@ -148,8 +148,8 @@ const MODES: &[&str] = &[
 const SANDBOXES: &[&str] = &["read-only", "workspace-write", "danger-full-access"];
 const PROVIDERS: Param = p("Provider", Kind::List);
 
-/// What no user types: [Remove-ChatSession](src/chatrm.ps1)'s callers. Not
-/// described, as no param block declares it.
+/// What no user types: the delete's callers. Not described, as no param block
+/// declares it.
 const HIDDEN: &[(&str, &[Param])] = &[(
     "forget-chat",
     &[
@@ -429,7 +429,7 @@ pub const COMMANDS: &[(&str, &[Param])] = &[
 /// hold these to.
 pub const BRIDGES: &[(&str, &[Param])] = &[
     // for the watcher as chatqrun's; -WhenSpare as the shell read it off the
-    // typed line ([Resolve-ChatqWhenSpare](src/queue.ps1))
+    // typed line
     (
         "chatq",
         &[

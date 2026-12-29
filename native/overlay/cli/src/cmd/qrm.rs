@@ -1,6 +1,5 @@
 //! chatqrm: jobs dropped by number or id, a running one cancelled with
-//! -Force, and the worktrees of finished jobs removed
-//! ([Remove-ChatqWorktrees], which this replaces).
+//! -Force, and the worktrees of finished jobs removed.
 
 use crate::cmd::queue::Ctx;
 use crate::out::{self, Colour};
@@ -136,8 +135,8 @@ fn one(c: &Ctx, j: &Value, force: bool) -> bool {
     true
 }
 
-/// [Get-ChatqWorktreeEntries](src/queue.ps1): data/worktrees.json as a
-/// list, each with its folder as `path`, in the order of `seq`.
+/// data/worktrees.json as a list, each with its folder as `path`, in the order
+/// of `seq`.
 pub fn worktree_entries(c: &Ctx) -> Vec<Value> {
     let read = fsx::read_json(&c.p.worktrees(), c.fl);
     let mut all: Vec<Value> = read
@@ -166,8 +165,7 @@ fn open_chats(c: &Ctx) -> Option<Vec<String>> {
     Some(live(c)?.into_iter().map(|e| e.session_id).collect())
 }
 
-/// The chats open now, by the registry alone
-/// (`Get-ChatqLiveSessions -RegistryOnly`). None where it cannot be read.
+/// The chats open now, by the registry alone. None where it cannot be read.
 pub fn live(c: &Ctx) -> Option<Vec<Entry>> {
     let table: HashMap<u32, Proc> = procs::table()?.into_iter().map(|p| (p.pid, p)).collect();
     let dir = registry_dir(&c.env.claude_home.to_string_lossy(), &c.env.user_home);
@@ -311,7 +309,7 @@ pub fn remove_worktrees(c: &Ctx, git: &mut dyn Git, open: Option<Vec<String>>) -
     0
 }
 
-/// [Get-ChatqGitLine](src/queue.ps1): git's first word of why it failed.
+/// git's first word of why it failed.
 fn git_line(o: &worktree::GitOut) -> String {
     o.err
         .lines()
@@ -557,6 +555,21 @@ mod tests {
     }
 
     #[test]
+    fn a_later_job_of_the_chat_holds_the_worktree_while_it_waits_runs_or_asks() {
+        for (state, why) in [
+            ("queued", "job #2 of its chat is still queued"),
+            ("running", "job #2 of its chat is still running"),
+            ("needs-input", "job #2 of its chat needs input"),
+        ] {
+            let jobs = [json!({"id": "j2", "seq": 2, "state": state, "sessionId": "S1"})];
+            let got = held_by(&jobs, "gone", "s1", "/r.chatq/w1");
+            assert_eq!(got.as_deref(), Some(why));
+        }
+        let done = [json!({"id": "j2", "seq": 2, "state": "done", "sessionId": "s1"})];
+        assert_eq!(held_by(&done, "gone", "s1", "/r.chatq/w1"), None);
+    }
+
+    #[test]
     fn a_branch_with_commits_stays() {
         let s = scratch::new("qrm-commits");
         worktree_of(&s);
@@ -570,5 +583,167 @@ mod tests {
         let (_, text) = said(|| remove_worktrees(&c, &mut git, Some(Vec::new())));
         assert!(text.contains("kept: 2 commits"), "{text}");
         assert!(!git.asked.iter().any(|a| a.starts_with("branch")));
+    }
+
+    fn clean() -> Fake {
+        Fake {
+            changes: "",
+            commits: "0",
+            asked: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_job_removed_says_its_worktree_stays() {
+        let s = scratch::new("qrm-stays");
+        let path = s.root.display().to_string();
+        s.job(
+            1,
+            "done",
+            json!({"worktree": {"branch": "chatq/1-x", "path": path}}),
+        );
+        let c = s.ctx(&s.request("chatqrm", json!({})));
+        let (_, text) = said(|| jobs(&c, &["1"], false, false));
+        assert!(
+            text.contains(&format!(
+                "its worktree stays: branch chatq/1-x in {path} - chatqrm -Worktrees removes it once clean"
+            )),
+            "{text}"
+        );
+    }
+
+    /// [Fake], its `worktree remove` taking the folder as git does
+    struct Removing(Fake);
+
+    impl Git for Removing {
+        fn present(&mut self) -> bool {
+            true
+        }
+        fn run(&mut self, at: &str, args: &[&str], secs: u64) -> GitOut {
+            if let ["worktree", "remove", path] = args {
+                std::fs::remove_dir_all(path).unwrap();
+            }
+            self.0.run(at, args, secs)
+        }
+    }
+
+    #[test]
+    fn a_gone_folder_is_pruned_the_rest_removed_and_none_is_left() {
+        let s = scratch::new("qrm-all");
+        let beside = s.root.join("repo.chatq");
+        std::fs::create_dir_all(beside.join("w1")).unwrap();
+        let mut all = serde_json::Map::new();
+        for seq in [1, 2] {
+            let id = s.job(seq, "done", json!({}));
+            all.insert(
+                beside.join(format!("w{seq}")).display().to_string(),
+                json!({"seq": seq, "branch": format!("chatq/{seq}-x"), "repo": "R",
+                       "base": "base1", "jobId": id}),
+            );
+        }
+        let registry = s.root.join("data").join("worktrees.json");
+        std::fs::write(&registry, Value::Object(all).to_string()).unwrap();
+        let c = s.ctx(&s.request("chatqrm", json!({})));
+        let mut git = Removing(clean());
+        let (_, text) = said(|| remove_worktrees(&c, &mut git, Some(Vec::new())));
+        assert!(
+            text.contains("removed worktree #1 chatq/1-x - branch deleted, it had no commits"),
+            "{text}"
+        );
+        assert!(
+            text.contains("#2 chatq/2-x: its folder was gone - pruned, dropped from chatqlist -Worktrees; branch deleted, it had no commits"),
+            "{text}"
+        );
+        assert!(git.0.asked.iter().any(|a| a == "worktree prune"));
+        assert!(!registry.exists() && !beside.exists());
+        let (code, text) = said(|| remove_worktrees(&c, &mut git, Some(Vec::new())));
+        assert_eq!(code, 0);
+        assert!(text.contains("no worktrees of chatq's"), "{text}");
+    }
+
+    #[test]
+    fn a_job_that_failed_before_its_chat_was_made_keeps_its_worktree() {
+        let s = scratch::new("qrm-unmade");
+        s.job(1, "failed", json!({"kind": "new"}));
+        worktree_of(&s);
+        let c = s.ctx(&s.request("chatqrm", json!({})));
+        let mut git = clean();
+        let (_, text) = said(|| remove_worktrees(&c, &mut git, Some(Vec::new())));
+        assert!(
+            text.contains(
+                "its job failed before its chat was made - chatqrun 1 sends it again there"
+            ),
+            "{text}"
+        );
+        assert_eq!(worktree_entries(&c).len(), 1);
+    }
+
+    #[test]
+    fn an_ignored_file_goes_with_the_worktree_and_is_said() {
+        let s = scratch::new("qrm-ignored");
+        s.job(1, "done", json!({}));
+        worktree_of(&s);
+        let c = s.ctx(&s.request("chatqrm", json!({})));
+        let mut git = Fake {
+            changes: "!! scratch.log",
+            ..clean()
+        };
+        let (_, text) = said(|| remove_worktrees(&c, &mut git, Some(Vec::new())));
+        assert!(text.contains("1 ignored path went with it"), "{text}");
+        assert!(worktree_entries(&c).is_empty());
+    }
+
+    #[test]
+    fn a_changed_copy_keeps_the_worktree_unchanged_or_deleted_ones_do_not() {
+        let s = scratch::new("qrm-copies");
+        s.job(1, "done", json!({}));
+        let path = worktree_of(&s);
+        let registry = s.root.join("data").join("worktrees.json");
+        let mut all: Value = serde_json::from_str(&s.text("data/worktrees.json")).unwrap();
+        // the SHA-256 of "secret\n"
+        let sha = "s35QztzT4/H/ZPSvwEIghK5pQlPPOZMmho4Ho19KRfs=";
+        all[&path]["copied"] = json!([
+            {"file": ".env", "sha256": sha},
+            {"file": "gone.env", "sha256": sha},
+        ]);
+        std::fs::write(&registry, all.to_string()).unwrap();
+        let copy = Path::new(&path).join(".env");
+        std::fs::write(&copy, "edited\n").unwrap();
+        let c = s.ctx(&s.request("chatqrm", json!({})));
+        let mut git = clean();
+        let (_, text) = said(|| remove_worktrees(&c, &mut git, Some(Vec::new())));
+        assert!(
+            text.contains(&format!(
+                "1 file .worktreeinclude copied in has changed (.env) - save what you need, then delete it in {path}"
+            )),
+            "{text}"
+        );
+        assert!(!git.asked.iter().any(|a| a.starts_with("worktree")));
+        assert!(copy.exists());
+
+        std::fs::write(&copy, "secret\n").unwrap();
+        let (_, text) = said(|| remove_worktrees(&c, &mut git, Some(Vec::new())));
+        assert!(text.contains("removed worktree #1 chatq/1-x"), "{text}");
+        assert!(worktree_entries(&c).is_empty());
+    }
+
+    #[test]
+    fn worktrees_is_run_on_its_own() {
+        let s = scratch::new("qrm-alone");
+        for args in [
+            json!({"Worktrees": true, "Ref": ["3"]}),
+            json!({"Worktrees": true, "Force": true}),
+            json!({"Worktrees": true, "Finished": true}),
+        ] {
+            let (code, text) = said(|| run(&s.request("chatqrm", args.clone())));
+            assert_eq!(code, 1, "{args}: {text}");
+            assert!(
+                text.contains("-Worktrees removes worktrees and nothing else"),
+                "{text}"
+            );
+        }
+        let (code, text) = said(|| run(&s.request("chatqrm", json!({"Worktrees": true}))));
+        assert_eq!(code, 0, "{text}");
+        assert!(text.contains("no worktrees of chatq's"), "{text}");
     }
 }

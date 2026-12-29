@@ -1,16 +1,12 @@
-//! data/replies.json as [Use-ChatqReplyState](src/phone.ps1) reads it and
-//! [Save-ChatqReplyState](src/phone.ps1) writes it: its fixed key set and
-//! every prune rule (SPEC 1.3). Vector: native/vectors/reply-state.json.
+//! data/replies.json, read and written: its fixed key set and every prune
+//! rule (SPEC 1.3). Vector: native/vectors/reply-state.json.
 //!
-//! The file is read as [Get-ChatqReplyState](src/phone.ps1) and
-//! [Read-ChatqBoardState](src/phone-down.ps1) read it into their state
-//! hashtable, each field cast as there, and written as Save-ChatqReplyState
-//! and [Get-ChatqBoardState](src/phone-down.ps1) write it, pruned at the
-//! save's now. There is no PowerShell to hand a file to, so only a file that
-//! does not parse, or is a list, is refused. A value the two PowerShells read
-//! their own ways is read for what it plainly is - text that looks like a
-//! time where text goes is that text - and one that says nothing certain is
-//! as good as absent.
+//! The file is read into the state, the board's fields among them, each field
+//! cast to its type, and written pruned at the save's now. There is no
+//! PowerShell to hand a file to, so only a file that does not parse, or is a
+//! list, is refused. A value the two PowerShells read their own ways is read
+//! for what it plainly is - text that looks like a time where text goes is
+//! that text - and one that says nothing certain is as good as absent.
 
 use crate::config::read_config;
 use crate::fsx;
@@ -29,15 +25,14 @@ use std::path::Path;
 use std::thread::sleep;
 use std::time::Duration;
 
-/// Why [use_state] did not save: what [Use-ChatqReplyState](src/phone.ps1)
-/// throws, and [Error::PsOnly] for a list or a reply.hours that only
-/// PowerShell reads.
+/// Why [use_state] did not save: the lock, a read or the save failed, or
+/// [Error::PsOnly] for a list or a reply.hours that only PowerShell reads.
 #[derive(Debug)]
 pub enum Error {
-    /// [Open-ChatqLock](src/queue.ps1) found replies.lock held for 3 s.
+    /// replies.lock was held for 3 s.
     Locked,
-    /// [Get-ChatqReplyState](src/phone.ps1)'s throw at a file that does not
-    /// parse after 3 tries, or parses to nothing ($null, false, 0, "", []).
+    /// The read's error at a file that does not parse after 3 tries, or parses
+    /// to nothing ($null, false, 0, "", []).
     Unreadable(String),
     /// A cast that throws there (`Cannot convert ...`), such as `[int]` of a
     /// use count that is no number; or a prune time out of .NET's calendar.
@@ -45,8 +40,7 @@ pub enum Error {
     /// What the PowerShells read in ways not pinned here. Nothing was written:
     /// the caller leaves this change to PowerShell.
     PsOnly(String),
-    /// The data folder could not be made, or the save failed
-    /// ([Save-ChatqText](src/queue.ps1)'s throw).
+    /// The data folder could not be made, or the save failed.
     Io(io::Error),
 }
 
@@ -78,10 +72,9 @@ fn invalid(why: impl Into<String>) -> Error {
     Error::Invalid(why.into())
 }
 
-/// The state hashtable [Get-ChatqReplyState](src/phone.ps1) hands its block:
-/// the fields a change of chatqd's may set are public, the rest is carried
-/// from the read to the save. Times are UTC instants, as the hashtable holds
-/// them as UTC strings.
+/// The state as read: the fields a change of chatqd's may set are public, the
+/// rest is carried from the read to the save. Times are UTC instants, held in
+/// the file as UTC strings.
 #[derive(Clone, Debug, Default)]
 pub struct ReplyState {
     /// `openUntil`: when the reply window closes
@@ -94,11 +87,11 @@ pub struct ReplyState {
     pub last_polled_at: Option<Instant>,
     /// `lastReplyAt`
     pub last_reply_at: Option<Instant>,
-    /// `standing`: listening all the time ([Read-ChatqBoardState](src/phone-down.ps1))
+    /// `standing`: listening all the time (a board field)
     pub standing: bool,
-    /// `composeRefusedAt` ([Read-ChatqBoardState](src/phone-down.ps1))
+    /// `composeRefusedAt` (a board field)
     pub compose_refused_at: Option<Instant>,
-    /// `hotUntil` ([Read-ChatqBoardState](src/phone-down.ps1))
+    /// `hotUntil` (a board field)
     pub hot_until: Option<Instant>,
     alerts: Vec<(String, AlertEntry)>,
     seen: Vec<(String, Option<Instant>)>,
@@ -110,8 +103,8 @@ pub struct ReplyState {
     down_sent: Vec<(String, DownSent)>,
 }
 
-/// One of `alerts`, as Get-ChatqReplyState casts it, and as
-/// [New-ChatqReplyAlert](src/phone.ps1) builds one for [ReplyState::add_alert].
+/// One of `alerts`, as the read casts it, and as the alert sender builds one
+/// for [ReplyState::add_alert].
 #[derive(Clone, Debug, Default)]
 pub struct AlertEntry {
     pub at: Option<Instant>,
@@ -135,8 +128,7 @@ pub struct AlertEntry {
     pub len: Option<i64>,
 }
 
-/// An alert's `permit`, as [ConvertFrom-ChatqPermitEntry](src/permit.ps1)
-/// reads it.
+/// An alert's `permit`, as read.
 #[derive(Clone, Debug, Default)]
 pub struct Permit {
     pub run: Option<String>,
@@ -189,8 +181,8 @@ pub enum Added {
 /// The most answers to one pairing that wait to be confirmed.
 const MAX_CANDIDATES: usize = 5;
 
-/// One of `picks`, as [Read-ChatqBoardState](src/phone-down.ps1) casts it:
-/// each optional field there only when the file had it.
+/// One of `picks`, as the read casts it: each optional field there only when
+/// the file had it.
 #[derive(Clone, Debug, Default)]
 pub struct Pick {
     pub kind: String,
@@ -228,13 +220,9 @@ pub struct DownSent {
     pub attached: bool,
 }
 
-/// What a pairing changes in the state (the changes
-/// [Start-ChatqReplyPairing](src/phone.ps1),
-/// [Receive-ChatqPairing](src/phone.ps1),
-/// [Confirm-ChatqPairCandidate](src/phone.ps1),
-/// [Stop-ChatqReplyPairing](src/phone.ps1) and
-/// [Remove-ChatqReplyPhone](src/phone.ps1) make inside
-/// [Use-ChatqReplyState](src/phone.ps1)). Vector:
+/// What a pairing changes in the state (the changes that starting a pairing,
+/// taking a phone's answer, confirming a candidate, stopping and removing the
+/// phone make under the reply state's lock). Vector:
 /// native/vectors/pair-state.json.
 impl ReplyState {
     /// Polling starts over a minute back.
@@ -243,8 +231,8 @@ impl ReplyState {
         self.since = Some(now.timestamp() - 60);
     }
 
-    /// [Reset-ChatqReplyCursor](src/phone.ps1) with no `-Close`: replies came
-    /// back on, and what was sent while they were off is not read.
+    /// The cursor reset when replies come back on: what was sent while they
+    /// were off is not read.
     pub fn reset_cursor(&mut self, now: Instant) {
         self.poll_from(now);
     }
@@ -298,8 +286,8 @@ impl ReplyState {
         self.poll_from(now);
     }
 
-    /// [Reset-ChatqReplyCursor](src/phone.ps1) `-Close`: the window shut,
-    /// the alerts forgotten and listening all the time ended.
+    /// The cursor reset as the window shuts: the alerts forgotten and
+    /// listening all the time ended.
     pub fn close_cursor(&mut self, now: Instant) {
         self.poll_from(now);
         self.open_until = None;
@@ -307,8 +295,7 @@ impl ReplyState {
         self.standing = false;
     }
 
-    /// The block of [Start-ChatqReplyStanding](src/phone-down.ps1):
-    /// listening all the time, from a minute back where polling was not
+    /// Listening all the time starts, from a minute back where polling was not
     /// going on.
     pub fn start_standing(&mut self, now: Instant) {
         if !self.standing && !after(self.open_until, now) {
@@ -317,14 +304,12 @@ impl ReplyState {
         self.standing = true;
     }
 
-    /// The file's JSON as [Get-ChatqReplyState](src/phone.ps1) and
-    /// [Read-ChatqBoardState](src/phone-down.ps1) read it into the state, in
-    /// their order, so the first cast to throw is the one reported. A stamp
-    /// with no zone is read as `fl`'s PowerShell reads it, in `zone`. JSON
-    /// that is falsy is [Error::Unreadable], as the read throws on it; any
-    /// other that is no object is a fresh state, but a list, which is
-    /// [Error::PsOnly]: it is not saved over, and the overlay still has its
-    /// step for it.
+    /// The file's JSON read into the state, the replies' fields and then the
+    /// board's, in order, so the first cast to throw is the one reported. A
+    /// stamp with no zone is read as `fl`'s PowerShell reads it, in `zone`.
+    /// JSON that is falsy is [Error::Unreadable]; any other that is no object
+    /// is a fresh state, but a list, which is [Error::PsOnly]: it is not saved
+    /// over, and the overlay still has its step for it.
     pub fn from_json(j: &Value, fl: Flavour, zone: Zone) -> Result<ReplyState, Error> {
         let r = Rd { fl, zone };
         let mut s = ReplyState::default();
@@ -378,7 +363,7 @@ impl ReplyState {
                 });
             }
         }
-        // Read-ChatqBoardState
+        // the board's fields
         s.standing = r.is_true(f("standing"));
         s.compose_refused_at = r.date(f("composeRefusedAt"));
         s.hot_until = r.date(f("hotUntil"));
@@ -436,15 +421,13 @@ impl ReplyState {
     }
 
     /// The answers to the pairing `pid` still waiting at `now`, oldest first
-    /// and the last five, as the phone-setup window shows them: what
-    /// [Get-ChatqPairCandidates](src/phone.ps1) keeps (this pairing's, `pid`
-    /// compared as `-cne` does) and [Get-ChatqPhoneSetupCandidates](src/phone-setup.ps1)
-    /// makes of them (the code as `123 456` when it is six digits once its
-    /// white space is gone, `a phone` for no label). A read-only view of
-    /// `candidates`, which `d` (the phone's key, protected) never leaves.
-    /// Whether the pairing itself has run out is config.json's `expires`, the
-    /// caller's check, as Get-ChatqPairCandidates makes it first; an answer's
-    /// own `expires` is the same moment, kept as the save's prune keeps it.
+    /// and the last five, as the phone-setup window shows them: this pairing's
+    /// (`pid` compared case-sensitively), the code as `123 456` when it is six
+    /// digits once its white space is gone, `a phone` for no label. A
+    /// read-only view of `candidates`, which `d` (the phone's key, protected)
+    /// never leaves. Whether the pairing itself has run out is config.json's
+    /// `expires`, the caller's check, made first; an answer's own `expires` is
+    /// the same moment, kept as the save's prune keeps it.
     pub fn pair_candidates(&self, pid: &str, now: Instant) -> Vec<PairCandidate> {
         let mine: Vec<&Candidate> = self
             .candidates
@@ -457,15 +440,14 @@ impl ReplyState {
             .collect()
     }
 
-    /// Every answer to the pairing `pid`, run out or not and however many:
-    /// [Get-ChatqPairCandidates](src/phone.ps1) as it stands, which the
-    /// window's read and the status line count.
+    /// Every answer to the pairing `pid`, run out or not and however many,
+    /// which the window's read and the status line count.
     pub fn waiting_candidates(&self, pid: &str) -> Vec<PairCandidate> {
         self.candidates_of(pid).into_iter().map(shown).collect()
     }
 }
 
-/// [Get-ChatqPhoneSetupCandidates](src/phone-setup.ps1)'s row of an answer.
+/// The phone-setup window's row of an answer.
 fn shown(c: &Candidate) -> PairCandidate {
     let code: String = c.code.chars().filter(|ch| !ch.is_whitespace()).collect();
     let code = if code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit()) {
@@ -526,8 +508,8 @@ impl Rd {
         e.live = self.is_true(f("live"));
         e.usage = self.opt_string(f("usage"));
         if truthy(f("permit")) {
-            // ConvertFrom-ChatqPermitEntry: Get-ChatField finds nothing on
-            // what is no object, so that is a permit of nulls
+            // a field of what is no object reads as nothing, so that is a
+            // permit of nulls
             let p = |name| get(f("permit"), name);
             e.permit = Some(Permit {
                 run: self.permit_string(p("run")),
@@ -576,8 +558,8 @@ impl Rd {
         e
     }
 
-    /// `& $iso $v`: [ConvertTo-ChatqDate](src/queue.ps1), as UTC. What is
-    /// no time here, or one within a day of the calendar's end, is none.
+    /// `& $iso $v`: a date, as UTC. What is no time here, or one within a day
+    /// of the calendar's end, is none.
     fn date(self, v: Option<&Value>) -> Option<Instant> {
         match v {
             Some(Value::String(s)) => parse_stamp_in(s, self.fl, self.zone)
@@ -603,7 +585,7 @@ impl Rd {
         truthy(v).then(|| self.string(v))
     }
 
-    /// ConvertFrom-ChatqPermitEntry's
+    /// A permit's string field:
     /// `if ($null -ne $v -and '' -ne $v) { [string]$v } else { $null }`
     fn permit_string(self, v: Option<&Value>) -> Option<String> {
         match v {
@@ -715,9 +697,8 @@ pub enum PickCheck {
     Seq,
 }
 
-/// A row of `$script:ChatqComposeActs` ([Receive-ChatqCompose](src/phone-board.ps1)),
-/// with its class's `$script:ChatqComposeLimits` and whether it is in
-/// `$script:ChatqComposeQuiet`.
+/// A row of the board's acts, with its class's limit and whether it is one of
+/// the quiet ones.
 #[derive(Debug)]
 pub struct ComposeRow {
     pub act: &'static str,
@@ -829,8 +810,8 @@ fn rounded(n: &Number) -> Option<i128> {
     f.is_finite().then(|| f.round_ties_even() as i128)
 }
 
-/// An entry [ReplyState::close_permit_run] set from `open`: what
-/// [Close-ChatqPermitRun](src/permit.ps1)'s log line names.
+/// An entry [ReplyState::close_permit_run] set from `open`: what the permit
+/// run's close logs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PermitMoved {
     pub rid: String,
@@ -841,9 +822,8 @@ pub struct PermitMoved {
 
 /// What [ReplyState::close_permit_run] found: the entries it moved, and the
 /// tool_use ids of the run's entries that stand refused or timed out, which
-/// [Get-ChatqClaudeOutcome](src/queue.ps1) reads the run's denials by. Each
-/// list is in the order of the file's alerts, which PowerShell's own is not
-/// (a hashtable's).
+/// the run's denials are read by. Each list is in the order of the file's
+/// alerts.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PermitClosed {
     pub moved: Vec<PermitMoved>,
@@ -852,15 +832,13 @@ pub struct PermitClosed {
 }
 
 impl ReplyState {
-    /// The change [Close-ChatqPermitRun](src/permit.ps1) makes under
-    /// [Use-ChatqReplyState](src/phone.ps1)'s lock: every entry of run
-    /// `run_id` (compared case-sensitively) still `open` takes its request's
-    /// word in `answered` (rid and `allowed` or `refused`, what the bridge
-    /// settled), else becomes `timeout` when its `until` is before `now`,
-    /// else `gone`; then the run's
-    /// `refused` entries with a tool_use id, and its `timeout` ones (those
-    /// just moved among them), are listed. Calling it again moves nothing and
-    /// lists the same.
+    /// The close of a permit run, made under the reply state's lock: every
+    /// entry of run `run_id` (compared case-sensitively) still `open` takes
+    /// its request's word in `answered` (rid and `allowed` or `refused`, what
+    /// the bridge settled), else becomes `timeout` when its `until` is before
+    /// `now`, else `gone`; then the run's `refused` entries with a tool_use
+    /// id, and its `timeout` ones (those just moved among them), are listed.
+    /// Calling it again moves nothing and lists the same.
     pub fn close_permit_run(
         &mut self,
         run_id: &str,
@@ -904,8 +882,7 @@ impl ReplyState {
         out
     }
 
-    /// The change [Set-ChatqPermitEntry](src/permit.ps1) makes under
-    /// [Use-ChatqReplyState](src/phone.ps1)'s lock: the entry of request
+    /// A permit entry set, under the reply state's lock: the entry of request
     /// `rid` (compared case-sensitively) moves on to `state` when it is still
     /// `open`, answered `now` for the bridge's `allowed` or `refused`. True
     /// when it was.
@@ -929,10 +906,9 @@ impl ReplyState {
         hit
     }
 
-    /// The change [Remove-ChatqPermitLeftovers](src/permit.ps1) makes under
-    /// [Use-ChatqReplyState](src/phone.ps1)'s lock: every entry still `open`
-    /// whose run is none of `runs`, the running jobs' (compared as
-    /// `-contains` does, case-blind), is `gone`. A chat's own prompt
+    /// The permit leftovers' change, under the reply state's lock: every entry
+    /// still `open` whose run is none of `runs`, the running jobs' (compared
+    /// as `-contains` does, case-blind), is `gone`. A chat's own prompt
     /// ([crate::permitlive::LIVE]) has no job to be running: its hook ends it.
     pub fn close_permits_but(&mut self, runs: &[String]) {
         for (_, a) in &mut self.alerts {
@@ -949,12 +925,11 @@ impl ReplyState {
         }
     }
 
-    /// What [Save-ChatqReplyState](src/phone.ps1) writes for this state at
-    /// `now`, `hours` being reply.hours: its 16 keys in its order, pruned -
-    /// alerts past their expiry and all but the newest 200; spent nonces once
-    /// older than twice the timestamp window and every alert still out, less
-    /// 10 minutes; refusals past the hour; pairing answers past their expiry
-    /// - and [Get-ChatqBoardState](src/phone-down.ps1)'s board, pruned too.
+    /// What is written for this state at `now`, `hours` being reply.hours: its
+    /// 16 keys in its order, pruned - alerts past their expiry and all but the
+    /// newest 200; spent nonces once older than twice the timestamp window and
+    /// every alert still out, less 10 minutes; refusals past the hour; pairing
+    /// answers past their expiry - and the board, pruned too.
     pub fn to_json(&self, hours: f64, now: Instant) -> Result<Value, Error> {
         // Get-Date's resolution
         let now = now - TimeDelta::nanoseconds(i64::from(now.nanosecond() % 100));
@@ -1043,9 +1018,8 @@ impl ReplyState {
 }
 
 /// How old a sealed act may be by the phone's clock, in seconds
-/// ($script:ChatqReplyActAge, src/phone.ps1): status, ping and read 600,
-/// anything else 3600. reply.hours and 10 minutes caps it
-/// ([ReplyState::receive]).
+/// status, ping and read 600, anything else 3600.
+/// reply.hours and 10 minutes caps it ([ReplyState::receive]).
 pub fn act_age(act: &str) -> f64 {
     if ["status", "ping", "read"].iter().any(|a| json::ieq(act, a)) {
         600.0
@@ -1054,8 +1028,7 @@ pub fn act_age(act: &str) -> f64 {
     }
 }
 
-/// [Test-ChatqKeptId](src/phone.ps1): an id the relay gave, not ntfy.sh.
-/// Polling ntfy.sh never starts from one.
+/// An id the relay gave, not ntfy.sh. Polling ntfy.sh never starts from one.
 pub fn is_kept_id(id: &str) -> bool {
     let id = id.strip_suffix('\n').unwrap_or(id);
     id.strip_prefix("keep").is_some_and(|h| {
@@ -1065,9 +1038,8 @@ pub fn is_kept_id(id: &str) -> bool {
     })
 }
 
-/// One verified message as [ReplyState::receive] takes it: what
-/// [Test-ChatqReplyMessage](src/phone.ps1) made of it. No Debug: it holds
-/// the opened payload.
+/// One verified message as [ReplyState::receive] takes it: what the message
+/// check made of it. No Debug: it holds the opened payload.
 pub struct Receive<'a> {
     /// the message's ntfy (or relay) id
     pub id: &'a str,
@@ -1084,7 +1056,7 @@ pub struct Receive<'a> {
     pub zone: Zone,
 }
 
-/// What [Receive-ChatqReply](src/phone.ps1)'s block answers.
+/// What [ReplyState::receive] answers.
 #[derive(Clone, Debug, Default)]
 pub struct Received {
     /// why the message is refused: `reply <id> refused - <fail>`
@@ -1143,10 +1115,10 @@ impl ReplyState {
             .map(|(_, a)| a)
     }
 
-    /// [Receive-ChatqCompose](src/phone-board.ps1)'s block for a `push` act,
-    /// which chatqd takes itself: lastId and lastPolledAt, the nonce spent, a
-    /// message `sent` within 10 minutes of `now`, 20 an hour, then 2 minutes
-    /// of faster polling. Err is why it is refused; `seen before` is silent.
+    /// The block for a `push` act, which chatqd takes itself: lastId and
+    /// lastPolledAt, the nonce spent, a message `sent` within 10 minutes of
+    /// `now`, 20 an hour, then 2 minutes of faster polling. Err is why it is
+    /// refused; `seen before` is silent.
     pub fn take_push(
         &mut self,
         id: &str,
@@ -1199,9 +1171,8 @@ impl ReplyState {
 
     /// What the handle `h` of an `act` stands for, unexpired and of the act's
     /// kind: the board's pick, a copy, or for an `earlier` by an alert's id a
-    /// chat made of the alert, none of whose uses is spent
-    /// ([Receive-ChatqCompose](src/phone-board.ps1)). None for an act that
-    /// names no handle, and wherever PowerShell refuses the handle.
+    /// chat made of the alert, none of whose uses is spent. None for an act
+    /// that names no handle, and wherever the handle is refused.
     pub fn compose_pick(&self, act: &str, h: &str, now: Instant) -> Option<Pick> {
         let row = compose_row(act)?;
         let kind = row.kind?;
@@ -1225,14 +1196,14 @@ impl ReplyState {
         live.then(|| pick.clone())
     }
 
-    /// [Receive-ChatqCompose](src/phone-board.ps1)'s block, for any message
-    /// that is no `push` of chatqd's own: lastId and lastPolledAt, the nonce
-    /// spent, then either the act counted for the hour with 2 minutes of
-    /// faster polling, or why it is refused and what the phone is told, once
-    /// a minute at most. One of the day's down messages is taken either way
-    /// (a whole answer's for `read` and `earlier`), and an act whose day is
-    /// used is accepted all the same. All of it is to be saved, a refusal
-    /// too: a message seen is never acted on again.
+    /// The block for any board message that is no `push` of chatqd's own:
+    /// lastId and lastPolledAt, the nonce spent, then either the act counted
+    /// for the hour with 2 minutes of faster polling, or why it is refused and
+    /// what the phone is told, once a minute at most. One of the day's down
+    /// messages is taken either way (a whole answer's for `read` and
+    /// `earlier`), and an act whose day is used is accepted all the same. All
+    /// of it is to be saved, a refusal too: a message seen is never acted on
+    /// again.
     pub fn receive_compose(&mut self, m: &ComposeMsg, now: Instant) -> ComposeGot {
         self.last_id = Some(m.id.to_string());
         self.last_polled_at = Some(now);
@@ -1363,9 +1334,8 @@ impl ReplyState {
         )
     }
 
-    /// The handle `h` as a `read` leaves it
-    /// ([Invoke-ChatqCompose](src/phone-board.ps1)): the chat seen `at`, and
-    /// its transcript's length then, kept only for the file the handle means.
+    /// The handle `h` as a `read` leaves it: the chat seen `at`, and its
+    /// transcript's length then, kept only for the file the handle means.
     pub fn set_pick_seen(&mut self, h: &str, at: Instant, path: &str, len: Option<i64>) {
         let Some((_, p)) = self.picks.iter_mut().find(|(k, _)| json::ieq(k, h)) else {
             return;
@@ -1378,12 +1348,11 @@ impl ReplyState {
         p.len = len.filter(|_| same);
     }
 
-    /// [Register-ChatqPicks](src/phone-board.ps1)'s block: a handle for each
-    /// key of `items`, the one that stands for it already (unexpired) where
-    /// there is one, else a fresh one from `name`; the record is written
-    /// anew, `at` now and `expires` `hours` on. A Claude chat's or job's
-    /// `len` is its transcript's length, set before by [pick_len]. Gives each
-    /// key's handle.
+    /// The picks registered: a handle for each key of `items`, the one that
+    /// stands for it already (unexpired) where there is one, else a fresh one
+    /// from `name`; the record is written anew, `at` now and `expires` `hours`
+    /// on. A Claude chat's or job's `len` is its transcript's length, set
+    /// before by [pick_len]. Gives each key's handle.
     pub fn register_picks(
         &mut self,
         items: &[(String, Pick)],
@@ -1432,14 +1401,13 @@ impl ReplyState {
         self.seen.iter().any(|(k, _)| json::ieq(k, nonce))
     }
 
-    /// The block [Receive-ChatqReply](src/phone.ps1) runs under
-    /// [Use-ChatqReplyState](src/phone.ps1) for a message that checked out:
+    /// The block for a message that checked out, under the reply state's lock:
     /// lastId and lastPolledAt, its nonce spent, a use of its alert counted,
     /// then the refusals in their order, the 10 minute throttle of one alert's
     /// refusals, and lastReplyAt for a message taken. Run it under
     /// [try_use_state], which also keeps a relay's id out of lastId; act on
     /// nothing unless that saved. A replay this process has seen never comes
-    /// here (the caller's ChatqReplySeen).
+    /// here (the caller keeps those).
     ///
     /// A `ts` no clock can mean (infinite, absurd, no number) is too old or
     /// no time, and refused like any other: an error here would leave the
@@ -1525,11 +1493,10 @@ impl ReplyState {
     }
 }
 
-/// What [Receive-ChatqReply](src/phone.ps1) says of a time out of range.
+/// What [ReplyState::receive] says of a time out of range.
 const TOO_OLD: &str = "that reply is too old, or the phone's clock is off - nothing done";
 
-/// Which of the day's counts a down message is on ([Add-ChatqDownCount](src/phone-down.ps1)'s
-/// `-Kind`).
+/// Which of the day's counts a down message is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DownKind {
     /// a whole answer
@@ -1542,12 +1509,10 @@ pub enum DownKind {
 /// answers cannot use up every one.
 const DOWN_OTHER_EXTRA: i64 = 50;
 
-/// The writes the alert sender makes, each the block [Use-ChatqReplyState](src/phone.ps1)
-/// runs for the function named, for [use_state]'s `change`.
+/// The writes the alert sender makes, each a `change` for [use_state].
 impl ReplyState {
-    /// [New-ChatqReplyAlert](src/phone.ps1)'s block, `$st.alerts[$aid] = $e`:
-    /// a name already there (hashtable keys ignore case) is replaced. The
-    /// save prunes ([ReplyState::to_json]).
+    /// A new alert, `$st.alerts[$aid] = $e`: a name already there (hashtable
+    /// keys ignore case) is replaced. The save prunes ([ReplyState::to_json]).
     pub fn add_alert(&mut self, aid: &str, entry: AlertEntry) {
         match self.alerts.iter_mut().find(|(k, _)| json::ieq(k, aid)) {
             Some((_, a)) => *a = entry,
@@ -1555,12 +1520,11 @@ impl ReplyState {
         }
     }
 
-    /// [Open-ChatqReplyWindow](src/phone.ps1)'s block, at `now` with
-    /// `hours` of reply.hours: a window that had shut (none, or ending at or
-    /// before now) starts polling a minute back, from no `lastId`; the
-    /// window then ends at the later of its end and `now + hours`. An
-    /// `hours` that puts the end past the calendar leaves it alone: the
-    /// save fails on it anyway ([ReplyState::to_json]).
+    /// The reply window opened, at `now` with `hours` of reply.hours: a window
+    /// that had shut (none, or ending at or before now) starts polling a minute
+    /// back, from no `lastId`; the window then ends at the later of its end and
+    /// `now + hours`. An `hours` that puts the end past the calendar leaves it
+    /// alone: the save fails on it anyway ([ReplyState::to_json]).
     pub fn open_window(&mut self, now: Instant, hours: f64) {
         // Get-Date's resolution
         let now = now - TimeDelta::nanoseconds(i64::from(now.nanosecond() % 100));
@@ -1577,8 +1541,7 @@ impl ReplyState {
         }
     }
 
-    /// [Get-ChatqDownSent](src/phone-down.ps1): the whole answer sent for
-    /// alert `aid`, if one went.
+    /// The whole answer sent for alert `aid`, if one went.
     pub fn down_sent(&self, aid: &str) -> Option<&DownSent> {
         self.down_sent
             .iter()
@@ -1586,8 +1549,7 @@ impl ReplyState {
             .map(|(_, d)| d)
     }
 
-    /// [Send-ChatqReplyText](src/phone-down.ps1)'s block after the send,
-    /// `$st.downSent[$Aid] = @{ at; attached }`.
+    /// After a text is sent down, `$st.downSent[$Aid] = @{ at; attached }`.
     pub fn record_down_sent(&mut self, aid: &str, at: Instant, attached: bool) {
         let sent = DownSent {
             at: Some(at),
@@ -1600,8 +1562,7 @@ impl ReplyState {
     }
 
     /// The whole answers and the other messages `day` (local `yyyy-MM-dd`)
-    /// has counted, as [Get-ChatqDownLeft](src/phone-down.ps1) reads them:
-    /// none for another day.
+    /// has counted: none for another day.
     pub fn down_count(&self, day: &str) -> (i32, i32) {
         match &self.down {
             Some(d) if d.day == day => (d.full, d.other),
@@ -1609,11 +1570,10 @@ impl ReplyState {
         }
     }
 
-    /// [Add-ChatqDownSpent](src/phone-down.ps1) on `day`: a new day resets
-    /// the record, then a whole answer counts while the day has fewer than
-    /// `cap`, anything else while all of them come to fewer than `cap` + 50
-    /// (whole answers are not held to that, so the total can pass it). True
-    /// when this one may go.
+    /// One down message spent on `day`: a new day resets the record, then a
+    /// whole answer counts while the day has fewer than `cap`, anything else
+    /// while all of them come to fewer than `cap` + 50 (whole answers are not
+    /// held to that, so the total can pass it). True when this one may go.
     pub fn add_down_count(&mut self, kind: DownKind, cap: i32, day: &str) -> bool {
         if !self.down.as_ref().is_some_and(|d| d.day == day) {
             self.down = Some(Down {
@@ -1665,7 +1625,7 @@ impl AlertEntry {
             put(&mut o, "usage", u.clone());
         }
         if let Some(p) = &self.permit {
-            // ConvertTo-ChatqPermitEntry's order
+            // the permit entry's order
             put(
                 &mut o,
                 "permit",
@@ -1689,7 +1649,7 @@ impl AlertEntry {
     }
 }
 
-/// [Get-ChatqPickKey](src/phone-board.ps1): what a handle stands for.
+/// What a handle stands for, as a pick's key.
 fn pick_key(p: &Pick) -> Option<String> {
     let text = |v: &Option<String>| v.clone().unwrap_or_default();
     if json::ieq(&p.kind, "chat") {
@@ -1703,10 +1663,9 @@ fn pick_key(p: &Pick) -> Option<String> {
     }
 }
 
-/// The transcript length [Register-ChatqPicks](src/phone-board.ps1) records
-/// with a chat's or a job's handle, keyed on the pick's `provider` (a job's
-/// pick has none, a Codex job's too): the file at its path, else where
-/// Claude Code puts it for that folder.
+/// The transcript length recorded with a chat's or a job's handle, keyed on
+/// the pick's `provider` (a job's pick has none, a Codex job's too): the file
+/// at its path, else where Claude Code puts it for that folder.
 pub fn pick_len(p: &mut Pick, claude_home: &Path, fl: Flavour) {
     let kind = ["chat", "job"].iter().any(|k| json::ieq(&p.kind, k));
     let provider = p.provider.as_deref().unwrap_or_default();
@@ -1819,12 +1778,12 @@ fn nonce_cut(now: Instant, hours: f64) -> Result<Instant, Error> {
     .ok_or_else(|| invalid(format!("reply.hours {hours} cuts before the year 1")))
 }
 
-/// [Get-ChatqReplyState](src/phone.ps1)'s read of the file at `path`: a
-/// fresh state for none, or for one of white space only; up to 3 tries,
-/// 100 ms apart, at one that does not read or parse, then
-/// [Error::Unreadable]. It parses by `fl`'s ConvertFrom-Json grammar, so
-/// pwsh 7 reads a comment that 5.1 throws at. A UTF-16 file, one that needed
-/// repair and one holding a `NaN` (SPEC 2.2) are read as they decode.
+/// The read of the file at `path`: a fresh state for none, or for one of white
+/// space only; up to 3 tries, 100 ms apart, at one that does not read or
+/// parse, then [Error::Unreadable]. It parses by `fl`'s ConvertFrom-Json
+/// grammar, so pwsh 7 reads a comment that 5.1 throws at. A UTF-16 file, one
+/// that needed repair and one holding a `NaN` (SPEC 2.2) are read as they
+/// decode.
 pub fn read(path: &Path, fl: Flavour, zone: Zone) -> Result<ReplyState, Error> {
     let mut why = String::new();
     for attempt in 0..3 {
@@ -1863,8 +1822,7 @@ fn parse(bytes: &[u8], fl: Flavour) -> Result<Option<Value>, String> {
     }
 }
 
-/// [Save-ChatqReplyState](src/phone.ps1): [ReplyState::to_json] saved as
-/// [Save-ChatqJson](src/queue.ps1) saves, by [fsx::save_private]: a pair
+/// The save: [ReplyState::to_json] written by [fsx::save_private]: a pair
 /// candidate's key is in it.
 pub fn save(path: &Path, state: &ReplyState, hours: f64, now: Instant) -> Result<(), Error> {
     let v = state.to_json(hours, now)?;
@@ -1872,10 +1830,10 @@ pub fn save(path: &Path, state: &ReplyState, hours: f64, now: Instant) -> Result
     fsx::save_private(path, &text).map_err(Error::Io)
 }
 
-/// [Use-ChatqReplyState](src/phone.ps1): replies.lock held from the read
-/// to the save, `change` run on the state between them, its answer
-/// returned once saved. `hours` is reply.hours, read from config.json
-/// ([reply_hours]) when it is not above 0; `now` is the save's time.
+/// replies.lock held from the read to the save, `change` run on the state
+/// between them, its answer returned once saved. `hours` is reply.hours, read
+/// from config.json ([reply_hours]) when it is not above 0; `now` is the
+/// save's time.
 pub fn use_state<T>(
     paths: &Paths,
     hours: f64,
@@ -1903,7 +1861,7 @@ pub fn try_use_state<T, E: From<Error>>(
     } else {
         hours
     };
-    // Open-ChatqLock's New-ChatqDir
+    // the data folder, for the lock
     fs::create_dir_all(&paths.data).map_err(Error::Io)?;
     let _lock =
         fsx::lock_for(&paths.replies_lock(), Duration::from_secs(3)).ok_or(Error::Locked)?;
@@ -1917,9 +1875,8 @@ pub fn try_use_state<T, E: From<Error>>(
     Ok(out)
 }
 
-/// [Get-ChatqReplyHours](src/phone.ps1): reply.hours when it is a number
-/// above 0, else 12. Text that 5.1 and 7 read as numbers their own ways
-/// ("0x10", "1kb", "1e400") is [Error::PsOnly].
+/// reply.hours when it is a number above 0, else 12. Text that 5.1 and 7 read
+/// as numbers their own ways ("0x10", "1kb", "1e400") is [Error::PsOnly].
 pub fn reply_hours(cfg: &Value) -> Result<f64, Error> {
     // `$rp = if (...) { $Cfg.reply }`: a list of one is its item
     let rp = crate::gates::unroll(get(Some(cfg), "reply"));
@@ -2176,7 +2133,7 @@ mod tests {
                 })
                 .collect();
             let s = read_as(json!({"pairCandidates": rows}), Flavour::Desktop).expect("reads");
-            // Get-ChatqPairCandidates: no pairing, or one that ran out, is none
+            // no pairing, or one that ran out, has no candidates
             let got = match i["pairing"].as_object() {
                 Some(g) if utc(g["expires"].as_str().unwrap()) > now => {
                     s.pair_candidates(g["id"].as_str().unwrap(), now)

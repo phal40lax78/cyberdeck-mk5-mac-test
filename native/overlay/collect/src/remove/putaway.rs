@@ -209,7 +209,7 @@ fn manifests(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// [Get-ChatArchive](src/chatrm.ps1): the manifests, and the rollouts in
+/// The archived chats: the manifests, and the rollouts in
 /// Codex's archived_sessions that have none, newest first. `names` gives a
 /// thread's name.
 pub fn archived(env: &RemoveEnv, names: &dyn Fn(&str) -> Option<String>) -> Vec<Archived> {

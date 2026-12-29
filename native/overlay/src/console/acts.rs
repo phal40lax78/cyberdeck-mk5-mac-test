@@ -173,8 +173,7 @@ pub(super) fn continue_verb(ids: &[String]) -> Option<String> {
 }
 
 /// `ask-leave <keys>`: the keys the ask carries, as drawn
-/// (`Invoke-ChatOverlayAskAnswer` of the WPF overlay, 'leave' on the
-/// header button's tag).
+/// (the header's 'leave' button).
 pub(super) fn leave_verb(ask: &Value) -> Option<String> {
     let keys: Vec<&str> = get(ask, "keys")?
         .as_array()?
@@ -263,8 +262,7 @@ impl Shell {
     }
 
     /// Continue all: every chat of the Cut off list as drawn, the search's
-    /// pick of them (`Invoke-ChatConsoleContinue` on
-    /// `Con.ChatItems` of kind cutoff).
+    /// pick of them.
     fn continue_all(&self) -> Answered {
         let ids: Vec<String> = {
             let st = self.list.borrow();
@@ -351,10 +349,9 @@ impl Shell {
         self.dont_continue(&job, &f.id)
     }
 
-    /// [Invoke-ChatConsoleDontContinue](src/auto-continue.ps1): the continue
-    /// auto-continue queued, by its job id, else the chat's first one, taken
-    /// out of the queue by "the console" - its marker stays, so the cut-off is
-    /// not queued again. The one entry for a row and for a queued job
+    /// The continue auto-continue queued, by its job id, else the chat's first
+    /// one, taken out of the queue by "the console" - its marker stays, so the
+    /// cut-off is not queued again. The one entry for a row and for a queued job
     /// (`session_id` may be empty then).
     pub(super) fn dont_continue(&self, job_id: &str, session_id: &str) -> Answered {
         let env = Env::real(Flavour::Desktop);
@@ -407,9 +404,8 @@ impl Shell {
 
     // ---- K25: Open, Watch --------------------------------------------------
 
-    /// The row's open (`Invoke-ChatOverlayOpen`):
-    /// the open on a thread of this process (open_native.rs), or with
-    /// CHATQ_OPEN=ps the hidden PowerShell that runs Show-ChatFresh; waited
+    /// The row's open:
+    /// the open on a thread of this process (open_native.rs); waited
     /// for 60 s at most. The window is not brought forward as the panel's
     /// raise does: the console is the window the user works in, so a native
     /// open's `Judged` is let go by.
@@ -421,10 +417,8 @@ impl Shell {
     }
 
     /// The open of a chat's row: a list line's, or a job's own
-    /// (`Get-ChatConsoleJobRow`: provider, session, folder and
-    /// title). `row_key` is the snapshot row's, "" where there is none. Native
-    /// unless CHATQ_OPEN=ps or the CHATQ_CONSOLE_OPEN seam is set; a native open
-    /// that falls back starts the PowerShell child (open_poll).
+    /// (provider, session, folder and
+    /// title). `row_key` is the snapshot row's, "" where there is none.
     pub(super) fn open_chat(&self, row: Value, title: String, row_key: String) -> Answered {
         let f = Found {
             id: s(&row, "sessionId"),
@@ -527,7 +521,7 @@ impl Shell {
         }
     }
 
-    /// Update-ChatOverlayOpen: the open's end taken at once, or 60 s of
+    /// The open's end taken at once, or 60 s of
     /// waiting given up.
     fn open_poll(&self) {
         let look = {

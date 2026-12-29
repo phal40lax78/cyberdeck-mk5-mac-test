@@ -1067,11 +1067,6 @@ $sc['under-way-hold.1'] = @{ What = 'the loader''s version bumped on a running h
         $ended = $rig.Host.WaitForExit(30000)
         Check $id $ended "the host process ended to restart (exit $(if ($rig.Host.HasExited) { $rig.Host.ExitCode } else { 'still running' }); no exe is staged in bin\1.3.99, so nothing relaunched in this sandbox)"
         Stop-HbHost $rig -Kill
-        # CHATQ_RUST_HOST=0: ignored on Windows since 0.12.0, said once a version
-        $rig2 = New-HbRig 'hold-ps' @{ recent = 5 } $null @{ CHATQ_RUST_HOST = '0' }
-        $r = Invoke-HbPs $rig2 'psnote' 'Write-ChatOverlayPsHostNote'
-        $line = @((Get-HbLog $rig2) -split "`r?`n" | Where-Object { $_ -match 'is ignored on Windows since 0\.12\.0' }) | Select-Object -First 1
-        Check $id ($r.Exit -eq 0 -and $line -match 'CHATQ_RUST_HOST=0 is ignored on Windows since 0\.12\.0') "not a repeat of the hold (the PowerShell host was removed in 0.12.0): Write-ChatOverlayPsHostNote with CHATQ_RUST_HOST=0 logs '$(([string]$line) -replace '^\S+\s+', '')'"
         Write-Host "TIER0 $id : the 10 minute bound (held 10 min by the panel): cargo test -p chatq-overlay-collect host::life CodeHold and host::tests with code_wait_max 0"
         Hand $id 'by hand: the real 10 minute bound (the loader hold here is 5 s), Win+L clearing the pointer ("ui: nothing under way"), and the headless PowerShell host (obsolete: removed in 0.12.0)' } }
 

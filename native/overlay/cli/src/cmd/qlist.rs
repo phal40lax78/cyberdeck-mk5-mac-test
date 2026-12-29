@@ -1,6 +1,6 @@
-//! chatqlist: the queue as [Write-ChatqList](src/alerts.ps1) writes it,
-//! `-Worktrees` chatq's worktrees and `-Board` data/queue.md opened.
-//! `chatq` with no chat named shows the same list.
+//! chatqlist: the queue written out, `-Worktrees` chatq's worktrees and
+//! `-Board` data/queue.md opened. `chatq` with no chat named shows the same
+//! list.
 
 use crate::cmd::{qrm, queue::Ctx};
 use crate::out::{self, Colour, cell, cells, clipped};
@@ -159,8 +159,8 @@ fn list(c: &Ctx, all: bool, width: i64, homes: &Homes) -> Vec<Line> {
     out
 }
 
-/// [Get-ChatqServiceStatus](src/alerts.ps1)'s incidents, as the overlay host
-/// last wrote them: none where no overlay runs.
+/// The service incidents, as the overlay host last wrote them: none where no
+/// overlay runs.
 fn service(c: &Ctx, out: &mut Vec<Line>) {
     if !held(c, "overlay.lock") {
         return;
@@ -266,7 +266,7 @@ fn cut_off(c: &Ctx, jobs: &[Value]) -> Vec<CutOff> {
     })
 }
 
-/// [Write-ChatqAutoLine](src/auto-continue.ps1)
+/// The auto-continue line.
 fn auto_line(c: &Ctx, jobs: &[Value], cut: &[CutOff], out: &mut Vec<Line>) {
     let Ok(cfg) = conf::read_auto(&c.p.config(), &c.p.auto_state(), c.fl, c.zone) else {
         return;
@@ -434,7 +434,7 @@ fn open_jobs(c: &Ctx, jobs: &[Value], eta: &[(String, String)], width: i64, out:
 }
 
 /// The "cut off, nothing queued" line, each chat with what auto-continue does
-/// about it ([Get-ChatqAutoListStates](src/auto-continue.ps1)).
+/// about it.
 fn cut_lines(c: &Ctx, jobs: &[Value], cut: &[CutOff], out: &mut Vec<Line>) {
     let states = conf::read_auto(&c.p.config(), &c.p.auto_state(), c.fl, c.zone)
         .ok()
@@ -533,7 +533,7 @@ fn done_jobs(c: &Ctx, jobs: &[Value], all: bool, width: i64, out: &mut Vec<Line>
     }
 }
 
-/// [Format-ChatqWorktreeWork](src/queue.ps1)
+/// A worktree's commits and changes in words.
 fn work(commits: i64, changes: usize) -> String {
     let commits = match commits {
         0 => "no commits".to_string(),
@@ -612,9 +612,9 @@ fn open_board(c: &Ctx) -> i32 {
     0
 }
 
-/// [Invoke-ChatqEditor](src/commands.ps1)'s choice, as words: `set` is
-/// CHATQ_EDITOR, `code` whether one is on PATH; then VISUAL, EDITOR, the
-/// system's own. With no wait, its --wait and -w go.
+/// The editor's choice, as words: `set` is CHATQ_EDITOR, `code` whether one is
+/// on PATH; then VISUAL, EDITOR, the system's own. With no wait, its --wait
+/// and -w go.
 fn editor_words(set: &str, code: bool, visual: &str, editor: &str) -> Vec<String> {
     let spec = if !set.is_empty() {
         set
@@ -851,10 +851,123 @@ mod tests {
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
+    /// What cli-list.json's status cases do not reach.
+    #[test]
+    fn a_status_reading_counts_for_ten_minutes_and_names_its_first_incident() {
+        let c = Ctx::new(&Request {
+            cmd: "chatqlist".into(),
+            args: Default::default(),
+            cwd: "r".into(),
+            loader: "1.0.0".into(),
+            root: "r".into(),
+            claude: "r".into(),
+            core: true,
+        });
+        let now = c.now.timestamp_millis();
+        let said = |ago: i64, status: &str| {
+            let svc = serde_json::json!({"providers": [{
+                "label": "Claude Code", "page": "https://p", "at": now - ago * 1000,
+                "status": status,
+                "incidents": [{"name": "first", "link": "http://x"}, {"name": "second"}]
+            }]});
+            incidents(&c, &svc)
+                .into_iter()
+                .map(|(line, link, _)| format!("{line} | {link}"))
+                .collect::<Vec<_>>()
+        };
+        let first = ["Claude Code: partial outage - first | https://p"];
+        assert_eq!(said(590, "partial_outage"), first);
+        assert!(said(610, "partial_outage").is_empty());
+        // the clock set back: a reading from the future is not shown
+        assert!(said(-60, "partial_outage").is_empty());
+        assert!(said(5, "some_new_word").is_empty());
+    }
+
     #[test]
     fn a_worktrees_work_in_words() {
         assert_eq!(work(0, 0), "no commits, clean");
         assert_eq!(work(1, 2), "1 commit, 2 uncommitted changes");
         assert_eq!(work(2, 1), "2 commits, 1 uncommitted change");
+    }
+
+    /// A queue whose homes are all its own, and lines as their text.
+    fn alone(name: &str) -> (scratch::Scratch, Ctx) {
+        let s = scratch::new(name);
+        let mut c = s.ctx(&s.request("chatqlist", serde_json::json!({})));
+        c.env.claude_home = s.root.join("claude");
+        c.env.codex_home = s.root.join("codex");
+        c.env.copilot_home = s.root.join("copilot");
+        c.env.user_home = s.root.join("home");
+        (s, c)
+    }
+
+    fn plain(lines: Vec<Line>) -> String {
+        lines
+            .iter()
+            .map(|l| l.iter().map(|(t, _)| t.as_str()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn listed(c: &Ctx, all: bool) -> String {
+        let config = c.env.claude_home.display().to_string();
+        let codex = c.env.codex_home.display().to_string();
+        let homes = Homes {
+            config: Some(&config),
+            codex: Some(&codex),
+        };
+        plain(list(c, all, 100, &homes))
+    }
+
+    #[test]
+    fn a_finished_jobs_branch_is_named_and_its_worktree_listed() {
+        let (s, c) = alone("qlist-wt");
+        assert!(
+            plain(worktrees(&c))
+                .contains("  no worktrees of chatq's - chatq -New <folder> -Worktree makes one")
+        );
+        let id = s.job(
+            1,
+            "done",
+            serde_json::json!({"worktree": {"branch": "chatq/1-x"},
+                               "endedAt": "2026-01-01T00:00:00.0000000Z"}),
+        );
+        // deleted by hand: nothing here needs a repository
+        let path = s.root.join("gone").display().to_string();
+        let mut all = serde_json::Map::new();
+        all.insert(
+            path.clone(),
+            serde_json::json!({"seq": 1, "branch": "chatq/1-x",
+                               "repo": s.root.join("norepo").display().to_string(),
+                               "base": "base1", "jobId": id}),
+        );
+        std::fs::write(
+            s.root.join("data").join("worktrees.json"),
+            Value::Object(all).to_string(),
+        )
+        .unwrap();
+        let text = listed(&c, true);
+        assert!(text.contains("branch chatq/1-x"), "{text}");
+        let trees = plain(worktrees(&c));
+        assert!(
+            trees.contains(&format!("  #1 chatq/1-x  folder gone  done  {path}")),
+            "{trees}"
+        );
+    }
+
+    #[test]
+    fn a_job_answered_in_its_chat_is_skipped_before_it_is_listed() {
+        let (s, c) = alone("qlist-answered");
+        let transcript = s.root.join("s.jsonl");
+        let typed = r#"{"type":"user","message":{"role":"user","content":"go on"},"uuid":"u","timestamp":"2020-01-02T00:00:00.000Z"}"#;
+        std::fs::write(&transcript, format!("{typed}\n")).unwrap();
+        let id = s.job(
+            1,
+            "needs-input",
+            serde_json::json!({"path": transcript.display().to_string(),
+                               "endedAt": "2020-01-01T00:00:00.0000000Z"}),
+        );
+        listed(&c, false);
+        assert_eq!(s.read(&id).unwrap()["state"], "skipped");
     }
 }

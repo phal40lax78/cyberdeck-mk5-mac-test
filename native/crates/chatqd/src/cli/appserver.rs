@@ -1,8 +1,6 @@
 //! A codex app-server session that asks one question: the probe's
-//! `account/rateLimits/read`, or a sidebar run's `thread/queue/*`. It follows
-//! [Start-ChatqCodexRpc](src/codex-appserver.ps1),
-//! [Receive-ChatqCodexRpc](src/codex-appserver.ps1) and
-//! [Close-ChatqCodexRpc](src/codex-appserver.ps1) for one request. Every
+//! `account/rateLimits/read`, or a sidebar run's `thread/queue/*`. One
+//! session per request: start, send and receive, close. Every
 //! message it reads or writes is [chatq_core::codexrpc]'s, so the overlay and
 //! chatqd read a line the same way; each keeps its own process code.
 //!

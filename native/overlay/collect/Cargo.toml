@@ -1,5 +1,5 @@
-# The overlay's collector in Rust: Invoke-ChatOverlayCycle's core
-# (src/overlay-data.ps1), ported area by area and pinned by
+# The overlay's collector in Rust: the overlay pass's core,
+# ported area by area and pinned by
 # native/vectors/overlay-*.json. A member of the overlay's workspace
 # (../Cargo.toml), so its `--workspace` clippy and test runs cover it;
 # the overlay bin links it for `--shadow`. It reads data/ and the Claude

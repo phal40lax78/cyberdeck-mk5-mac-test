@@ -15,8 +15,8 @@ $psPub = Join-Path $sb 'public'
 [System.IO.File]::WriteAllText((Join-Path $psSeed '.gitignore'), "data/`n", $utf8)
 # what older syncs left there and this one takes away
 $null = New-Item -ItemType Directory -Path (Join-Path $psSeed 'docs') -Force
-[System.IO.File]::WriteAllText((Join-Path $psSeed 'docs\overlay-demo.md'), "old`n", $utf8)
-& git -C $psSeed add .gitignore docs/overlay-demo.md
+[System.IO.File]::WriteAllText((Join-Path $psSeed 'docs\testing-by-hand.md'), "old`n", $utf8)
+& git -C $psSeed add .gitignore docs/testing-by-hand.md
 & git -C $psSeed -c user.email=sync@example.invalid -c user.name=sync -c commit.gpgsign=false commit -q -m 'seed'
 & git -C $psSeed push -q $psBare HEAD:main
 # the sync's commit-tree runs in this repo: an identity, and no signing a
@@ -32,10 +32,10 @@ try {
 & git clone -q $psBare $psPub
 $psHead = @(& git -C $root ls-tree -r --name-only HEAD)
 $psGot = @(& git -C $psPub ls-files)
-$psWant = @($psHead | Where-Object { $_ -in 'install.ps1', 'Chat-Session-Agent-Mk5.ps1', 'README.md', 'CHANGELOG.md', 'LICENSE', 'docs/reply.html', 'docs/sw.js', 'docs/app.webmanifest', 'docs/hero.png', 'docs/skin-pack.md', 'SECURITY.md', 'CONTRIBUTING.md', '.github/workflows/build.yml' -or $_ -like 'src/*.ps1' -or $_ -like 'docs/demo-*' -or $_ -like 'docs/icon-*.png' -or $_ -like 'docs/guide-*.md' -or $_ -like '.github/ISSUE_TEMPLATE/*' -or ($_ -match '^(native|extension|device|skins|tests|tools)/' -and $_ -notmatch '(^|/)SPEC\.md$|-spec\.md$|^tests/.*\.md$') })
+$psWant = @($psHead | Where-Object { $_ -in 'install.ps1', 'Chat-Session-Agent-Mk5.ps1', 'README.md', 'CHANGELOG.md', 'LICENSE', 'docs/reply.html', 'docs/sw.js', 'docs/app.webmanifest', 'docs/hero.png', 'docs/skin-pack.md', 'docs/overlay-demo.md', 'SECURITY.md', 'CONTRIBUTING.md', '.github/workflows/build.yml' -or $_ -like 'src/*.ps1' -or $_ -like 'docs/demo-*' -or $_ -like 'docs/icon-*.png' -or $_ -like 'docs/guide-*.md' -or $_ -like '.github/ISSUE_TEMPLATE/*' -or ($_ -match '^(native|extension|device|skins|tests|tools)/' -and $_ -notmatch '(^|/)SPEC\.md$|-spec\.md$|^tests/.*\.md$') })
 $psMissing = @($psWant | Where-Object { $_ -notin $psGot })
-$psPrivate = @($psGot | Where-Object { $_ -match '(^|/)SPEC\.md$|-spec\.md$|^tests/.*\.md$' -or ($_ -like '.github/*' -and $_ -notlike '.github/ISSUE_TEMPLATE/*' -and $_ -ne '.github/workflows/build.yml') -or $_ -like '.vscode/*' -or $_ -in 'docs/overlay-demo.md', 'DEFERRED.md', 'FUTURE_WORK.md', 'TESTING.md', 'CLAUDE.md', 'docs/testing-by-hand.md' })
-Check 'the public repo gets the installer, the loader, every src/ file, the reply page and its app files, the pictures, the guides, the skin-pack format, the READMEs, the community files and the whole source, keeps its .gitignore, and gets no demo manual (the one it had goes), test notes, spec, planning doc or workflow but build.yml' (
+$psPrivate = @($psGot | Where-Object { $_ -match '(^|/)SPEC\.md$|-spec\.md$|^tests/.*\.md$' -or ($_ -like '.github/*' -and $_ -notlike '.github/ISSUE_TEMPLATE/*' -and $_ -ne '.github/workflows/build.yml') -or $_ -like '.vscode/*' -or $_ -in 'DEFERRED.md', 'FUTURE_WORK.md', 'TESTING.md', 'CLAUDE.md', 'docs/testing-by-hand.md' })
+Check 'the public repo gets the installer, the loader, every src/ file, the reply page and its app files, the pictures, the guides, the skin-pack format, the demo manual, the READMEs, the community files and the whole source, keeps its .gitignore, and gets no by-hand steps (the ones it had go), test notes, spec, planning doc or workflow but build.yml' (
     -not $psMissing.Count -and $psWant.Count -gt 500 -and -not $psPrivate.Count -and $psGot -contains '.gitignore') "missing $($psMissing -join ', ') / private $($psPrivate -join ', ') / said $($psSaid -join ' / ')"
 # the full changelog stays private: the public one is headings and first
 # paragraphs, HEAD's newest version and the milestones build.js names, no

@@ -1,6 +1,6 @@
 //! `chatqd phone read|save|devices|ask --format 1 --root <R> [--culture <C>]`
 //! (native/SPEC.md, "The phone verb"): the setup window's four ops that are
-//! not pairing, as [Invoke-ChatqPhoneSetupOp](src/phone-setup.ps1) does them.
+//! not pairing.
 //! The request is one JSON object on stdin; the answer is one line of JSON,
 //! the window's envelope. Exit 2 is PowerShell's to do it, said before the
 //! first write or send; after one, nothing is handed back.
@@ -52,7 +52,7 @@ const STEP: u8 = 2;
 /// Another format: nothing was written.
 const OTHER: u8 = 3;
 
-/// `Invoke-WebRequest -TimeoutSec 15`, as [Get-ChatqJoinDevices](src/phone.ps1).
+/// The request for Join's devices has a timeout of 15 s.
 const JOIN_WAIT: Duration = Duration::from_secs(15);
 const JOIN_HOST: &str = "https://joinjoaomgcd.appspot.com";
 pub(crate) const UNREADABLE: &str = "config.json cannot be read - left as it is";
@@ -539,7 +539,7 @@ fn ask(req: &Request, paths: &Paths) -> Result<Answer, Theirs> {
     let mut out = Answer::new();
     let is_on = || json!(ask_config(&read_config(&paths.config(), fl), fl).on);
     // the lock is asked for once before anything, as
-    // [Set-ChatqNotifyConfig](src/phone.ps1) does
+    // the notify config's save does
     match configfile::change(paths, fl, |_| Ok(false)) {
         Ok(()) => {}
         Err(ChangeError::Theirs) => return Err(Theirs),
@@ -633,7 +633,7 @@ fn after(
                     env.start_watcher();
                 }
             }
-            // [Stop-ChatqReplyStanding](src/phone-down.ps1)
+            // The standing listen for the phone's board stops
             Some(false) if paths.replies().exists() => {
                 let _ = replystate::use_state(paths, 0.0, env.now(), fl, env.zone(), |st| {
                     st.standing = false;
@@ -645,7 +645,7 @@ fn after(
     })
 }
 
-/// [Reset-ChatqReplyCursor](src/phone.ps1).
+/// The reply cursor reset.
 pub(crate) fn reset(
     sender: &Sender,
     env: &dyn Env,

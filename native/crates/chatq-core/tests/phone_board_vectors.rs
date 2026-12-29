@@ -1,8 +1,7 @@
-//! native/vectors/phone-board.json (tests/vectors/phone-board.ps1): the
-//! board [chatq_core::phoneboard::build] makes of a fresh overlay.json, the
-//! handles it registers and its header, against both PowerShells'
-//! [Get-ChatqPhoneBoardAnswer](src/phone-board.ps1). The answer's paths are
-//! written with `/`, so the file reads alike off Windows.
+//! native/vectors/phone-board.json: the board
+//! [chatq_core::phoneboard::build] makes of a fresh overlay.json, the handles
+//! it registers and its header, against both PowerShells' frozen answers. The
+//! answer's paths are written with `/`, so the file reads alike off Windows.
 
 mod common;
 

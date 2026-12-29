@@ -1,13 +1,10 @@
-//! What the setup window's Save changes:
-//! [Get-ChatqPhoneSetupChangeSet](src/phone-setup.ps1) with
-//! [Add-ChatqBoardChangeSet](src/phone-board.ps1) and
-//! [Add-ChatqExtrasChangeSet](src/phone-extras.ps1), and the rules the save
-//! branch of [Invoke-ChatqPhoneSetupOp](src/phone-setup.ps1) puts on the
-//! answer (no way to the phone, the first setup, Pair turning replies on,
-//! Ask taken out). Pure: nothing is read or written here.
+//! What the setup window's Save changes: the change set of the form, the
+//! phone board's and the extras' with it, and the rules the save puts on the
+//! answer (no way to the phone, the first setup, Pair turning replies on, Ask
+//! taken out). Pure: nothing is read or written here.
 //!
 //! A form or `was` field of a type the window never sends, and a text .NET
-//! may read otherwise, is [Stop::Theirs]: PowerShell is to do the save.
+//! may read otherwise, is [Stop::Theirs]: the save is declined.
 //! Vectors: native/vectors/phone-setup.json (kind changeSet) and
 //! phone-save.json.
 
@@ -20,7 +17,7 @@ use std::fmt;
 use std::sync::LazyLock;
 use zeroize::Zeroizing;
 
-/// `$script:ChatqPhoneEvents`, in the panel's order.
+/// The alert events, in the panel's order.
 pub const EVENTS: [&str; 8] = [
     "started",
     "needs input",
@@ -56,7 +53,7 @@ impl fmt::Debug for Hidden {
     }
 }
 
-/// The changes as [Set-ChatqNotifyConfig](src/phone.ps1) takes them: a field
+/// The changes as config.json's edit takes them: a field
 /// is set only where the form differs from the file. The words are the
 /// change set's own: `events` `["all"]`, `urgent` and `say` `["none"]`,
 /// `tunnel` and `relay` `off`, `quiet_hours` `off` or `HH:mm-HH:mm`. An
@@ -73,7 +70,7 @@ pub struct Changes {
     pub live_alerts: Option<bool>,
     pub trust_join: Option<bool>,
     pub permit: Option<bool>,
-    /// changed, the save is PowerShell's: it runs claude plugin commands
+    /// changed, the save runs claude plugin commands
     pub permit_chats: Option<bool>,
     pub ask: Option<bool>,
     pub toast: Option<bool>,
@@ -127,7 +124,7 @@ impl Changes {
 /// Why there is no change set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stop {
-    /// PowerShell is to do the save; what was not taken
+    /// the save is declined; what was not taken
     Theirs(&'static str),
     /// nothing is saved: the op's `code` and `error`
     Refused {
@@ -140,7 +137,7 @@ fn refused(code: &'static str, error: &'static str) -> Stop {
     Stop::Refused { code, error }
 }
 
-/// [Get-ChatqPhoneSetupChangeSet](src/phone-setup.ps1)'s answer.
+/// The change set's answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Set {
     pub changes: Changes,
@@ -150,8 +147,7 @@ pub struct Set {
     pub pair_default: bool,
 }
 
-/// What the save branch of [Invoke-ChatqPhoneSetupOp](src/phone-setup.ps1)
-/// does with a change set.
+/// What the save does with a change set.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
     /// what the save hands on: Ask taken out
@@ -252,7 +248,7 @@ impl<'a> Fields<'a> {
     }
 }
 
-/// [Test-ChatqPhoneSetupSameDevice](src/phone-setup.ps1): are these ticks
+/// Are these ticks
 /// (id, name) the saved devices? Each by id, or by name.
 pub fn same_device(device: &str, picked: &[(String, String)]) -> bool {
     let saved = split_join_device(device);
@@ -280,7 +276,7 @@ fn digits(s: &str, most: usize) -> Option<u32> {
     s.parse().ok()
 }
 
-/// [ConvertTo-ChatqUsageThresholds](src/phone-extras.ps1): one to three whole
+/// The usage thresholds: one to three whole
 /// percents from 1 to 99, ascending.
 fn thresholds(text: &str) -> Option<Vec<u32>> {
     let items: Vec<&str> = text
@@ -302,7 +298,7 @@ fn thresholds(text: &str) -> Option<Vec<u32>> {
     Some(out)
 }
 
-/// [ConvertTo-ChatqClock](src/phone-extras.ps1) `-Loose`, as `HH:mm`.
+/// A clock time read loosely, as `HH:mm`.
 fn clock(text: &str) -> Option<String> {
     let (h, m) = text.split_once(':')?;
     let h = digits(h, 2).filter(|h| *h < 24)?;
@@ -324,7 +320,7 @@ fn diff(new: bool, was: bool) -> Option<bool> {
     (new != was).then_some(new)
 }
 
-/// [Get-ChatqPhoneSetupChangeSet](src/phone-setup.ps1): `form` the controls
+/// The change set: `form` the controls
 /// now, `was` what the file had, `paired` as config.json said when the save
 /// began. The first refusal saves nothing.
 pub fn change_set(form: &Value, was: &Value, paired: bool, fl: Flavour) -> Result<Set, Stop> {
@@ -465,8 +461,8 @@ pub fn change_set(form: &Value, was: &Value, paired: bool, fl: Flavour) -> Resul
     })
 }
 
-/// [Add-ChatqBoardChangeSet](src/phone-board.ps1). The tunnel and the relay
-/// are compared case and all (`-cne`), where the rest is not.
+/// The phone board's changes. The tunnel and the relay
+/// are compared case and all, where the rest is not.
 fn board(f: &Fields, w: &Fields, c: &mut Changes) -> Result<(), Stop> {
     c.full = diff(f.flag("full")?, w.flag("full")?);
     c.compose = diff(f.flag("compose")?, w.flag("compose")?);
@@ -487,7 +483,7 @@ fn board(f: &Fields, w: &Fields, c: &mut Changes) -> Result<(), Stop> {
     Ok(())
 }
 
-/// [Add-ChatqExtrasChangeSet](src/phone-extras.ps1). A bad number refuses
+/// The extras' changes. A bad number refuses
 /// only while its box is in use.
 fn extras(
     f: &Fields,
@@ -524,7 +520,7 @@ fn extras(
         let min = f.text("taskMin")?.trim().to_string();
         let min_was = w.text("taskMin")?;
         if tasks || !ieq(&min, &min_was) {
-            // [ConvertTo-ChatqTaskSeconds](src/phone-extras.ps1)
+            // the least seconds of a task alert
             match digits(plain(&min)?, 5).filter(|n| *n <= 86_400) {
                 None if tasks => {
                     return Err(refused(
@@ -605,7 +601,7 @@ fn or_none(list: Vec<String>) -> Vec<String> {
     }
 }
 
-/// The save branch of [Invoke-ChatqPhoneSetupOp](src/phone-setup.ps1) up to
+/// The save up to
 /// its write: `pressed` is Pair phone or the QR code.
 pub fn plan(
     form: &Value,

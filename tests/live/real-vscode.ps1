@@ -657,47 +657,6 @@ $S['vsix.5'] = @{ What = 'S67.4: a running exe''s bin folder is kept and said; t
         Out-VsHand $id 'a real deploy (Try, Package, Clean) with the real overlay running from bin/<old> and its real tasks'
     } }
 
-$script:VsNoExeCmd = @'
-$script:ChatqIsWindows = $true
-$o = [ordered]@{}
-$ver = Get-ChatOverlayPanelVersion
-$o.ver = $ver
-$o.exeNone = Get-ChatOverlayPanelExe
-$o.r1 = Start-ChatOverlayProcess
-$o.noExe1 = [bool]$script:ChatOverlayNoExe
-$o.r2 = Start-ChatOverlayProcess
-$logPath = Join-Path $script:ChatqLogDir 'overlay.log'
-$o.missLines = @(Get-Content -LiteralPath $logPath -EA SilentlyContinue | Where-Object { $_ -match 'no overlay for' } | ForEach-Object { "$_" })
-$o.saidFile = [bool](Test-Path -LiteralPath (Get-ChatqNativeFile 'panel-missing.json'))
-# a text file where the exe should be
-$triple = Join-Path (Join-Path (Join-Path $script:ChatRoot 'bin') $ver) 'x86_64-pc-windows-msvc'
-$null = New-Item -ItemType Directory -Path $triple -Force
-$exe = Join-Path $triple 'chatq-overlay.exe'
-[System.IO.File]::WriteAllText($exe, 'this is not an exe')
-$o.found = [bool](Find-ChatOverlayPanelExe $script:ChatRoot $ver)
-# the exe there: the launch goes to it, with no relaunch loop (the spawn is a seam)
-$script:ChatOverlaySpawn = { param($open, $e, $kind) $e }
-$script:ChatOverlayNoExe = $true
-$o.back = Start-ChatOverlayProcess
-$o.noExeBack = [bool]$script:ChatOverlayNoExe
-$o.fixText = (Get-ChatOverlayPanelMissing '9.9.9').Fix
-'RESULT ' + ($o | ConvertTo-Json -Compress -Depth 5)
-'@
-
-$S['vsix.4'] = @{ What = 'S60.4: no exe says "no overlay for <v>" once; the exe back, the launch goes to it'; Run = {
-        $id = 'vsix.4'
-        $sb = New-VsSandbox 'vsix-noexe'
-        $ver = Get-VsLoaderVersion
-        $r = Invoke-RealPs $sb 'noexe' $script:VsNoExeCmd
-        $o = Get-VsResult $r
-        if (-not $o) { [void](Assert-RealCheck $id $false "no result (child exit $($r.Exit)): $($r.Err) $($r.Out)"); return }
-        [void](Assert-RealCheck $id ($o.exeNone -eq '' -and $o.r1 -eq $false -and $o.r2 -eq $false -and $o.noExe1 -eq $true) 'with no exe staged the launch starts nothing and says it has no exe')
-        [void](Assert-RealCheck $id (@($o.missLines).Count -eq 1 -and @($o.missLines)[0] -match "no overlay for $([regex]::Escape($o.ver)) - .*chatq-overlay\.exe is not there - install the VS Code extension, or put chatq-overlay\.exe at " -and $o.saidFile -eq $true) "overlay.log has the line once for the version, however often it is tried: $(@($o.missLines)[0])")
-        [void](Assert-RealCheck $id ($o.found -eq $true) 'the exe put in its place is found')
-        [void](Assert-RealCheck $id ($o.noExeBack -eq $false -and [string]$o.back -like '*chatq-overlay.exe') 'the exe back in its place, the launch goes to it')
-        Out-VsHand $id 'the real Rust overlay exe starting (or not) in its own window and its "did not start" line; nothing drawing with no exe; the real exe back and cyberdeck starting it'
-    } }
-
 # --- background node, and the setUp / old-extension harnesses -----------------------------------------
 
 function Start-VsNodeBg {

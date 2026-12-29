@@ -1,9 +1,8 @@
-//! The outbox's sender ([Send-ChatqOutbox](src/phone.ps1)): every alert in
-//! data/outbox, oldest first, each deleted once it went
-//! ([Send-ChatqOutboxFile](src/phone.ps1)), with data/outbox.lock held all
-//! the while. What the alert is sent through is the caller's ([Outlet]):
-//! chatqd's `outbox`. Vector: native/vectors/outbox-send.json
-//! (tests/vectors/outbox-send.ps1); runner: tests/outbox_send_vectors.rs.
+//! The outbox's sender: every alert in data/outbox, oldest first, each
+//! deleted once it went, with data/outbox.lock held all the while. What the
+//! alert is sent through is the caller's ([Outlet]): chatqd's `outbox`.
+//! Vector: native/vectors/outbox-send.json; runner:
+//! tests/outbox_send_vectors.rs.
 //!
 //! Before the held summary and before each file the caller is asked whether
 //! it is PowerShell's to send ([Outlet::theirs]). One that is stays where it
@@ -31,9 +30,9 @@ pub trait Outlet {
     /// Why `next` is left to PowerShell's sender, None for one sent here.
     /// `next` is None for the held summary.
     fn theirs(&mut self) -> Option<String>;
-    /// Send-ChatqHeldSummary
+    /// Sends the held summary
     fn summary(&mut self);
-    /// Send-ChatqAlert, and what it left in `$script:ChatqAlertReport`
+    /// Sends one alert, and gives its report
     fn send(&mut self, alert: &Alert) -> Outcome;
 }
 
@@ -55,7 +54,7 @@ pub struct Left {
     pub why: String,
 }
 
-/// Send-ChatqOutbox: how many went, or what was left to PowerShell's. The
+/// The outbox sent: how many went, or what was left to PowerShell's. The
 /// lock is free when it returns. A sender that cannot have the lock leaves
 /// at once.
 pub fn send_all(cx: &Cx, outlet: &mut dyn Outlet) -> Result<usize, Left> {
@@ -148,8 +147,8 @@ fn priority(v: Option<&Value>) -> Result<i32, String> {
     }
 }
 
-/// Send-ChatqOutboxFile: true when it was given to the sender. Err leaves
-/// the file, as a throw does.
+/// One outbox file: true when it was given to the sender. Err leaves
+/// the file.
 fn one(cx: &Cx, outlet: &mut dyn Outlet, path: &Path, name: &str) -> Result<bool, String> {
     let mut sent = false;
     match outbox::read(path, cx.fl) {

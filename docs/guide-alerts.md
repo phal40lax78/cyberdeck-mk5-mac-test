@@ -1627,7 +1627,7 @@ a reply queued from the phone, or the job removed or run again stops it,
 and a job that stops again starts afresh. A reminder more than three
 hours overdue is skipped, so switching it on does not ping old jobs. Both
 watchers send them and stay up for the next one
-([Invoke-ChatqReping](../src/watcher.ps1)); one that falls due while another
+(Invoke-ChatqReping); one that falls due while another
 job runs goes when that job ends. Presence and
 [quiet hours](#quiet-hours) apply as to any alert. Only queued jobs: a
 chat you run yourself gets no reminder.

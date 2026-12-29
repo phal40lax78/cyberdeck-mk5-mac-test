@@ -1,7 +1,6 @@
-//! What [New-ChatqJob](src/commands.ps1) is given for the chat an auto
-//! continue is queued for: the index's row ([Get-ChatqRowById](src/commands.ps1)
-//! over [Get-ChatIndex](src/core.ps1), else the claude `Describe` of
-//! [src/providers.ps1] of the transcript) and [Get-ChatqJobInfo](src/commands.ps1)
+//! What a new job is given for the chat an auto continue is queued for: the
+//! index's row (else a Claude chat described from its transcript) and the job
+//! info
 //! of a claude chat. The overlay collector's `jobrow` calls it, and keeps the
 //! Codex chat's info, the restart prompt and `continue_chats`, which no auto
 //! continue reaches.
@@ -24,7 +23,7 @@ use regex::Regex;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-/// Read-ChatChunk's default `-Size`.
+/// The default chunk size.
 const CHUNK: u64 = 524_288;
 
 /// The model of a Claude turn. Claude's own error turns carry `<synthetic>`,
@@ -33,7 +32,7 @@ static MODEL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#""message":\{"model":"(claude-[^"]+)""#).expect("model regex"));
 // ---------------------------------------------------------------- the row
 
-/// [Get-ChatqRowById](src/commands.ps1): the index's row for a chat known by
+/// The index's row for a chat known by
 /// its id (`provider` empty for any), else a Claude chat described from its
 /// transcript: `path`, or found by `cwd` and id. A hidden chat is none.
 /// A Claude row whose file is gone is described from the transcript too:
@@ -98,7 +97,7 @@ pub fn row_by_id(
     describe_claude(&found, env).or(stale)
 }
 
-/// The copilotcli provider's `Describe` ([src/providers.ps1]) of the
+/// The copilotcli provider's description of the
 /// events.jsonl at `path`, when its folder is the chat `id`'s: the name
 /// workspace.yaml has, else the first prompt. None where nothing was typed.
 fn describe_copilot(path: &str, id: &str, fl: Flavour) -> Option<NewRow> {
@@ -165,7 +164,7 @@ fn describe_agy(p: &Paths, path: &str, id: &str, env: &Env) -> Option<NewRow> {
 }
 
 /// The claude provider's `Describe` ([describe::claude], the index's own) of
-/// the transcript at `path`, as the row [Get-ChatqRowById] makes of it. None
+/// the transcript at `path`, as the row [row_by_id] makes of it. None
 /// for a file that will not read and for a hidden (sidechain) chat.
 pub fn describe_claude(path: &Path, env: &Env) -> Option<NewRow> {
     let md = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
@@ -186,7 +185,7 @@ pub fn describe_claude(path: &Path, env: &Env) -> Option<NewRow> {
 
 // ---------------------------------------------------------------- the info
 
-/// [Find-ChatqTailString](src/queue.ps1): the last value of a JSON string
+/// The last value of a JSON string
 /// key, looked for back from the end in growing windows.
 fn find_tail_string(path: &Path, key: &str, fl: Flavour) -> Option<String> {
     let len = std::fs::metadata(path).map_or(0, |m| m.len());
@@ -203,7 +202,7 @@ fn find_tail_string(path: &Path, key: &str, fl: Flavour) -> Option<String> {
     None
 }
 
-/// [Find-ChatqTailMatch](src/queue.ps1): the last match of `re`'s first
+/// The last match of `re`'s first
 /// group, looked for back from the end in growing windows.
 pub(crate) fn find_tail_match(path: &Path, re: &Regex, fl: Flavour) -> Option<String> {
     let len = std::fs::metadata(path).map_or(0, |m| m.len());
@@ -241,7 +240,7 @@ fn chat_cwd(path: &Path, group: &str, fl: Flavour) -> Option<String> {
         .cloned()
 }
 
-/// [Get-ChatqJobInfo](src/commands.ps1) of a Claude chat: where it ran and
+/// The job info of a Claude chat: where it ran and
 /// in which mode (`default` where it has none), and the model it last ran
 /// on. Err is the PowerShell's `Error`, which its callers throw or show:
 /// the transcript is gone, or no folder it names exists any more. A Codex

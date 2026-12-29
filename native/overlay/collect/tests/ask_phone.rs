@@ -1,4 +1,4 @@
-//! native/vectors/overlay-ask-phone.json (tests/vectors/overlay-ask-phone.ps1):
+//! native/vectors/overlay-ask-phone.json:
 //! the reset ask's phone alert, as the PowerShell step sends it and the host
 //! does itself ([chatq_overlay_collect::phonesteps::ask_phone]).
 //!

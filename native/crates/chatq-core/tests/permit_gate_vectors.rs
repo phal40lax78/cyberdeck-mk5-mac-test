@@ -1,5 +1,5 @@
-//! native/vectors/permit-gate.json: [permitgate] and [permittick] against
-//! src/permit.ps1's Update-ChatqPermitRequests, under both PowerShells.
+//! native/vectors/permit-gate.json: [permitgate] and [permittick] against the
+//! frozen answers of both PowerShells.
 //!
 //! A case is a run's permission requests over a series of ticks. The runner
 //! plays each tick's ops on a folder of its own and asks the gate ([list],

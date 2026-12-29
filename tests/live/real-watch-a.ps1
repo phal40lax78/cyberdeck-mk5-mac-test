@@ -33,11 +33,6 @@ loader's; no cargo means those scenarios say HAND.
   chatqd-throwaway-root.1 a real chatqd on a throwaway root (the sandbox's tool copy):
                           queue empty, then a queued job picked and run on the stub
                           claude, lock freed, nothing handed over.
-  chatqd-throwaway-root.2 chatqd killed (TerminateProcess) while it waits: the next
-                          launch decision records one crash strike and starts none.
-  chatqd-throwaway-root.3 the exe's folder renamed (none, no strike, no alert);
-                          the loader bumped with only the new bin/<v>/ (native at the new
-                          version, and a real launch there).
   chatqd-throwaway-root.4 a job put off, chatqd waiting: the now wake runs it, the
                           stop file frees the lock.
   chatqd-throwaway-root.5 chatqd killed while the stub claude runs: the stub's own
@@ -249,38 +244,21 @@ function Get-WaJobs($sb) {
 # a queued job through the PowerShell path (the queue lock held as a running watcher holds it, so chatq starts nothing)
 function Add-WaJob($sb, $Chat, [string]$Prompt = 'wa prompt', [switch]$Defer, [string]$Name = 'addjob') {
     $cmd = @'
-$script:ChatqSpawn = { param($l) $true }
-$null = New-Item -ItemType Directory -Path $script:ChatqData -Force
-$lk = [System.IO.File]::Open($script:ChatqLockPath, 'OpenOrCreate', 'ReadWrite', 'None')
+$d = Join-Path $script:ChatRoot 'data'
+$null = New-Item -ItemType Directory -Path $d -Force
+$lk = [System.IO.File]::Open((Join-Path $d 'watcher.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
 try { chatq '__ID__' -Prompt '__PROMPT__' *> $null } finally { $lk.Dispose() }
-$j = @(Get-ChatqJobs)[-1]
-if ('__DEFER__' -eq '1') { Set-ChatqProp $j 'deferUntil' ((Get-Date).AddHours(1).ToUniversalTime().ToString('o')); Save-ChatqJob $j }
+$f = @(Get-ChildItem -LiteralPath (Join-Path $d 'queue') -Filter '*.json' -File | Sort-Object LastWriteTimeUtc)[-1].FullName
+$j = [System.IO.File]::ReadAllText($f, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+if ('__DEFER__' -eq '1') {
+    $j | Add-Member -NotePropertyName deferUntil -NotePropertyValue ((Get-Date).AddHours(1).ToUniversalTime().ToString('o')) -Force
+    [System.IO.File]::WriteAllText($f, ($j | ConvertTo-Json -Depth 10), (New-Object System.Text.UTF8Encoding $false))
+}
 'RESULT ' + (@{ id = [string]$j.id; seq = [int]$j.seq; state = [string]$j.state } | ConvertTo-Json -Compress)
 '@
     $cmd = $cmd.Replace('__ID__', $Chat.Id).Replace('__PROMPT__', $Prompt).Replace('__DEFER__', $(if ($Defer) { '1' } else { '0' }))
     $r = Invoke-WaPs $sb $Name $cmd -TimeoutSec 120
     return (Get-WaResult $r)
-}
-
-# the child that reads the launch decision, as a launch asks it
-function Get-WaEngine($sb, [string]$Name = 'engine') {
-    $cmd = @'
-$script:ChatqSpawn = { param($l) $true }
-$e = Get-ChatqWatcherEngine (Join-Path $script:ChatRoot 'Chat-Session-Agent-Mk5.ps1')
-$fz = Read-ChatqJson (Get-ChatqNativeFile 'fuse.json')
-'RESULT ' + (@{ engine = [string]$e.Engine; exe = [string]$e.Exe; why = [string]$e.Why; version = [string]$e.Version; struck = @($e.Strikes | ForEach-Object { [string]$_ })
-    fuse = $(if ($fz) { @($fz.strikes | ForEach-Object { [string]$_.why }) } else { @() }) } | ConvertTo-Json -Compress)
-'@
-    $r = Invoke-WaPs $sb $Name $cmd -TimeoutSec 120
-    $res = Get-WaResult $r
-    if (-not $res) { throw "no engine answer: $(Get-WaWhy $r)" }
-    return $res
-}
-
-function Get-WaSeamLines($sb, [string]$Kind) {
-    $f = Join-Path $sb.Capture 'seams.log'
-    if (-not (Test-Path -LiteralPath $f)) { return @() }
-    return @([System.IO.File]::ReadAllLines($f) | Where-Object { $_.StartsWith("$Kind`t") })
 }
 
 $S = [ordered]@{}
@@ -328,14 +306,11 @@ $S['codex-archive.1'] = @{ What = 'a Codex thread archived by chatarchive and re
         $null = New-Item -ItemType Directory -Path (Split-Path -Parent $arch2) -Force
         Move-Item -LiteralPath $p2 -Destination $arch2
         $cmd = @'
-$rows = @(Get-ChatArchive)
-'RESULT ' + (@{ rows = @($rows | ForEach-Object { @{ id = [string]$_.Id; provider = [string]$_.Provider; home = [string]$_.CodexHome; hasManifest = [bool]$_.Manifest } }) } | ConvertTo-Json -Compress -Depth 5)
+'RESULT ' + (@{ text = ((chatrestore *>&1 | Out-String -Width 400) -replace '\s+', ' ') } | ConvertTo-Json -Compress)
 '@
         $r = Invoke-WaPs $sb 'list' $cmd -TimeoutSec 120
         $res = Get-WaResult $r
-        $row1 = if ($res) { @($res.rows | Where-Object { $_.id -eq $id })[0] }
-        $row2 = if ($res) { @($res.rows | Where-Object { $_.id -eq $id2 })[0] }
-        $null = Assert-RealCheck 'codex-archive.1' ($row1 -and $row1.provider -eq 'codex' -and $row1.hasManifest -and $row2 -and $row2.provider -eq 'codex' -and -not $row2.hasManifest -and $row2.home -eq $sb.CodexHome) "chatrestore lists both chatq's archive (manifest) and one archived the panel's way (file moved by this script; no manifest), each in this Codex home ($(if ($res) { 'listed' } else { Get-WaWhy $r }))"
+        $null = Assert-RealCheck 'codex-archive.1' ($res -and $res.text.Contains($title) -and $res.text.Contains($title2)) "chatrestore lists both chatq's archive (manifest) and one archived the panel's way (file moved by this script; no manifest) ($(if ($res) { $res.text } else { Get-WaWhy $r }))"
 
         $r = Invoke-WaPs $sb 'restore' "chatrestore '$title' *> `$null; chatrestore '$title2' *> `$null" -TimeoutSec 120
         $null = Assert-RealCheck 'codex-archive.1' ((Test-Path -LiteralPath $p1) -and (Test-Path -LiteralPath $p2) -and -not (Test-Path -LiteralPath $arch1) -and -not (Test-Path -LiteralPath $arch2) -and -not (Test-Path -LiteralPath $man)) "chatrestore (codex unarchive via the stub) brought both back to sessions/, the manifest gone ($(Get-WaWhy $r))"
@@ -360,21 +335,22 @@ $dir = Split-Path -Parent $Path
         [System.IO.File]::WriteAllText($stub, $code, [System.Text.Encoding]::ASCII)
         $editor = "$script:WaPs51 -NoProfile -ExecutionPolicy Bypass -File $stub"
         $cmd = @'
-$script:ChatqSpawn = { param($l) $true }
-$null = New-Item -ItemType Directory -Path $script:ChatqData -Force
-$lk = [System.IO.File]::Open($script:ChatqLockPath, 'OpenOrCreate', 'ReadWrite', 'None')
+$d = Join-Path $script:ChatRoot 'data'
+$null = New-Item -ItemType Directory -Path $d -Force
+$lk = [System.IO.File]::Open((Join-Path $d 'watcher.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
 try { chatq 'Wa paste chat' *> $null } finally { $lk.Dispose() }
-$j = @(Get-ChatqJobs)[-1]
-$files = @(Get-ChatqAttachments $j)
-$list = (Write-ChatqList 6>&1 | Out-String -Width 400)
-'RESULT ' + (@{ id = [string]$j.id; files = @($files | ForEach-Object { [string]$_.Name }); prompt = (Read-ChatqPrompt $j); list = ($list -replace '\s+', ' '); queueImage = (Test-Path -LiteralPath (Join-Path $script:ChatqQueueDir 'image.png')) } | ConvertTo-Json -Compress)
+$q = Join-Path $d 'queue'
+$j = [System.IO.File]::ReadAllText(@(Get-ChildItem -LiteralPath $q -Filter '*.json' -File)[-1].FullName, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+$files = @(Get-ChildItem -LiteralPath (Join-Path $q $j.id) -File -EA SilentlyContinue)
+$list = (chatq *>&1 | Out-String -Width 400)
+'RESULT ' + (@{ id = [string]$j.id; files = @($files | ForEach-Object { [string]$_.Name }); prompt = [System.IO.File]::ReadAllText((Join-Path $q $j.promptFile), [System.Text.Encoding]::UTF8); list = ($list -replace '\s+', ' '); queueImage = (Test-Path -LiteralPath (Join-Path $q 'image.png')) } | ConvertTo-Json -Compress)
 '@
         $r = Invoke-WaPs $sb 'paste' $cmd -TimeoutSec 180 -Env @{ CHATQ_EDITOR = $editor }
         $res = Get-WaResult $r
         $null = Assert-RealCheck 'attach-clipboard.1' ($res -and @($res.files).Count -eq 1 -and @($res.files)[0] -eq 'image.png' -and -not $res.queueImage) "the pasted image moved into the job's folder ($(if ($res) { 'files ' + (@($res.files) -join ',') } else { Get-WaWhy $r }))"
         $null = Assert-RealCheck 'attach-clipboard.1' ($res -and ([string]$res.prompt).Contains("($($res.id)/image.png)")) "the prompt's link follows it: <job id>/image.png ($(if ($res) { $res.prompt -replace '\s+', ' ' }))"
         $null = Assert-RealCheck 'attach-clipboard.1' ($res -and $res.list -like '*+1 file*') "the list says +1 file ($(if ($res) { $res.list }))"
-        Write-RealHand 'attach-clipboard.1' "where VS Code really saves a pasted image (its own save location) is by hand: the editor stub here writes image.png beside the prompt itself, so the checks above prove chatq's pickup of a file beside the prompt (also TIER0 tests/sections/attachments.ps1), not VS Code's paste"
+        Write-RealHand 'attach-clipboard.1' "where VS Code really saves a pasted image (its own save location) is by hand: the editor stub here writes image.png beside the prompt itself, so the checks above prove chatq's pickup of a file beside the prompt (also TIER0 in the Rust tests), not VS Code's paste"
         if (Assert-RealGate 'attach-clipboard.1' "VS Code's own Ctrl+V into the prompt tab chatq opens") { Write-RealHand 'attach-clipboard.1' '-Real given: VS Code is not driven from here (by hand)' }
     } }
 
@@ -487,84 +463,6 @@ $S['chatqd-throwaway-root.1'] = @{ What = 'queue empty, then a queued job picked
         Write-RealHand $id "a handoff is obsolete: the pick replaced it; a launch on this PC's real data/ stays by hand"
     } }
 
-$S['chatqd-throwaway-root.2'] = @{ What = 'chatqd killed while it waits: the next launch decision records one crash strike in fuse.json and starts none'; Run = {
-        if (-not (Get-WaExe)) { Write-RealHand 'chatqd-throwaway-root.2' "no chatqd: $script:WaExeWhy"; return }
-        $id = 'chatqd-throwaway-root.2'
-        $sb = New-WaRoot 'crash'
-        try {
-            $chat = New-RealChat $sb -Title 'Wa crash chat'
-            $null = Add-WaJob $sb $chat 'wa wait' -Defer
-            $p = Start-WaChatqd $sb
-            $waiting = Wait-WaUntil 120 { $s = Read-WaJson (Join-Path $sb.Data 'state.json'); $s -and $s.next -and -not (Test-WaLockFree (Join-Path $sb.Data 'watcher.lock')) }
-            $last = Read-WaJson (Join-Path $sb.Data 'native\last.json')
-            $null = Assert-RealCheck $id ($waiting -and $last -and $last.state -eq 'holding') "chatqd is waiting on the deferred job: lock held, last.json holding ($(if ($last) { $last.state }))"
-            $pidKilled = $p.Id
-            Stop-Process -Id $pidKilled -Force
-            $null = $p.WaitForExit(10000)
-            $null = Assert-RealCheck $id ((Test-WaLockFree (Join-Path $sb.Data 'watcher.lock')) -and (Test-Path -LiteralPath (Join-Path $sb.Data 'watcher.pid'))) 'killed: the lock is free and watcher.pid is left behind, as a crash leaves them'
-            $e = Get-WaEngine $sb 'engine1'
-            $fz = Read-WaJson (Join-Path $sb.Data 'native\fuse.json')
-            $strikes = @(if ($fz) { $fz.strikes })
-            $null = Assert-RealCheck $id ($e.engine -eq 'ps' -and $strikes.Count -eq 1 -and $strikes[0].why -eq 'crash' -and [int]$strikes[0].pid -eq $pidKilled) "the next launch decision: none ($($e.why)), one crash strike for pid $pidKilled in fuse.json ($(($strikes | ConvertTo-Json -Compress -Depth 4)))"
-            $dl = Read-WaFile (Join-Path $sb.Data 'logs\chatqd.log')
-            $null = Assert-RealCheck $id ($dl -match 'fuse strike: the native watcher \d+ died holding the lock') 'chatqd.log says the strike'
-            $null = Get-WaEngine $sb 'engine2'
-            $fz2 = Read-WaJson (Join-Path $sb.Data 'native\fuse.json')
-            $null = Assert-RealCheck $id (@($fz2.strikes).Count -eq 1) "a second launch counts the same death once ($(@($fz2.strikes).Count) strike)"
-            # the launch itself asks once more after the one strike, through the launch seam
-            $cmd = @'
-$script:WaLaunch = $null
-$script:ChatqSpawn = { param($l) $script:WaLaunch = $l; $true }
-$ok = Start-ChatqWatcherProcess
-'RESULT ' + (@{ ok = [bool]$ok; exe = [string]$script:WaLaunch.Exe } | ConvertTo-Json -Compress)
-'@
-            Remove-Item -LiteralPath (Join-Path $sb.Data 'native\fuse.json') -Force
-            [System.IO.File]::WriteAllText((Join-Path $sb.Data 'native\last.json'), (@{ pid = $pidKilled; version = $sb.Ver; engine = 'native'; state = 'holding'; at = (Get-Date).ToUniversalTime().ToString('o') } | ConvertTo-Json -Compress), $script:RealUtf8)
-            $r = Invoke-WaPs $sb 'launch' $cmd -TimeoutSec 120
-            $res = Get-WaResult $r
-            $null = Assert-RealCheck $id ($res -and $res.ok -and $res.exe -like '*chatqd.exe') "the launch that records the strike asks once more and starts chatqd ($(if ($res) { $res.exe } else { Get-WaWhy $r }))"
-        }
-        finally { Stop-WaProcs; Stop-WaSandboxProcs $sb }
-    } }
-
-$S['chatqd-throwaway-root.3'] = @{ What = 'the exe folder renamed (none started, no strike, no alert); the loader bumped with only the new bin/<v>/ (native at the new version, a real launch there)'; Run = {
-        if (-not (Get-WaExe)) { Write-RealHand 'chatqd-throwaway-root.3' "no chatqd: $script:WaExeWhy"; return }
-        $id = 'chatqd-throwaway-root.3'
-        $sb = New-WaRoot 'engine'
-        try {
-            $e = Get-WaEngine $sb 'e-here'
-            $null = Assert-RealCheck $id ($e.engine -eq 'native' -and $e.exe -like "*\bin\$($sb.Ver)\$script:WaTarget\chatqd.exe" -and $e.version -eq $sb.Ver) "the exe in bin/$($sb.Ver): native, preflight passed ($($e.engine) $($e.why))"
-            $ver = Join-Path $sb.Tool "bin\$($sb.Ver)"
-            Rename-Item -LiteralPath $ver -NewName "$($sb.Ver)-moved"
-            $e = Get-WaEngine $sb 'e-renamed'
-            $fz = Join-Path $sb.Data 'native\fuse.json'
-            $null = Assert-RealCheck $id ($e.engine -eq 'ps' -and $e.why -like 'no runnable chatqd*' -and -not (Test-Path -LiteralPath $fz)) "the exe's folder renamed: none ($($e.why)), no fuse.json, so no strike"
-            $alerts = @(Get-WaSeamLines $sb 'toast').Count + @(Get-WaSeamLines $sb 'ntfy').Count + @(Get-WaSeamLines $sb 'join').Count
-            $null = Assert-RealCheck $id ($alerts -eq 0 -and @(Get-ChildItem -LiteralPath $sb.Capture -Filter 'toast-*.json' -EA SilentlyContinue).Count -eq 0) 'and no alert went out'
-            Rename-Item -LiteralPath "$ver-moved" -NewName $sb.Ver
-            # the bump: scripts of the version before, only the new bin/<v>/ on disk
-            $parts = $sb.Ver.Split('.')
-            $old = "$($parts[0]).$($parts[1]).$([Math]::Max(0, [int]$parts[2] - 1))"
-            $text = [System.IO.File]::ReadAllText($sb.Loader, [System.Text.Encoding]::GetEncoding(28591))
-            [System.IO.File]::WriteAllText($sb.Loader, $text.Replace("`$script:ChatVersion = '$($sb.Ver)'", "`$script:ChatVersion = '$old'"), [System.Text.Encoding]::GetEncoding(28591))
-            $e = Get-WaEngine $sb 'e-old'
-            $null = Assert-RealCheck $id ($e.engine -eq 'ps' -and $e.version -eq $old -and $e.why -like "no runnable chatqd at*$old*") "scripts at $old with only bin/$($sb.Ver): none ($($e.why))"
-            [System.IO.File]::WriteAllText($sb.Loader, $text, [System.Text.Encoding]::GetEncoding(28591))
-            $e = Get-WaEngine $sb 'e-new'
-            $null = Assert-RealCheck $id ($e.engine -eq 'native' -and $e.version -eq $sb.Ver) "bumped to $($sb.Ver): native at the new version ($($e.engine) $($e.version))"
-            # and the real launch at that version
-            $cmd = @'
-$ok = Start-ChatqWatcherProcess
-'RESULT ' + (@{ ok = [bool]$ok } | ConvertTo-Json -Compress)
-'@
-            $null = Invoke-WaPs $sb 'launch' $cmd -TimeoutSec 120
-            $up = Wait-WaUntil 90 { $l = Read-WaJson (Join-Path $sb.Data 'native\last.json'); $l -and $l.engine -eq 'native' -and $l.version -eq $sb.Ver }
-            $null = Assert-RealCheck $id $up "a real launch at $($sb.Ver) comes up as chatqd of that version (last.json)"
-            $null = Wait-WaUntil 60 { Test-WaLockFree (Join-Path $sb.Data 'watcher.lock') }
-        }
-        finally { Stop-WaProcs; Stop-WaSandboxProcs $sb }
-    } }
-
 $S['chatqd-throwaway-root.4'] = @{ What = 'a job put off, chatqd waiting: the now wake runs it, the stop file frees the lock'; Run = {
         if (-not (Get-WaExe)) { Write-RealHand 'chatqd-throwaway-root.4' "no chatqd: $script:WaExeWhy"; return }
         $id = 'chatqd-throwaway-root.4'
@@ -577,7 +475,7 @@ $S['chatqd-throwaway-root.4'] = @{ What = 'a job put off, chatqd waiting: the no
             $wl = Join-Path $sb.Data 'logs\watcher.log'
             $waiting = Wait-WaUntil 120 { $s = Read-WaJson (Join-Path $sb.Data 'state.json'); $s -and $s.next }
             $null = Assert-RealCheck $id ($waiting -and @(Get-WaJobs $sb)[0].state -eq 'queued') 'the put-off job waits, chatqd holds the lock'
-            $null = Invoke-WaPs $sb 'now' "Send-ChatqWake 'now'" -TimeoutSec 60
+            $null = Invoke-WaPs $sb 'now' "[System.IO.File]::WriteAllText((Join-Path $script:ChatRoot 'data\wake'), 'now')" -TimeoutSec 60
             $ran = Wait-WaUntil 150 { @(Get-WaJobs $sb)[0].state -eq 'done' }
             $null = Assert-RealCheck $id ($ran -and (Read-WaFile $wl) -match 'woken: -Now') "the now wake woke it ('woken: -Now') and the job ran to done ($(@(Get-WaJobs $sb)[0].state))"
             # a second job, put off again, then stop

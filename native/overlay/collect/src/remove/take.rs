@@ -27,7 +27,7 @@ pub enum Ai {
 }
 
 impl Ai {
-    /// Every one, in `$script:ChatProviders`' order.
+    /// Every one, in the providers' own order.
     pub const ALL: [Ai; 6] = [
         Ai::Claude,
         Ai::Copilot,
@@ -756,7 +756,7 @@ fn copilot(cx: &Cx, places: &Places, chat: &Chat, t: &str) -> Taken {
 // ---------------------------------------------------------------- Antigravity
 
 /// `agy` has it open: the presence lock is held without sharing
-/// (Test-ChatqAgyPresence, src/watcher.ps1). None where it cannot be told.
+/// (the agy presence check). None where it cannot be told.
 fn agy_open(lock: &Path) -> Option<bool> {
     #[cfg(windows)]
     {
@@ -982,8 +982,8 @@ pub(super) fn run_quiet(mut cmd: std::process::Command, wait: Duration) -> Optio
     Some((status.code()?, String::from_utf8_lossy(&said).into_owned()))
 }
 
-/// `DeleteCascadeTrajectory` of the sidebar's hub (Invoke-ChatAgyHub,
-/// src/agyhub.ps1). The token is read for this call and said nowhere.
+/// `DeleteCascadeTrajectory` of the sidebar's hub.
+/// The token is read for this call and said nowhere.
 fn hub_delete(port: u32, file: &Path, id: &str) -> Result<(), ()> {
     let text = std::fs::read_to_string(file).map_err(drop)?;
     let v: Value = serde_json::from_str(text.trim_start_matches('\u{FEFF}')).map_err(drop)?;

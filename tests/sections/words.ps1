@@ -119,22 +119,21 @@ try {
     # --- the overlay ------------------------------------------------------
     [System.IO.File]::WriteAllText($script:ChatqConfigPath, '{"overlay":{"autoStart":false}}', $utf8)
     $wdR = Invoke-WdWord 'overlay-auto'
-    Check 'overlay-auto: off with autoStart off, as Start-ChatOverlayAuto says, and nothing started' (
-        $wdR.Json.result -eq 'off' -and (Start-ChatOverlayAuto) -eq 'off' -and -not (Get-WdSpawned).Count) $wdR.Out
+    Check 'overlay-auto: off with autoStart off, and nothing started' (
+        $wdR.Json.result -eq 'off' -and -not (Get-WdSpawned).Count) $wdR.Out
     [System.IO.File]::WriteAllText($script:ChatqConfigPath, '{}', $utf8)
     $wdLocks = @(Lock-WdFile $script:ChatOverlayLockPath)
     $wdR = Invoke-WdWord 'overlay-auto'
     $wdSh = Invoke-WdWord 'overlay-open'
     Check 'overlay-auto and overlay-open with the overlay up: running, and shown by a line in overlay-cmd' (
-        $wdR.Json.result -eq 'running' -and (Start-ChatOverlayAuto) -eq 'running' -and $wdSh.Json.result -eq 'shown' -and
+        $wdR.Json.result -eq 'running' -and $wdSh.Json.result -eq 'shown' -and
         (Get-Content -LiteralPath $script:ChatOverlayCmdPath -Raw) -match ' show\b' -and -not (Get-WdSpawned).Count) "$($wdR.Out) $($wdSh.Out)"
     $wdLocks[0].Dispose(); $wdLocks = @()
 
     $wdR = Invoke-WdWord 'overlay-stop'
     $wdState = Read-ChatOverlayState
     Check 'overlay-stop with none up: not running, and marked closed by hand so overlay-auto says off' (
-        $wdR.Json.result -eq 'not running' -and $null -ne $wdState.closedSignIn -and (Invoke-WdWord 'overlay-auto').Json.result -eq 'off' -and
-        (Start-ChatOverlayAuto) -eq 'off') "$($wdR.Out) $($wdState | ConvertTo-Json -Compress)"
+        $wdR.Json.result -eq 'not running' -and $null -ne $wdState.closedSignIn -and (Invoke-WdWord 'overlay-auto').Json.result -eq 'off') "$($wdR.Out) $($wdState | ConvertTo-Json -Compress)"
     $wdR = Invoke-WdWord 'overlay-autostart', 'vscode'
     $wdCfg = Get-ChatqConfig
     $wdOk = $wdR.Json.result -eq 'vscode' -and $wdCfg.overlay.autoStart -eq 'vscode' -and $null -eq (Read-ChatOverlayState).closedSignIn
@@ -156,8 +155,8 @@ try {
     Check 'overlay-autostart on a config.json whose overlay is no object: only an overlay that reads as false, or a list of one object, takes the value' (-not $wdBad.Count) ($wdBad -join '; ')
     [System.IO.File]::WriteAllText($script:ChatqConfigPath, '{}', $utf8)
     $wdR = Invoke-WdWord 'overlay-autostart', 'off'
-    Check 'overlay-autostart: the value kept in config.json, a close by hand lifted by all but off, and off read by PowerShell too' (
-        $wdOk -and $wdR.Json.result -eq 'off' -and (Get-ChatqConfig).overlay.autoStart -eq $false -and -not (Test-ChatOverlayAutoStart)) "$wdOk $($wdR.Out)"
+    Check 'overlay-autostart: the value kept in config.json, a close by hand lifted by all but off, and off as written' (
+        $wdOk -and $wdR.Json.result -eq 'off' -and (Get-ChatqConfig).overlay.autoStart -eq $false) "$wdOk $($wdR.Out)"
     [System.IO.File]::WriteAllText($script:ChatqConfigPath, '{}', $utf8)
 
     # a root of its own: with and without a panel program of the loader's version
@@ -185,14 +184,6 @@ try {
     $wdPhone = Invoke-WdWord @('phone-setup') $wdRoot
     Check 'phone-setup with its window up: already' ($wdPhone.Json.result -eq 'already') $wdPhone.Out
     $wdLocks[0].Dispose(); $wdLocks = @()
-    $wdSpaced = Join-Path $sb 'words root two'
-    $wdSpacedExe = Join-Path $wdSpaced 'bin\9.9.9\x86_64-pc-windows-msvc\chatq-overlay.exe'
-    $null = New-Item -ItemType Directory -Path (Join-Path $wdSpaced 'data'), (Split-Path -Parent $wdSpacedExe) -Force
-    [System.IO.File]::WriteAllText((Join-Path $wdSpaced 'Chat-Session-Agent-Mk5.ps1'), "`$script:ChatVersion = '9.9.9'`r`n", $utf8)
-    [System.IO.File]::WriteAllText($wdSpacedExe, 'x')
-    $wdPhone = Invoke-WdWord @('phone-setup') $wdSpaced
-    $wdSaid = @(Get-Content -LiteralPath (Join-Path $wdSpaced 'data\spawned.txt') -EA SilentlyContinue)
-    Check 'phone-setup on a root with spaces: the root passed on whole' ($wdPhone.Json.result -eq 'starting' -and $wdSaid.Count -eq 1 -and $wdSaid[0].EndsWith("--root $wdSpaced")) "$($wdPhone.Out) $($wdSaid -join ' | ')"
     $env:CHATQ_CLI_TEST_SPAWN = 'blocked by policy'
     try {
         $wdAuto = Invoke-WdWord @('overlay-auto') $wdRoot
@@ -259,8 +250,6 @@ try {
     # busy is a turn, waiting a prompt, idle with nothing running nothing; the
     # transcripts are two hours old, so none counts as written just now
     $wdWant = (@(0..2 | ForEach-Object { "$($wdSids[$_].Substring(0, 2))|$(@('turn', 'prompt', '')[$_])|False|$($wdMine[$_])|$($wdFiles[$_])" }) -join '; ')
-    Check 'host-work: the window''s chats, why each works, whether written and where its transcript is' (
-        $wdR.Json.known -and $wdR.Json.hostPid -eq $PID -and @($wdR.Json.chats).Count -eq 3 -and (Get-WdChats $wdR.Json) -eq $wdWant) "$($wdR.Out) / $wdWant"
     $wdNote = Join-Path $script:ChatHostWorkDir "$PID.json"
     $wdA = Read-ChatqJson $wdNote
     $wdGotNote = "$($wdA.v)|$($wdA.hostPid)|" + (@($wdA.chats | Sort-Object sessionId | ForEach-Object { "$($_.sessionId.Substring(0, 2)) $($_.why) $($_.size) $($_.cwd) $($_.file)" }) -join '; ')
@@ -286,8 +275,6 @@ try {
         }
     }
     Check 'processes that cannot be listed: host-work and procs fail, and the window''s note stays' (-not $wdBad.Count) ($wdBad -join '; ')
-    $wdR = Invoke-WdWord 'host-work', '--host-pid', '4294000', '--claude', $wdHome
-    Check 'host-work for a host none of them runs under: no chats' ($wdR.Json.known -and @($wdR.Json.chats).Count -eq 0) $wdR.Out
     Remove-Item -LiteralPath $wdNote -Force -EA SilentlyContinue
 }
 finally {

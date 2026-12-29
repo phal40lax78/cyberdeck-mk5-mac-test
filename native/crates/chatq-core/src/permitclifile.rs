@@ -1,14 +1,12 @@
 //! Codex's and Copilot CLI's hook files: chatq's entry added, renewed or
-//! taken out, as [Set-ChatqPermitCliHook](src/permit.ps1) and
-//! `Sync-ChatqPermitCliHooks` do it. The file is edited as text, so the
-//! user's own entries and spacing stay byte for byte. Vector:
-//! native/vectors/permit-cli-hooks.json.
+//! taken out. The file is edited as text, so the user's own entries and
+//! spacing stay byte for byte. Vector: native/vectors/permit-cli-hooks.json.
 //!
 //! [plan] reads both files and writes nothing: it runs before config.json is
 //! written. [sync] reads them again and writes, after it.
 //!
-//! Where PowerShell writes in place, this writes aside and swaps. A file
-//! whose meaning is in doubt ([Doubt]) is not edited here.
+//! A file is written aside and swapped in, never in place. A file whose
+//! meaning is in doubt ([Doubt]) is not edited here.
 
 use crate::json::{get, ieq, truthy};
 use crate::jsonraw::{skip_value, string_end, ws};
@@ -82,7 +80,7 @@ pub struct Doubt(pub &'static str);
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Fail {
     Doubt(Doubt),
-    /// PowerShell leaves it alone too, in these words.
+    /// It is left alone, in these words.
     Kept(String),
 }
 
@@ -101,7 +99,7 @@ enum Act {
     Delete,
 }
 
-/// `permit.chatsIn`, as [Get-ChatqPermitChatsIn](src/permit.ps1) reads it.
+/// `permit.chatsIn` as read from config.json.
 pub fn chats_in(cfg: &Value) -> Vec<Tool> {
     let list = get(get(Some(cfg), "permit"), "chatsIn").and_then(Value::as_array);
     Tool::ALL
@@ -155,8 +153,7 @@ fn text(v: Option<&Value>) -> String {
     }
 }
 
-/// Is one handler chatq's for that CLI
-/// ([Test-ChatqPermitCliOurs](src/permit.ps1)): the exe's name, the word
+/// Is one handler chatq's for that CLI: the exe's name, the word
 /// `permit-hook` and the provider, in that order. An entry naming PowerShell
 /// is not.
 fn is_ours(handler: &Value, tool: Tool) -> bool {
@@ -702,10 +699,9 @@ pub struct Synced {
     pub failed: Option<(Tool, String)>,
 }
 
-/// Each CLI's hook as the config has it
-/// (`Sync-ChatqPermitCliHooks`): added where permit.chats is on, chatsIn
-/// names it and chatqd is in use, removed otherwise. `backed` is the files
-/// backed up so far in this operation ([apply]).
+/// Each CLI's hook as the config has it: added where permit.chats is on,
+/// chatsIn names it and chatqd is in use, removed otherwise. `backed` is the
+/// files backed up so far in this operation ([apply]).
 pub fn sync(ctx: &Ctx, cfg: &Value, plan: Option<&Plan>, backed: &mut Vec<PathBuf>) -> Synced {
     let chats = chats_on(cfg);
     let list = chats_in(cfg);

@@ -118,7 +118,10 @@ fn write(to: To, text: &str, colour: Colour, newline: bool) {
         return;
     }
     if !console::write(to, text, colour.sgr(), newline) {
-        plain(to, text, newline);
+        match colour.sgr() {
+            Some(s) if colour_asked() => plain(to, &format!("\x1b[{s}m{text}\x1b[0m"), newline),
+            _ => plain(to, text, newline),
+        }
     }
 }
 
@@ -138,6 +141,13 @@ fn write(to: To, text: &str, colour: Colour, newline: bool) {
         Some(s) if tty => plain(to, &format!("\x1b[{s}m{text}\x1b[0m"), newline),
         _ => plain(to, text, newline),
     }
+}
+
+/// docs/make-demo.ps1 draws its frames from a pipe and needs the colours in
+/// it. Under [crate::req::TEST_ROOT] alone.
+#[cfg(windows)]
+fn colour_asked() -> bool {
+    std::env::var_os("CHATQ_CLI_COLOUR").is_some() && crate::req::test_root().is_some()
 }
 
 fn plain(to: To, text: &str, newline: bool) {
@@ -254,6 +264,14 @@ pub fn screen_width() -> usize {
             }
         }
     }
+    // SAFETY: a zeroed winsize the call fills
+    #[cfg(unix)]
+    unsafe {
+        let mut w: libc::winsize = std::mem::zeroed();
+        if libc::ioctl(libc::STDERR_FILENO, libc::TIOCGWINSZ, &mut w) == 0 && w.ws_col != 0 {
+            return usize::from(w.ws_col).max(20);
+        }
+    }
     80
 }
 
@@ -291,8 +309,8 @@ fn columns() -> Option<usize> {
     (size.ws_col > 0).then_some(usize::from(size.ws_col))
 }
 
-/// [Get-ChatCells](src/discoverability.ps1): console cells, Hangul and CJK
-/// taking two. Per UTF-16 unit, as the PowerShell counts.
+/// Console cells, Hangul and CJK
+/// taking two. Per UTF-16 unit, as the thin half counts.
 pub fn cells(text: &str) -> usize {
     text.encode_utf16()
         .map(|u| match u {
@@ -312,8 +330,7 @@ pub fn cells(text: &str) -> usize {
         .sum()
 }
 
-/// [Format-ChatCell](src/discoverability.ps1): clipped or padded to `width`
-/// cells, three dots where it was clipped.
+/// Clipped or padded to `width` cells, three dots where it was clipped.
 pub fn cell(text: &str, width: usize) -> String {
     let w = cells(text);
     if w <= width {
@@ -351,7 +368,7 @@ pub fn clipped(s: &str, width: i64) -> String {
     }
 }
 
-/// [Format-ChatCell](src/discoverability.ps1)'s padding alone, as `{0,-34}`:
+/// [cell]'s padding alone, as `{0,-34}`:
 /// a longer text stays whole.
 pub fn cell_pad(text: &str, width: usize) -> String {
     format!("{text}{}", " ".repeat(width.saturating_sub(cells(text))))
@@ -359,7 +376,7 @@ pub fn cell_pad(text: &str, width: usize) -> String {
 
 const NOT_A_CONSOLE: &str = "-Qr draws the code in a console window, and this output is not one - run it in a terminal, or chatnotify -Pair for the pairing alert";
 
-/// [Test-ChatqQrConsole](src/phone.ps1): can this console show a code `cols`
+/// Can this console show a code `cols`
 /// wide so a camera reads it. Ok: the window's height.
 pub fn qr_console(cols: usize) -> Result<usize, String> {
     qr_fits(window(), half_block_is_wide, cols)

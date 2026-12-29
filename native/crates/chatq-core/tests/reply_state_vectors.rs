@@ -1,6 +1,6 @@
 //! native/vectors/reply-state.json through [replystate::use_state]: each
 //! case's data/replies.json read under replies.lock, changed and saved at
-//! the case's now, as Use-ChatqReplyState (src/phone.ps1) does, and the
+//! the case's now, and the
 //! saved file, or the throw, checked against both PowerShells' answers.
 //! A file that needs repair (`repair`, SPEC 2.2) is used, U+FFFD where a byte
 //! did not decode, and saved as any other.
@@ -87,7 +87,7 @@ fn file_bytes(f: &Value) -> Option<Vec<u8>> {
     }
 }
 
-/// ConvertTo-NvReplyStateEntry: an alert as New-ChatqReplyAlert builds it.
+/// An alert's entry in replies.json, as a new alert makes it.
 fn entry(e: &Value) -> AlertEntry {
     let text = |k: &str| e.get(k).and_then(Value::as_str).map(str::to_string);
     let time = |k: &str| e.get(k).and_then(Value::as_str).map(utc);
@@ -172,8 +172,8 @@ fn answer(input: &Value, saved: &Value, now: Instant, went: Option<bool>) -> Val
                 e.sort_by(|a, b| ordinal(a.0, b.0));
                 Value::Object(e.into_iter().map(|(k, v)| (k.clone(), v.clone())).collect())
             }
-            // Open-ChatqReplyWindow's clock is the real one: the generator
-            // writes a since a minute before it as this
+            // The reply window's clock was the real one: the generator
+            // wrote a since a minute before it as this
             ("since", v) if v.as_i64() == Some(now.timestamp() - 60) => json!("now-60"),
             _ => v.clone(),
         };
@@ -212,7 +212,7 @@ fn run(report: &mut Report, case: &Case, fl: Flavour, dir: &Path) {
     let change = &input["change"];
 
     if change["op"] == "downSentRead" {
-        // Get-ChatqDownSent: the read alone, None where it cannot read
+        // The day's down messages sent: the read alone, None where it cannot read
         let sent = replystate::read(&p.replies(), fl, zone)
             .ok()
             .and_then(|s| s.down_sent(change["aid"].as_str().unwrap()).cloned())

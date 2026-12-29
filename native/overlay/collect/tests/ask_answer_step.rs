@@ -1,5 +1,4 @@
-//! native/vectors/overlay-ask-answer.json (tests/vectors/
-//! overlay-ask-answer.ps1): the reset ask's continue as the host runs it
+//! native/vectors/overlay-ask-answer.json: the reset ask's continue as the host runs it
 //! itself ([chatq_overlay_collect::lookstep::ask_go]) against the
 //! `ask-answer` step of Invoke-ChatOverlayActStep, under both flavours: the
 //! words and their balloon, the log, the watcher asked and watched, and the

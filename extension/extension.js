@@ -186,7 +186,7 @@ function log(s) {
 // newest, as it always was - an older extension, or the old
 // chatManagerReload one, reads it so and misses only what it always missed -
 // and the script carries the few it wrote just before under earlier
-// (Save-ChatRequest, src/chatrm.ps1): two requests inside one poll, a
+// (chatq-core's live::signals::save_request): two requests inside one poll, a
 // delete right after a queued run, used to leave the first overwritten
 // unseen. A file from an older script has no earlier, and is one request.
 function requestsOf(file) {
@@ -958,10 +958,9 @@ function hostPidsOf(req) { return Array.isArray(req.hostPids) ? req.hostPids : [
 // writes sdk-cli, so a chat whose first prompt was a pasted screenshot - 64
 // KB of base64 and no entrypoint - fell out of the list after one queued
 // prompt or phone reply, and a new chat chatq started was never in it. The
-// watcher mends a chat as its run ends (Repair-ChatListed in
-// src/live-chats.ps1, the same rule and the same line); these mend what is
-// still out as a chat is opened - one hidden before, or whose run was cut
-// short.
+// watcher mends a chat as its run ends (the same rule and the same line);
+// these mend what is still out as a chat is opened - one hidden before, or
+// whose run was cut short.
 const CLAUDE_SPAN = 65536;
 const SDK_ENTRYPOINTS = new Set(['sdk-cli', 'sdk-ts', 'sdk-py']);
 
@@ -1035,7 +1034,7 @@ async function headAndTail(file) {
 // know (spike S37), carrying the entrypoint of a VS Code panel - the one
 // about to open it. No timestamp: chatq's index takes a chat's last
 // activity from the last one in its tail, and this line is none. Byte for
-// byte Get-ChatListedLine's (src/live-chats.ps1). Pure.
+// byte the line chatqd appends. Pure.
 function listedLine(sid) {
     return JSON.stringify({ type: 'chatq-listed', entrypoint: 'claude-vscode', sessionId: sid }) + '\n';
 }
@@ -1853,8 +1852,7 @@ function reloadAnyway(shownAt, named, except) {
 // pid>.json for as long as its notice is unanswered, and the overlay shows it
 // as a banner with reload and later (the Rust panel: read_reload_pending in
 // native/overlay/collect/src/reloads.rs reads the file, native/overlay/src/
-// model.rs draws the row; the WPF Add-ChatOverlayReload was removed at C5,
-// 1.6.0). The overlay's answer comes back in data/reload-answer/<pid>
+// model.rs draws the row). The overlay's answer comes back in data/reload-answer/<pid>
 // .json: reload is the notice's own button - the same guard, the same Reload
 // anyway - and later takes it off the overlay alone, the notice still up
 // here. The file goes when the last ask is answered, and with the window: a
@@ -2001,10 +1999,10 @@ function sweepPending() {
 // only by its process, so those showed under Recent at best. So the tabs
 // here are listed in data/open-tabs/<this host's pid>.json, { v, pid,
 // started, window, folders, tabs: [{ sessionId, cwd, label, shared? }] }, and the
-// overlay makes a row of each its registry does not have (Read-ChatOpenTabs,
-// src/overlay-data.ps1). folders: the window's workspace folders, in VS
-// Code's order, so a window with no chat still shows its project's name
-// (Read-ChatOpenWindows). A tab carries no session id, only its label, so
+// overlay makes a row of each its registry does not have. folders: the
+// window's workspace folders, in VS
+// Code's order, so a window with no chat still shows its project's name.
+// A tab carries no session id, only its label, so
 // a label's chats are listed only when as many chats among the workspace
 // folders' newest PICK_CAP give it (claudeTabLabel) as Claude tabs here
 // have it: an untitled tab - "Claude Code" - or a label more or fewer
@@ -2028,7 +2026,7 @@ function tabsDir() { return path.join(reloadIo.dir || dataDir(), 'open-tabs'); }
 function tabsFile() { return path.join(tabsDir(), process.pid + '.json'); }
 
 // VS Code tasks: each one that ends gets a file in data/task-alerts/ that
-// the overlay host turns into a done or failed alert (Update-ChatqTaskAlerts).
+// the overlay host turns into a done or failed alert.
 // A file, not a signal: Try restarts the overlay, and the alert must outlive it.
 function taskAlertDir() { return path.join(reloadIo.dir || dataDir(), 'task-alerts'); }
 
@@ -3464,7 +3462,7 @@ async function closeTabsHere(req, entries) {
 // A chat's tab that no open-tabs entry names for sure - its label is shared
 // with another chat, so openTabChats left it out or marked it shared - is
 // closed by asking: the script
-// (remove::ask_close, Request-ChatTabClose) writes data/close-request to the
+// (remove::ask_close) writes data/close-request to the
 // windows whose open-tabs labels hold the chat's label, and waits for each
 // window's data/close-ack/<pid>.json. The window reveals the chat's own panel
 // with editor.open(sessionId) - which Claude Code answers by showing the
@@ -3849,8 +3847,8 @@ async function openNew(req) {
 // --- a queued prompt's run, where the chat's tab was -------------------------
 // The watcher says where each of its runs is in the job's own file,
 // data/run-states/<jobId>.json, and in the slot data/run-state, which holds
-// the last write of any job for older windows (Write-ChatRunState,
-// src/chatrm.ps1; one entry a job, readRunStates): 'handover' - it is about to run into
+// the last write of any job for older windows (one entry a job,
+// readRunStates): 'handover' - it is about to run into
 // a chat a window here holds on an idle process, and waits a moment for that
 // window to answer (data/run-ack/<its pid>.json) and close the chat's tab -
 // then 'running', then 'ended', whatever the outcome. A run beside a live
@@ -3862,7 +3860,7 @@ async function openNew(req) {
 
 const HANDOVER_KEY = 'chatManager.handovers';
 const WATCH_TYPE = 'chatManager.watch';
-// a job's id, as New-ChatqJobSlot makes it: the only thing of run-state's or
+// a job's id, as the queue makes it: the only thing of run-state's or
 // a request's that ever becomes part of a path here
 const JOB_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
 function validJobId(id) { return typeof id === 'string' && JOB_ID.test(id); }
@@ -3884,7 +3882,7 @@ function readRunStateFile(file) {
 // A job's own file or the slot, the later by its at: the slot replaces the
 // file only where it is later (a run's end the slot has since lost to another
 // job's write is still the file's; an older watcher writes only the slot).
-// Read-ChatRunState's rule. Either may be null.
+// Either may be null.
 function laterState(own, slot) {
     if (!slot) return own;
     if (!own) return slot;
@@ -3896,8 +3894,8 @@ function laterState(own, slot) {
 function jobKey(id) { return String(id).toLowerCase(); }
 
 // Every job's run-state: data/run-states/*.json by name, then the slot
-// data/run-state, one entry for each job (jobKey) - Read-ChatRunState with
-// no -JobId. A job whose file went (pruned a day after its end) is gone,
+// data/run-state, one entry for each job (jobKey). A job whose file went
+// (pruned a day after its end) is gone,
 // unless the slot still names it. Deferred: DEFERRED.md "The legacy run-state slot".
 function readRunStates() {
     const by = new Map();
@@ -3914,7 +3912,7 @@ function readRunStates() {
 }
 
 // One job's run-state, or null for none: its own file, else the slot if it
-// names the job (Read-ChatRunState -JobId), the later of the two.
+// names the job, the later of the two.
 function readRunState(jobId) {
     if (!validJobId(jobId)) return null;
     const slot = readRunStateFile(runStateFile());
@@ -4043,7 +4041,7 @@ function runOf(rs) { return String((rs && (rs.handoverId || rs.id)) || ''); }
 
 // Is the handover rs still the one the watcher waits on? The job's
 // run-state read again: it moves on once the watcher stops listening - after
-// ChatHandoverAckSeconds (src/core.ps1), 3 s from its write - and runs
+// timing.ackWindow's 3 s from its write - and runs
 // beside the tab or puts the job back. It may stay 'handover' a while after
 // that, while the watcher judges the chat again, so an answer later than
 // timing.ackWindow from the write counts as late too: nobody reads it.
@@ -4267,14 +4265,14 @@ function updateRunItem(runs) {
 
 // --- the queue, in the status bar ---------------------------------------------
 // How many prompts are queued and when the next one sends: the "sends" of
-// chatqlist and the board (Get-ChatqEta, src/alerts.ps1), cut to the first.
+// chatqlist and the board, cut to the first.
 // Looked at on the run-state timer (timing.runCheck), from data/ alone:
 // each job file read again only when it changed, and data/state.json,
 // the watcher's own view of the lanes' limits and overloads.
 
 function stampOf(s) { const t = Date.parse(s || ''); return Number.isFinite(t) ? t : null; }
 
-// Get-ChatqBlocks: each lane's limit or overload, by lane, from the saved
+// Each lane's limit or overload, by lane, from the saved
 // state - only while its watcher runs and is not just listening for phone
 // replies, whose view of the limits is hours stale. Where the watcher does
 // not run nothing sends anyway, and chatqlist's scan of the limits is
@@ -4291,14 +4289,14 @@ function queueBlocks(state, watcherUp, now) {
 }
 
 // The N the watcher runs with: data/state.json's slots, a whole number 1 to 999,
-// which is no limit (board::NO_CAP), else 1 (Get-ChatqSlots, board::slots). The PowerShell watcher writes none.
+// which is no limit (board::NO_CAP), else 1 (board::slots). The PowerShell watcher writes none.
 function slotsOf(state) {
     const n = state && state.slots;
     return Number.isInteger(n) ? Math.min(999, Math.max(1, n)) : 1;
 }
 
 // A job's chat: its lane and sessionId, lowercased; null with no session, which
-// shares no chat (Get-ChatqChatKey, board::chat_key).
+// shares no chat (board::chat_key).
 function chatKeyOf(j) {
     const sid = j && j.sessionId ? String(j.sessionId) : '';
     if (!sid) return null;
@@ -4317,7 +4315,7 @@ function queueBehind(chain, slots, chat) {
 // The providers a job can name (provider.rs, $script:ChatProviders), as an outage says each.
 const PROVIDER_NAMES = new Map([['claude', 'Claude'], ['codex', 'Codex'], ['antigravity', 'Antigravity'], ['copilotcli', 'Copilot CLI']]);
 // What a job put off waits for, where its deferUntil is only its next look:
-// Format-ChatqDeferWhy's words (src/alerts.ps1), the "since" left off
+// the board's words for a deferral, the "since" left off
 const DEFER_WORDS = { 'in-use': 'waits for you to leave its tab', turn: "waits for its chat's turn to end", background: 'waits for a background command', 'codex-held': "held by VS Code's Codex extension - reload its window", 'antigravity-held': 'open in another Antigravity session - close it there', 'copilotcli-held': 'the chat is open in Copilot CLI' };
 // Those words for a job's deferWhy: none for busy and auto-continue's vscode
 // hold, whose time says it; a word this version does not know, with the word
@@ -4331,9 +4329,9 @@ function deferWords(why) {
 // time), 'waits' (no time: words, what the first one waits for), or 'back'
 // (every one waits on an overload; who: the provider that is down -
 // 'Claude', 'Codex', 'Antigravity', 'Copilot CLI', or those joined by "and" - as
-// Get-ChatqEta names a Codex lane's outage Codex's). A job's wait is its lane's limit's end
+// the board names a Codex lane's outage Codex's). A job's wait is its lane's limit's end
 // and a minute, its notBefore, and a deferUntil or retryAt still ahead -
-// the latest of them, as Get-ChatqEta has it; and where that latest is a
+// the latest of them; and where that latest is a
 // deferUntil for a tab in use or a background command, the board gives
 // its words instead of a time, so no time is taken from it here. A time
 // beats words: it is a send, and theirs is only a look. `slots`: the N the
@@ -4427,7 +4425,7 @@ function readQueue() {
 }
 
 // Is the watcher running? It holds data/watcher.lock open for its whole
-// life (Test-ChatqWatcherAlive, src/alerts.ps1); a Mac's lock is only
+// life, so that lock is what is tried; a Mac's lock is only
 // advisory, so there the pid it saved in data/state.json answers instead.
 function watcherUp(state) {
     const io = module.exports._overlayIo;
@@ -5042,7 +5040,7 @@ function claudeHome() {
     return d ? expandHome(d) : path.join(os.homedir(), '.claude');
 }
 
-// Get-ChatSlug (src/core.ps1): the folder's whole path, every character that
+// Claude Code's slug of a folder: the folder's whole path, every character that
 // is not a letter or digit a dash. A drive's root keeps its slash. Pure.
 function chatSlug(p) {
     let s = String(p || '').replace(/[\\/]+$/, '');
@@ -5085,12 +5083,12 @@ async function listChats(home, folders, cap) {
     return out.slice(0, cap === undefined ? PICK_CAP : cap);
 }
 
-// Test-ChatNoise (src/core.ps1): a prompt that is machinery, not typed. Pure.
+// A prompt that is machinery, not typed. Pure.
 function isNoise(t) {
     return t.startsWith('<') || t.startsWith('Caveat') || /system-reminder/i.test(t) || /^\[Request interrupted/i.test(t);
 }
 
-// Format-ChatTitle (src/core.ps1): one line, cut at 60 characters. Pure.
+// A chat's title: one line, cut at 60 characters. Pure.
 function formatTitle(text, width) {
     const w = width || 60;
     if (!text) return '(empty)';
@@ -5122,7 +5120,7 @@ function lastRecord(text, type, field) {
     return '';
 }
 
-// Read-ClaudePrompt (src/providers.ps1): a user record's text, as typed,
+// A user record's text, as typed,
 // one line - else '' for a tool result, a meta record or noise. Pure.
 function readPrompt(line) {
     if (line.includes('"tool_result"') || line.includes('"isMeta":true') || /system-reminder/i.test(line)) return '';
@@ -5168,7 +5166,7 @@ async function readSidecar(dir, sid) {
 // custom-title record, or the sidecar beside it), else its ai-title, else
 // the first prompt typed - '' for none. Each record is looked for in the
 // last 256 KB, newest first, and where the tail has none of that kind, in
-// the first 256 KB - as the index's Describe (src/providers.ps1) does, so a
+// the first 256 KB - as chatq's index does, so a
 // large chat renamed early reads the same here and in chatfind. The prompt
 // is looked for in the first 256 KB; a file of no more is read once, and
 // the head of a larger one only when something is looked for there. { skip }
@@ -5386,9 +5384,8 @@ async function procFacts(pids, now) {
 
 function ftMs(ft) { return Number(BigInt(ft) / 10000n) - 11644473600000; }
 
-// Is the process an entry's pid names now still that entry's? The rules of
-// Test-ChatqSessionAlive (src/live-chats.ps1) and Test-ChatqClaudeProcess
-// (src/watcher.ps1): a claude or node, started when procStart says - to
+// Is the process an entry's pid names now still that entry's? The rules are:
+// a claude or node, started when procStart says - to
 // 3 s, where it is a FILETIME, as on Windows - and never more than 10 s
 // after startedAt. A start not read (0) says nothing. Pure.
 function startFits(o, f) {
@@ -5407,7 +5404,7 @@ function startFits(o, f) {
 
 // Which window a VS Code panel's process is in: its parent is the
 // extension host of the window that started it, as the script's hostPids
-// has it (S30, Test-ChatVsCodeOwned in src/live-chats.ps1) - 'here' where
+// has it (S30) - 'here' where
 // that is this extension's host, 'window' for another Code that is still
 // there, '' where it cannot be told: not a VS Code panel, a start not read,
 // a parent of another name, or one that started after the process did -
@@ -5459,8 +5456,7 @@ function hostsOf(entries) {
 }
 
 // A chat another window holds, handed to it through data/open-request as
-// the overlay's open chip hands one (Write-ChatOpenRequest,
-// src/chatrm.ps1): the same fields, and hostPids its windows, so only they
+// the overlay's open chip hands one: the same fields, and hostPids its windows, so only they
 // act on it. There it is openTab's: its tab brought forward, or - working
 // outside the tabs - said, and never a second copy. The chip's own file, so
 // a chip's click within the same 2 s poll replaces it, as one click
@@ -5503,7 +5499,7 @@ function chatState(entries) {
     return 'open';
 }
 
-// Get-ChatAge (src/core.ps1). Pure.
+// A chat's age in words, as chatq's lists show it. Pure.
 function ageText(ms) {
     const s = ms / 1000;
     if (s < 60) return 'now';
@@ -5832,12 +5828,12 @@ function runSetup(context, force, onReady) {
     return settingUp;
 }
 
-// Test-ChatqLockHeld (src/alerts.ps1), in node. The overlay holds
+// Whether the overlay's lock is held, tried from node. The overlay holds
 // data/overlay.lock open with no sharing for its whole life, and the OS lets
 // go of it even when the process dies hard, so a lock that cannot be opened
 // is held - EBUSY on Windows, EPERM or the like elsewhere. Missing, or opened
 // and closed again, nobody holds it. On a Mac that lock is only advisory and
-// always opens here; Start-ChatOverlayAuto looks again, and says running.
+// always opens here; chatoverlay's start looks again, and says running.
 function lockHeld(file) {
     let fd;
     try { fd = fs.openSync(file, 'r+'); }
@@ -6140,7 +6136,7 @@ const uninstallTexts = {
     failed: 'Uninstall everything failed. Chat Manager: Show log has the details.'
 };
 // chatuninstall -All can wait on Claude Code twice, removing the question
-// hook's plugin (Invoke-ChatqProcess, 120 s each)
+// hook's plugin (120 s each)
 const UNINSTALL_MS = 5 * 60 * 1000;
 const SETUP_WAIT_MS = 20 * 1000;
 async function uninstallAll(context) {

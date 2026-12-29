@@ -1,5 +1,4 @@
-//! chatprompts: data/prompts.json, {name: {text, saved}}, written as
-//! [Save-ChatqSavedPrompts](src/commands.ps1) writes it; chatq -Use and the
+//! chatprompts: data/prompts.json, {name: {text, saved}}; chatq -Use and the
 //! completers of the shell read it.
 
 use super::digest::clip;
@@ -19,7 +18,7 @@ pub struct Saved {
     pub saved: Option<Instant>,
 }
 
-/// Get-ChatqSavedPrompts: in the file's order, none where it will not read.
+/// The saved prompts: in the file's order, none where it will not read.
 pub fn read(path: &Path, fl: Flavour) -> Vec<Saved> {
     let Some(Value::Object(all)) = std::fs::read_to_string(path)
         .ok()
@@ -39,8 +38,8 @@ pub fn read(path: &Path, fl: Flavour) -> Vec<Saved> {
         .collect()
 }
 
-/// The file's text of the whole list.
-pub fn file_text(all: &[Saved], now: Instant, fl: Flavour) -> String {
+/// The file's text of the whole list, laid out as Windows PowerShell's JSON.
+pub fn file_text(all: &[Saved], now: Instant) -> String {
     let mut store = Map::new();
     for p in all {
         store.insert(
@@ -48,7 +47,7 @@ pub fn file_text(all: &[Saved], now: Instant, fl: Flavour) -> String {
             json!({ "text": p.text, "saved": stamp_utc(p.saved.unwrap_or(now)) }),
         );
     }
-    json_text(&Value::Object(store), fl)
+    json_text(&Value::Object(store), Flavour::Desktop)
 }
 
 fn is_name(n: &str) -> bool {
@@ -57,7 +56,7 @@ fn is_name(n: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
 
-/// Invoke-ChatqEditor: CHATQ_EDITOR, else `code --wait`, VISUAL, EDITOR,
+/// The editor: CHATQ_EDITOR, else `code --wait`, VISUAL, EDITOR,
 /// notepad or nano; waited for.
 pub(crate) fn edit(file: &Path, ctx: &Ctx) -> Result<(), String> {
     let env = clifind::Env::process(
@@ -122,7 +121,7 @@ pub fn run(r: &Request) -> i32 {
             "  '{n}' is not a name - 1 to 40 letters, digits, . _ or -; nothing changed"
         ))
     };
-    let write = |all: &[Saved]| match save_text(&path, &file_text(all, ctx.now, ctx.fl)) {
+    let write = |all: &[Saved]| match save_text(&path, &file_text(all, ctx.now)) {
         Ok(()) => true,
         Err(e) => {
             out::error(&format!("  prompts.json could not be written: {e}"));
@@ -232,7 +231,7 @@ pub fn run(r: &Request) -> i32 {
 mod tests {
     use super::*;
 
-    /// The layout Save-ChatqJson leaves, under each PowerShell; its line ends
+    /// The file's layout, under each PowerShell; its line ends
     /// are the machine's (CRLF on Windows, LF on a Mac).
     #[test]
     fn the_file_is_laid_out_as_powershell_writes_it() {
@@ -243,16 +242,7 @@ mod tests {
             saved: at,
         }];
         let nl = if cfg!(windows) { "\r\n" } else { "\n" };
-        let core = [
-            "{",
-            "  \"a\": {",
-            "    \"text\": \"x\\ny\",",
-            "    \"saved\": \"2026-01-02T03:04:05.0000000Z\"",
-            "  }",
-            "}",
-        ];
         let now = chrono::Utc::now();
-        assert_eq!(file_text(&one, now, Flavour::Core), core.join(nl));
         let desktop = [
             "{",
             "    \"a\":  {",
@@ -261,12 +251,35 @@ mod tests {
             "          }",
             "}",
         ];
-        assert_eq!(file_text(&one, now, Flavour::Desktop), desktop.join(nl));
-        assert_eq!(file_text(&[], now, Flavour::Core), "{}");
-        assert_eq!(
-            file_text(&[], now, Flavour::Desktop),
-            format!("{{{nl}{nl}}}")
-        );
+        assert_eq!(file_text(&one, now), desktop.join(nl));
+        assert_eq!(file_text(&[], now), format!("{{{nl}{nl}}}"));
+    }
+
+    #[test]
+    fn saving_a_prompt_again_changes_no_job_already_queued() {
+        let exe = std::env::current_exe().unwrap();
+        let root = exe.parent().unwrap().join("tmp").join("prompts-again");
+        let _ = std::fs::remove_dir_all(&root);
+        let queued = root.join("data").join("queue").join("j.md");
+        std::fs::create_dir_all(queued.parent().unwrap()).unwrap();
+        std::fs::write(&queued, "Second try").unwrap();
+        let save = |text: &str| {
+            let args = serde_json::json!({"Name": [text], "Save": "review"});
+            run(&Request {
+                cmd: "chatprompts".into(),
+                args: args.as_object().unwrap().clone(),
+                cwd: root.display().to_string(),
+                loader: "1.0.0".into(),
+                root: root.display().to_string(),
+                claude: root.join("claude").display().to_string(),
+                core: true,
+            })
+        };
+        assert_eq!((save("Second try"), save("Third try")), (0, 0));
+        let saved = read(&root.join("data").join("prompts.json"), Flavour::Core);
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].text, "Third try");
+        assert_eq!(std::fs::read_to_string(&queued).unwrap(), "Second try");
     }
 
     #[test]

@@ -1,11 +1,6 @@
-//! The plugin chatq-ask: its hook commands, its version and its files, as
-//! [Get-ChatqAskHookPsLine](src/ask.ps1), [Get-ChatqAskHookCommand](src/ask.ps1),
-//! [Get-ChatqCheckpointHookCommand](src/ask.ps1),
-//! [Get-ChatqSaverHookCommand](src/ask.ps1),
-//! [Get-ChatqAskPluginVersion](src/ask.ps1) and
-//! [Write-ChatqAskPlugin](src/ask.ps1) write them (native/SPEC.md 5.5.3), and
-//! [sync], which puts it in place as a watcher starts
-//! ([Sync-ChatqAskHook](src/ask.ps1)). The root, the data folder, the
+//! The plugin chatq-ask: its hook commands, its version and its files
+//! (native/SPEC.md 5.5.3), and
+//! [sync], which puts it in place as a watcher starts. The root, the data folder, the
 //! PowerShell and the native exe come in as values, and so does Claude Code's
 //! own CLI, which alone changes the user's Claude settings. Vector:
 //! native/vectors/ask-plugin.json.
@@ -52,7 +47,7 @@ fn inner(s: &str) -> String {
     s.replace('\\', "/").replace('\'', "'\\''")
 }
 
-fn sq(s: &str) -> String {
+pub(crate) fn sq(s: &str) -> String {
     format!("'{}'", inner(s))
 }
 
@@ -83,7 +78,7 @@ pub fn windows_ps(system_root: &str) -> String {
     )
 }
 
-/// `Get-ChatqAskHookCommand`'s wrapper with no PowerShell behind it: it
+/// The PowerShell hook command's wrapper with no PowerShell behind it: it
 /// runs chatqd when that is there, and does nothing when it is not, so the
 /// PC's own dialog is all there is.
 pub fn ask_command(exe: &str, root: &str) -> String {
@@ -105,7 +100,7 @@ fn permit_command(exe: &str, root: &str) -> String {
     )
 }
 
-/// `Get-ChatqCheckpointHookCommand`'s gate, then `chatqd checkpoint-hook`,
+/// The PowerShell checkpoint command's gate, then `chatqd checkpoint-hook`,
 /// which reads no stdin. A chatqd that is missing, blocked, exits non-zero or
 /// is ended by `timeout` leaves the hook saying nothing. The full path, since
 /// Windows has a `timeout.exe` of its own.
@@ -120,7 +115,7 @@ pub fn checkpoint_command(exe: &str, s: &Site) -> String {
         .replace("@NATIVE@", &native)
 }
 
-/// `Get-ChatqSaverHookCommand`: this root's stable copy of
+/// The token saver's hook command: this root's stable copy of
 /// `chatq-overlay.exe`, which no release moves, asked `hook wait`.
 /// Deferred: DEFERRED.md "Signing chatq-overlay.exe"
 pub fn saver_command(root: &str) -> String {
@@ -131,13 +126,13 @@ pub fn saver_command(root: &str) -> String {
     )
 }
 
-/// `Get-ChatqCheckpoint`: `usage.checkpoint` when a whole number 50 to 99.
+/// The checkpoint setting: `usage.checkpoint` when a whole number 50 to 99.
 pub fn checkpoint_percent(cfg: &Value) -> Option<i64> {
     let v = json::get(json::get(Some(cfg), "usage"), "checkpoint")?;
     v.as_i64().filter(|n| (50..=99).contains(n))
 }
 
-/// What the plugin is to hold, as `Get-ChatqPluginWant` says.
+/// What the plugin is to hold.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Want {
     /// the question hook
@@ -198,7 +193,7 @@ impl Want {
     }
 }
 
-/// `Get-ChatqPluginWant` of the config, `saver` the setting
+/// What is wanted, of the config, `saver` the setting
 /// ([saver_on]). Approvals nobody set are wanted once a phone is paired.
 pub fn wanted(cfg: &Value, saver: bool, fl: Flavour) -> Want {
     let a = ask_config(cfg, fl);
@@ -219,7 +214,7 @@ pub fn saver_on(p: &Paths) -> bool {
     setupchoices::read(&p.setup_dir().join("choices.json")).token_saver != "off"
 }
 
-/// One hook of `Get-ChatqAskHooksBlock`.
+/// One hook of the plugin's hooks block.
 struct Hook {
     event: &'static str,
     matcher: &'static str,
@@ -278,7 +273,7 @@ fn hooks(want: Want, s: &Site) -> Vec<Hook> {
     v
 }
 
-/// `Get-ChatqAskHooksBlock`: the hooks as the plugin's hooks.json holds them.
+/// The hooks as the plugin's hooks.json holds them.
 fn hooks_block(want: Want, s: &Site) -> Value {
     let mut block = Map::new();
     for h in hooks(want, s) {
@@ -295,7 +290,7 @@ fn hooks_block(want: Want, s: &Site) -> Value {
     Value::Object(block)
 }
 
-/// `Get-ChatqAskPluginVersion` of the plugin wanted: chatq's `version`, a
+/// The version of the plugin wanted: chatq's `version`, a
 /// dash and the first four bytes of SHA-256 over the hooks' events, matchers,
 /// timeouts and commands as plain lines.
 pub fn version(version: &str, want: Want, s: &Site) -> String {
@@ -311,7 +306,7 @@ fn hex4(h: &[u8]) -> String {
     h[..4].iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// What `Write-ChatqAskPlugin` writes: the local marketplace and its one
+/// The plugin's files: the local marketplace and its one
 /// plugin, at `ver`, each file by its path under `data/claude-plugin`.
 pub fn plugin_files(ver: &str, want: Want, s: &Site) -> [(&'static str, Value); 3] {
     let desc = want.at(s).description();
@@ -333,7 +328,7 @@ pub fn plugin_files(ver: &str, want: Want, s: &Site) -> [(&'static str, Value); 
 }
 
 /// One `claude` command: its exit code and what it printed, both streams,
-/// trimmed ([Invoke-ChatqAskCli](src/ask.ps1)); -1 and why where it did not
+/// trimmed; -1 and why where it did not
 /// run.
 pub type Cli<'a> = &'a mut dyn FnMut(&[&str]) -> (i32, String);
 
@@ -351,7 +346,7 @@ pub struct Setup<'a> {
     pub fl: Flavour,
 }
 
-/// `Get-ChatqAskHookState`: the plugin as Claude Code has it.
+/// The plugin as Claude Code has it.
 #[derive(Default)]
 struct State {
     blocked: bool,
@@ -359,8 +354,7 @@ struct State {
     stale: bool,
 }
 
-/// Where the question hook stands, for chatnotify's status line
-/// ([Get-ChatqAskHookState](src/ask.ps1)). `manual`: the hook is one the
+/// Where the question hook stands, for chatnotify's status line. `manual`: the hook is one the
 /// user pasted into their settings, which are read and never written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HookState {
@@ -394,7 +388,7 @@ pub fn hook_state(s: &Setup, manual: bool, cli: Cli) -> HookState {
     }
 }
 
-/// [Sync-ChatqAskHook](src/ask.ps1): the plugin put in place as a watcher
+/// The plugin put in place as a watcher
 /// starts, installed, or updated where it is an older one or holds other
 /// hooks. data/ask/hook.json keeps the version last put in place, so a start
 /// with nothing to do runs no claude at all. The checkpoint's gate is put
@@ -451,7 +445,7 @@ fn place(s: &Setup, cli: Cli) -> std::io::Result<Option<String>> {
         say = format!("{how} - reload a VS Code window for the chats open in it");
     }
     let done = json!({"version": ver, "at": stamp_utc(s.now)});
-    save_text(&mark, &json_text(&done, s.fl))?;
+    save_text(&mark, &json_text(&done, Flavour::Desktop))?;
     Ok(Some(say))
 }
 
@@ -594,7 +588,7 @@ fn state(s: &Setup, ver: &str, cli: Cli) -> State {
     st
 }
 
-/// [Install-ChatqAskHook](src/ask.ps1) with no `-Manual`: the plugin's files
+/// Install with no `-Manual`: the plugin's files
 /// written, then Claude Code's own CLI asked: the marketplace added (removed
 /// first when one of that name points elsewhere), the plugin installed, or
 /// updated when it is there. The inner Err is what it says of a refusal.
@@ -614,9 +608,9 @@ pub fn install(s: &Setup, cli: Cli) -> std::io::Result<Result<(), String>> {
         let path = name
             .split('/')
             .fold(PathBuf::from(&root), |d, part| d.join(part));
-        save_text(&path, &json_text(&v, s.fl))?;
+        save_text(&path, &json_text(&v, Flavour::Desktop))?;
     }
-    // looked at again, as Install-ChatqAskHook does for its other callers
+    // looked at again, for the other callers
     let st = state(s, ver, cli);
     if st.blocked {
         let why = if s.want.ask {
@@ -675,7 +669,7 @@ pub fn install(s: &Setup, cli: Cli) -> std::io::Result<Result<(), String>> {
     Ok(steps.iter().try_for_each(|(what, args)| ask(what, args)))
 }
 
-/// [Uninstall-ChatqAskHook](src/ask.ps1): the plugin and its marketplace
+/// The plugin and its marketplace
 /// removed by Claude Code's CLI, one that is not there counting as removed;
 /// then the plugin's files and data/ask/hook.json. The Err is what it says of
 /// a refusal, and leaves the files.
@@ -703,7 +697,7 @@ pub fn uninstall(s: &Setup, cli: Cli) -> Result<(), String> {
     Ok(())
 }
 
-/// `Get-ChatqPluginHoldsText`: what the plugin holds besides the question
+/// What the plugin holds besides the question
 /// hook, for a line to the user.
 pub fn holds_text(want: &Want) -> String {
     let mut names: Vec<&str> = [
@@ -1287,5 +1281,50 @@ mod tests {
                 assert!(f.ran.is_empty(), "{:?}", f.ran);
             }
         }
+    }
+
+    /// With approvals on too, their hook is the plugin's and no part of the
+    /// block to paste.
+    #[cfg(windows)]
+    #[test]
+    fn the_manual_block_holds_no_approval_hook() {
+        let p = root("manual-permits");
+        fs::create_dir_all(p.config().parent().unwrap()).unwrap();
+        fs::write(p.config(), r#"{"permit":{"chats":true}}"#).unwrap();
+        let mut f = Fake {
+            plugins: "[]".into(),
+            markets: "[]".into(),
+            ..Fake::default()
+        };
+        let said = manual(&p, &mut f);
+        assert!(said.contains("my-ask-hook-line"), "{said}");
+        assert!(!said.contains("permit-hook"), "{said}");
+    }
+
+    /// The pasted block in the user's settings reads as the hook installed.
+    #[test]
+    fn a_pasted_manual_block_reads_as_installed() {
+        let p = root("manual-pasted");
+        let home = Path::new(&p.root);
+        let s = Setup {
+            paths: &p,
+            version: "1.5.0",
+            want: Want::default(),
+            site: Site {
+                root: &p.root,
+                data: &p.data,
+                exe: None,
+            },
+            claude_home: home,
+            now: Utc::now(),
+            fl: Flavour::Desktop,
+        };
+        let mut f = Fake::default();
+        let mut installed = || hook_state(&s, true, &mut |a: &[&str]| f.cli(a)).installed;
+        assert!(!installed());
+        let line = ask_command("C:/x/chatqd.exe", "C:/chat");
+        let block = crate::askchange::manual_block(&line);
+        fs::write(home.join("settings.json"), block.to_string()).unwrap();
+        assert!(installed());
     }
 }

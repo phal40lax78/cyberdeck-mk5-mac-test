@@ -671,8 +671,8 @@ impl App {
             self.glitch_at = None;
         }
         // a new face's swap: the pack's own atlas where it ships one, which
-        // is decoded here at the first one played (Anim::swap) and runs its
-        // own length; else hud::SWAP's. A sheet that fails to decode leaves
+        // App::swap_start decoded (Anim::swap) and which runs its own
+        // length; else hud::SWAP's. A sheet that fails to decode leaves
         // the swap_len of a pack with none from here on.
         let swap = self.swap_at.map(|g| now_ms - g);
         let atlas_len = self.anim.swap_len();
@@ -687,6 +687,7 @@ impl App {
         let swap = swap.filter(|&t| t < swap_len);
         if swap.is_none() {
             self.swap_at = None;
+            self.anim.swap_over();
         }
         // each chat new to the quest list since the last frame brings its
         // banner; not on the first frame from a snapshot, whose rows are the

@@ -1,9 +1,7 @@
-//! native/vectors/agy-hub.json: [agy_hub] against Get-ChatAgyHub
-//! (src/agyhub.ps1) over the files of a home's `daemon` folder and the
+//! native/vectors/agy-hub.json: [agy_hub] over the files of a home's `daemon` folder and the
 //! processes that run. A case's times are Unix seconds; the files are written
 //! here with that write time, and the process table is the closure's.
-//! A case with a `kind` is a run or a cancel through the hub: [hubrun] against
-//! Invoke-ChatAgyHubRun and Invoke-ChatAgyHubCancel.
+//! A case with a `kind` is a run or a cancel through the hub: [hubrun].
 
 mod common;
 

@@ -1,8 +1,8 @@
 //! native/vectors/codex-sidebar.json: the process half of the Codex sidebar
-//! test (`Test-ChatCodexSidebarProc`, src/codex-appserver.ps1) as
+//! test, as
 //! [chatq_core::live::procs::codex_sidebar_of] answers it.
 //! A case with a `kind` is a run or a cancel through the sidebar:
-//! [sidebarrun] against Invoke-ChatCodexSidebarRun and Remove-ChatCodexQueued.
+//! [sidebarrun].
 
 mod common;
 

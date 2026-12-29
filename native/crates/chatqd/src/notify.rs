@@ -157,7 +157,7 @@ impl Notify {
         phonecli::claude(&self.paths, self.fl).with_setup(&self.paths, Utc::now(), want, f)
     }
 
-    /// [Set-ChatqNotifyConfig](src/phone.ps1): `changes`, the question hook
+    /// Saves `changes`, the question hook
     /// (`manual`: a hook the user adds) and `ask_wait` among them.
     pub fn save(&self, mut changes: Changes, manual: bool, ask_wait: Option<u32>) -> Saved {
         let mut saved = Saved {
@@ -293,7 +293,7 @@ impl Notify {
                         env.start_watcher();
                     }
                 }
-                // [Stop-ChatqReplyStanding](src/phone-down.ps1)
+                // The standing listen for the phone's board stops
                 Some(false) if paths.replies().exists() => {
                     let _ = replystate::use_state(paths, 0.0, env.now(), fl, env.zone(), |st| {
                         st.standing = false;
@@ -333,7 +333,7 @@ impl Notify {
         })
     }
 
-    /// Sync-ChatqPermitCliHooks: Codex's and Copilot CLI's hook files as
+    /// Codex's and Copilot CLI's hook files as
     /// config.json now has them.
     fn hook_files(&self) -> Vec<Line> {
         let cfg = self.config();
@@ -471,7 +471,7 @@ impl Notify {
         self.reply(&self.config()).relay
     }
 
-    /// Get-ChatqPairHint: for a PC that can reach a phone and is paired with
+    /// For a PC that can reach a phone and is paired with
     /// none.
     pub fn pair_hint(&self) -> Option<&'static str> {
         let cfg = self.config();
@@ -617,7 +617,7 @@ impl Notify {
         )
     }
 
-    /// Get-ChatqNotifyExtrasStatus.
+    /// The extras' status lines.
     fn extras(&self, cfg: &Value, out: &mut Vec<Line>) {
         let c = Some(cfg);
         let overlay = |on: bool| match on {
@@ -774,7 +774,7 @@ impl Notify {
         }
     }
 
-    /// Get-ChatqPermitStatusText.
+    /// The permission buttons' status line.
     fn permit_text(&self, cfg: &Value, rc: &ReplyConfig) -> String {
         let p = permitrun::config(cfg, self.fl);
         if !p.on {

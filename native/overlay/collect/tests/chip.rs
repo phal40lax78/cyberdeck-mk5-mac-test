@@ -1,4 +1,4 @@
-//! native/vectors/overlay-chip.json (tests/vectors/overlay-chip.ps1): the
+//! native/vectors/overlay-chip.json: the
 //! chip's open as Show-ChatFresh `-Via chip` does it and
 //! [chatq_overlay_collect::chip::show] runs it.
 //!

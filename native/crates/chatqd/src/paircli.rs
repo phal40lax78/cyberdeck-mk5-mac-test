@@ -253,7 +253,7 @@ fn answer(args: &[String], stdin: &mut dyn Read, seams: &Seams) -> (u8, Option<S
     (exit, Some(out.line()))
 }
 
-/// [Write-ChatqPhoneSetupLog](src/phone-setup.ps1).
+/// One line in the phone setup's log.
 pub(crate) fn setup_log(paths: &Paths, text: &str) {
     let dir = paths.log_dir();
     let _ = std::fs::create_dir_all(&dir);
@@ -392,7 +392,7 @@ pub(crate) fn watcher_there(env: &ChatqdEnv) -> bool {
     }
 }
 
-/// The window's `test` op ([Invoke-ChatqPhoneSetupOp](src/phone-setup.ps1)).
+/// The window's `test` op.
 fn test(sender: &Sender, carry: &mut Carry, out: &mut Answer) {
     let got = send_test(sender, carry);
     out.sent = got.sent;

@@ -1,8 +1,7 @@
-//! native/vectors/permit-run.json: [permitrun] against src/permit.ps1's
-//! Get-ChatqPermitConfig, Test-ChatqPermitReady, Get-ChatqPermitDataRule,
-//! Get-ChatqPermitLaunch, New-ChatqPermitRun (its folder, mcp.json and
-//! settings.json byte for byte) and Close-ChatqPermitRun (its answer,
-//! replies.json and replies.log), under both PowerShells. The launches of
+//! native/vectors/permit-run.json: [permitrun] against the frozen answers of
+//! both PowerShells: the config, the readiness, the data rule, the launch, a
+//! new permit run (its folder, mcp.json and settings.json byte for byte) and
+//! its close (the answer, replies.json and replies.log). The launches of
 //! Windows PowerShell are skipped: chatqd makes `chatqd permit` alone.
 //!
 //! One place is the machine's and is masked out of both sides: the case's
@@ -273,7 +272,7 @@ fn run_new_run(p: &Paths, fl: Flavour, input: &Value) -> Value {
         "mcpText": m.all(&mcp, native),
         "mcpBom": mcp_bytes.starts_with(&[0xEF, 0xBB, 0xBF]),
         "settingsText": m.all(&set, native),
-        "settingsUltracodeText": m.all(&run.settings_with_ultracode(fl), native),
+        "settingsUltracodeText": m.all(&run.settings_with_ultracode(), native),
         "files": files,
         "jobSaved": io.saved,
         "watcherLog": io.log,
@@ -316,9 +315,8 @@ fn run_close(p: &Paths, fl: Flavour, input: &Value) -> Value {
     refused.sort();
     no_answer.sort();
     lines.sort();
-    // `if ($job.permitWaiting) { Set-ChatqProp $Job 'permitWaiting' $null }`:
-    // natively one field of post-run's one job write, so the
-    // vector pins the value that write holds
+    // The job's permitWaiting cleared: natively one field of post-run's one job
+    // write, so the vector pins the value that write holds
     let waiting = if truthy(Some(&input["permitWaiting"])) {
         Value::Null
     } else {

@@ -1,6 +1,6 @@
-//! [Wait-ChatqUntil](src/watcher.ps1): wall-clock, in short steps, so a
-//! machine that slept wakes up past the time and goes straight on, and
-//! `stop` or a new `wake` cut it short.
+//! The loop's wait: wall-clock, in short steps, so a machine that slept wakes
+//! up past the time and goes straight on, and `stop` or a new `wake` cut it
+//! short.
 
 use chatq_core::paths::Paths;
 use chatq_core::time::Instant;

@@ -24,9 +24,9 @@ that fail. The native-windows CI leg runs it under two zones, which the suite
 cannot set; tests/sections/native.ps1 runs the same checks in this PC's.
 
 Each vector has a generator, tests/vectors/<name>.ps1; tests/vectors/common.ps1
-is the engine, and says what a generator keeps to. They run against a copy of
-the script and its src/, loaded as tests/run-tests.ps1 loads it, with the same
-seams: nothing real is reached.
+is the engine, and says what a generator keeps to. Each makes its cases from
+native/device-spec.md, so no script of the tool is loaded and nothing real is
+reached.
 
 A file whose header says frozen has no generator: the functions it was
 made from are gone. cargo replays it, and nothing writes it again.
@@ -37,7 +37,6 @@ This file is ASCII, and so is every generator: other text is written as
 param([switch]$Write, [string[]]$Only, [string]$Report, [switch]$Keep, [string]$Live, [string]$Shard)
 
 $ErrorActionPreference = 'Stop'
-Set-Variable -Name MaximumVariableCount -Value 32768
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $root = Split-Path -Parent $here
 # -File passes "-Only a,b" as one string
@@ -70,50 +69,12 @@ function Get-Culture { [System.Threading.Thread]::CurrentThread.CurrentCulture }
 
 $nvFailed = 0
 try {
-    # tests/sections/sandbox.ps1's sandbox, without its chats
-    foreach ($d in 'claude', 'codex', 'code-user', 'tool') { $null = New-Item -ItemType Directory -Path (Join-Path $sb $d) -Force }
-    Copy-Item -LiteralPath (Join-Path $root 'Chat-Session-Agent-Mk5.ps1') -Destination (Join-Path $sb 'tool\Chat-Session-Agent-Mk5.ps1')
-    Copy-Item -LiteralPath (Join-Path $root 'src') -Destination (Join-Path $sb 'tool') -Recurse
-    $env:CLAUDE_CONFIG_DIR = Join-Path $sb 'claude'
-    $env:CODEX_HOME = Join-Path $sb 'codex'
-    $env:COPILOT_HOME = Join-Path $sb 'copilot-cli'
-    $env:CHATQ_COPILOTCLI = Join-Path $here 'fake-claude.cmd'
-    $env:GEMINI_CLI_HOME = Join-Path $sb 'gemini-cli'
-    $env:CHAT_CODE_USER = Join-Path $sb 'code-user'
-    $env:CHATQ_CLAUDE = Join-Path $here 'fake-claude.cmd'
-    $env:CHATQ_CODEX = Join-Path $here 'fake-claude.cmd'
-    $env:CHATQ_ANTIGRAVITY = Join-Path $here 'fake-claude.cmd'
-    $env:CHATQ_WATCHER = '1'
-    $env:CHATQ_ALLPARTS = '1'
-    $env:CHATQ_GH = Join-Path $here 'no-such-gh.exe'
-    $env:CHATQ_NOFRONT = '1'
-    foreach ($n in 'FAKE_RECORD', 'FAKE_SCENARIO', 'FAKE_LAND', 'FAKE_STDERR', 'FAKE_SLEEP', 'FAKE_AGENTS', 'FAKE_AGENTS_SEEN', 'FAKE_VERSION', 'FAKE_APPSERVER', 'FAKE_APPSERVER_NOMETHOD', 'CHATQ_CODE', 'CHATQ_CHATQD', 'CHATQ_ENGINE', 'CHATQ_NATIVE_SEAMS') { Remove-Item "env:$n" -EA SilentlyContinue }
-    . (Join-Path $sb 'tool\Chat-Session-Agent-Mk5.ps1')
+    # a scratch folder of its own: what the engine writes, and the compile
+    # of its JSON writer, whose TEMP would else be this user's
+    $null = New-Item -ItemType Directory -Path $sb -Force
+    $env:TMP = $sb
+    $env:TEMP = $sb
     Set-Location -LiteralPath $sb
-    $script:ChatqToastSeam = { param($t, $x) }
-    $script:ChatqFooterSeam = { $null }
-    $script:ChatqIdleSeam = 99999
-    $script:ChatqNtfySeam = { param($server, $body, $headers) }
-    $script:ChatqDownSeam = { param($m, $u, $h, $b) $null }
-    $script:ChatNoGhostWatch = $true
-    $script:ChatqSpawn = { $true }
-    $script:ChatStopSeam = { param($e) 'gone' }
-    $script:ChatParentSeam = { param($e) @{ Pid = 4242; Name = 'Code'; StartTime = [datetime]::MinValue } }
-    $script:ChatCodeSeam = { param($f) [pscustomobject]@{ Ok = $true; Code = 'ok'; Why = $null; Slow = $false } }
-    $script:ChatWindowTitlesSeam = { @() }
-    $script:ChatCodeExesSeam = { @() }
-    $script:ChatCodeProfilesSeam = { @() }
-    $script:ChatShowSpawnSeam = { param($c) $null }
-    $script:ChatForegroundSeam = { 0 }
-    $script:ChatOverlayCodexUsageSeam = { param($h) @{ Ok = $false; Why = 'no app-server in the vectors'; Quiet = $true } }
-    $script:ChatOverlayAgyUsageSeam = { @{ Ok = $false; Status = 0; Why = 'no agy in the vectors'; Quiet = $true } }
-    $script:ChatShowHoldSeconds = 0
-    $script:ChatHandoverOff = $true
-    $script:ChatHostLogRootsSeam = { @() }
-    $script:ChatMemorySeam = { @{ Limit = 32GB; Free = 16GB } }
-    $script:ChatMemoryTopSeam = { @() }
-    $script:ChatMemorySumsSeam = { @{} }
-
     if ($Live) {
         . (Join-Path $here 'vectors\live.ps1')
         foreach ($c in @(Invoke-NvLiveChecks $Live)) {

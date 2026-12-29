@@ -1,17 +1,15 @@
 <#
 Stages a release's native exe where the scripts look for it:
 R/bin/<version>/x86_64-pc-windows-msvc/ holds the one Windows exe under both
-its names - chatqd.exe, the native watcher (src/watcher.ps1
-Get-ChatqNativePath), and chatq-overlay.exe, the native panel
-(src/overlay.ps1 Get-ChatOverlayPanelExe), byte for byte the same file
-(native/overlay/src/main.rs) - and its THIRD-PARTY-NOTICES.html. Both names
-also go to R/bin/current/<target>/, the
+its names - chatqd.exe, the native watcher, and chatq-overlay.exe, the native
+panel, byte for byte the same file (native/overlay/src/main.rs) - and its
+THIRD-PARTY-NOTICES.html. Both names also go to R/bin/current/<target>/, the
 version-stable copy: chatqd's the launcher takes first when it says this
-version (src/watcher.ps1 Get-ChatqNativeStablePath), one path for every
-release, so one firewall rule by path lasts across them; the panel's the
-exe the token saver's hook runs (docs/maintenance-spec.md 4.6, 8.3), a
-path the plugin names that no release moves. native/SPEC.md 3.1, 4.2
-and 4.7; TESTING.md S55. Windows only: native/stage-mac.sh stages a Mac build.
+version, one path for every release, so one firewall rule by path lasts
+across them; the panel's the exe the token saver's hook runs
+(docs/maintenance-spec.md 4.6, 8.3), a path the plugin names that no release
+moves. native/SPEC.md 3.1, 4.2 and 4.7; TESTING.md S55. Windows only:
+native/stage-mac.sh stages a Mac build.
 
     powershell -NoProfile -File native\stage.ps1 [-Root <R>] [-TargetDir <dir>] [-NoBuild] [-NoOverlay] [-CargoAbout <exe>]
 
@@ -31,10 +29,8 @@ and 4.7; TESTING.md S55. Windows only: native/stage-mac.sh stages a Mac build.
   -NoBuild too: whatever an earlier build left at that name is replaced.
 - Each name is asked its version before anything is copied, through a
   process of its own and never &: it is a GUI-subsystem exe, which &
-  neither waits for nor reads (src/watcher.ps1
-  Invoke-ChatqNativePreflight). chatqd must say chatqd <v> <target>, the
-  panel chatq-overlay <v>; anything else stops the script with nothing
-  copied.
+  neither waits for nor reads. chatqd must say chatqd <v> <target>, the panel
+  chatq-overlay <v>; anything else stops the script with nothing copied.
 - A file already there with the same bytes is "already staged" and not
   copied again: the live watcher or overlay may be running it, and an exe
   in use cannot be overwritten. One in use that differs stops the script

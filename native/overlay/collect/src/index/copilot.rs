@@ -1,6 +1,5 @@
-//! The copilot provider of [src/providers.ps1](src/providers.ps1), VS Code's
-//! Copilot Chat: its `Discover`, `Describe`, `IsEmpty` and
-//! [Get-CopilotWorkspaceName], over VS Code's User folder
+//! The copilot provider of the index, VS Code's Copilot Chat: its `Discover`,
+//! `Describe`, `IsEmpty` and the workspace's name, over VS Code's User folder
 //! (native/vectors/cli-find.json). The console's sync never asks for it: the
 //! commands of chatq-cli do.
 
@@ -19,7 +18,7 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 const COUNT: usize = 3;
-/// Read-ChatChunk's default `-Size`.
+/// The chunk read's default size.
 const CHUNK: u64 = 524_288;
 /// A session file no bigger than this can be one with no request yet.
 const GHOST: i64 = 65_536;
@@ -87,8 +86,8 @@ fn prompts(text: &str, fl: Flavour) -> Vec<String> {
     )
 }
 
-/// Get-CopilotWorkspaceName: the folder the chats of a storage folder belong
-/// to, by its leaf name; the storage folder's own where none is named.
+/// The folder the chats of a storage folder belong to, by its leaf name; the
+/// storage folder's own where none is named.
 fn workspace_name(storage: &Path, fl: Flavour) -> String {
     let own = storage
         .file_name()

@@ -1,8 +1,6 @@
 //! `host-work --host-pid N [--host-start MS] [--claude DIR]`: the Claude
 //! chats one VS Code window runs and what keeps each working
-//! ([Get-ChatHostWork](src/host-work.ps1)), its line
-//! ([ConvertTo-ChatHostWorkJson](src/host-work.ps1)) and the note it leaves
-//! ([Save-ChatHostWorkNote](src/host-work.ps1)).
+//! (and its line, as JSON) and the note it leaves.
 
 use super::{Args, FL, ZONE};
 use chatq_core::json::{get, ieq, to_pretty, to_ps_string};

@@ -1,7 +1,7 @@
 //! native/vectors/reply-receive.json through [ReplyState::receive],
 //! [chatq_core::replyacts] and [chatq_core::phonejob]: each case's replies.json, jobs and requests laid
 //! down under a data folder, the reply judged and acted on in the order
-//! Receive-ChatqReply and Invoke-ChatqReply (src/phone.ps1) have, and the
+//! the order PowerShell had, and the
 //! alerts, state, jobs, files and replies.log lines checked against both
 //! PowerShells' answers. It lives here for [chatq_send::answer::ts_double]
 //! and [chatq_send::reply::job_mark].
@@ -64,7 +64,7 @@ fn hide(s: &str) -> String {
     w.join(" ")
 }
 
-/// Send-ChatqAlert's stub.
+/// The alert sender's stub.
 fn alert(say: &str, no_reply: bool, about: Option<&Value>) -> Value {
     let about = about.map(|j| {
         json!({"id": j["id"], "seq": j["seq"], "state": j["state"], "sessionId": j["sessionId"],

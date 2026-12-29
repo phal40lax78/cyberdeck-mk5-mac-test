@@ -1,6 +1,6 @@
 //! chatqrun: the watcher started or woken, a finished job queued again
-//! ([Reset-ChatqJob](src/commands.ps1)) or put first, the watcher stopped,
-//! and `-Foreground` ([crate::cmd::watch]).
+//! (reset) or put first, the watcher stopped, and `-Foreground`
+//! ([crate::cmd::watch]).
 
 use crate::cmd::{qlist, queue::Ctx, watch};
 use crate::out::{self, Colour};
@@ -21,8 +21,8 @@ use std::time::Duration;
 
 const FINISHED: [&str; 4] = ["failed", "needs-input", "done", "skipped"];
 
-/// chatq's watcher start on a job it queued ([Start-ChatqWatcher], a poke):
-/// whether one is up. Under the test variable none is started.
+/// chatq's watcher start on a job it queued (a poke): whether one is up. Under
+/// the test variable none is started.
 pub(crate) fn ensure_watcher(c: &Ctx, ps: &str) -> bool {
     with_host(c, ps, |host| start_watcher(c, "poke", host))
 }
@@ -107,14 +107,14 @@ struct Host<'a> {
 }
 
 fn wake(c: &Ctx, what: &str) {
-    // New-ChatqDir
+    // the data folder
     let _ = std::fs::create_dir_all(&c.p.data);
     if let Err(e) = fsx::write_ascii_line(&c.p.wake(), what) {
         out::error(&format!("  data/wake could not be written: {}", e.kind()));
     }
 }
 
-/// [Start-ChatqWatcher](src/watcher.ps1): whether a watcher is up.
+/// Whether a watcher is up, one started where none is.
 fn start_watcher(c: &Ctx, how: &str, host: &Host) -> bool {
     if c.alive() {
         wake(c, how);
@@ -140,8 +140,8 @@ fn start_watcher(c: &Ctx, how: &str, host: &Host) -> bool {
     c.alive()
 }
 
-/// [Start-ChatqWatcherProcess](src/watcher.ps1), by the host's own launch;
-/// why one was not started is in chatqd.log.
+/// The watcher process started, by the host's own launch; why one was not
+/// started is in chatqd.log.
 fn start_process(c: &Ctx, ps: &str) -> bool {
     let ps = if ps.is_empty() {
         respawn::installed_ps()
@@ -193,7 +193,7 @@ fn stop(c: &Ctx) -> i32 {
     0
 }
 
-/// [Format-ChatqStopSay](src/commands.ps1)
+/// What `stop` says.
 fn stop_say(running: &[String], slots: u32) -> String {
     if slots <= 1 || running.is_empty() {
         return "stopping - within a few seconds".into();
@@ -206,7 +206,7 @@ fn stop_say(running: &[String], slots: u32) -> String {
     )
 }
 
-/// [Close-ChatqReplyWindow](src/phone.ps1): false where it is still open.
+/// The reply window closed: false where it is still open.
 fn close_reply_window(c: &Ctx) -> bool {
     if !c.p.replies().exists() {
         return true;
@@ -482,6 +482,22 @@ mod tests {
             assert!(text.contains(&format!("{id}.json")), "{text}");
             assert_eq!(file(&s, &id), held, "{was} {now}");
         }
+    }
+
+    #[test]
+    fn a_codex_job_requeued_wider_holds_the_new_sandbox() {
+        let s = scratch::new("qrun-wider");
+        let id = s.job(
+            1,
+            "failed",
+            json!({"provider": "codex", "sandbox": "workspace-write"}),
+        );
+        let c = ctx(&s);
+        let (got, text) = said(|| again(&c, &listed(&c, "1"), "", "danger-full-access", false));
+        assert_eq!(got, Again::Queued, "{text}");
+        let j = s.read(&id).unwrap();
+        assert_eq!(j["state"], "queued");
+        assert_eq!(j["mode"], "danger-full-access");
     }
 
     #[test]

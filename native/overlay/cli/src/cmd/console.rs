@@ -36,7 +36,7 @@ pub fn run(r: &Request) -> i32 {
 }
 
 /// The focus goes to what the user started: the running host is allowed to
-/// take it (Grant-ChatOverlayHostFront, src/overlay-data.ps1).
+/// take it (the host's front grant).
 #[cfg(windows)]
 fn front(data: &std::path::Path) {
     use windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;

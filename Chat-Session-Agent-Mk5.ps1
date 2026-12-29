@@ -43,7 +43,7 @@ if (-not $PSScriptRoot) {
 if ($ExecutionContext.SessionState.PSVariable.GetValue('IsLinux')) {
     Write-Host '  Cyberdeck Mk.5 runs on Windows and Mac only for now - not on Linux.' -ForegroundColor Yellow
 }
-$chatParts = 'core', 'shell', 'providers', 'chatrm', 'discoverability', 'queue', 'live-chats', 'alerts', 'phone', 'phone-extras', 'permit', 'ask', 'phone-down', 'phone-board', 'watcher', 'commands', 'overlay-data', 'overlay', 'auto-continue', 'host-work', 'thin'
+$chatParts = 'shell', 'discoverability', 'thin'
 # .NET's own file test, not Test-Path: the cmdlet loads a module of its
 # own, a few MB a profile's load (below) would not otherwise spend
 $chatMissing = @($chatParts | Where-Object { -not [System.IO.File]::Exists([System.IO.Path]::Combine($PSScriptRoot, 'src', "$_.ps1")) })
@@ -66,7 +66,7 @@ if ($chatMissing) {
 if ($MyInvocation.InvocationName -eq '.' -and -not $env:CHATQ_WATCHER -and -not $env:CHATQ_OVERLAY -and
     -not $env:CHATQ_ALLPARTS -and -not $env:CLAUDECODE -and [Environment]::UserInteractive -and
     $Host.Name -in 'ConsoleHost', 'Visual Studio Code Host' -and
-    -not $ExecutionContext.SessionState.InvokeProvider.Item.Exists('function:\Get-ChatqJobs')) {
+    -not $ExecutionContext.SessionState.InvokeProvider.Item.Exists('function:\Invoke-ChatCli')) {
     # Asked of the session itself, here and below, not through Test-Path and
     # Get-Variable: each cmdlet loads its module, MBs a start like this does
     # not otherwise spend. $PROFILE and its four names read in a try: under
@@ -84,25 +84,40 @@ if ($MyInvocation.InvocationName -eq '.' -and -not $env:CHATQ_WATCHER -and -not 
     }
     Remove-Variable chatLazy -EA SilentlyContinue
 }
-# All 21 are looked for above, so a broken copy still shows.
+# Every part is looked for above, so a broken copy still shows.
 foreach ($chatPart in $chatParts) { . (Join-Path (Join-Path $PSScriptRoot 'src') "$chatPart.ps1") }
 Remove-Variable chatParts, chatMissing, chatPart -EA SilentlyContinue
-# A copy from before - an overlay restarting itself onto this one, a terminal
-# opened before it - starts the overlay with CHATQ_OVERLAY and calls its host
-# by name: Start-ChatOverlayHost (src/overlay.ps1) starts the Rust host, and
-# the name of the Mac's JXA host, which is gone, is it too. CHATQ_ALLPARTS is
-# not asked: that overlay's launch text sets both. A second load in that
-# terminal's 10 s wait, which on a PC short of memory may say the overlay did
-# not start just before it does.
+# A copy from before - an overlay restarting itself onto these scripts, a
+# terminal opened before an update - starts the overlay with CHATQ_OVERLAY set
+# and calls it by name (native/SPEC.md, "Old copies' launch text"). One
+# function under each of those names: cyberdeck, which starts the overlay
+# whatever auto-start says and only shows a running one, with the console where
+# the launch asked for it. Its other words are ignored. Where it fails, what it
+# said is thrown, for the launch's catch to put in overlay.log.
 if ($env:CHATQ_OVERLAY) {
-    function Start-ChatOverlayMacHost { Start-ChatOverlayHost }
+    function Start-ChatOverlayHost {
+        $bound = @{}
+        for ($i = 0; $i + 1 -lt $args.Count; $i++) {
+            if ("$($args[$i])" -eq '-Open' -and "$($args[$i + 1])" -eq 'console') { $bound.Console = $true }
+        }
+        # chatq-cli starts nothing further for a process marked as the overlay's
+        Remove-Item -LiteralPath 'env:CHATQ_OVERLAY', 'env:CHATQ_ALLPARTS' -EA SilentlyContinue
+        $said = (Invoke-ChatCli 'cyberdeck' $bound 6>&1 | Out-String).Trim()
+        if ($LASTEXITCODE) { throw $(if ($said) { $said } else { 'the overlay did not start' }) }
+    }
+    foreach ($chatOld in 'Start-ChatOverlayProcess', 'Watch-ChatOverlayRustStart', 'Start-ChatOverlayHeadlessHost', 'Start-ChatOverlayMacHost') {
+        Set-Alias -Name $chatOld -Value Start-ChatOverlayHost
+    }
+    Remove-Variable chatOld -EA SilentlyContinue
 }
 # A PowerShell watcher from before, restarting itself onto these scripts,
-# calls its loop by name. There is none: chatqd is started in its place,
-# once, unless one holds the lock already, and this process ends.
+# calls its loop by name. There is none: chatq-cli is run as a shell's start
+# runs it, which starts chatqd where there is work and no watcher holds the
+# lock, and this process ends.
 if ($env:CHATQ_WATCHER) {
     function Invoke-ChatqWatchLoop {
-        if (-not (Test-ChatqWatcherAlive)) { [void](Start-ChatqWatcherProcess) }
+        Remove-Item -LiteralPath 'env:CHATQ_WATCHER' -EA SilentlyContinue
+        Start-ChatShellDuties
     }
 }
 

@@ -1,17 +1,14 @@
 //! The environment a run's CLI gets: the parent's, with the plan's delta,
-//! [$script:ChatqRunEnv](src/queue.ps1) where absent and
-//! [$script:ChatqEnvDrop](src/queue.ps1) removed, in the order .NET writes
-//! the block (SPEC 2.5, 2.6). Used by the probe and by a run.
-//! Names and the block's order go by [System]: off Windows .NET keys the
-//! variables ordinally and sorts nothing.
-//! Vector: native/vectors/env.json, whose answers are Windows'.
+//! [RUN_ENV] where absent and [ENV_DROP] removed, in the order .NET writes the
+//! block (SPEC 2.5, 2.6). Used by the probe and by a run. Names and the block's
+//! order go by [System]: off Windows .NET keys the variables ordinally and
+//! sorts nothing. Vector: native/vectors/env.json, whose answers are Windows'.
 
 use crate::time::Flavour;
 use std::cmp::Ordering;
 
-/// [$script:ChatqEnvDrop](src/queue.ps1), in its order: what no run's CLI
-/// gets, the variables of the Claude Code session chatq may run inside and
-/// the API keys, with which a run would bill the API.
+/// What no run's CLI gets, in order: the variables of the Claude Code session
+/// chatq may run inside and the API keys, with which a run would bill the API.
 pub const ENV_DROP: [&str; 20] = [
     "CLAUDECODE",
     "CLAUDE_PID",
@@ -35,8 +32,8 @@ pub const ENV_DROP: [&str; 20] = [
     "CODEX_API_KEY",
 ];
 
-/// [$script:ChatqRunEnv](src/queue.ps1), in its order: what a Claude run
-/// sets where the parent has no variable of that name.
+/// What a Claude run sets, in order, where the parent has no variable of that
+/// name.
 pub const RUN_ENV: [(&str, &str); 4] = [
     ("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1"),
     ("BASH_MAX_TIMEOUT_MS", "3600000"),
@@ -65,15 +62,14 @@ impl System {
     };
 }
 
-/// The `-SetEnv` [Invoke-ChatqRun](src/queue.ps1) hands a run's CLI, name
-/// and value, None for PowerShell's `$null`. Codex gets `CODEX_HOME` alone.
-/// Claude gets `CLAUDE_CONFIG_DIR`, `MCP_TOOL_TIMEOUT` when the run has the
-/// phone's bridge (`bridge_ms`, the permit's TimeoutMs), and each of
-/// [RUN_ENV] the parent has no variable for. PowerShell asks the system
-/// (`GetEnvironmentVariable`), which matches these ASCII names case-blind on
-/// Windows and exactly elsewhere ([same_name] for `sys`).
-/// `home` goes as the job holds it; None and an empty one both remove the
-/// variable ([child_env]).
+/// The `-SetEnv` a run's CLI is handed, name and value, None for PowerShell's
+/// `$null`. Codex gets `CODEX_HOME` alone. Claude gets `CLAUDE_CONFIG_DIR`,
+/// `MCP_TOOL_TIMEOUT` when the run has the phone's bridge (`bridge_ms`, the
+/// permit's TimeoutMs), and each of [RUN_ENV] the parent has no variable for.
+/// PowerShell asks the system (`GetEnvironmentVariable`), which matches these
+/// ASCII names case-blind on Windows and exactly elsewhere ([same_name] for
+/// `sys`). `home` goes as the job holds it; None and an empty one both remove
+/// the variable ([child_env]).
 pub fn run_delta(
     cli: Cli,
     home: Option<&str>,
@@ -118,13 +114,13 @@ pub fn run_delta(
     d
 }
 
-/// The `-SetEnv` [Invoke-ChatqProbe](src/queue.ps1) hands the CLI it asks:
-/// the home variable alone, `CODEX_HOME` or `CLAUDE_CONFIG_DIR`, with the
-/// job's `home` as it holds it (None for PowerShell's `$null`; None and an
-/// empty one both remove the variable, [child_env]). It is [run_delta]
-/// without the run's own settings: a probe gets no [RUN_ENV].
+/// The `-SetEnv` the probe hands the CLI it asks: the home variable alone,
+/// `CODEX_HOME` or `CLAUDE_CONFIG_DIR`, with the job's `home` as it holds it
+/// (None for PowerShell's `$null`; None and an empty one both remove the
+/// variable, [child_env]). It is [run_delta] without the run's own settings: a
+/// probe gets no [RUN_ENV].
 pub fn probe_delta(cli: Cli, home: Option<&str>) -> Vec<(String, Option<String>)> {
-    // agy is never probed (Invoke-ChatqProbe answers allowed unasked)
+    // agy is never probed (it is answered allowed unasked)
     // Copilot CLI is allowed unasked too
     if cli == Cli::Antigravity || cli == Cli::CopilotCli {
         return Vec::new();
@@ -132,11 +128,10 @@ pub fn probe_delta(cli: Cli, home: Option<&str>) -> Vec<(String, Option<String>)
     vec![(cli.home_env().into(), home.map(str::to_string))]
 }
 
-/// The environment [New-ChatqProcessStartInfo](src/queue.ps1) starts a CLI
-/// with: `parent` without [ENV_DROP], then `delta` over it in its order. A
-/// value sets the variable, under the parent's name for it where the parent
-/// has one; None or an empty value removes it. Names are one variable when
-/// [same_name] says so for `fl` and `sys`.
+/// The environment a CLI is started with: `parent` without [ENV_DROP], then
+/// `delta` over it in its order. A value sets the variable, under the parent's
+/// name for it where the parent has one; None or an empty value removes it.
+/// Names are one variable when [same_name] says so for `fl` and `sys`.
 /// Deferred: DEFERRED.md "A run's environment off Windows"
 pub fn child_env(
     parent: &[(String, String)],
@@ -164,9 +159,8 @@ pub fn child_env(
 }
 
 /// The `name=value` entries of the block .NET hands CreateProcess for `env`
-/// when it starts [New-ChatqProcessStartInfo](src/queue.ps1)'s process, in
-/// its order: on Windows by name, [cmp_names] for `fl`; elsewhere as `env`
-/// holds them.
+/// when it starts the CLI's process, in its order: on Windows by name,
+/// [cmp_names] for `fl`; elsewhere as `env` holds them.
 /// Deferred: DEFERRED.md "A run's environment off Windows"
 pub fn block(env: &[(String, String)], fl: Flavour, sys: System) -> Vec<String> {
     let mut e: Vec<&(String, String)> = env.iter().collect();
@@ -176,20 +170,19 @@ pub fn block(env: &[(String, String)], fl: Flavour, sys: System) -> Vec<String> 
     e.iter().map(|(n, v)| format!("{n}={v}")).collect()
 }
 
-/// Two variable names in the order of `StringComparer.OrdinalIgnoreCase`,
-/// which on Windows sorts the block and keys the variables of the `ProcessStartInfo`
-/// [New-ChatqProcessStartInfo](src/queue.ps1) fills: each
-/// character upper-cased alone, then compared as numbers, a name before any
-/// longer one it begins. Windows PowerShell 5.1 (.NET Framework) goes by
-/// UTF-16 code unit, so a character beyond the BMP sorts by its surrogates,
-/// before U+E000; pwsh 7 (.NET 10) by code point, after U+FFFF. The two
-/// upper-case a few characters differently as well.
+/// Two variable names in the order of `StringComparer.OrdinalIgnoreCase`, which
+/// on Windows sorts the block and keys the variables of .NET's
+/// `ProcessStartInfo`: each character upper-cased alone, then compared as
+/// numbers, a name before any longer one it begins. Windows PowerShell 5.1
+/// (.NET Framework) goes by UTF-16 code unit, so a character beyond the BMP
+/// sorts by its surrogates, before U+E000; pwsh 7 (.NET 10) by code point,
+/// after U+FFFF. The two upper-case a few characters differently as well.
 pub fn cmp_names(a: &str, b: &str, fl: Flavour) -> Ordering {
     fold(a, fl).cmp(&fold(b, fl))
 }
 
-/// Whether `fl`'s .NET takes `a` and `b` for the same variable, as
-/// [New-ChatqProcessStartInfo](src/queue.ps1) drops and sets them.
+/// Whether `fl`'s .NET takes `a` and `b` for the same variable, as the
+/// variables are dropped and set.
 pub fn same_name(a: &str, b: &str, fl: Flavour, sys: System) -> bool {
     match sys {
         System::Windows => cmp_names(a, b, fl) == Ordering::Equal,

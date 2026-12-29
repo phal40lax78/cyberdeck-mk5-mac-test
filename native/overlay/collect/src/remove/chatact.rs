@@ -1,5 +1,4 @@
-//! The phone board's archive and delete of one Claude chat
-//! ([Invoke-ChatqPhoneChatAct](src/phone-board.ps1)), for
+//! The phone board's archive and delete of one Claude chat, for
 //! `chatq-overlay --chat-act`, which chatqd starts. Every check comes before
 //! the first write, and any doubt keeps the chat and says why. The delete
 //! itself is the panel's [super::by_id], the chat's files into the Recycle
@@ -48,7 +47,7 @@ fn kept(say: String) -> Outcome {
     }
 }
 
-/// PowerShell's catch: the chat is kept, and replies.log gets the reason.
+/// A check that failed: the chat is kept, and replies.log gets the reason.
 fn doubt(archive: bool, why: &'static str) -> Outcome {
     let done = if archive { "archived" } else { "deleted" };
     Outcome {
@@ -202,7 +201,7 @@ pub(super) fn working_in_background(cx: &Cx, sid: &str, transcript: &Path, live:
     out.contains_key(sid)
 }
 
-/// The job holds ([Test-ChatJobsHold](src/chatrm.ps1)) of one chat: the
+/// The job holds of one chat: the
 /// phone's gate has them, and the panel's delete and archive too.
 pub(super) struct Jobs<'a> {
     pub(super) env: &'a RemoveEnv,
@@ -444,7 +443,7 @@ impl Jobs<'_> {
     }
 }
 
-/// The panel's: [Remove-ChatSessionById](src/chatrm.ps1) asks the job holds
+/// The panel's: the removal by id asks the job holds
 /// where the gate refuses, the auto-continue's job dropped first.
 impl Gate for Jobs<'_> {
     fn refuse(&self, _: &Path, _: &str, t: &str) -> Option<String> {

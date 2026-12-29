@@ -82,7 +82,7 @@ fn run(argv: &[String]) -> i32 {
     cmd::run(&request)
 }
 
-fn main() {
+fn main() -> std::process::ExitCode {
     std::panic::set_hook(Box::new(|p| {
         // the place alone: a panic's message can quote what was read
         let at = p
@@ -96,14 +96,14 @@ fn main() {
         .skip(1)
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
-    // a Codex sidebar run and an Antigravity hub run are started as the
-    // watcher's own program, which in `chatqrun -Foreground` is this one
-    #[cfg(windows)]
+    // a Codex sidebar run, an Antigravity hub run, and a prompt sent into an
+    // open Claude chat with its relay's hook are started as the watcher's own
+    // program, which in `chatqrun -Foreground` is this one
     if matches!(
         argv.first().map(String::as_str),
-        Some("hub-run" | "sidebar-run")
+        Some("hub-run" | "sidebar-run" | "live-run" | "live-hook")
     ) {
-        chatqd::main();
+        return chatqd::main();
     }
     let code = run(&argv);
     out::flush();

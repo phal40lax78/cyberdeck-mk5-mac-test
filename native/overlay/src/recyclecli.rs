@@ -1,6 +1,5 @@
 // `--recycle PATH...`: files and folders into the Recycle Bin, as a
-// command of this exe, for the shell's chatrm (Remove-ChatSession,
-// src/chatrm.ps1), with no window and nothing on stdout.
+// command of this exe, with no window and nothing on stdout.
 //
 // The paths are absolute, and none a drive or a share itself. Exit codes: 0
 // none of them is there any more; 1 one still is, held by another process or

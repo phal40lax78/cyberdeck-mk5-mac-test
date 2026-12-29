@@ -1,5 +1,5 @@
-//! [Get-ClaudeLeftovers](src/providers.ps1): everything on disk that
-//! belongs to one chat and nothing else, in the order it lists them.
+//! A Claude chat's leftovers: everything on disk that
+//! belongs to one chat and nothing else, in the order they are listed.
 
 use super::guard;
 use crate::cutoff::get_json_string;

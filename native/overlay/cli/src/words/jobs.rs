@@ -24,9 +24,8 @@ fn act_env(a: &Args) -> ActEnv {
     act
 }
 
-/// The wait for its tab cleared and the watcher poked: what the extension's
-/// clearWaitPs did with Find-ChatqJob, Save-ChatqJob and
-/// Request-ChatqWatcher. A job no longer waiting for its tab is left alone.
+/// The wait for its tab cleared and the watcher poked (the extension's
+/// ask). A job no longer waiting for its tab is left alone.
 pub(super) fn hand_over(a: &Args) -> Result<Value, String> {
     let paths = a.paths();
     let done = jobs::update_job(&paths, a.get("job"), FL, |j| {
@@ -46,9 +45,9 @@ pub(super) fn hand_over(a: &Args) -> Result<Value, String> {
     Ok(json!({ "word": "now" }))
 }
 
-/// [Stop-ChatqJobRun](src/commands.ps1): the cancel file for the watcher,
-/// which alone ends a run's process (the one its record names); where no
-/// watcher lives, the job is marked failed. Nothing is killed here.
+/// A run stopped: the cancel file for the watcher, which alone ends a run's
+/// process (the one its record names); where no watcher lives, the job is
+/// marked failed. Nothing is killed here.
 pub(super) fn stop(a: &Args) -> Result<Value, String> {
     let paths = a.paths();
     let jobs = jobs::get_jobs(&paths.queue_dir(), FL, ZONE);
@@ -67,7 +66,7 @@ pub(super) fn stop(a: &Args) -> Result<Value, String> {
 }
 
 /// `chatq -AutoContinue on|ask|off`: config.json's autoContinue
-/// (Set-ChatqAutoContinue) and a running overlay told to read it.
+/// (the switch set) and a running overlay told to read it.
 pub(super) fn auto_continue(a: &Args) -> Result<Value, String> {
     let value = a.value.to_lowercase();
     if !["on", "ask", "off"].contains(&value.as_str()) {

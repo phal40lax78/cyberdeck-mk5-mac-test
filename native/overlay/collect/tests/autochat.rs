@@ -1,4 +1,4 @@
-//! native/vectors/overlay-autochat.json (tests/vectors/overlay-autochat.ps1):
+//! native/vectors/overlay-autochat.json:
 //! the console-auto step as the console runs it itself
 //! ([chatq_overlay_collect::autochat::console_auto]) against
 //! Invoke-ChatOverlayConsoleAuto, under both flavours: a chat's always, never

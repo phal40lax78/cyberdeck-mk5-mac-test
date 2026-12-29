@@ -8,8 +8,7 @@
 //! reading to their end could then last as long as VS Code. No tree kill: at
 //! the deadline that one process is ended, never a VS Code it started.
 //!
-//! The homes the verbs are given are `$script:Chat*Home` of
-//! [src/core.ps1], read through [Panel].
+//! The homes the verbs are given are read through [Panel].
 
 use super::probe;
 use chatq_core::launch::overlay_path;
@@ -92,9 +91,9 @@ pub struct Homes {
 }
 
 impl Homes {
-    /// As [src/core.ps1] sets them, `$HOME` being `USERPROFILE` (`HOME` off
-    /// Windows), else `root`. Full paths, so that the exe reads them as
-    /// chatqd does.
+    /// The homes as VS Code's side uses them, `$HOME` being `USERPROFILE`
+    /// (`HOME` off Windows), else `root`. Full paths, so that the exe reads
+    /// them as chatqd does.
     pub fn read(env: &Panel, root: &str) -> Homes {
         let full = |p: PathBuf| std::path::absolute(&p).unwrap_or(p);
         let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };

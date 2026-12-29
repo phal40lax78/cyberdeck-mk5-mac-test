@@ -35,7 +35,7 @@ foreach (`$lzN in 'CHATQ_WATCHER', 'CHATQ_ALLPARTS', 'CHATQ_OVERLAY', 'CHATQ_ROL
 `$lzTool = '$(Join-Path $Dir 'Chat-Session-Agent-Mk5.ps1')'
 function Out-Lz([string]`$K, `$V) { Write-Output ('LZ' + [char]9 + `$K + [char]9 + `$V) }
 `$lzHas = { param(`$n) `$ExecutionContext.InvokeProvider.Item.Exists("function:\`$n") }
-`$lzState = { '{0}|{1}|{2}' -f [bool]`$ExecutionContext.SessionState.PSVariable.GetValue('global:ChatShellLazy'), (& `$lzHas Get-ChatqJobs), (& `$lzHas Invoke-ChatTabKey) }
+`$lzState = { '{0}|{1}|{2}' -f [bool]`$ExecutionContext.SessionState.PSVariable.GetValue('global:ChatShellLazy'), (& `$lzHas Invoke-ChatCli), (& `$lzHas Invoke-ChatTabKey) }
 `$lzErrors = { (@(`$Error | ForEach-Object { "`$_" }) | Sort-Object -Unique) -join ' // ' }
 `$lzKeys = { (@(Get-PSReadLineKeyHandler -Bound | Where-Object { `$_.Key -in 'Tab', 'Shift+Tab', 'UpArrow', 'DownArrow', 'Enter' } | ForEach-Object { "`$(`$_.Key)=`$(`$_.Function)" }) | Sort-Object) -join ',' }
 `$lzTab = { param(`$s) (@((TabExpansion2 -inputScript `$s -cursorColumn `$s.Length).CompletionMatches | ForEach-Object { `$_.CompletionText })) -join '|' }
@@ -115,8 +115,8 @@ Out-Lz firstLoadMs $lzW.ElapsedMilliseconds
 Out-Lz afterTab ('{0}|{1}' -f (& $lzState), (Test-ChatShellStub))
 Out-Lz tabAfter (& $lzTab 'chatrm Par')
 Out-Lz paramAfter (& $lzTab 'chatrm -Pro')
-Out-Lz paths (@(($lzPaths.Queue -eq $ChatqQueueDir), ($lzPaths.Native -eq (Split-Path -Parent (Get-ChatqNativeFile 'x'))), ($lzPaths.WatcherLock -eq $ChatqLockPath), ($lzPaths.Config -eq $ChatqConfigPath), ($lzPaths.Replies -eq $ChatqReplyPath),
-    ($lzPaths.OverlayLock -eq $ChatOverlayLockPath), ($lzPaths.OverlayState -eq $ChatOverlayStatePath), ($lzPaths.Tomb -eq $ChatTombPath), ($lzHome -eq $ChatClaudeHome),
+Out-Lz paths (@(($lzPaths.Queue -eq "$ChatRoot\data\queue"), ($lzPaths.Native -eq "$ChatRoot\data\native"), ($lzPaths.WatcherLock -eq "$ChatRoot\data\watcher.lock"), ($lzPaths.Config -eq "$ChatRoot\data\config.json"), ($lzPaths.Replies -eq "$ChatRoot\data\replies.json"),
+    ($lzPaths.OverlayLock -eq "$ChatRoot\data\overlay.lock"), ($lzPaths.OverlayState -eq "$ChatRoot\data\overlay-state.json"), ($lzPaths.Tomb -eq $ChatTombPath), ($lzHome -eq $ChatClaudeHome),
     ($ChatRoot -eq (Split-Path -Parent $lzTool))) -join ',')
 Out-Lz helpAfter (Get-Help chatrm).Synopsis
 Out-Lz keysAfter (& $lzKeys)
@@ -155,9 +155,12 @@ Out-Lz errors (& $lzErrors)
         $lzMain.helpAfter -eq $lzEager.helpAfter -and $lzMain.helpAfter -notlike '*loads the first time*') "$($lzMain.getCommand) / $($lzMain.helpBefore) / $($lzMain.helpAfter) / $($lzEager.helpAfter)"
     Check 'before the load Tab or Enter on a chat command''s line loads it; every other key and line does what it would with nothing cycling' (
         $lzMain.keyActions -eq 'load,load,load,load,TabCompleteNext,TabCompleteNext,TabCompleteNext,load,AcceptLine,AcceptLine,TabCompletePrevious,PreviousHistory,NextHistory') $lzMain.keyActions
+    if (-not $suiteCli) { Write-Host '  skip  lazy shell: Tab on an argument, and a command run first - chatq-cli''s answers, no -Cli <exe> given' -ForegroundColor Yellow }
+    else {
     Check 'Tab on an argument loads the tool and completes as the whole tool does, before the load and after it' (
         $lzMain.stillLazy -eq 'True|False|False' -and $lzMain.tabBefore -and $lzMain.tabBefore -eq $lzEager.tabAfter -and $lzMain.tabAfter -eq $lzEager.tabAfter -and
         $lzMain.afterTab -eq 'False|True|True|False') "$($lzMain.tabBefore) / $($lzMain.tabAfter) / $($lzEager.tabAfter) / $($lzMain.afterTab)"
+    }
     # a parameter's name is PowerShell's to complete, never a completer's:
     # before the load only Tab's own key handler loads the tool for it
     Check 'after the load a parameter''s name completes as the whole tool''s does' (
@@ -168,6 +171,7 @@ Out-Lz errors (& $lzErrors)
         $lzMain.keysAfter -eq $lzMain.keysBefore -and $lzMain.arrowsAfter -eq $lzMain.arrowsBefore -and $lzMain.arrowsBefore -like '*UpArrow=*' -and $lzMain.handlers -eq '5') "$($lzMain.keysAfter) / $($lzMain.arrowsBefore) / $($lzMain.arrowsAfter) / $($lzMain.handlers)"
     Check 'the tool loads once: a command after the load, or a second ask, loads nothing again' ($lzMain.once -eq 'True|kept') $lzMain.once
 
+    if ($suiteCli) {
     # chatq resolves . against where the shell is, and chatfind looks in the
     # project the shell is in: run first, each loading the tool, both see
     # what they would loaded whole
@@ -184,6 +188,7 @@ Out-Lz errors (& $lzErrors)
     Check 'a stand-in run first loads the tool where the shell is: chatq -New . and chatfind see what they would loaded whole' (
         $lzCwd.before -eq 'True|False|False' -and $lzCwd.after -eq 'False|True|True' -and $lzCwd.loc -eq $projA -and
         $lzCwd.whatIf -and $lzCwd.whatIf -eq $lzEager.whatIf -and $lzCwd.find -and $lzCwd.find -eq $lzEager.find) (Get-LzDetail $lzCwd)
+    }
 
     # a stand-in's own text, made to stand in for an echo: positional,
     # switch, named and piped input reach the command as typed
@@ -235,7 +240,7 @@ Out-Lz reload (& $lzState)
     # chatq and cyberdeck's stand-ins are replaced - leaves the shell lazy:
     # each command loads again, says why it did not, and returns
     $lzBrokenDir = New-LzCopy 'broken'
-    $lzOv = Join-Path $lzBrokenDir 'src\overlay.ps1'
+    $lzOv = Join-Path $lzBrokenDir 'src\discoverability.ps1'
     [System.IO.File]::WriteAllText($lzOv, "throw 'lz broken part'`n" + [System.IO.File]::ReadAllText($lzOv, $utf8), $utf8)
     $lzBroken = Invoke-Lz $lzBrokenDir @'
 . $PROFILE
@@ -244,13 +249,13 @@ Out-Lz after (& $lzState)
 Out-Lz cyberdeck (@(try { cyberdeck *>&1 | ForEach-Object { "$_" } } catch { "ERR $($_.Exception.Message)" }) -join ' / ')
 '@
     Check 'a load that stops part way says so, and the next command tries again and says so rather than calling itself' (
-        $lzBroken.first -like '*did not load*lz broken part*' -and $lzBroken.after -eq 'True|True|True' -and
+        $lzBroken.first -like '*did not load*lz broken part*' -and $lzBroken.after -eq 'True|False|False' -and
         $lzBroken.cyberdeck -like '*did not load*lz broken part*' -and $lzBroken.cyberdeck -notlike '*ERR*') (Get-LzDetail $lzBroken)
     Check 'the profile dot-sourced again once the tool is loaded reloads it whole, as before' ($lzFwd.reload -eq 'False|True|True') $lzFwd.reload
     # Each lookup that misses files itself in $Error, even told to be
     # silent; a lazy shell files none a whole load does not
     $lzEagerErr = @($lzEager.errors -split ' // ')
-    $lzExtra = @(@($lzMain.errors -split ' // ') + @($lzFwd.errors -split ' // ') + @($lzCwd.errors -split ' // ') | Where-Object { $_ -and $_ -notin $lzEagerErr } | Sort-Object -Unique)
+    $lzExtra = @(@($lzMain.errors -split ' // ') + @($lzFwd.errors -split ' // ') + @(if ($suiteCli) { $lzCwd.errors -split ' // ' }) | Where-Object { $_ -and $_ -notin $lzEagerErr } | Sort-Object -Unique)
     Check 'a lazy shell''s load and first use leave nothing in $Error that a whole load does not' (-not $lzExtra.Count) "$($lzExtra -join ' // ') / whole: $($lzEager.errors)"
 
     # a profile that turns StrictMode on before the dot-source
@@ -291,8 +296,6 @@ $env:CHATQ_WATCHER = '1'
 . $lzTool
 [Environment]::SetEnvironmentVariable('CHATQ_WATCHER', $null)
 Set-StrictMode -Off
-# no chatqd in this copy: the watcher's launch is taken as far as its seam
-function Get-ChatqWatcherEngine { @{ Engine = 'native'; Exe = 'chatqd'; Version = '0.0.0'; Why = '' } }
 $global:lzP = Get-ChatShellPaths
 $global:lzHold = @()
 $global:lzDid = @()
@@ -308,7 +311,7 @@ $lzGone = [datetime]::UtcNow.AddHours(-1).ToString('o')
 $lzAlways = '{"on":true,"topic":"lz-topic","key":"lz-key","listen":"always"}'
 $lzAlerts = '{"on":true,"topic":"lz-topic","key":"lz-key","listen":"alerts"}'
 # this sign-in, as a close by hand keeps it; none where it cannot be told
-$lzSignIn = Get-ChatqSignInAt
+$lzSignIn = Get-ChatShellSignInAt
 Out-Lz signIn ([bool]$lzSignIn)
 $lzCases = @(
     @{ N = 'nothing'; C = $lzOff + '}' }

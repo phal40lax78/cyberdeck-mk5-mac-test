@@ -119,7 +119,7 @@ pub struct Ctx {
 }
 
 impl Ctx {
-    /// [Write-ChatqWatchLog](src/watcher.ps1): never throws.
+    /// A line of the watcher's log; never throws.
     pub fn wlog(&self, text: &str) {
         let _ = add_log_line(&self.p.log_dir(), "watcher.log", text, Utc::now());
     }
@@ -130,9 +130,9 @@ impl Ctx {
     }
 }
 
-/// A watcher for a one-shot that rang the phone (`permit-hook`), as
-/// [Send-ChatqAlert](src/alerts.ps1) starts one, so that the answer is read:
-/// the decision and the command are a respawn's ([spawn::respawn]).
+/// A watcher for a one-shot that rang the phone (`permit-hook`), so that the
+/// answer is read: the decision and the command are a respawn's
+/// ([spawn::respawn]).
 #[cfg(any(windows, target_os = "macos"))]
 pub(crate) fn start_watcher(root: &str, seams: Seams) {
     let p = Paths::new(root);
@@ -232,10 +232,9 @@ fn ignored_ps_words(cfg: &Value, env: impl Iterator<Item = (String, String)>) ->
     words
 }
 
-/// The version rule of
-/// PowerShell's old Restart-ChatBackground: whoever finds a
-/// watcher older than itself asks it to hand over after its current job; a
-/// newer one, or one whose version does not read, is left alone.
+/// The version rule of a restart: whoever finds a watcher older than itself
+/// asks it to hand over after its current job; a newer one, or one whose
+/// version does not read, is left alone.
 fn ask_older_to_restart(p: &Paths, mine: &str) -> bool {
     let (Some(theirs), Some(mine)) = (holder_version(p), parse_version(mine)) else {
         return false;
@@ -425,8 +424,7 @@ fn start(args: Args, mut front: Option<&mut dyn FnMut()>) -> bool {
     if !fg {
         let _ = write_last(p, ctx.pid, VERSION, state, Utc::now());
         // Once more: a launcher that learns the pid only after the start
-        // (PS Start-Process, macOS) can write pending.json after the first
-        // ack.
+        // (macOS) can write pending.json after the first ack.
         ack(p, ctx.pid);
     }
     drop(lock);
@@ -446,7 +444,7 @@ fn start(args: Args, mut front: Option<&mut dyn FnMut()>) -> bool {
     true
 }
 
-/// [Save-ChatqWatchState](src/watcher.ps1): never throws. `runs` is the
+/// Writes the watcher's state file; never throws. `runs` is the
 /// running jobs' ids in start order and `slots` the N in force.
 pub fn save_state(ctx: &Ctx, w: &WatchState, runs: &[String], slots: u32) {
     // the text native/vectors/state.json pins

@@ -1,14 +1,13 @@
 //! The phone's answers as the PC takes them (native/SPEC.md 5.5.1, 5.5.2): the
-//! ask hook's [Test-ChatqAskAnswer](src/ask.ps1) and the permit bridge's
-//! [Test-ChatqPermitAnswer](src/permit.ps1), each over a sealed message
+//! ask hook's and the permit bridge's, each over a sealed message
 //! opened with one key: the phone's as it is now, or the desk device's where
 //! [key_for] chose it. chatq-core checks the MAC
 //! ([open_sealed]); the AES is here, since core stays free of it. Vectors:
 //! native/vectors/ask-answer.json and permit-answer.json.
 //!
 //! The payload version goes with the prefix: a `chatq1` payload needs `v` 1
-//! or 2 ([Unprotect-ChatqReplyMessage](src/phone.ps1)), a `chatq3c` payload
-//! `v` 3 ([Unprotect-ChatqComposeMessage](src/phone-down.ps1)), compared as
+//! or 2, a `chatq3c` payload
+//! `v` 3, compared as
 //! text. A payload that does not read (not UTF-8, not JSON) says so with this
 //! side's words: PowerShell's are .NET's exception text, which no vector pins.
 
@@ -65,8 +64,7 @@ pub fn key_for<'a>(
 }
 
 /// A sealed message opened and its payload read: the id it was sealed under
-/// and the payload, or `(stage, error)` as [Open-ChatqSealed](src/phone-down.ps1)
-/// and the unprotect functions say how far it got.
+/// and the payload, or `(stage, error)` saying how far it got.
 fn unprotect(
     message: &str,
     master: Option<&[u8]>,
@@ -103,8 +101,7 @@ fn unprotect(
     Ok((id, o))
 }
 
-/// Why [open_reply] did not open a message: what
-/// [Unprotect-ChatqReplyMessage](src/phone.ps1) answers. It holds no key and
+/// Why [open_reply] did not open a message. It holds no key and
 /// no plaintext.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpenFail {
@@ -115,7 +112,7 @@ pub struct OpenFail {
     pub error: String,
 }
 
-/// [Unprotect-ChatqReplyMessage](src/phone.ps1): a `chatq1` message opened
+/// A `chatq1` message opened
 /// with the phone's key: the alert id and the payload.
 pub fn open_reply(
     message: &str,
@@ -135,7 +132,7 @@ pub fn open_reply(
 /// A `chatq3c` message opened for chatqd to judge: its id and payload, `v` 3,
 /// or 1 for a `push` act (native/SPEC.md 2.13). The MAC first, the AES
 /// second. None for anything else, which is
-/// [Receive-ChatqCompose](src/phone-board.ps1)'s to refuse in its own words.
+/// the compose receiver's to refuse in its own words.
 pub fn open_compose(message: &str, master: Option<&[u8]>, fl: Flavour) -> Option<(String, Value)> {
     let id = open_sealed(message, master, Sealed::Compose, fl).ok()?;
     let parts: Vec<&str> = message.trim().split('.').collect();
@@ -153,7 +150,7 @@ pub fn open_compose(message: &str, master: Option<&[u8]>, fl: Flavour) -> Option
 
 /// Why [open_compose] did not open a message whose MAC is ours: the id it was
 /// sealed under and `stage: error`, as
-/// [Receive-ChatqCompose](src/phone-board.ps1) words its refusal. None where
+/// the compose receiver words its refusal. None where
 /// the MAC is not. It holds no key and no plaintext.
 pub fn compose_failure(
     message: &str,
@@ -194,7 +191,7 @@ pub struct AskReq<'a> {
     pub questions: &'a [Question],
 }
 
-/// [Test-ChatqAskAnswer](src/ask.ps1)'s answer.
+/// What an ask answer's check says.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AskVerdict {
     pub ok: bool,
@@ -203,7 +200,7 @@ pub struct AskVerdict {
     pub why: Option<String>,
 }
 
-/// [Test-ChatqAskAnswer](src/ask.ps1): `ans` is `<rid>.ans.json` as read.
+/// `ans` is `<rid>.ans.json` as read.
 /// Believed only when it verifies: act answer, this request's own rid and
 /// digest, a time between the ask and the deadline (a minute's slack each
 /// side), a nonce not taken before, and an answer to every question. A
@@ -284,7 +281,7 @@ impl Verdict {
     }
 }
 
-/// [Test-ChatqPermitAnswer](src/permit.ps1)'s answer.
+/// What a permit answer's check says.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PermitVerdict {
     pub verdict: Verdict,
@@ -292,7 +289,7 @@ pub struct PermitVerdict {
     pub why: Option<String>,
 }
 
-/// [Test-ChatqPermitAnswer](src/permit.ps1): the message the phone posted, as
+/// The message the phone posted, as
 /// the watcher wrote it (`ans`: `raw` and the claimed `act`). allow and
 /// refuse only when it verifies: a `chatq1` message, act permit or refuse,
 /// the aid the watcher sent the request under, this request's digest for a

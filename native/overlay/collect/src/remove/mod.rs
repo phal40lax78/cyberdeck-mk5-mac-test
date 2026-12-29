@@ -1,16 +1,11 @@
 //! The panel's delete and archive, done by the host itself: the `delete` and
-//! `archive` arms of [Invoke-ChatOverlayPanelVerb](src/overlay-host.ps1) as
-//! [Remove-ChatOverlayRow](src/overlay-host.ps1) and
-//! [Remove-ChatSessionById](src/chatrm.ps1) do them in a step, with
-//! [Remove-ChatSession](src/chatrm.ps1), [Save-ChatArchive](src/chatrm.ps1),
-//! [Get-ClaudeLeftovers](src/providers.ps1) and
-//! [Get-ChatCloseTabs](src/chatrm.ps1) under them. The step's answer,
-//! `{done, say, request}`, is [Acted]: the host says it again as it does a
-//! step's ([crate::host::act]).
+//! `archive` verbs, with the chat's removal, its archive, its leftovers and
+//! the tabs to close under them. The answer, `{done, say, request}`, is
+//! [Acted]: the host says it again as it does a step's ([crate::host::act]).
 //!
 //! This deletes files, so every path it removes or moves is held to the
 //! folder it is meant for and asserted so first ([guard]). Vector:
-//! native/vectors/overlay-remove.json (tests/vectors/overlay-remove.ps1);
+//! native/vectors/overlay-remove.json;
 //! runner: tests/remove.rs.
 //!
 //! What differs from the step, on purpose:
@@ -62,27 +57,27 @@ use store::{Reload, there};
 pub struct RemoveEnv {
     /// the edition and zone the host's steps run in, and the Claude home
     pub env: Env,
-    /// `$script:ChatOverlayOpenTabsDir`
+    /// where the overlay's open tabs are read from
     pub open_tabs_dir: PathBuf,
-    /// `$script:ChatArchiveDir`
+    /// the archive folder
     pub archive_dir: PathBuf,
-    /// `$script:ChatTombPath`
+    /// the deleted chats' tombstones
     pub tomb_path: PathBuf,
-    /// `$script:ChatIndexPath`
+    /// the chat index
     pub index_path: PathBuf,
-    /// `$script:ChatReloadPath`
+    /// the reload request file
     pub reload_path: PathBuf,
-    /// `$script:ChatSignalLockPath`
+    /// the signals' lock
     pub signal_lock: PathBuf,
-    /// where Get-ChatqJobs looks
+    /// where the queued jobs are looked for
     pub queue_dir: PathBuf,
-    /// `$script:ChatCloseRequestPath`
+    /// the request to close a tab
     pub close_request: PathBuf,
-    /// `$script:ChatCloseAckDir`
+    /// where the answers to it are written
     pub close_ack_dir: PathBuf,
-    /// `$script:ChatCloseAckSeconds`, how long [ask_close] waits
+    /// how long [ask_close] waits for one
     pub close_wait: Duration,
-    /// `$script:ChatCloseAckPollMs`
+    /// how often it looks
     pub close_poll: Duration,
 }
 
@@ -196,8 +191,8 @@ struct Cx<'a> {
     procs: Option<Option<Vec<Proc>>>,
 }
 
-/// What keeps a chat, inside [by_id], in the places
-/// [Remove-ChatSessionById](src/chatrm.ps1) has it ([chatact]): each Some is
+/// What keeps a chat, inside [by_id], at the places it asks
+/// ([chatact]): each Some is
 /// what to say while the chat is kept.
 trait Gate {
     /// before anything is written: the chat's transcript and id, and its
@@ -231,9 +226,8 @@ impl Cx<'_> {
         self.procs.get_or_insert_with(|| f()).as_ref()
     }
 
-    /// `Get-ChatqLiveSessions -RegistryOnly`: the registry's entries whose
-    /// process is alive. Err where the registry will not read, which
-    /// PowerShell throws, or the process table will not.
+    /// The registry's entries whose process is alive, the registry only.
+    /// Err where the registry will not read, or the process table will not.
     fn live(&mut self) -> Result<Vec<Entry>, String> {
         let e = &self.env.env;
         let list = read_registry(
@@ -262,7 +256,7 @@ impl Cx<'_> {
 
 // ---------------------------------------------------------------- the registry's words
 
-/// `$script:ChatSdkEntrypoints`, compared as `-cin` does.
+/// The entrypoints of an SDK session, compared with case.
 const SDK: [&str; 3] = ["sdk-cli", "sdk-ts", "sdk-py"];
 
 fn is_sdk(e: &Entry) -> bool {
@@ -279,7 +273,7 @@ fn in_terminal(e: &Entry) -> bool {
     !e.entrypoint.is_empty() && !ieq(&e.entrypoint, "claude-vscode")
 }
 
-/// [Test-ChatPrintLive](src/chatrm.ps1) over the entries of one chat: a kind
+/// Over the entries of one chat: a kind
 /// that is not interactive, or an SDK's entrypoint.
 fn print_live(mine: &[&Entry]) -> bool {
     mine.iter()
@@ -288,7 +282,7 @@ fn print_live(mine: &[&Entry]) -> bool {
 
 // ---------------------------------------------------------------- the arm
 
-/// [Test-ChatOverlayRowDeletable](src/overlay-host.ps1): not a session at
+/// Whether the panel may delete a row: not a session at
 /// work or waiting on you, nor one a terminal or a queued prompt holds, nor
 /// a chat of another provider (chatrm deletes a Claude chat's files only,
 /// as the panel's row_deletable turns it away); a row with no provider is
@@ -308,8 +302,7 @@ pub fn deletable(row: Option<&Value>) -> bool {
         && !(ieq(&wh, "terminal") || ieq(&wh, "run"))
 }
 
-/// A said event as [Add-ChatOverlaySaid](src/overlay-host.ps1) makes it of
-/// [Get-ChatOverlayDeleteSay](src/overlay-host.ps1)'s answer, its `id` and
+/// A said event: the delete's answer, its `id` and
 /// `at` left out.
 pub fn said(word: &str, about: &str, done: bool, warn: bool, say: &str) -> Map<String, Value> {
     let mut word = word.to_string();
@@ -339,7 +332,7 @@ pub fn said(word: &str, about: &str, done: bool, warn: bool, say: &str) -> Map<S
     m
 }
 
-/// [Show-ChatOverlayBalloon](src/overlay-host.ps1)'s event.
+/// The balloon's event.
 fn balloon(say: &str) -> Map<String, Value> {
     let b = Balloon::new(say);
     let mut m = Map::new();
@@ -524,7 +517,7 @@ fn remove_parked_job(cx: &Cx, key: &str, title: &str) -> Option<String> {
     }
 }
 
-/// [Remove-ChatSessionById](src/chatrm.ps1): done, and what to say. The
+/// Removes one chat by its id: done, and what to say. The
 /// `gate`'s set-aside jobs are put back where it ends in an error, and go
 /// otherwise ([Gate::release], [Gate::commit]).
 fn by_id(
@@ -748,7 +741,7 @@ pub fn claude_tab_label(title: &str) -> String {
     }
 }
 
-/// [Request-ChatTabClose](src/chatrm.ps1): before the chat goes, ask the
+/// Before the chat goes, ask the
 /// windows that show its label (and list it in no `tabs`) to close the tab
 /// it has there (`onCloseRequest` in extension/extension.js). Returns the
 /// names of the windows that did not answer `closed` or `none`; empty where
@@ -863,10 +856,10 @@ fn read_json(p: &Path) -> Option<Value> {
     serde_json::from_str(t.trim_start_matches('\u{FEFF}')).ok()
 }
 
-/// [Get-ChatCloseTabs](src/chatrm.ps1): the VS Code windows that have the
+/// The VS Code windows that have the
 /// chat `id` as a tab, one entry each, from every window's open-tabs file.
 /// A window whose host is gone has its file taken away, as
-/// Read-ChatHostFiles does. An entry marked shared is none: its label is
+/// the host files' read does. An entry marked shared is none: its label is
 /// another open chat's too, so [ask_close] asks. Err where that read throws.
 /// Deferred: DEFERRED.md "A deleted chat's tab: the ones left open" (the
 /// side bar's copy and the tabs the file leaves out are still left open;
@@ -937,7 +930,7 @@ fn no_bin(t: &str) -> String {
     )
 }
 
-/// [Remove-ChatSession](src/chatrm.ps1). What the chat leaves beside it is
+/// Removes a chat's files. What the chat leaves beside it is
 /// worked out while the transcript is still there to read, and removed only
 /// once it is really gone: a chat another process holds keeps its leftovers
 /// with itself. The tombstone comes first, and goes again if the chat stays.
@@ -983,7 +976,7 @@ fn remove_session(cx: &mut Cx, file: &Path) -> Gone {
     Gone::Yes(stayed, notes)
 }
 
-/// [Save-ChatArchive](src/chatrm.ps1) of a Claude chat: not saved where it is
+/// The archive of a Claude chat: not saved where it is
 /// kept - open in a window and not closing it, or as [archive::save] has it.
 fn save_archive(
     cx: &mut Cx,

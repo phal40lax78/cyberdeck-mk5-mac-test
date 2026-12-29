@@ -1,7 +1,6 @@
-//! What [Sync-ChatIndex](src/core.ps1) decides before it reads a transcript:
-//! which row an unchanged file keeps ([Old], [row_current]), which rows are
-//! another provider's ([others]), and whether the index needs writing
-//! ([stale]).
+//! What a sync decides before it reads a transcript: which row an unchanged
+//! file keeps ([Old], [row_current]), which rows are another provider's
+//! ([others]), and whether the index needs writing ([stale]).
 
 use super::scan::Found;
 use super::{antigravity, copilotcli, gemini};
@@ -17,7 +16,7 @@ pub(super) fn named(provider: &str, names: &[&str]) -> bool {
     names.iter().any(|n| ieq(n, provider))
 }
 
-/// [Test-ChatIndexRowCurrent](src/core.ps1) for the providers synced here:
+/// Whether a row is still current, for the providers synced here:
 /// a Codex row from before the index kept the chat's folder has only the
 /// leaf name, so it is read again once; a rollout with no cwd at all is
 /// `NoCwd` and kept. A Gemini, a Copilot CLI and an Antigravity row go by

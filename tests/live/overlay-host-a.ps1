@@ -874,7 +874,7 @@ $sc['console-front.2'] = @{ What = 'H3e: cyberdeck -Console with the overlay sto
         $id = 'console-front.2'
         $rig = New-HaRig 'consoleopen' @{ recent = 3 } $null @{ CHATQ_CONSOLE = 'native' }
         $c = New-HaChat $rig 'open console chat' 'consoleopenproj' 20
-        $ver = (Invoke-HaPs $rig 'ver' 'Write-Output (Get-ChatOverlayPanelVersion)').Out.Trim()
+        $ver = (Invoke-HaPs $rig 'ver' 'Write-Output $script:ChatVersion').Out.Trim()
         $exe = Get-LiveOverlayExe -Exe $script:Exe
         $stage = Join-Path $rig.Tool "bin\$ver\x86_64-pc-windows-msvc"
         New-Item -ItemType Directory -Force $stage | Out-Null

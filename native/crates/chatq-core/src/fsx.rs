@@ -1,4 +1,4 @@
-//! The file primitives of [src/queue.ps1](src/queue.ps1) (SPEC 2.1), and the
+//! The queue's file primitives (SPEC 2.1), and the
 //! watcher lock (SPEC 4.3). Every handle here is std's default, never
 //! inheritable, so no child chatqd starts can hold watcher.lock.
 
@@ -69,7 +69,7 @@ pub fn drop_dots(path: &Path) -> PathBuf {
     out
 }
 
-/// [Save-ChatqText](src/queue.ps1): UTF-8 without a BOM, written aside and
+/// UTF-8 without a BOM, written aside and
 /// swapped in, so a reader never sees half a file. Up to 5 tries, 100·n ms
 /// apart, as a reader holding the file open is waited out there.
 pub fn save_text(path: &Path, text: &str) -> io::Result<()> {
@@ -157,7 +157,7 @@ fn swap_in(path: &Path, write: impl Fn(&Path) -> io::Result<()>) -> io::Result<(
     }
 }
 
-/// [Update-ChatqText](src/queue.ps1): [save_text] over a file that must
+/// [save_text] over a file that must
 /// still be there, by the replace alone, so a file deleted meanwhile stays
 /// deleted: false then, and the copy aside dropped. A failure with the file
 /// still there is tried again as in [save_text].
@@ -365,7 +365,7 @@ pub(crate) fn long_form(p: &str) -> String {
     p.to_string()
 }
 
-/// [Read-ChatqJson](src/queue.ps1) as the PowerShell `fl` runs it
+/// A JSON file read as the PowerShell `fl` reads it
 /// ([json::parse_tolerant_in](crate::json::parse_tolerant_in)): None for a
 /// missing file at once; a file that does not read or parse is tried 3
 /// times, 100 ms apart, then None. The top level is not unrolled.
@@ -413,9 +413,9 @@ pub fn try_lock(path: &Path) -> io::Result<File> {
     Ok(f)
 }
 
-/// [Open-ChatqLock](src/queue.ps1): the lock file opened with no sharing, or
+/// The lock file opened with no sharing, or
 /// None when `wait` runs out (PowerShell's is 3 s). The lock's folder is made
-/// first (`New-ChatqDir $script:ChatqData`). Each wait between tries is 15 to
+/// first. Each wait between tries is 15 to
 /// 60 ms of its own, so two writers retrying in step do not take turns
 /// forever. Held for as long as the returned file lives, as [try_lock]'s is.
 pub fn lock_for(path: &Path, wait: Duration) -> Option<File> {
@@ -495,7 +495,7 @@ fn open_none(path: &Path, create: bool) -> io::Result<File> {
         .open(path)
 }
 
-/// [Test-ChatCodexWriteHeld](src/codex-appserver.ps1): another process holds
+/// Another process holds
 /// the file open for writing - opening it for reading while asking that no
 /// writer stays fails with a sharing violation. A missing file or any other
 /// error is not held; so is every file off Windows.
@@ -785,6 +785,29 @@ mod tests {
         save_text(&p, "two ·").unwrap();
         assert_eq!(fs::read(&p).unwrap(), "two ·".as_bytes());
         assert!(!d.join("a.json.tmp").exists());
+    }
+
+    /// The chat index, while a reader has it: the save waits the reader out.
+    #[cfg(windows)]
+    #[test]
+    fn save_waits_out_a_reader_that_has_the_file_a_moment() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = dir("save-held");
+        let p = d.join("index.csv");
+        fs::write(&p, "one").unwrap();
+        // FILE_SHARE_READ alone: no replacing it while it is open
+        let reader = OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&p)
+            .unwrap();
+        let t = std::thread::spawn(move || {
+            sleep(Duration::from_millis(250));
+            drop(reader);
+        });
+        save_text(&p, "two").unwrap();
+        t.join().unwrap();
+        assert_eq!(fs::read(&p).unwrap(), b"two");
     }
 
     #[test]

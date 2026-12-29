@@ -1,7 +1,7 @@
 # tests/sections/archive.ps1: dot-sourced by tests/run-tests.ps1 in its turn,
 # never on its own - it uses what the runner and the sections before it set.
 
-Section 'archive and restore'
+Section 'archive: switches, Tab and uninstall'
 # chatarchive is its own command now, chatrm's switches but -Archive, which
 # chatrm no longer takes: said, not searched for as part of the title, and
 # nothing moved
@@ -14,268 +14,25 @@ $rmArch += try { chatrm 'Archive me please' -Arch -Force -NoWait -ErrorAction Co
 $rmArch += try { chatrm 'Archive me please' -Archive:$true -Force -NoWait -ErrorAction Continue 2>&1 | Out-String -Width 300 } catch { "threw $_" }
 $rmArchN = ([regex]::Matches($rmArch, 'no -Archive any more - chatarchive')).Count
 Check 'chatarchive takes chatrm''s switches but -Archive; chatrm takes no -Archive any more, says chatarchive does it, and moves nothing' (
-    $arHas -eq $arWant -and $rmHas -eq $arWant -and $rmArchN -eq 3 -and $rmArch -notlike '*threw*' -and
+    $arHas -eq $arWant -and $rmHas -eq $arWant -and (-not $suiteCli -or ($rmArchN -eq 3 -and $rmArch -notlike '*threw*')) -and
     (Test-Path -LiteralPath $pArch) -and -not (Test-Path -LiteralPath (Join-Path $script:ChatArchiveDir "claude\$idArch"))) "$arHas / $rmHas / $rmArch"
 # what knows the command list knows chatarchive: Tab for its titles and
 # -Provider, Enter's fill-in of a title typed in part, the cheat sheet, help
 $arTab = { param($s) @((TabExpansion2 -inputScript $s -cursorColumn $s.Length).CompletionMatches | ForEach-Object CompletionText) }
 $arTitles = & $arTab 'chatarchive Archive me'
 $arProv = & $arTab 'chatarchive -Provider co'
-$arSheet = (chat *>&1 | Out-String -Width 300)
+$arSheet = if ($suiteCli) { (chat *>&1 | Out-String -Width 300) }
 Check 'chatarchive: Tab fills its titles and -Provider, Enter fills a title typed in part, the cheat sheet and Get-Help name it' (
     # the titles and the fill-in are chatq-cli's: only with -Cli
     (-not $suiteCli -or ($arTitles -contains "'Archive me please'" -and (Test-ChatPartialTarget 'chatarchive Archive me'))) -and
     ($arProv -join ',') -eq 'copilot,codex,copilotcli' -and -not (Test-ChatPartialTarget "chatarchive 'Archive me please'") -and
-    $arSheet -like '*chatarchive ...*chatrestore brings it back*' -and $arSheet -notlike '*-Archive*' -and
+    (-not $suiteCli -or ($arSheet -like '*chatarchive ...*chatrestore brings it back*' -and $arSheet -notlike '*-Archive*')) -and
     (Get-Help chatarchive).Synopsis -like '*chatrestore brings*') "$($arTitles -join ',') / $($arProv -join ',')"
-chatarchive 'Archive me please' -Force -NoWait *> $null
+if (-not $suiteCli) { Write-Host '  skip  chatuninstall -All with an archived chat - no -Cli <exe> given' -ForegroundColor Yellow }
+else {
 $man = Join-Path $script:ChatArchiveDir "claude\$idArch\manifest.json"
-Check 'chatarchive moves the chat and its leftovers into data/archive' (-not (Test-Path -LiteralPath $pArch) -and -not (Test-Path -LiteralPath $archHist) -and (Test-Path -LiteralPath $man))
-$tomb = if (Test-Path -LiteralPath $script:ChatTombPath) { [System.IO.File]::ReadAllText($script:ChatTombPath, $utf8) } else { '' }
-Check 'the old path is tombstoned and leaves the index' ($tomb -like "*$idArch*" -and -not @(Get-ChatIndex | Where-Object { $_.Id -eq $idArch }))
-Check 'chatrestore lists it' (@(Get-ChatArchive | Where-Object { $_.Id -eq $idArch }).Count -eq 1)
-# what the window writes back on its next reload: a stub, no messages
-[System.IO.File]::WriteAllText($pArch, ('{"type":"ai-title","aiTitle":"Archive me please","sessionId":"' + $idArch + '"}' + "`n"), $utf8)
-chatrestore 'Archive me please' *> $null
-$backText = if (Test-Path -LiteralPath $pArch) { [System.IO.File]::ReadAllText($pArch, $utf8) } else { '' }
-Check 'restore replaces the stub with the chat, leftovers and all' ($backText -like '*archive this one*' -and (Test-Path -LiteralPath (Join-Path $archHist 'x')) -and -not (Test-Path -LiteralPath (Split-Path $man -Parent)))
-$tomb = if (Test-Path -LiteralPath $script:ChatTombPath) { [System.IO.File]::ReadAllText($script:ChatTombPath, $utf8) } else { '' }
-Check 'its tombstone is cleared and it is back in the index' ($tomb -notlike "*$idArch*" -and @(Get-ChatIndex | Where-Object { $_.Id -eq $idArch }).Count -eq 1)
-chatarchive 'Archive me please' -Force -NoWait *> $null
-[System.IO.File]::WriteAllText($pArch, ('{"type":"user","message":{"role":"user","content":"written since"},"sessionId":"x"}' + "`n"), $utf8)
-chatrestore 'Archive me please' *> $null
-Check 'restore never moves over a chat with messages in it' ((Test-Path -LiteralPath $man) -and ([System.IO.File]::ReadAllText($pArch, $utf8) -like '*written since*'))
-Remove-Item -LiteralPath $pArch -Force
-chatrestore 'Archive me please' *> $null
-Set-CliChat 4101 $idArch 'idle' ''
-chatarchive 'Archive me please' -Force -NoWait *> $null
-Clear-CliChat
-Check 'a chat still open in a window, which names no tab of it, is not archived' ((Test-Path -LiteralPath $pArch) -and -not (Test-Path -LiteralPath $man))
-
-# An archive cut off part way leaves a chat's files in both places.
-# chatrestore puts back what is missing, file by file, writes over nothing,
-# and keeps the archive's folder where anything in it was not put back
-$hdHome = Split-Path $pArch -Parent
-$hdMake = {
-    param([string]$Id, [string]$Title, [hashtable]$AtHome, [hashtable]$InArch)
-    $dir = Join-Path $script:ChatArchiveDir "claude\$Id"
-    foreach ($set in @(@($hdHome, $AtHome), @((Join-Path $dir 'files'), $InArch))) {
-        foreach ($k in @($set[1].Keys)) {
-            $f = Join-Path $set[0] $k
-            $null = New-Item -ItemType Directory -Path (Split-Path $f -Parent) -Force
-            [System.IO.File]::WriteAllText($f, $set[1][$k], $utf8)
-        }
-    }
-    $null = New-Item -ItemType Directory -Path $dir -Force
-    $items = @(
-        @{ from = (Join-Path $hdHome "$Id.jsonl"); stored = "files\0-$Id.jsonl"; transcript = $true }
-        @{ from = (Join-Path $hdHome $Id); stored = "files\1-$Id"; transcript = $false }
-    )
-    [System.IO.File]::WriteAllText((Join-Path $dir 'manifest.json'), (@{ v = 1; provider = 'claude'; id = $Id; title = $Title; group = 'g'; archivedAt = (Get-Date).ToUniversalTime().ToString('o'); items = $items } | ConvertTo-Json -Depth 4), $utf8)
-}
-$hdSay = { param($Id) '{"type":"user","message":{"role":"user","content":"half done"},"sessionId":"' + $Id + '"}' + "`n" }
-$hdText = { param($f) if (Test-Path -LiteralPath $f) { [System.IO.File]::ReadAllText($f, $utf8) } else { '<none>' } }
-$hd = 1..4 | ForEach-Object { "aaaa000$_-0000-4000-8000-00000000000$_" }
-# 1: the manifest written, nothing moved yet. 2: the transcript moved, its
-# folder not. 3: copies made, the originals still there
-& $hdMake $hd[0] 'Halfdone one' @{ "$($hd[0]).jsonl" = (& $hdSay $hd[0]); "$($hd[0])\a.txt" = 'a' } @{}
-& $hdMake $hd[1] 'Halfdone two' @{ "$($hd[1])\a.txt" = 'a' } @{ "0-$($hd[1]).jsonl" = (& $hdSay $hd[1]) }
-& $hdMake $hd[2] 'Halfdone three' @{ "$($hd[2]).jsonl" = (& $hdSay $hd[2]); "$($hd[2])\a.txt" = 'a' } @{ "0-$($hd[2]).jsonl" = (& $hdSay $hd[2]); "1-$($hd[2])\a.txt" = 'a' }
-foreach ($n in 'one', 'two', 'three') { chatrestore "Halfdone $n" *> $null }
-$hdOk = @(0..2 | Where-Object {
-        (& $hdText (Join-Path $hdHome "$($hd[$_]).jsonl")) -eq (& $hdSay $hd[$_]) -and
-        (& $hdText (Join-Path $hdHome "$($hd[$_])\a.txt")) -eq 'a' -and
-        -not (Test-Path -LiteralPath (Join-Path $script:ChatArchiveDir "claude\$($hd[$_])"))
-    }).Count
-Check 'chatrestore of an archive cut off part way: the chat whole at home, the folder gone' ($hdOk -eq 3) "$hdOk of 3"
-# 4: a folder that is at home again holds some of the files, one newer
-& $hdMake $hd[3] 'Halfdone four' @{ "$($hd[3])\a.txt" = 'newer' } @{ "0-$($hd[3]).jsonl" = (& $hdSay $hd[3]); "1-$($hd[3])\a.txt" = 'old'; "1-$($hd[3])\sub\b.txt" = 'only here' }
-$hdOut = (chatrestore 'Halfdone four' *>&1 | Out-String -Width 400)
-$hdKept = Join-Path $script:ChatArchiveDir "claude\$($hd[3])"
-Check 'chatrestore into a folder that is there: the missing files put back, none written over, the archive kept and said so' (
-    (& $hdText (Join-Path $hdHome "$($hd[3])\sub\b.txt")) -eq 'only here' -and
-    (& $hdText (Join-Path $hdHome "$($hd[3])\a.txt")) -eq 'newer' -and
-    (& $hdText (Join-Path $hdKept "files\1-$($hd[3])\a.txt")) -eq 'old' -and $hdOut -like '*not put back*') $hdOut
-foreach ($i in $hd) {
-    foreach ($f in (Join-Path $hdHome "$i.jsonl"), (Join-Path $hdHome $i), (Join-Path $script:ChatArchiveDir "claude\$i")) { Remove-Item -LiteralPath $f -Recurse -Force -EA SilentlyContinue }
-}
-$null = Sync-ChatIndex -Provider claude
-
-# chatarchive on a chat open in a window: kept while it works or in print
-# mode, else archived and the tab asked to close, with the reload request
-# of kind archived. VS Code is made to look up, as find-delete does; this
-# process stands for the window that holds the tab.
-$aoDir = $script:ChatOverlayOpenTabsDir
-$null = New-Item -ItemType Directory -Path $aoDir -Force
-$aoStart = [DateTimeOffset]::new((Get-Process -Id $PID).StartTime).ToUnixTimeMilliseconds()
-$aoWrite = {
-    param([object[]]$Tabs, $Labels = $null)
-    $o = [ordered]@{ v = 1; pid = $PID; started = $aoStart; window = "win$PID"; tabs = @($Tabs) }
-    if ($null -ne $Labels) { $o.labels = @($Labels) }
-    [System.IO.File]::WriteAllText((Join-Path $aoDir "$PID.json"), ($o | ConvertTo-Json -Compress -Depth 5), $utf8)
-}
-$aoTab = { param($sid, $label) [ordered]@{ sessionId = $sid; cwd = $projA; label = $label } }
-$idA2 = 'a1a1a1a1-0000-4000-8000-0000000000a2'
-$idA3 = 'a1a1a1a1-0000-4000-8000-0000000000a3'
-$pA2 = New-FakeChat $projA $idA2 'Row archive cli' 1 @('two')
-$pA3 = New-FakeChat $projA $idA3 'Row archive held' 1 @('three')
-function Get-Process {
-    [CmdletBinding()] param([string[]]$Name, [int[]]$Id)
-    if ($Name) { return [pscustomobject]@{ Name = 'Code' } }
-    Microsoft.PowerShell.Management\Get-Process @PSBoundParameters
-}
-$aoReloadWas = Read-TestFile $script:ChatReloadPath
-Set-CliCode @($PID)
-try {
-    # a queued prompt holds it: kept, chatarchive's -DropJobs named
-    $jA = New-TestJob 'Row archive held' 'keep me'
-    # chatarchive: a window names the tab of an idle chat it has open, so it goes, and its request closes the tab
-    & $aoWrite @((& $aoTab $idA2 'Row archive cli'))
-    Remove-Item -LiteralPath $script:ChatReloadPath -Force -EA SilentlyContinue
-    Set-CliChat 4102 $idA2 'idle'
-    try { chatarchive $idA2 -Force -NoWait *> $null } finally { Clear-CliChat }
-    $aoRq3 = [System.IO.File]::ReadAllText($script:ChatReloadPath, $utf8) | ConvertFrom-Json
-    $aoTabs3 = @($aoRq3.closeTabs)
-    Check 'chatarchive of an idle chat open in a window that names its tab: archived, the request of kind archived asks that window to close the tab' (
-        -not (Test-Path -LiteralPath $pA2) -and (Test-Path -LiteralPath (Join-Path $script:ChatArchiveDir "claude\$idA2\manifest.json")) -and
-        $aoRq3.kind -eq 'archived' -and $aoTabs3.Count -eq 1 -and $aoTabs3[0].hostPid -eq $PID -and $aoTabs3[0].label -eq 'Row archive cli' -and $aoTabs3[0].sessionId -eq $idA2) ($aoRq3 | ConvertTo-Json -Compress -Depth 5)
-    # the same, working: kept all the same, tab and all
-    chatrestore 'Row archive cli' *> $null
-    Remove-Item -LiteralPath $script:ChatReloadPath -Force -EA SilentlyContinue
-    Set-CliChat 4102 $idA2 'busy'
-    try { chatarchive $idA2 -Force -NoWait *> $null } finally { Clear-CliChat }
-    Check 'chatarchive of a chat open in a window but working: kept, tab or none' (
-        (Test-Path -LiteralPath $pA2) -and -not (Test-Path -LiteralPath (Join-Path $script:ChatArchiveDir "claude\$idA2")) -and -not (Test-Path -LiteralPath $script:ChatReloadPath)) ''
-    # a print-mode run of the chat (someone's own claude -p, a phone reply),
-    # idle and naming no entrypoint: kept all the same, a tab named or not
-    Set-CliChat 4102 $idA2 'idle' '' 'print'
-    try { chatarchive $idA2 -Force -NoWait *> $null } finally { Clear-CliChat }
-    Check 'chatarchive of a chat a print-mode run has open, a window naming its tab: kept, nothing moved' (
-        (Test-Path -LiteralPath $pA2) -and -not (Test-Path -LiteralPath (Join-Path $script:ChatArchiveDir "claude\$idA2"))) ''
-    chatarchive 'Row archive held' -Force -DropJobs -NoWait *> $null
-    Check 'chatarchive -DropJobs drops the prompt, then archives' (-not (Test-Path -LiteralPath $pA3) -and -not (Find-ChatqJob $jA.id) -and (Test-Path -LiteralPath (Join-Path $script:ChatArchiveDir "claude\$idA3\manifest.json")))
-}
-finally {
-    Remove-Item function:Get-Process
-    Set-CliCode @()
-    Remove-Item -LiteralPath (Join-Path $aoDir "$PID.json") -Force -EA SilentlyContinue
-    Restore-TestFile $script:ChatReloadPath $aoReloadWas
-    foreach ($i in $idA1, $idA2, $idA3) { Remove-Item -LiteralPath (Join-Path $script:ChatArchiveDir "claude\$i") -Recurse -Force -EA SilentlyContinue }
-}
-chatarchive 'Codex gitignore thread' -Force -NoWait *> $null
-$cxArch = @(Get-ChildItem -LiteralPath (Join-Path $codexHome 'archived_sessions') -Filter "*$cxId*" -Recurse -File -EA SilentlyContinue)
-Check 'a Codex thread goes through codex archive' ($cxArch.Count -eq 1 -and -not (Test-Path -LiteralPath $cxPath))
-Check 'and chatrestore lists it too' (@(Get-ChatArchive | Where-Object { $_.Id -eq $cxId -and $_.Provider -eq 'codex' }).Count -eq 1)
-chatrestore 'Codex gitignore thread' *> $null
-Check 'codex unarchive brings it back' ((Test-Path -LiteralPath $cxPath) -and -not (Test-Path -LiteralPath (Join-Path $script:ChatArchiveDir "codex\$cxId")))
-# One home per thread (F4): codex archive and unarchive are told the home
-# the rollout is under, and the manifest keeps it - never a CODEX_HOME the
-# shell set since chatq loaded, where codex would find no such thread
-$cxEnvWas = $env:CODEX_HOME
-$cxElse = Join-Path $sb 'codex-elsewhere'
-$cxMan = $null; $cxRow = $null; $cxGone = $false; $cxBack = $false
-try {
-    chatarchive 'Codex gitignore thread' -Force -NoWait *> $null
-    $env:CODEX_HOME = $cxElse
-    $cxGone = -not (Test-Path -LiteralPath $cxPath)
-    $cxMan = Read-ChatqJson (Join-Path $script:ChatArchiveDir "codex\$cxId\manifest.json")
-    $cxRow = @(Get-ChatArchive | Where-Object { $_.Id -eq $cxId })[0]
-    chatrestore 'Codex gitignore thread' *> $null
-    $cxBack = Test-Path -LiteralPath $cxPath
-}
-finally { $env:CODEX_HOME = $cxEnvWas }
-Check 'archive and restore go to the rollout''s own Codex home, kept in the manifest, whatever CODEX_HOME says by then' (
-    $cxGone -and $cxMan -and $cxMan.home -eq $codexHome -and $cxRow -and $cxRow.CodexHome -eq $codexHome -and $cxBack -and
-    -not (Test-Path -LiteralPath $cxElse)) "gone $cxGone, manifest home $(if ($cxMan) { $cxMan.home }), row home $(if ($cxRow) { $cxRow.CodexHome }), back $cxBack"
-# a second account's archived_sessions is listed when asked for, with its home
-$cxSecond = Join-Path $sb 'codex-second'
-$cxSecId = '01900000-0000-7000-8000-0000000000c1'
-$cxSecDir = Join-Path $cxSecond 'archived_sessions\2026\09\22'
-$null = New-Item -ItemType Directory -Path $cxSecDir -Force
-[System.IO.File]::WriteAllText((Join-Path $cxSecDir "rollout-2026-09-22T08-00-00-$cxSecId.jsonl"), $cxLines[0] + "`n", $utf8)
-$secRow = @(Get-ChatArchive -CodexHome $cxSecond | Where-Object { $_.Id -eq $cxSecId })[0]
-$secDefault = @(Get-ChatArchive | Where-Object { $_.Id -eq $cxSecId })
-Remove-Item -LiteralPath $cxSecond -Recurse -Force -EA SilentlyContinue
-Check 'Get-ChatArchive -CodexHome lists that home''s archived threads, each carrying the home; the default does not' (
-    $secRow -and $secRow.Provider -eq 'codex' -and $secRow.CodexHome -eq $cxSecond -and $secDefault.Count -eq 0) "$(if ($secRow) { $secRow.CodexHome }) / $($secDefault.Count)"
-
-# A Codex thread at work is kept out of the archive: its cases are
-# collect::remove::putaway's own tests, chatarchive's two here
-$cxEvent = {
-    param([datetime]$At, $Payload)
-    ([ordered]@{ timestamp = $At.ToUniversalTime().ToString('o'); type = 'event_msg'; payload = $Payload } | ConvertTo-Json -Compress -Depth 6) + "`n"
-}
-# a turn reads open only while a codex holds the rollout open to write, as a
-# live one does: held here as codex holds it, every share allowed
-$cxHeld = {
-    param([string]$P, [scriptblock]$Do)
-    $h = [System.IO.FileStream]::new($P, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete))
-    try { & $Do } finally { $h.Dispose() }
-}
-# end to end on the sandbox's own thread, put back as it was after each
-$cxBytes = [System.IO.File]::ReadAllBytes($cxPath)
-$cxWrote = (Get-Item -LiteralPath $cxPath).LastWriteTime
-$cxArchived = { @(Get-ChildItem -LiteralPath (Join-Path $codexHome 'archived_sessions') -Filter "*$cxId*" -Recurse -File -EA SilentlyContinue).Count }
-try {
-    [System.IO.File]::AppendAllText($cxPath, (& $cxEvent (Get-Date) ([ordered]@{ type = 'agent_message'; message = 'working on it' })), $utf8)
-    $cxOut = (chatarchive 'Codex gitignore thread' -Force -NoWait *>&1 | Out-String -Width 300)
-    Check 'chatarchive keeps a Codex thread written just now in sessions/, and says why' ((Test-Path -LiteralPath $cxPath) -and (& $cxArchived) -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $script:ChatArchiveDir "codex\$cxId")) -and $cxOut -like '*Codex is writing to it*')
-    [System.IO.File]::WriteAllBytes($cxPath, $cxBytes)
-    [System.IO.File]::AppendAllText($cxPath, (& $cxEvent (Get-Date).AddMinutes(-10) ([ordered]@{ type = 'task_started'; turn_id = 't1' })), $utf8)
-    $cxOut = & $cxHeld $cxPath { chatarchive 'Codex gitignore thread' -Force -NoWait *>&1 | Out-String -Width 300 }
-    Check 'and one whose turn has not ended, though nothing was written for 10 minutes' ((Test-Path -LiteralPath $cxPath) -and (& $cxArchived) -eq 0 -and $cxOut -like '*has not ended*')
-}
-finally {
-    [System.IO.File]::WriteAllBytes($cxPath, $cxBytes)
-    (Get-Item -LiteralPath $cxPath).LastWriteTime = $cxWrote
-}
 chatarchive 'Archive me please' -Force -NoWait *> $null
 chatuninstall -All *> $null
 Check 'chatuninstall -All will not take the only copy of an archived chat' ((Test-Path -LiteralPath $man) -and (Test-Path -LiteralPath (Join-Path $sb 'tool\Chat-Session-Agent-Mk5.ps1')))
 chatrestore 'Archive me please' *> $null
-
-# chatarchive -OlderThan <days>: the Claude chats Claude Code's own cleanup
-# would delete, archived in one go. One chat idle 40 days, one idle a day; the
-# title words narrow the list, and the list is what the sandbox's own old
-# chats do not disturb.
-$otOld = 'a2a2a2a2-0000-4000-8000-0000000000a1'
-$otNew = 'a2a2a2a2-0000-4000-8000-0000000000a2'
-$pOtOld = New-FakeChat $projA $otOld 'Idle probe stale' (40 * 24) @('stale')
-$pOtNew = New-FakeChat $projA $otNew 'Idle probe fresh' 24 @('fresh')
-$otSettings = Join-Path $claudeHome 'settings.json'
-$otHad = Test-Path -LiteralPath $otSettings
-$otKept = if ($otHad) { [System.IO.File]::ReadAllBytes($otSettings) }
-try {
-    if ($otHad) { Remove-Item -LiteralPath $otSettings -Force }
-    $otWhat = (chatarchive 'Idle probe' -OlderThan 25 -WhatIf *>&1 | Out-String -Width 300)
-    Check 'chatarchive -OlderThan -WhatIf lists only the chat idle past the days, says Claude''s 30 when settings.json is absent, and moves nothing' (
-        $otWhat -like '*Claude Code deletes chats idle over 30 days (cleanupPeriodDays in settings.json).*' -and
-        $otWhat -like '*Idle probe stale*' -and $otWhat -notlike '*Idle probe fresh*' -and $otWhat -like '*-WhatIf: nothing changed*' -and
-        (Test-Path -LiteralPath $pOtOld) -and (Test-Path -LiteralPath $pOtNew) -and
-        -not (Test-Path -LiteralPath (Join-Path $script:ChatArchiveDir "claude\$otOld"))) $otWhat
-    $otNone = (chatarchive 'Idle probe' -OlderThan 100 -Force -NoWait *>&1 | Out-String -Width 300)
-    Check 'chatarchive -OlderThan with no chat that idle says so and moves nothing' ($otNone -like '*no chats idle over 100 days*' -and (Test-Path -LiteralPath $pOtOld)) $otNone
-    $otCx = (chatarchive 'Idle probe' -OlderThan 25 -Provider codex -Force -NoWait *>&1 | Out-String -Width 300)
-    Check 'chatarchive -OlderThan with -Provider codex is refused in a line, and does nothing' (
-        $otCx -like '*-OlderThan archives Claude chats only: Codex and Copilot keep their own*' -and $otCx -notlike '*Idle probe*' -and (Test-Path -LiteralPath $pOtOld)) $otCx
-
-    # cleanupPeriodDays: read from the claude home's settings.json, a positive whole number or 30
-    $otDays = foreach ($v in '{"cleanupPeriodDays": 7}', '{"cleanupPeriodDays": 0}', '{"cleanupPeriodDays": -3}', '{"cleanupPeriodDays": 2.5}', '{"cleanupPeriodDays": "9"}', '{"cleanupPeriodDays": true}', '{"cleanupPeriodDays": null}', 'not json') {
-        [System.IO.File]::WriteAllText($otSettings, $v, $utf8)
-        $otSet = (chatarchive 'Idle probe' -OlderThan 25 -WhatIf *>&1 | Out-String -Width 300)
-        if ($otSet -match 'Claude Code deletes chats idle over (\d+) days \(cleanupPeriodDays in settings\.json\)\.') { $Matches[1] }
-    }
-    Check 'cleanupPeriodDays: a positive whole number is taken and printed, anything else is 30' (
-        ($otDays -join ',') -eq '7,30,30,30,30,30,30,30') ($otDays -join ',')
 }
-finally {
-    Remove-Item -LiteralPath $otSettings -Force -EA SilentlyContinue
-    if ($otHad) { [System.IO.File]::WriteAllBytes($otSettings, $otKept) }
-}
-chatarchive 'Idle probe' -OlderThan 25 -Force -NoWait *> $null
-Check 'chatarchive -OlderThan -Force archives only the chat idle past the days; the fresh one stays' (
-    -not (Test-Path -LiteralPath $pOtOld) -and (Test-Path -LiteralPath (Join-Path $script:ChatArchiveDir "claude\$otOld\manifest.json")) -and
-    (Test-Path -LiteralPath $pOtNew) -and -not (Test-Path -LiteralPath (Join-Path $script:ChatArchiveDir "claude\$otNew")))
-chatrestore 'Idle probe stale' *> $null
-Check 'and chatrestore brings that one back' ((Test-Path -LiteralPath $pOtOld) -and -not (Test-Path -LiteralPath (Join-Path $script:ChatArchiveDir "claude\$otOld")))
-Remove-Item -LiteralPath $pOtOld, $pOtNew -Force -EA SilentlyContinue

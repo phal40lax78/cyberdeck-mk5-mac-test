@@ -1,5 +1,5 @@
 // `--board-scan`: the overlay's rows with no overlay running, for chatqd's
-// phone board (Get-ChatqBoardScan, src/phone-board.ps1), as a command of this
+// phone board, as a command of this
 // exe with no window and no panel: one pass of the collector, written to
 // `--out`.
 //

@@ -1,4 +1,5 @@
 {
+  "frozen": "1.6.48",
   "about": "chatqlist as Write-ChatqList (src/alerts.ps1) writes it, golden, and chatq-cli's chatqlist after it (native/overlay/cli/src/cmd/qlist.rs): the input's job recipes, prompts, state.json, config.json, overlay.json and files in a data/ of its own (data/home $HOME, data/claude the Claude folder, data/codex Codex's), data/watcher.lock and data/overlay.lock held where watcherRuns and overlayRuns say, the clock at now in zone and the culture whose --culture argument the answer carries, the console width wide, -All where all. lines: what Write-Host wrote, a line as its pieces, each \"[colour]text\".",
   "cases": [
     {

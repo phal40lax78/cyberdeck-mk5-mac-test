@@ -1,4 +1,4 @@
-//! native/vectors/index-sync.json (tests/vectors/index-sync.ps1):
+//! native/vectors/index-sync.json:
 //! [index::sync_ask], the Rust writer of data/chat-index.csv, against
 //! Sync-ChatIndex under both flavours. Each case's transcripts, thread names,
 //! index seed and tombstones are written again here, as the generator wrote

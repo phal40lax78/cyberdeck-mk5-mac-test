@@ -1,4 +1,4 @@
-//! native/vectors/overlay-livealerts.json (tests/vectors/overlay-livealerts.ps1)
+//! native/vectors/overlay-livealerts.json
 //! against alerts.rs: the live alerts' candidates over scripted passes,
 //! config.json and state.json in a data folder of the case's own, the
 //! config's 10 s on a monotonic clock moved as the passes' wall clock is.

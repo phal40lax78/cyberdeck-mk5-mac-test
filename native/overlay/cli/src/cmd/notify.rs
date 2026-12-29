@@ -725,8 +725,8 @@ fn ask_code(question: &str) -> bool {
     crate::ask::confirm(question, false)
 }
 
-/// [Format-ChatqQrLines](src/phone.ps1): two module rows to a line in half
-/// blocks, four light modules around.
+/// The QR code as lines: two module rows to a line in half blocks, four light
+/// modules around.
 fn qr_lines(size: usize, rows: &[String]) -> Vec<String> {
     const QUIET: usize = 4;
     let total = size + 2 * QUIET;

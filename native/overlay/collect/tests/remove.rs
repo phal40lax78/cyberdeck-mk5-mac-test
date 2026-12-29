@@ -1,4 +1,4 @@
-//! native/vectors/overlay-remove.json (tests/vectors/overlay-remove.ps1): the
+//! native/vectors/overlay-remove.json: the
 //! panel's delete and archive, as the PowerShell step does them and the
 //! host does them itself ([chatq_overlay_collect::remove]).
 //!

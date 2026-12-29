@@ -141,7 +141,7 @@ fn wanted(r: &Request) -> Vec<Ai> {
     named.iter().filter_map(|n| Ai::parse(n)).collect()
 }
 
-/// [Sync-ChatIndex](src/core.ps1), then its rows; VS Code's own chats are
+/// The index synced, then its rows; VS Code's own chats are
 /// read where they lie.
 fn load(w: &World, ais: &[Ai]) -> Vec<Row> {
     let ask = index::Ask {
@@ -158,13 +158,20 @@ fn load(w: &World, ais: &[Ai]) -> Vec<Row> {
         }
     }
     let bytes = std::fs::read(&w.env.index_path).unwrap_or_default();
-    let mut rows: Vec<Row> = read_index(&bytes, w.fl)
+    let rows: Vec<Row> = read_index(&bytes, w.fl)
         .unwrap_or_default()
         .into_iter()
         .filter_map(|r| {
             let ai = Ai::parse(&r.provider)?;
             let path = PathBuf::from(&r.path);
-            (ai != Ai::Copilot && ais.contains(&ai) && path.is_file()).then(|| Row {
+            let size = u64::try_from(r.size).unwrap_or(0);
+            // a VS Code chat can show no first message and still hold one
+            let blank = if ai == Ai::Copilot {
+                index::copilot_is_empty(&path, size, w.fl)
+            } else {
+                r.first.is_empty()
+            };
+            (ais.contains(&ai) && path.is_file()).then(|| Row {
                 ai,
                 id: r.id,
                 title: r.title,
@@ -172,40 +179,13 @@ fn load(w: &World, ais: &[Ai]) -> Vec<Row> {
                 cwd: r.cwd.unwrap_or_default(),
                 path,
                 when: r.when,
-                size: u64::try_from(r.size).unwrap_or(0),
-                blank: r.first.is_empty(),
+                size,
+                blank,
                 hidden: r.hidden,
             })
         })
         .collect();
-    if ais.contains(&Ai::Copilot) {
-        rows.extend(copilot_rows(&w.places.code_user));
-    }
     rows
-}
-
-/// `%XX` of a workspace's folder URI.
-fn unescape(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < b.len() {
-        let hex = (b[i] == b'%')
-            .then(|| s.get(i + 1..i + 3))
-            .flatten()
-            .and_then(|h| u8::from_str_radix(h, 16).ok());
-        match hex {
-            Some(v) => {
-                out.push(v);
-                i += 3;
-            }
-            None => {
-                out.push(b[i]);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 fn read_value(path: &Path) -> Option<Value> {
@@ -214,93 +194,19 @@ fn read_value(path: &Path) -> Option<Value> {
     serde_json::from_slice(bytes).ok()
 }
 
-/// [$script:ChatProviders].copilot's Discover and Describe.
-fn copilot_rows(code_user: &Path) -> Vec<Row> {
-    let mut rows = Vec::new();
-    let Ok(spaces) = std::fs::read_dir(code_user.join("workspaceStorage")) else {
-        return rows;
-    };
-    for space in spaces.flatten() {
-        let Ok(files) = std::fs::read_dir(space.path().join("chatSessions")) else {
-            continue;
-        };
-        let group = read_value(&space.path().join("workspace.json"))
-            .and_then(|v| v.get("folder")?.as_str().map(unescape))
-            .and_then(|u| {
-                u.trim_end_matches('/')
-                    .rsplit('/')
-                    .next()
-                    .map(str::to_string)
-            })
-            .unwrap_or_else(|| space.file_name().to_string_lossy().into_owned());
-        for f in files.flatten() {
-            let path = f.path();
-            if !path
-                .extension()
-                .is_some_and(|x| x.eq_ignore_ascii_case("json"))
-            {
-                continue;
-            }
-            let (Some(stem), Ok(meta)) = (path.file_stem(), f.metadata()) else {
-                continue;
-            };
-            let Some(v) = read_value(&path) else {
-                continue;
-            };
-            let requests = v.get("requests").and_then(Value::as_array);
-            let first = requests
-                .into_iter()
-                .flatten()
-                .filter_map(|q| q.pointer("/message/text")?.as_str())
-                .find(|t| !t.trim().is_empty());
-            let named = v
-                .get("customTitle")
-                .and_then(Value::as_str)
-                .filter(|t| !t.is_empty());
-            let ms = ["lastMessageDate", "creationDate"]
-                .iter()
-                .find_map(|k| v.get(k)?.as_i64());
-            let when = ms
-                .and_then(chrono::DateTime::from_timestamp_millis)
-                .or_else(|| meta.modified().ok().map(Into::into));
-            rows.push(Row {
-                ai: Ai::Copilot,
-                id: stem.to_string_lossy().into_owned(),
-                title: chatq_core::title::format_title(named.or(first).unwrap_or(""), 60),
-                group: group.clone(),
-                cwd: String::new(),
-                when: when.map(chatq_core::time::stamp_utc).unwrap_or_default(),
-                size: meta.len(),
-                blank: no_requests(&v, meta.len()),
-                hidden: false,
-                path,
-            });
-        }
-    }
-    rows
-}
-
-/// A VS Code chat with no message; a file over 64 KB is never one.
-fn no_requests(v: &Value, len: u64) -> bool {
-    len <= 65536
-        && v.get("requests")
-            .and_then(Value::as_array)
-            .is_some_and(Vec::is_empty)
-}
-
 /// Whether a ghost is one still, from the files as they are now. False
 /// where that cannot be told.
 fn still_blank(w: &World, x: &Row) -> bool {
     match x.ai {
         Ai::Copilot => std::fs::metadata(&x.path)
-            .is_ok_and(|m| read_value(&x.path).is_some_and(|v| no_requests(&v, m.len()))),
+            .is_ok_and(|m| index::copilot_is_empty(&x.path, m.len(), w.fl)),
         Ai::Claude => index::is_ghost(x.ai.name(), &x.path, w.fl),
         Ai::Codex => take::codex_empty(&w.env.env.codex_home, &x.path, w.fl),
         _ => false,
     }
 }
 
-/// [Test-ChatInProject](src/chatrm.ps1).
+/// Whether a row is in the project.
 fn in_project(row: &Row, cwd: &str, fl: Flavour) -> bool {
     if row.group.is_empty() {
         return false;
@@ -317,7 +223,7 @@ fn in_project(row: &Row, cwd: &str, fl: Flavour) -> bool {
     ieq(&row.group, leaf)
 }
 
-/// [Find-ChatSessions](src/chatrm.ps1) -TitleOnly.
+/// The chats whose title matches.
 fn by_title(rows: Vec<Row>, needle: &str, r: &Request) -> Vec<Row> {
     let mine = !r.flag("AllProjects") && rows.iter().any(|x| in_project(x, &r.cwd, r.flavour()));
     let needle = needle.to_uppercase();
@@ -393,7 +299,7 @@ fn by_id(rows: &[Row], id: &str) -> Vec<Vec<Row>> {
 
 // ---------------------------------------------------------------- the lines
 
-/// [Get-ChatAge](src/core.ps1).
+/// A chat's age in words.
 fn age(when: &str, fl: Flavour) -> String {
     let Some(t) = parse_text(when, fl) else {
         return "?".into();
@@ -409,10 +315,6 @@ fn age(when: &str, fl: Flavour) -> String {
     }
 }
 
-fn clipped(text: &str, width: usize) -> String {
-    out::cell(text, width).trim_end().to_string()
-}
-
 /// The picker's row: the command, the title, the age.
 fn walk_line(cmd: &str, x: &Row, at: usize, of: usize, twin: bool, fl: Flavour) -> String {
     let tail = format!("  {}  {}/{of}", age(&x.when, fl), at + 1);
@@ -421,7 +323,7 @@ fn walk_line(cmd: &str, x: &Row, at: usize, of: usize, twin: bool, fl: Flavour) 
         head += &format!("  {} {:.2}MB", x.group, x.size as f64 / 1_048_576.0);
     }
     let room = out::screen_width().saturating_sub(1 + out::cells(&tail));
-    clipped(&head, room) + &tail
+    out::clipped(&head, room as i64) + &tail
 }
 
 /// One chat of a list.
@@ -434,7 +336,7 @@ fn list_line(x: &Row, fl: Flavour) -> String {
         age(&x.when, fl),
         x.size as f64 / 1_048_576.0
     );
-    clipped(&text, out::screen_width().saturating_sub(7))
+    out::clipped(&text, out::screen_width().saturating_sub(7) as i64)
 }
 
 /// One of several, or None. With no console the matches are listed and none
@@ -621,7 +523,7 @@ fn codex_exe(w: &World) -> Option<PathBuf> {
     chatq_core::clifind::exe_pick("codex", &env).map(|p| p.path.into())
 }
 
-/// [Test-ChatIdle](src/chatrm.ps1) for this folder's project; under
+/// Whether the chats are idle for this folder's project; under
 /// -AllProjects for every folder the index knows, any one busy being busy.
 fn idle(w: &World, r: &Request) -> Option<bool> {
     let live = shell::registry(&w.env, &w.seams).ok()?;
@@ -944,9 +846,9 @@ fn old_chats(w: &World, r: &Request, needle: &str, days: i64) -> Result<Vec<Row>
     out::line("");
     for (t, x) in &old {
         let stamp = chatq_core::time::stamp_utc((*t).into());
-        out::line(&clipped(
+        out::line(&out::clipped(
             &format!("  {:>4}  {}  {}", age(&stamp, w.fl), x.title, x.id8()),
-            out::screen_width().saturating_sub(1),
+            out::screen_width().saturating_sub(1) as i64,
         ));
     }
     if r.flag("WhatIf") {
@@ -984,8 +886,7 @@ pub fn archive(r: &Request) -> i32 {
     taking(r, true)
 }
 
-/// [Remove-ChatSession](src/chatrm.ps1) for the shell's other callers: one
-/// chat they found themselves.
+/// The delete for the shell's other callers: one chat they found themselves.
 pub fn forget(r: &Request) -> i32 {
     let Some(ai) = Ai::parse(r.text("Provider")) else {
         out::error("  chatq-cli: no such provider");
@@ -999,7 +900,7 @@ pub fn forget(r: &Request) -> i32 {
         title: r.text("Title"),
     };
     let w = world(r);
-    // Remove-ChatSessionById has asked the windows before it calls
+    // the delete by id has asked the windows before it calls
     let done = shell::delete(&w.env, &w.seams, &w.places, &chat, false, false);
     i32::from(!said(r.text("Title"), &done, "deleted "))
 }
@@ -1341,10 +1242,5 @@ mod tests {
         };
         took.add(&row(Ai::Codex, "i", "r.jsonl"), done, "deleted ");
         assert!(took.n == 1 && took.failed);
-    }
-
-    #[test]
-    fn a_workspaces_folder_is_read_from_its_uri() {
-        assert_eq!(unescape("file:///c%3A/My%20App"), "file:///c:/My App");
     }
 }

@@ -201,6 +201,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_cli_lines_say_version_source_path_and_warning() {
+        use crate::out::capture;
+        let home = find::fake::home("install-cli-lines");
+        let env = find::fake::env(&home);
+        find::fake::bundled_codex(&home);
+        let on = find::fake::cli(&home.join("onpath"), "codex", "codex-cli 0.150.0");
+        capture::start();
+        cli_lines(&env);
+        let text = capture::take();
+        assert!(text.contains("    codex 0.150.0 - on PATH"), "{text}");
+        let on = on.to_string_lossy().to_lowercase();
+        assert!(text.to_lowercase().contains(&on), "{text}");
+        assert!(
+            text.contains("the codex on PATH (0.150.0) is older than"),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn the_version_line_says_which_way_it_went() {
         let said = |was| {
             version_lines(was, "1.2.3", "")

@@ -1,6 +1,6 @@
 //! The setup window's `ask` op and permit chats tick against the PowerShell
-//! that wrote the answers: native/vectors/ask-change.json
-//! (tests/vectors/ask-change.ps1). `claude` is a script that notes each
+//! that wrote the answers: native/vectors/ask-change.json.
+//! `claude` is a script that notes each
 //! command and what config.json said as it ran, so the order of CLI calls
 //! and writes is compared, not the lines alone.
 #![cfg(windows)]

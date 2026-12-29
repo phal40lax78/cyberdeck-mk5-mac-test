@@ -97,7 +97,9 @@ function Invoke-ProbeCapture {
 
     if ($Box) { $known = @(Get-ProbeKnown ($paths + @{ ([string]$Box.Root) = 'C:/standin/box' })) }
 
-    $exe = Find-ChatqExe $c.Provider
+    # the override, else the one on PATH: only to name it below
+    $exe = [Environment]::GetEnvironmentVariable("CHATQ_$($c.Provider.ToUpperInvariant())")
+    if (-not $exe) { $exe = @(Get-Command $c.Provider -CommandType Application -EA SilentlyContinue)[0].Source }
     if (-not $exe) { throw "no $($c.Provider) CLI found" }
     $standIn = $false
     try { $standIn = [string]::Equals([System.IO.Path]::GetDirectoryName([System.IO.Path]::GetFullPath($exe)), [System.IO.Path]::GetFullPath($script:PcTests), [StringComparison]::OrdinalIgnoreCase) } catch {}

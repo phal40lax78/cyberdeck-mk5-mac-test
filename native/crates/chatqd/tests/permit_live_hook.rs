@@ -764,9 +764,8 @@ fn a_copilot_that_is_gone_ends_it() {
     w.ended(&rid, "gone");
 }
 
-/// The line chatq writes into Codex's hooks.json
-/// ([Get-ChatqPermitCliEntry](src/permit.ps1)) reaches the hook through cmd
-/// and through Windows PowerShell, stdin and stdout with it.
+/// The line chatq writes into Codex's hooks.json (its Codex entry) reaches the
+/// hook through cmd and through Windows PowerShell, stdin and stdout with it.
 #[test]
 fn the_codex_command_runs_under_cmd_and_powershell() {
     let w = cli_world("codex shell", "codex");

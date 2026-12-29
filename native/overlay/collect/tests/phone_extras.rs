@@ -1,5 +1,5 @@
-//! native/vectors/overlay-phone-extras.json
-//! (tests/vectors/overlay-phone-extras.ps1): the usage heads-ups, the VS
+//! native/vectors/overlay-phone-extras.json:
+//! the usage heads-ups, the VS
 //! Code tasks' alerts and the held summary's kick, as the PowerShell step does
 //! them and the host does them itself ([chatq_overlay_collect::phonesteps]).
 //!
