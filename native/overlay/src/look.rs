@@ -153,10 +153,7 @@ const HUD_CARD: Look = Look {
 
 /// The HUD's own colours (Character view, hud.rs), read by
 /// [Look::hud]: one list for both themes, as the HUD carries its own
-/// grounds and halos and so reads on any wallpaper. It has no WPF twin on
-/// purpose - the WPF overlay draws no HUD - so a test that holds DARK and
-/// LIGHT to $script:ChatOverlayPalettes (the test
-/// dark_is_the_wpf_dark_palette) skips it.
+/// grounds and halos and so reads on any wallpaper.
 const HUD: &[(&str, u32)] = &[
     // the lit marks: interactive labels, the key badge, the secondary
     // plate, the box's edge in its plain tone

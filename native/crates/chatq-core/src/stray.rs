@@ -188,7 +188,7 @@ fn walk(
 }
 
 /// The sweep of what is `hours` old at `now`. `fl` is the flavour of
-/// the watcher it stands in for, which decides how a prompt's bytes read.
+/// the watcher, which decides how a prompt's bytes read.
 pub fn sweep(paths: &Paths, now: SystemTime, hours: u64, fl: Flavour) -> Sweep {
     let mut out = Sweep::default();
     let queue = paths.queue_dir();

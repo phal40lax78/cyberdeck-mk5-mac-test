@@ -112,7 +112,7 @@ pub struct Ctx {
     pub args: Args,
     pub p: Paths,
     pub pid: u32,
-    /// how the starter's PowerShell reads a zoneless stamp
+    /// how the `--ps` PowerShell's edition reads a zoneless stamp
     pub fl: Flavour,
     pub culture: Culture,
     pub seams: Seams,
@@ -243,8 +243,8 @@ fn ask_older_to_restart(p: &Paths, mine: &str) -> bool {
 }
 
 /// The version of the watcher holding the lock: of the record whose pid
-/// watcher.pid names, which both engines write. last.json is chatqd's alone,
-/// state.json both engines'; a record a crashed watcher left has another pid.
+/// watcher.pid names: last.json while it says `holding`, else state.json. A
+/// record a crashed watcher left has another pid.
 fn holder_version(p: &Paths) -> Option<Vec<i64>> {
     let pid = fs::read_to_string(p.pid()).ok()?;
     let pid: u64 = pid.trim().parse().ok()?;
@@ -257,9 +257,9 @@ fn holder_version(p: &Paths) -> Option<Vec<i64>> {
     parse_version(v["version"].as_str()?)
 }
 
-/// Step exchanges, the PS cache a step left behind, a handoff no PS watcher
-/// took (SPEC 4.5) and what a run left of its own (stdin, stderr spool, the
-/// `stDump` file): no step or run can be going before this chatqd has the
+/// The step files and the carry.clixml an older chatqd left, a handoff.json
+/// (SPEC 4.5) and what a run left of its own (stdin, stderr spool, the
+/// `stDump` file): no run can be going before this chatqd has the
 /// lock, and nothing reads them across a chatqd's start.
 fn sweep_leftovers(p: &Paths) {
     let _ = fs::remove_file(p.native_file("carry.clixml"));
@@ -327,7 +327,7 @@ fn start(args: Args, mut front: Option<&mut dyn FnMut()>) -> bool {
     }
     let logs = p.log_dir();
     // the channel is opened now and kept in memory: a dying page then needs
-    // no file, no PowerShell and no DPAPI (the full-disk incident)
+    // no file, no child process and no DPAPI (the full-disk incident)
     let pager_logs = logs.clone();
     pager::install(Pager::load(
         &read_config(&p.config(), ctx.fl),

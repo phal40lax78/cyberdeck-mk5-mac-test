@@ -1,6 +1,6 @@
 <#
-The contract vectors, native/vectors/*.json, made from the PowerShell
-functions they pin (native/SPEC.md 6.1). The Rust runners in
+The desk device contract vectors, native/vectors/device-*.json, made by
+the generators in tests/vectors (native/SPEC.md 6.1). The Rust runners in
 native/crates/chatq-core/tests/ check chatq-core against the same files.
 
     powershell -NoProfile -ExecutionPolicy Bypass -File tests\vectors.ps1 [-Write] [-Only a,b]
@@ -9,8 +9,7 @@ native/crates/chatq-core/tests/ check chatq-core against the same files.
 Without -Write it makes every vector and compares it with its file; the exit
 code is the number of files that differ. tests/sections/native.ps1 runs it so
 under each PowerShell. -Write writes the files instead, keeping the other
-PowerShell's answers wherever an input is unchanged: after changing a function
-a vector pins, or a generator, run it under Windows PowerShell 5.1 and under
+PowerShell's answers wherever an input is unchanged: after changing a generator, run it under Windows PowerShell 5.1 and under
 pwsh 7, then cargo test. -Report <file> writes the result as JSON. -Keep
 leaves the sandbox behind, tests/.sandbox/vectors-<edition>. -Shard i/n
 makes every n-th vector from the i-th (0-based), in a sandbox of its own,
@@ -25,7 +24,7 @@ cannot set; tests/sections/native.ps1 runs the same checks in this PC's.
 
 Each vector has a generator, tests/vectors/<name>.ps1; tests/vectors/common.ps1
 is the engine, and says what a generator keeps to. Each makes its cases from
-native/device-spec.md, so no script of the tool is loaded and nothing real is
+docs/desk-device-spec.md, so no script of the tool is loaded and nothing real is
 reached.
 
 A file whose header says frozen has no generator: the functions it was

@@ -4289,7 +4289,7 @@ function queueBlocks(state, watcherUp, now) {
 }
 
 // The N the watcher runs with: data/state.json's slots, a whole number 1 to 999,
-// which is no limit (board::NO_CAP), else 1 (board::slots). The PowerShell watcher writes none.
+// which is no limit (board::NO_CAP), else 1 (board::slots).
 function slotsOf(state) {
     const n = state && state.slots;
     return Number.isInteger(n) ? Math.min(999, Math.max(1, n)) : 1;

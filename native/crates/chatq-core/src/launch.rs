@@ -22,14 +22,12 @@ pub const TARGET: &str = "universal-apple-darwin";
 pub const TARGET: &str = "unsupported";
 
 /// The flavour the records (pending, last, verified, the fuse) are read as,
-/// whoever reads them: one decision must not turn on which PowerShell edition
-/// wrote them. They are written as strict JSON with no name given twice and
+/// whoever reads them: one decision must not turn on the reader's flavour. They are written as strict JSON with no name given twice and
 /// no `__type`, which both
 /// grammars read alike; neither grammar is the narrower (each takes text
 /// the other refuses), so a hand-edited record may read differently.
 /// Desktop is picked because its stamps are the ones the decision has
 /// always read.
-/// Deferred: DEFERRED.md "data/native records read as 5.1 reads them"
 const RECORDS: Flavour = Flavour::Desktop;
 
 #[cfg(windows)]
@@ -224,7 +222,9 @@ pub fn overlay_path(p: &Paths, version: &str) -> PathBuf {
 
 /// Whether native may run at all: `CHATQ_ENGINE` wins over config's
 /// `watcher`; only "ps" says no. Absent means native whenever the binary is
-/// there (decided 2026-10-15).
+/// there (decided 2026-10-15). Every runtime caller passes no word and no
+/// `watcher`, so an old "ps" is read as absent; only tests and vectors pass
+/// one.
 pub fn native_wanted(engine_env: Option<&str>, cfg: &Value) -> bool {
     let env = engine_env.map(str::trim).filter(|s| !s.is_empty());
     match env {
@@ -689,6 +689,8 @@ fn choose(p: &Paths, version: &str, now: Instant, ask: Ask) -> Result<String, St
 /// The hooks' engine word (native/SPEC.md 5.5.4): `CHATQ_ENGINE_HOOKS`, then
 /// config.json's `hooks`, each `native` or `ps` (any case, spaces forgiven)
 /// and anything else ignored; with neither, native. Names no binary.
+/// [hooks_exe], the runtime's only way in, passes no word, so an old "ps" is
+/// read as absent.
 pub fn hooks_wanted(hooks_env: Option<&str>, cfg: &Value) -> bool {
     let word = |s: &str| {
         let s = s.trim();
@@ -762,10 +764,9 @@ pub fn hooks_exe(p: &Paths, version: &str, now: Instant) -> Option<String> {
 }
 
 /// The chatqd the outbox's sender is started from ([chatqd's `outbox`]):
-/// the watcher's engine word and binary choice, as [hooks_exe] takes it,
-/// with no strike and no fuse - those belong to a watcher's launch. None
-/// where the engine word is `ps` or no binary can be used. `env` is
-/// `$env:NAME`.
+/// the watcher's engine word and binary choice, with no strike and no fuse -
+/// those belong to a watcher's launch. None where the engine word is `ps`
+/// (the host passes none) or no binary can be used. `env` is `$env:NAME`.
 pub fn sender_exe(
     p: &Paths,
     version: &str,

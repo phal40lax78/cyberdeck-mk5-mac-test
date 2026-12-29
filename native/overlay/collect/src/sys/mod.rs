@@ -3,8 +3,8 @@
 //! a lock, raises a window or touches another process. [procs] lists the
 //! processes, [front]
 //! names the window in front and lets the host's console come forward,
-//! [mem] reads Windows' memory, [spawn] starts a PowerShell step (SPEC 3.9)
-//! and waits for it, or ends it past its time, [trash] fills the Recycle
+//! [mem] reads Windows' memory, [spawn] starts the processes the host
+//! launches (SPEC 3.9), [trash] fills the Recycle
 //! Bin and the Mac's Trash, [bin] reads whether the bin would keep a file; the small ones every area may need are here.
 
 #![allow(unsafe_code)]
@@ -129,11 +129,10 @@ pub fn is_network_drive(_letter: char) -> bool {
 }
 
 /// chatq-core's, which chatqd asks too: the console leaves a folder on any
-/// other drive to the step.
+/// other drive alone.
 pub use chatq_core::fsx::is_fixed_drive;
 
-/// [chatq_core::idle::seconds], which a PowerShell step is fed so that it
-/// compiles nothing. Off Windows None: the Mac overlay keeps no idle time.
+/// [chatq_core::idle::seconds]. Off Windows None: the Mac overlay keeps no idle time.
 #[cfg(windows)]
 pub fn idle_seconds() -> Option<f64> {
     chatq_core::idle::seconds(chatq_core::time::Flavour::Desktop)

@@ -15,8 +15,8 @@ publish = false
 [workspace]
 members = [".", "cli", "collect"]
 
-# watcher: the exe is chatqd too (main.rs). Chat Manager's package carries no
-# watcher, so its builds pass --no-default-features --features panel-only.
+# watcher: the exe is chatqd too (main.rs). Chat Manager's build passes
+# --no-default-features --features panel-only,watcher (tools/pack.ps1).
 # panel-only: the compact chat-manager.vsix's panel
 # (tools/make-chat-manager.js): Panel view alone - the state always
 # disguised, Character view's menu items, its chord and the Skin menu gone.

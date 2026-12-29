@@ -257,7 +257,7 @@ fn board_of(
 }
 
 impl Poller {
-    /// `seen` and `unseen`, judged now; None where PowerShell would throw.
+    /// `seen` and `unseen`, judged now; None where a value cannot be taken.
     pub(super) fn plan_mark(
         &mut self,
         ctx: &Ctx,
@@ -322,7 +322,7 @@ impl Phone<'_, '_> {
         };
         let head = (l.new_mode.as_str(), l.compose, l.down_per_day);
         self.send_listing(c, &mut body, head)?;
-        // the cut is kept with it, as PowerShell's cached body keeps its own
+        // the cut is kept with the cached body
         self.live.board_cache = Some((at, body));
         Ok(())
     }

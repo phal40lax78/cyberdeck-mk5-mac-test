@@ -300,7 +300,7 @@ foreach ($f in $copy) {
     Write-Host "staged $dest"
 }
 $qTo = Join-Path $to 'chatqd.exe'
-if ($curNew -or $copy -contains $q) { Write-Host "staged chatqd $v at $cur and $qTo - allow $cur outbound in the firewall once: that rule lasts across releases, and without it each reply window falls to the PowerShell watcher (TESTING.md S59 step 8)" }
+if ($curNew -or $copy -contains $q) { Write-Host "staged chatqd $v at $cur and $qTo - allow $cur outbound in the firewall once: that rule lasts across releases, and without it a firewall that blocks chatqd stops the phone's replies (TESTING.md S59 step 8)" }
 else { Write-Host "chatqd $v was already staged at $cur and $qTo" }
 $cTo = Join-Path $to $cli
 if ($stables[1].New -or $copy -contains $c) { Write-Host "staged chatq-cli $v at $($stables[1].Cur) and $cTo" }

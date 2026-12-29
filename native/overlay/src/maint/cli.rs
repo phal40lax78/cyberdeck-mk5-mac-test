@@ -6,8 +6,8 @@
 // `--yes`.
 //
 // The answer is JSON lines on stdout, the last the outcome, and an exit code:
-// 0 done, 1 refused, 6 partly done, 64 usage. 3 is never used: rust-port-spec's
-// stand-in reads 3 as "not mine".
+// 0 done, 1 refused, 6 partly done, 64 usage. 3 is never used: it meant "not
+// mine" to rust-port-spec's two-engine launcher, and stays free.
 //
 // The dispatch is here; each verb of the spec's table is parsed here when the
 // step that builds its operation lands. Step 3.1 brings `backup run`, step 4.2

@@ -225,11 +225,11 @@ impl Paths {
     pub fn fuse(&self) -> PathBuf {
         self.native_file("fuse.json")
     }
-    /// `D/native/step-<n>.in.json`: what helper step `n` is to do (SPEC 3.6)
+    /// `D/native/step-<n>.in.json`: a name a starting chatqd removes (SPEC 3.6)
     pub fn step_in(&self, n: u32) -> PathBuf {
         self.native_file(&format!("step-{n}.in.json"))
     }
-    /// `D/native/step-<n>.out.json`: what helper step `n` answered
+    /// `D/native/step-<n>.out.json`: the same, the answer's name
     pub fn step_out(&self, n: u32) -> PathBuf {
         self.native_file(&format!("step-{n}.out.json"))
     }

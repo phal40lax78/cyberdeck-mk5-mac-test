@@ -57,8 +57,8 @@ pub type EnvFn = dyn Fn(&str) -> Option<String> + Send + Sync;
 /// What a watcher's restart reads of the machine and does to it.
 #[derive(Clone)]
 pub struct Respawn {
-    /// the PowerShell chatqd is told of (`--ps`), for what it still runs
-    /// there
+    /// the PowerShell chatqd is told of (`--ps`): its edition decides how
+    /// stamps and JSON are read, and a command of the user's runs in it
     pub ps: String,
     /// `$env:NAME`
     pub env: Arc<EnvFn>,
@@ -105,7 +105,7 @@ impl Respawn {
     }
 }
 
-/// The PowerShell a watcher is told its helpers run in: pwsh on the PATH;
+/// The PowerShell a watcher is told of (`--ps`): pwsh on the PATH;
 /// else, on Windows, pwsh 7's standard install or Windows PowerShell 5.1.
 /// Elsewhere where Homebrew (Intel, then Apple silicon) and the pkg leave
 /// pwsh, else the bare name: a host started with a short PATH finds neither
@@ -157,7 +157,7 @@ fn dlog(env: &ActEnv, text: &str) {
 }
 
 /// The decision (SPEC 4.2): the loader's version and the binary to start, or
-/// why none. Every strike it finds is logged, as the step logs it. Asked
+/// why none. Every strike it finds is logged. Asked
 /// again after a strike it found, unless that blew the fuse: there is nothing
 /// else to start, and the second look finds the strike already counted.
 fn decide(env: &ActEnv, script: &str) -> Result<(String, String), String> {

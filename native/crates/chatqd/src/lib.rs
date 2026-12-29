@@ -91,13 +91,14 @@ pub fn wants(exe: &std::path::Path, first: Option<&str>) -> bool {
 }
 
 /// The whole program, on this process's own arguments.
+// Deferred: DEFERRED.md "Live-chat approvals on a Mac"
 pub fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("version") => version(&args[1..]),
         Some("watch") => match watch::Args::parse(&args[1..]) {
             Some(a) => {
-                // PowerShell's nohup start gives it none on a Mac
+                // a start by nohup alone gives it none on a Mac
                 sys::own_session();
                 watch::run(a)
             }

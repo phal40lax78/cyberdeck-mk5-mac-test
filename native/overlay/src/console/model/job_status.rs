@@ -174,7 +174,7 @@ fn run_carry(job: &Value) -> String {
 
 /// `-match '^(\d|[A-Z][a-z]{2} \d)'`: an ETA that is a time, which "sends"
 /// goes before. PowerShell matches without case, so "abc 5" is one; `\d` is
-/// any Unicode digit in both engines.
+/// any Unicode digit, as in .NET.
 fn eta_is_a_time(eta: &str) -> bool {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"^(\d|[A-Za-z]{3} \d)").unwrap())

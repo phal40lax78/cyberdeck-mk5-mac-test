@@ -12,7 +12,7 @@
 //
 // Over the list the box has one line of its own, the [Head]: what the job is
 // and where it stands, and its bin, which cancels a run and removes any other
-// job. Requeue goes through the step
+// job. Requeue goes through the act
 // `console-job` (send.rs), and the choices of a waiting job are lines of this
 // list, a dropdown each: When, its place in the queue, then Mode and Model, or
 // a Codex job's Sandbox (K46). The text box and its buttons are not lines: a
@@ -397,7 +397,7 @@ pub(super) fn btn(label: &str, id: String, tip: &str) -> Btn {
     }
 }
 
-/// A button of the step `console-job` (K42, K44, K45): its id is
+/// A button of the act `console-job` (K42, K44, K45): its id is
 /// `jobact:<what>:<job id>`.
 fn step_btn(label: &str, what: &str, id: &str, tip: &str) -> Btn {
     btn(label, format!("jobact:{what}:{id}"), tip)

@@ -764,7 +764,7 @@ impl Shell {
     /// What a queued Send leaves of the window, at its
     /// end: the new chat's folder kept (10), the
     /// form emptied and closed, its job picked in the queue so the details
-    /// show it, the draft saved. WPF's Send ends inside the click; a step's
+    /// show it, the draft saved. WPF's Send ends inside the click; this one
     /// ends later, so a form typed in meanwhile stays open as it is.
     fn send_tail(&self, took: Option<String>, o: &Outcome) {
         self.keep_folder(&s(&o.job, "cwd"));
@@ -1946,7 +1946,7 @@ mod tests {
                         want["prompt"],
                         "{name} ({fl:?}): the prompt"
                     );
-                    // the words and the job the step answers with
+                    // the words and the job the vector answers with
                     let files: Vec<&str> = want["files"]
                         .as_array()
                         .into_iter()
@@ -2006,7 +2006,7 @@ mod tests {
     }
 
     /// A stage whose home is the folder a relative path is made absolute
-    /// against, as the step's is the user's home.
+    /// against.
     fn new_stage(name: &str) -> (Stage, Env) {
         let st = stage(name);
         let env = Env {

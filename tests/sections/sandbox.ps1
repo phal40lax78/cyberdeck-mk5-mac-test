@@ -42,8 +42,7 @@ $env:CHATQ_CODEX = Join-Path $here 'fake-claude.cmd'
 # agy is never found on the PATH or in ~/.gemini/bin here: this fake or none
 $env:CHATQ_ANTIGRAVITY = Join-Path $here 'fake-claude.cmd'
 $env:CHATQ_WATCHER = '1'      # no auto-start from the load below
-# all 25 parts, the overlay's own among them, which a shell's load leaves
-# out - for this run and every child it starts
+# every part at once, where a shell's load takes shell.ps1 alone - for this run and every child it starts
 $env:CHATQ_ALLPARTS = '1'
 # gh's login is this machine's, whatever the sandbox: no run - child
 # processes included - ever reaches it

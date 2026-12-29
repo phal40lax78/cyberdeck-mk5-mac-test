@@ -1,7 +1,7 @@
 //! The watcher's run state `$W` and its file, data/state.json: saved, and read
-//! back after a handoff, which either engine could hand to the other. `$W` and
-//! the shared caches also cross to and from a helper step, and into
-//! D/native/handoff.json, as `w` (SPEC 3.6 "The `w` encoding").
+//! back after a handoff, from one watcher to the next. `$W` and the shared
+//! caches also have the form `w` (SPEC 3.6 "The `w` encoding"), which the
+//! run's journal keeps.
 
 use crate::json::{self, ieq};
 use crate::time::{Flavour, Instant, Zone, parse_stamp_in, stamp_utc};
@@ -54,13 +54,13 @@ pub struct WatchState {
     pub probe_fails: Pairs,
     /// `$W.scannedAt`: lane → Date or null
     pub scanned_at: Pairs,
-    /// `w.caches` as a step sent them, carried without reading but through
+    /// `w.caches` as they were read, carried without reading but through
     /// the accessors below: each name of [CACHES] with its `w` value
     pub caches: Map<String, Value>,
     /// `w`'s `blocked`, `outage` and `authAlerted` as [from_w](Self::from_w)
     /// read them
     pub wire: Wire,
-    /// the keys PowerShell holds cleared: a lane's pair stays, null or false
+    /// the keys held cleared: a lane's pair stays, null or false
     pub cleared: Cleared,
 }
 
@@ -70,7 +70,7 @@ pub struct WatchState {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Pairs(pub Vec<(String, Value)>);
 
-/// `w`'s entry maps as a step sent them. [to_w](WatchState::to_w) sends each
+/// `w`'s entry maps as they were read. [to_w](WatchState::to_w) sends each
 /// back as it came while chatqd's typed list still says what it said, so an
 /// entry's `_type`, its field spelling, an absent field, a null entry and a
 /// field chatqd does not name all survive. Of a list chatqd changed, an
@@ -82,7 +82,7 @@ pub struct Wire {
     auth_alerted: Pairs,
 }
 
-/// The keys of `blocked`, `outage` and `authAlerted` that PowerShell holds
+/// The keys of `blocked`, `outage` and `authAlerted` that are held
 /// cleared, in the spelling the pair has. A clear never removes a pair there:
 /// `$W.blocked[$lane] = $null`, `$W.authAlerted[$lane] = $false`. The typed
 /// lists have no slot for one, so the keys wait here, and
@@ -534,7 +534,7 @@ impl WatchState {
             .expect("a Value with string keys always serialises")
     }
 
-    /// `w` for a step's `In` (SPEC 3.6): the eleven native-owned keys, then
+    /// `w` (SPEC 3.6): the eleven native-owned keys, then
     /// `caches` with all eleven, a cache never sent being an empty map or a null
     /// Date, as the parts declare it at load.
     pub fn to_w(&self) -> Value {
@@ -591,8 +591,8 @@ impl WatchState {
         })
     }
 
-    /// A step's `Out.w`: None unless it holds every key of the schema in its
-    /// shape, which makes the answer a bad one. Dates inside entries and maps
+    /// `w` read back: None unless it holds every key of the schema in its
+    /// shape. Dates inside entries and maps
     /// are not checked: a value that is no Date is carried, and names no time.
     pub fn from_w(w: &Value) -> Option<WatchState> {
         let m = w.as_object()?;
@@ -1297,7 +1297,7 @@ mod tests {
         assert_eq!(w["authAlerted"], json!([{"k": "claude", "v": false}]));
         let f = s.to_json(1, "0.0.1", Utc::now(), &[], 1);
         assert_eq!(f["authAlerted"], json!([]));
-        // a native clear, here and back through a step
+        // a clear, to `w` and back
         same(&WatchState::from_w(&w).unwrap().to_w(), &w);
     }
 

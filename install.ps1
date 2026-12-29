@@ -184,7 +184,7 @@ if ($env:OS -eq 'Windows_NT') {
                 catch { Write-Host "  could not replace bin\current\$target\$name.exe: $($_.Exception.Message)" -ForegroundColor DarkGray }
             }
             catch {
-                Write-Host "  $(if ([IO.File]::Exists("$Root\bin\$v\$target\$name.exe")) { "$name.exe $v not downloaded again - the one already here stays" } elseif ($name -eq 'chatqd') { 'watcher unavailable - nothing queued is sent until it is installed' } elseif ($name -eq 'chatq-cli') { 'chatq-cli unavailable - chatqlog, chatrun, chatruns, chatconsole and chatusage will say it is missing' } else { 'overlay unavailable - there is no panel until it is installed' })" -ForegroundColor Yellow
+                Write-Host "  $(if ([IO.File]::Exists("$Root\bin\$v\$target\$name.exe")) { "$name.exe $v not downloaded again - the one already here stays" } elseif ($name -eq 'chatqd') { 'watcher unavailable - nothing queued is sent until it is installed' } elseif ($name -eq 'chatq-cli') { 'chatq-cli unavailable - every command will say it is missing' } else { 'overlay unavailable - there is no panel until it is installed' })" -ForegroundColor Yellow
                 Write-Host "    $($_.Exception.Message)" -ForegroundColor DarkGray
                 Write-Host '    run the installer again to try again' -ForegroundColor DarkGray
             }

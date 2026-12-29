@@ -14,7 +14,7 @@
 //! judged here only for the provider and a chat that is gone, decided and
 //! done by `--chat-act`, and never tried a second time - an exe that dies is
 //! answered from what is on disk. A message the save refuses is answered in
-//! PowerShell's words ([Phone::turned]).
+//! the save's words ([Phone::turned]).
 
 use super::boardlist::{ListPlan, Listing};
 use super::looping::lanes_of;
@@ -340,7 +340,7 @@ impl Poller {
 }
 
 impl Poller {
-    /// `open`, judged now: PowerShell's two refusals, then this PC's own,
+    /// `open`, judged now: the two refusals of the job itself, then this PC's,
     /// with the reason: not Windows, the release's exe is not there, or the
     /// chat's registry or the process table cannot be read (the chip would
     /// then have nothing to judge by).

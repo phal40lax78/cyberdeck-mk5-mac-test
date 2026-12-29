@@ -2,11 +2,11 @@
 //! (native/SPEC.md, "The phone verb"): the setup window's four ops that are
 //! not pairing.
 //! The request is one JSON object on stdin; the answer is one line of JSON,
-//! the window's envelope. Exit 2 is PowerShell's to do it, said before the
-//! first write or send; after one, nothing is handed back.
+//! the window's envelope. Exit 2 is not done here, said before the
+//! first write or send; after one, it is never said.
 //!
 //! The keys, the token, the topic and the command are secrets: in no log, no
-//! answer (read's `form.command` as PowerShell hands it) and no `Debug`.
+//! answer (but read's `form.command`) and no `Debug`.
 
 use crate::USAGE;
 use crate::VERSION;
@@ -45,9 +45,9 @@ use std::time::Duration;
 const FORMAT: &str = "1";
 
 const DONE: u8 = 0;
-/// Refused, as PowerShell would refuse it.
+/// Refused, in words.
 const SAID: u8 = 1;
-/// PowerShell is to do it; nothing was written or sent.
+/// Not done here; nothing was written or sent.
 const STEP: u8 = 2;
 /// Another format: nothing was written.
 const OTHER: u8 = 3;
@@ -169,7 +169,7 @@ impl Answer {
     }
 }
 
-/// PowerShell is to do it.
+/// Not done here: exit 2.
 struct Theirs;
 
 pub fn run(args: &[String]) -> ExitCode {
@@ -240,7 +240,7 @@ fn answer(args: &[String], stdin: &mut dyn Read, seams: &Seams) -> (u8, Option<S
     (exit, Some(out.line()))
 }
 
-/// `{ form, reply }` as it stands, or PowerShell's.
+/// `{ form, reply }` as it stands, or [Theirs].
 fn payload(paths: &Paths, fl: Flavour, culture: &Culture) -> Result<Value, Theirs> {
     phonesetup::read(paths, fl, Zone::Local, Utc::now(), culture).map_err(|_| Theirs)
 }
@@ -281,8 +281,8 @@ fn save(req: &Request, paths: &Paths, culture: &Culture, seams: &Seams) -> Resul
         "next",
         json!({"pair": false, "ask": null, "askHeld": false}),
     );
-    // said before any decline too: PowerShell reads such a file as empty, and
-    // its save would write a new one over it
+    // said before any decline too: such a file reads as empty, and a save
+    // would write a new one over it
     let broken = |mut out: Answer| {
         out.refuse("refused", UNREADABLE);
         out.set("messages", json!([]));
@@ -306,7 +306,7 @@ fn save(req: &Request, paths: &Paths, culture: &Culture, seams: &Seams) -> Resul
     }
     // Codex's and Copilot CLI's hook files are read and edited in memory
     // before config.json is written: a file in doubt leaves the whole save,
-    // and nothing written, to PowerShell
+    // and nothing written
     let tick = match plan.changes.permit_chats {
         Some(on) => Some(Tick::plan(paths, fl, on)?),
         None => None,
@@ -330,14 +330,14 @@ fn save(req: &Request, paths: &Paths, culture: &Culture, seams: &Seams) -> Resul
             }
         }
     }
-    // from here on nothing is handed back
+    // from here on exit 2 is never said
     if let Some(e) = edited {
         match after(paths, fl, culture, seams, &e.due, tick.as_ref()) {
             Ok(warn) => {
                 let warn = warn.or(e.warn);
                 out.set("warn", warn.as_ref().map_or(Value::Null, yellow));
             }
-            // PowerShell's save throws here, and nothing after it is done
+            // the save failed here, and nothing after it is done
             Err(why) => {
                 out.refuse("refused", &why);
                 out.set("messages", json!([]));
@@ -581,8 +581,8 @@ fn ask(req: &Request, paths: &Paths) -> Result<Answer, Theirs> {
     Ok(out)
 }
 
-/// What a save leaves to do, in PowerShell's order. The last Yellow line of
-/// it, if any; the Err is what PowerShell's save would have thrown.
+/// What a save leaves to do, in order. The last Yellow line of it, if any;
+/// the Err is why it stopped.
 fn after(
     paths: &Paths,
     fl: Flavour,
@@ -602,7 +602,7 @@ fn after(
             warn = Some(phonesave::held_not_sent(&scrub(&why)));
         }
         // `tick` is there when the form ticked or cleared it, `due` when
-        // that changes something: PowerShell reads the hook files either way
+        // that changes something: the hook files are read either way
         if let Some(tick) = tick {
             let mut said = Vec::new();
             if let Some(on) = due.permit_chats {
@@ -693,7 +693,7 @@ fn devices(req: &Request, paths: &Paths, seams: &Seams) -> Result<Answer, Theirs
     }
     let body = match ask_join(&joindevices::list_url(&key), seams) {
         Ok(body) => body,
-        // a firewall refused this exe the connect, which lets PowerShell out
+        // a firewall refused this exe the connect: exit 2
         Err(Fail::Forbidden) => return Err(Theirs),
         Err(fail) => {
             let code = if fail == Fail::Timeout {

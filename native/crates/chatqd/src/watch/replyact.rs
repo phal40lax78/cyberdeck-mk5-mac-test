@@ -218,8 +218,8 @@ impl Phone<'_, '_> {
         entry: &AlertEntry,
         lanes: &[(String, board::Block)],
     ) -> Result<(), String> {
-        // what the push is about, read before anything closes, as PowerShell
-        // holds the alert's job from before its report
+        // what the push is about, read before anything closes, so the alert's
+        // job is the one from before its report
         let about = self
             .find(entry)
             .or_else(|| acts::about_live(false, entry, false).then(|| acts::live_job(entry)));
@@ -314,7 +314,7 @@ impl Phone<'_, '_> {
         jobs::find_exact(&all, id).cloned()
     }
 
-    /// One act: what the push says. Err is where PowerShell's would throw.
+    /// One act: what the push says. Err where it cannot be carried out.
     fn run(&mut self, w: &mut WatchState, t: &Taken) -> Result<String, String> {
         let (fl, zone, now) = (self.live.ctx.fl, Zone::Local, Utc::now());
         let entry = &t.entry;

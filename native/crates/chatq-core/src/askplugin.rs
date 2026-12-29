@@ -195,6 +195,7 @@ impl Want {
 
 /// What is wanted, of the config, `saver` the setting
 /// ([saver_on]). Approvals nobody set are wanted once a phone is paired.
+// Deferred: DEFERRED.md "Live-chat approvals on a Mac"
 pub fn wanted(cfg: &Value, saver: bool, fl: Flavour) -> Want {
     let a = ask_config(cfg, fl);
     Want {

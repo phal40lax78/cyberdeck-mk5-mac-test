@@ -195,12 +195,12 @@ pub fn launch(
     }
 }
 
-/// A helper step's process (SPEC 3.6), its handle kept for the exit code.
-/// Not in a job object, so it outlives chatqd as a PS watcher's run does.
+/// A child chatqd waits for, its handle kept for the exit code. Not in a job
+/// object, so it outlives chatqd.
 pub struct Waited(HANDLE);
 
-/// Starts a helper step: `exe args` in `cwd` with its own hidden console,
-/// the PS watcher's own window (SPEC 3.6 "Window"). Not [launch], whose
+/// Starts a child to be waited for (a run's `--cancel`): `exe args` in `cwd`
+/// with its own hidden console (SPEC 3.6 "Window"). Not [launch], whose
 /// suspend-and-ack belongs to watcher launches.
 pub fn spawn_waited(exe: &str, args: &[String], cwd: &str) -> io::Result<Waited> {
     let pi = create(exe, args, cwd, PROCESS_CREATION_FLAGS(0), true)?;
@@ -209,7 +209,7 @@ pub fn spawn_waited(exe: &str, args: &[String], cwd: &str) -> io::Result<Waited>
 }
 
 impl Waited {
-    /// Waits up to `timeout` for the step to end: its exit code as .NET's
+    /// Waits up to `timeout` for the child to end: its exit code as .NET's
     /// `ExitCode` reads it, or None while it still runs.
     pub fn wait(&mut self, timeout: Duration) -> Option<i32> {
         wait_on(self.0, timeout)

@@ -184,8 +184,7 @@ logs one line for all of them, `skin <id>: unknown moods skipped: <ids>`.
   over `tray`: a PNG, square, with alpha, at most 1024x1024 and 8 MiB
   (8,388,608 bytes) on disk. One that breaks a rule is passed over for
   the crop, with one log line, `skin <id>: stills/tray.png: <rule>; the
-  tray's still is its crop` (the WPF panel's says `the icon is its
-  crop`); it never stops the pack loading. With neither, the engine cuts
+  tray's still is its crop`; it never stops the pack loading. With neither, the engine cuts
   frame 0 of `ready` (`idle` without one). The default skin writes both: `tray`, the star's core,
   and `stills/tray.png`, the shard, which is what its tray shows.
 - `device`: how the desk device shows the character, `{ "crop": [x, y, w, h] }`
@@ -452,8 +451,7 @@ fills with its own words but does not extend:
 | `tokens` | in this order, each only when it has its data: `today` (a turn today); one of `week_up` or `week_down` (last week had tokens and this week is 5% or more above or below it), `week_level` (under 5%) or `week` (no tokens last week); `saved` (the week's cache saving is above 0); `hour`; `project`; `model`; `month` (the week's cost is above 0); `none` for no `header.tokens` or no turn this week | `today` `week` `week_up` `week_down` `week_level`: `tokens` `turns`, and for the three week-against-last kinds `last` and `change` (whole percent, cut not rounded), and `cost` where the period's cost is said. `saved`: `saved`, `cost` (the week's, where said). `hour`: `hour` (`14:00`, the local hour with the most tokens this week). `project`: `project`, `share` (percent of the week's tokens). `model`: `model` (`claude-opus-4-5` is said `Opus 4.5`; an id of another shape as it is), `share`. `month`: `cost` (the week's cost times 30/7). Counts are said as `912`, `45k`, `1.2M`, `3.4B` |
 
 The `tokens` figures come from the Rust host's `header.tokens`, summed from
-the chats' transcripts off the panel's thread; the PowerShell host never
-writes it, and until the first sum is in it is absent, so the node says its
+the chats' transcripts off the panel's thread; until the first sum is in it is absent, so the node says its
 `none` line. A `cost` or `saved` is Anthropic's list price for the same
 tokens, a comparison and never the user's bill (a plan is a flat fee), so
 word every line that carries one that way ("at list price"). Give each kind
@@ -596,9 +594,7 @@ what the user just did and must not vanish.
   Panel view since `unmaskAt`, and go at the next save. Never greyed. A
   Skin pick meanwhile is that pick in Character view, no line; the pack
   gone by the time Character view comes back is the missing case below,
-  its id kept as `skin`. The WPF panel's tray takes the built-in face in
-  Panel view
-  (Get-ChatOverlayWornSkin), read at its start.
+  its id kept as `skin`.
 - Missing or broken: the saved id not found, a manifest that fails
   validation, or an atlas that fails to decode. The overlay falls back to the
   built-in default and logs one line, `skin <id>: <reason>; using default`,
@@ -941,15 +937,10 @@ Four pieces, each pure where it can be and tested with vectors in
    ([trayicon.tray_png](../native/overlay/src/trayicon.rs)) where it
    ships one that passes, else its `tray` crop
    ([trayicon.still](../native/overlay/src/trayicon.rs)); with no
-   `tray`, `ready` frame 0 (`idle`'s without a `ready`) cut to its centred square. Since 0.11.8 the
-   WPF panel takes the same still
-   (`Get-ChatSkinStill` (src/overlay-windows.ps1, gone at C5)) for its tray and
-   window icons, from the `skin` in `overlay-state.json` as it starts (it
-   has no Skin menu); the default, a pack missing or broken, or an id
-   not `[a-z0-9-]+`, gives the built-in icon - the shard, which
-   `skins/tools/make_icon.py` wrote into `src/icon.ps1` and
-   writes into `skins/default/stills/tray.png` - a failure
-   in one line of `overlay.log`.
+   `tray`, `ready` frame 0 (`idle`'s without a `ready`) cut to its centred square.
+   The built-in's still is the shard, which `skins/tools/make_icon.py` writes
+   into `skins/default/stills/tray.png`; a failure is one line in
+   `overlay.log`.
 3. **Mood switch**: `moodNow` as the prototype orders it, then `moodFor`
    with the pack's moodmap, then the fallback hop for a missing face. The
    true mood stays the true one (hover card, header); the face is what
@@ -978,8 +969,7 @@ Four pieces, each pure where it can be and tested with vectors in
 4. **Line picker**: given an event id and mode, the pool (bank, `extra` by
    label, fail kind, roast tier), the shuffle bag per pool, slot fill, the
    `maxChars` cut, and the mood of the line. Missing section: `None`.
-   Built at 0.11.9 for the native panel (the WPF panel says no skin
-   lines). [events::Watch](../native/overlay/src/events.rs) reads the
+   Built at 0.11.9 for the native panel. [events::Watch](../native/overlay/src/events.rs) reads the
    events from each snapshot against the last - the prototype's skWatch
    for what `overlay.json` says, a cut-off row's `stop` telling a limit,
    a 529 and a VS Code end apart; the first snapshot is a baseline, and a
@@ -1047,8 +1037,8 @@ Four pieces, each pure where it can be and tested with vectors in
    `{project}` its folder. Only a task whose tile stays is spoken of: not
    one stopped, nor one that passed in under 2 seconds or with another
    queued behind it. A pack without the two says nothing.
-   The token events come from the Rust host's `header.tokens` (the
-   PowerShell host never writes it; the first snapshot, and the first
+   The token events come from the Rust host's `header.tokens` (the first
+   snapshot, and the first
    that has it, only set the memory):
    `tokfirst` (the local day's first counted turn, once a day; `{tokens_week}`
    and `{cost_week}`, and `{last}` `{change}` `{trend}` - `up 12%`, `down 8%`
@@ -1084,7 +1074,7 @@ Acceptance:
   `skin-moodfor.json` (text, base, lock, expected), `skin-pick.json`
   (event, mode, bag state, slots, expected text and mood; a seed for
   the dice and a fixed UTC clock), and `skin-zip.json` (a zip built from
-  entries, and the outcome of importing it), in `native/vectors/`. No PowerShell loads a skin, so none makes them: they
+  entries, and the outcome of importing it), in `native/vectors/`. They
   are written by hand, as `launch.json` is (`NvHandMade` in
   `tests/vectors/common.ps1`), and only `cargo test` in `native/overlay/`
   runs them. Synthetic packs only, never a real pack's.

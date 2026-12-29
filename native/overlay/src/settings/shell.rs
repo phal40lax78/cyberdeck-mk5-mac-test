@@ -50,8 +50,8 @@ use crate::{cmdline, open, vstheme, win32};
 
 mod drive;
 
-/// How long `window.up` is tried for and how often (3.3): PowerShell opens it
-/// ten times a second, and a look that lands on the instant the window takes
+/// How long `window.up` is tried for and how often (3.3): a looker may open
+/// it ten times a second, and a look that lands on the instant the window takes
 /// it must not read as another window.
 const UP_TRIES: u32 = 20;
 const UP_EVERY: Duration = Duration::from_millis(50);

@@ -126,7 +126,7 @@ pub const LOOK_HOLD: u32 = 32;
 /// Usage's files are looked at every 30 s by each side at its own phase,
 /// up to 15 passes apart, and PowerShell's snapshot is saved a pass or two
 /// after its read: 20 passes, 40 s. (A new rollout is listed every 5
-/// minutes, which no hold covers: FUTURE_WORK.md.) The watcher's word is
+/// minutes, which no hold covers.) The watcher's word is
 /// asked every 10 s by each side at its own phase ([crate::watch]): 10
 /// passes, 20 s.
 pub const HOLDS: &[(&str, u32)] = &[

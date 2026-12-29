@@ -4,7 +4,7 @@
 //! flows are [chatq_send::pairing]'s. The request is one JSON object on stdin;
 //! the answer is one line of JSON, the window's envelope. A start cuts off the
 //! phone paired before and sends a push, so it is never run twice, and the
-//! exit code says whether PowerShell may do it instead.
+//! exit code says whether anything was written.
 //!
 //! The pairing link, the reply topic and the keys are secrets: in nothing
 //! written here and nothing answered.
@@ -33,9 +33,9 @@ use std::time::Duration;
 pub const FORMAT: &str = "1";
 
 const DONE: u8 = 0;
-/// Refused, as PowerShell would refuse it.
+/// Refused, in words.
 const SAID: u8 = 1;
-/// PowerShell is to do it; nothing was written.
+/// Not done here; nothing was written.
 const STEP: u8 = 2;
 /// Another format: nothing was written.
 const OTHER: u8 = 3;

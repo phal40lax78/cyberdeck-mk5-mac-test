@@ -70,8 +70,7 @@ impl ListState {
     }
 
     /// Whether the sync's thread is at work: not for one that has gone on
-    /// past [SYNC_MAX] (a hung drive), which is given up on, as the step it
-    /// replaces was killed there. The thread cannot be stopped; its late
+    /// past [SYNC_MAX] (a hung drive), which is given up on. The thread cannot be stopped; its late
     /// word is ignored ([Shell::sync_done]).
     pub fn syncing(&self) -> bool {
         self.sync_began.is_some_and(|t| t.elapsed() < SYNC_MAX)
@@ -288,7 +287,7 @@ impl Shell {
     // ---- K51: the index ----------------------------------------------------
 
     /// The index looked at: read
-    /// again when its file's stamp is not the pool's, a sync step that ran
+    /// again when its file's stamp is not the pool's, a sync that ran
     /// seen to its end, and one started when the file is old.
     fn index_tick(&self) {
         let file = index::file(&self.paths);
@@ -378,11 +377,8 @@ impl Shell {
     /// The index brought up to date on a thread of its own: [chat_index::sync] for
     /// Claude's and Codex's chats, writing the file as the Windows PowerShell
     /// 5.1 edition does (its `When` strings are the ones the pool reads). The
-    /// other two homes are for its tombstone step alone. The file it wrote is
+    /// other two homes are for its tombstones alone. The file it wrote is
     /// found by the next pass's stamp.
-    ///
-    /// Deferred: DEFERRED.md "The console's index sync in PowerShell" (the
-    /// shell keeps a PowerShell writer beside this one)
     fn sync_start(&self, now: Instant) {
         let mut st = self.list.borrow_mut();
         st.sync_at = Some(now);
@@ -486,8 +482,8 @@ impl Shell {
     }
 }
 
-/// Windows PowerShell 5.1, the edition the steps run in (the delete's, the
-/// send's).
+/// Windows PowerShell 5.1, the `--ps` a watcher started by the console's
+/// Send is told.
 pub(super) fn powershell_51() -> String {
     let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
     std::path::Path::new(&root)

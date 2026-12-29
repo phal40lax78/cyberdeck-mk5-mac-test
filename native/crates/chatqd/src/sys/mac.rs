@@ -107,7 +107,7 @@ pub fn launch(
 }
 
 /// SPEC 2.7: a session of this process's own, so a terminal's Ctrl+C does not
-/// reach a watcher PowerShell started with nohup alone. Refused to a group
+/// reach a watcher started with nohup alone. Refused to a group
 /// leader, as to one [launch] already gave a session, which changes nothing.
 // Deferred: DEFERRED.md "The Mac's process groups, never run in a terminal"
 pub fn own_session() {
@@ -115,10 +115,11 @@ pub fn own_session() {
     unsafe { libc::setsid() };
 }
 
-/// A helper step's process (SPEC 3.6).
+/// A child chatqd waits for.
 pub struct Waited(Child);
 
-/// Starts a helper step: `exe args` in `cwd`, stdio on null. Not [launch],
+/// Starts a child to be waited for (a run's `--cancel`): `exe args` in `cwd`,
+/// stdio on null. Not [launch],
 /// which truncates D/logs/watcher.out and .err for watcher launches only.
 pub fn spawn_waited(exe: &str, args: &[String], cwd: &str) -> io::Result<Waited> {
     Command::new(exe)
@@ -132,7 +133,7 @@ pub fn spawn_waited(exe: &str, args: &[String], cwd: &str) -> io::Result<Waited>
 }
 
 impl Waited {
-    /// Waits up to `timeout` for the step to end: its exit code as .NET's
+    /// Waits up to `timeout` for the child to end: its exit code as .NET's
     /// `ExitCode` reads it (128 + the signal for a killed one), or None
     /// while it still runs.
     pub fn wait(&mut self, timeout: Duration) -> Option<i32> {

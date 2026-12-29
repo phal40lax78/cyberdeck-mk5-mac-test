@@ -649,7 +649,7 @@ impl Shell {
         self.run_waiting();
     }
 
-    /// The lines that came while the dialog was up, a Send step ran or a
+    /// The lines that came while the dialog was up, a Send ran or a
     /// native write was on its thread, run in order once none is.
     pub(super) fn run_waiting(&self) {
         if self.dialog_up() || self.send.borrow().holds_back() {
@@ -696,8 +696,8 @@ impl Shell {
     }
 
     /// Back (a `back` line, or Alt+F4 with nobody to ask): at once, or
-    /// once the dialog is closed (4.6). A Send step that runs holds it too:
-    /// WPF's Send ends inside the click, and a console gone before the step's
+    /// once the dialog is closed (4.6). A Send that runs holds it too:
+    /// WPF's Send ends inside the click, and a console gone before this one's
     /// answer would leave the prompt in the draft of a job already made. So
     /// does a job button's native write, which the end would cut off on its
     /// thread.

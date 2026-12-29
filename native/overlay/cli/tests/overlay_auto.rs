@@ -329,7 +329,7 @@ fn a_macs_launcher_starts_at_home_and_only_0_and_5_are_a_start() {
         "echo \"$*\" >\"$HOME/args\"",
         "pwd -P >\"$HOME/cwd\"",
         "echo \"${CHATQ_OVERLAY-unset}\" >\"$HOME/mark\"",
-        "echo noise of the launcher's",
+        "echo noise of its own",
         "code=$(cat \"$HOME/code\")",
         "[ \"$code\" = stay ] && { sleep 3; exit 0; }",
         "exit \"$code\"",

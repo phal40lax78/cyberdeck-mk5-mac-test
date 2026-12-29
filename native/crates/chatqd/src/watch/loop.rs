@@ -1,10 +1,7 @@
 //! The watch loop as chatqd runs it (SPEC 7): the control flow, the gates, the
-//! board and the reply poll native, each piece of PowerShell work a helper
-//! step (SPEC 3.6). An open reply window is
-//! listened to here; only a panic, or the system refusing chatqd its
-//! connect, hands over to the PS watcher. Every input
-//! from outside and every effect goes through [Host], so a replay can stand
-//! in for the files, the clock and the steps.
+//! board and the reply poll. An open reply window is listened to here. Every
+//! input from outside and every effect goes through [Host], so a replay can
+//! stand in for the files and the clock.
 
 use super::lane::LiveLane;
 use super::panelexe;
@@ -90,7 +87,7 @@ pub(super) const DOT: char = '\u{00B7}';
 pub trait Host {
     /// `Get-Date`
     fn now(&mut self) -> Instant;
-    /// how the PowerShell chatqd stands in for reads a stamp
+    /// how a zoneless stamp is read ([Ctx::fl](super::Ctx))
     fn flavour(&self) -> Flavour;
     /// the `panic` seam (SPEC 6.5): the first pass panics
     fn panic_seam(&self) -> bool {
@@ -194,7 +191,7 @@ pub trait Host {
     /// The auto scan, native
     /// (docs/m7-spec.md 5.4): the scan for the chats a limit cut off, which
     /// queues a continue for each that passes its checks. Never fails: it
-    /// logs. No step, and so no W.
+    /// logs. It takes no W.
     fn auto_scan(&mut self);
     /// The stray sweep, native (docs/m7-spec.md
     /// 3.3), and the log line the loop writes after it. Never fails.
@@ -224,7 +221,7 @@ pub trait Host {
     /// the spawn, a job the lane let through. Some is the key of its cell,
     /// which the host holds and the loop drives;
     /// None where the run ended inside, its W saved and the board
-    /// written. No step runs a job.
+    /// written.
     fn start_run(&mut self, w: &mut WatchState, pick: &Pick) -> Option<RunKey>;
     /// The next event of any run's reader, waiting up to `wait`
     fn event(&mut self, wait: Duration) -> Option<Ev>;
@@ -259,7 +256,7 @@ pub trait Host {
     /// as the loop starts
     fn repair(&mut self) {}
     /// [probe::find_cli]: the CLI a run of `provider` starts, its version
-    /// read into `versions`. No step, and so no W.
+    /// read into `versions`. It takes no W.
     fn find_cli(&mut self, provider: &str, versions: &mut Versions) -> ExeFound;
     /// [permittick::tick] of a run whose gate opened: whether a request of
     /// it is open. Without the job's file nothing is looked at.
@@ -273,7 +270,7 @@ pub trait Host {
     /// the job as the caller read it from disk, `tag` its `#<seq>` (the
     /// job named in the alerts' log lines). True when it ran;
     /// a panic in the crate is caught, logged `#<seq>: the alerts did not
-    /// go: <why>` and false. No step, and so no W.
+    /// go: <why>` and false. It takes no W.
     fn send_alerts(&mut self, alerts: &[PreAlert], job: Option<&Value>, tag: &str) -> bool;
     /// The held summary, not forced, the
     /// carry (when it was last tried) taken from `w` and given back to it.
@@ -307,18 +304,17 @@ pub trait Host {
     fn dlog(&mut self, text: &str);
 }
 
-/// The host of a real run: the files under the tool's root, the clock and
-/// real steps.
+/// The host of a real run: the files under the tool's root and the clock.
 pub struct Live<'a> {
     pub(super) ctx: &'a Ctx,
     awake: KeepAwake,
     poller: reply::Poller,
     /// what the probe keeps from one confirm to the next
     pub(super) memo: Memo,
-    /// the loop's passes begun, which a step's record names
+    /// the loop's passes begun
     pass: u32,
     /// The ids of the runs going, in start order, for state.json's `runs`.
-    /// Not in W: every step's answer replaces W whole
+    /// Not in W
     /// Empty whenever no run is.
     pub(super) runs: Vec<String>,
     /// The N in force, for state.json's `slots`
@@ -335,12 +331,11 @@ pub struct Live<'a> {
     /// `parallel` in config.json was not a whole number, and chatqd.log said so
     parallel_said: bool,
     handover: spawn::Handover,
-    /// run in a console (`chatqrun -Foreground`): no handover, as
-    /// PowerShell's foreground loop takes none
+    /// run in a console (`chatqrun -Foreground`): no handover
     pub(super) foreground: bool,
     /// `$W.CutCache`: what the auto scan has read of each transcript, kept
-    /// for chatqd's life (docs/m7-spec.md 5.4; a handoff starts the PS
-    /// watcher's empty). Not in W, which no step carries it in any more.
+    /// for chatqd's life (docs/m7-spec.md 5.4). Not in W, so a handoff starts
+    /// the next watcher's empty.
     cut_cache: CiMap<CutEntry>,
     /// The `not queued` lines the scan has said
     auto_said: Said,
@@ -501,7 +496,7 @@ impl Live<'_> {
         match self.sending(tag, Some(w), |sender, carry| {
             sender.send(carry, alert).reply_skipped
         }) {
-            // PowerShell logs no reason for a missing link
+            // chatqd.log alone says why a link is missing
             Ok(Some(why)) => self.ctx.dlog(&format!("{who}no reply link - {why}")),
             Ok(None) => {}
             Err(why) => self.ctx.dlog(&format!("{who}the alert did not go: {why}")),
@@ -644,7 +639,7 @@ fn auto_env_in(ctx: &Ctx, claude_home: PathBuf, home: PathBuf) -> AutoEnv {
 
 /// The stray sweep's lines: watcher.log's line of what
 /// the sweep took, and chatqd.log's
-/// `stray sweep stopped: <why>`, which PowerShell has no word for.
+/// `stray sweep stopped: <why>`.
 fn stray_lines(ctx: &Ctx, s: &stray::Sweep) {
     if !s.removed.is_empty() {
         let n = s.removed.len();
@@ -697,8 +692,7 @@ pub(super) fn holds_of(p: &Paths, jobs: &[Value], now: Instant, fl: Flavour) -> 
 
 /// The lanes' blocks for the board and the phone's Status: the saved state's lanes,
 /// or a scan while that state is only listening, which learns nothing about
-/// limits. None where the scan fails, which PowerShell's board answers by
-/// writing none.
+/// limits. None where the scan fails, and the board then writes none.
 pub(super) fn lanes_of(
     ctx: &Ctx,
     jobs: &[Value],
@@ -1108,7 +1102,7 @@ impl Host for Live<'_> {
                     loud: a.loud,
                     ..SendAlert::new(a.event, &a.text, a.priority)
                 };
-                // PowerShell logs no reason for a missing link
+                // chatqd.log alone says why a link is missing
                 if let Some(why) = sender.send(carry, &alert).reply_skipped {
                     ctx.dlog(&format!("{tag}: no reply link - {why}"));
                 }
@@ -1347,8 +1341,8 @@ impl Duties {
         }
     }
 
-    /// Both timers move whether the duty runs or not. Neither is a step
-    /// (docs/m7-spec.md 3.3, 5.4): the host does the scan and the sweep.
+    /// Both timers move whether the duty runs or not (docs/m7-spec.md 3.3,
+    /// 5.4): the host does the scan and the sweep.
     fn auto_stray(&mut self, h: &mut dyn Host, now: Instant) {
         if self.t.auto_due(now) && h.auto_wanted() {
             h.auto_scan();
@@ -1365,8 +1359,8 @@ pub fn run(h: &mut dyn Host, w: &mut WatchState) -> Exit {
     h.repair();
     let mut first = true;
     let mut d = Duties::new();
-    // PowerShell's $replyWasOpen and $listening: the loop's own, so false
-    // after a restore too
+    // `$replyWasOpen` and `$listening`: the loop's own, so false after a
+    // restore too
     let mut reply_was_open = false;
     let mut listening = false;
     loop {
@@ -1968,8 +1962,7 @@ fn pick_one(
             return walked;
         }
         // the flags the gate set for the alerts are already in W, so a send
-        // that does not run leaves them set, as a failed send does in
-        // PowerShell
+        // that does not run leaves them set, as a failed send does
         Gate::Held => {
             if !v.alerts.is_empty() {
                 send_about(h, &id, &seq, &sendable(&v.alerts));
@@ -2005,7 +1998,7 @@ fn start_run(h: &mut dyn Host, w: &mut WatchState, job: &Value, pick: &Pick) -> 
 }
 
 /// A queued job its own id does not find ([found_by_id]), passed over
-/// without a step, as the PS loop passes it over: watcher.log names its
+/// without a run: watcher.log names its
 /// file(s) the first time its id is met. Nothing is written to them: with
 /// the id shared, a write by id could land in its twin's file.
 fn lost(h: &mut dyn Host, said: &mut HashSet<String>, j: &Value) {
@@ -2030,7 +2023,7 @@ fn wake(h: &mut dyn Host, w: &mut WatchState, d: &mut Duties, now: Instant) -> b
         return false;
     }
     d.wake_seen = Some(m);
-    // a wake dated in the future counts as fresh, as in PS
+    // a wake dated in the future counts as fresh
     let fresh = now - DateTime::<Utc>::from(m) < NOW_FRESH;
     if !(ieq(&h.wake_word(), "now") && fresh) {
         return true;
@@ -2075,7 +2068,7 @@ pub(super) fn sendable(alerts: &[Alert]) -> Vec<PreAlert> {
 }
 
 /// [Host::send_alerts] of the alerts about job `id`, as the job's file holds
-/// it now (the `alert` step's `jobId` lookup), under its `#<seq>`.
+/// it now, under its `#<seq>`.
 pub(super) fn send_about(h: &mut dyn Host, id: &str, seq: &str, alerts: &[PreAlert]) -> bool {
     let job = h.job(id);
     h.send_alerts(alerts, job.as_ref(), &format!("#{seq}"))
@@ -2125,8 +2118,7 @@ pub fn complete(h: &mut dyn Host, id: &str, seq: &str, done: &Value) -> Option<V
     }
 }
 
-/// SPEC 2.4: a pass that did not end well. PS's own catch did not run, so
-/// its nearest: the line, the job failed while still open, and only then its
+/// SPEC 2.4: a pass that did not end well: the line, the job failed while still open, and only then its
 /// `failed` alert, behind the lane's own (`alerts`, which the pass would have
 /// sent). `why` is the whole reason, the probe's own text for a probe that
 /// threw.

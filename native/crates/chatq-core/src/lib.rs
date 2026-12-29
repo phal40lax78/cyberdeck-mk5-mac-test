@@ -1,10 +1,9 @@
-//! The contracts chatqd shares with the PowerShell side (SPEC section 2):
-//! every file in data/ is read and written here as the PS owner reads and
-//! writes it, so both engines can run against the same folder.
+//! The data/ contracts of chatqd, chatq-cli and the overlay (SPEC section 2):
+//! every file is read and written here in the form the files already on disk
+//! and their other readers expect.
 //!
 //! This crate holds every contract of SPEC 3.1, each pinned by a file
-//! in native/vectors/ that both engines are tested against
-//! (SPEC 6.1).
+//! in native/vectors/ (SPEC 6.1).
 
 #![deny(unsafe_code)]
 
