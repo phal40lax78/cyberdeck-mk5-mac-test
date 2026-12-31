@@ -386,7 +386,9 @@ What counts as a chat still working, in this project:
   in `workflows/` beside the transcript, which Claude Code writes as the run
   ends - through Claude Code 2.1.283 an interrupt of the turn that started
   it killed it silently, while 2.1.291 lets it run on to its report; for an
-  agent, its own transcript ending its turn. Only starts since the chat's
+  agent, its own transcript ending its turn. The notice that an agent *is
+  waiting on its own background work* is no end: the agent goes on by itself
+  once that work reports. Only starts since the chat's
   process began count, because anything older died with an earlier process.
   A background shell does not count: it may be a server that never stops.
 - **The transcript itself**, for Codex and for chats Claude does not list.

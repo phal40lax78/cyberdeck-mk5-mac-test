@@ -151,6 +151,37 @@ fn an_agents_command_holds_the_row_until_it_ends() {
     assert_eq!(c.row(Some(1)), None, "finished");
 }
 
+/// The agent goes on by itself when its command reports: no start says so.
+#[test]
+fn an_agent_that_waited_is_at_work_again_with_no_start() {
+    let mut c = Chat::new("wakes");
+    c.main(LAUNCH);
+    c.agent(MOVED);
+    c.agent(DONE);
+    c.main(WAITING);
+    assert_eq!(c.row(Some(1)), Some((1, 0, 1)), "it waits on its command");
+    c.main(CMD_END);
+    c.agent(ASKED_AGAIN);
+    assert_eq!(c.row(Some(0)), Some((1, 1, 0)), "at work again");
+    c.agent(DONE);
+    c.main(FINISHED);
+    assert_eq!(c.row(Some(0)), None, "finished");
+}
+
+/// One record can hold several notices: a waiting agent's hides no other end.
+#[test]
+fn a_waiting_notice_beside_an_end_ends_the_other_alone() {
+    let mut c = Chat::new("beside");
+    c.main(LAUNCH);
+    c.main(OWN_SHELL);
+    c.agent(ASKED_AGAIN);
+    assert_eq!(c.row(Some(1)), Some((2, 1, 1)));
+    c.main(&(WAITING.to_owned() + &CMD_END.replace("bcmd1", "bmain")));
+    assert_eq!(c.row(Some(1)), Some((1, 1, 0)));
+    c.main(&(WAITING.to_owned() + FINISHED));
+    assert_eq!(c.row(Some(1)), None);
+}
+
 #[test]
 fn only_a_results_own_words_start_a_command() {
     let mut c = Chat::new("words");
@@ -168,7 +199,7 @@ fn only_a_results_own_words_start_a_command() {
 fn a_command_its_agent_stopped_is_over() {
     let mut c = Chat::new("stopped");
     c.main(LAUNCH);
-    c.main(WAITING);
+    c.main(FINISHED);
     c.agent(MOVED);
     assert_eq!(c.row(Some(1)), Some((1, 0, 1)));
     c.agent(STOPPED);
@@ -179,7 +210,7 @@ fn a_command_its_agent_stopped_is_over() {
 #[test]
 fn an_end_read_before_the_start_still_ends_it() {
     let mut c = Chat::new("order");
-    for l in [LAUNCH, WAITING, CMD_END] {
+    for l in [LAUNCH, FINISHED, CMD_END] {
         c.main(l);
     }
     assert_eq!(c.row(Some(1)), None, "no agent transcript yet");
@@ -192,7 +223,7 @@ fn an_end_read_before_the_start_still_ends_it() {
 fn a_line_still_being_written_waits_and_what_is_read_is_not_read_again() {
     let mut c = Chat::new("partial");
     c.main(LAUNCH);
-    c.main(WAITING);
+    c.main(FINISHED);
     let (head, tail) = MOVED.split_at(MOVED.len() / 2);
     append(&c.agent, head);
     assert_eq!(c.row(Some(9)), None);

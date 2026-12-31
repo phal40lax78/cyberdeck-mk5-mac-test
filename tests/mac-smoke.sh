@@ -632,7 +632,7 @@ else
     d=$CLAUDE_CONFIG_DIR/projects/$(printf %s "$SMOKE/proj" | sed 's/[^A-Za-z0-9]/-/g')
     mkdir -p "$d" "$SMOKE/trash/data/queue"
     printf '{"type":"user","sessionId":"%s","timestamp":"2026-01-01T00:00:00.000Z","message":{"role":"user","content":"throwaway"}}\n' "$sid" > "$d/$sid.jsonl"
-    "$exe" --chat-act --format 1 --act delete --data "$SMOKE/trash/data" --sid "$sid" \
+    "$exe" --chat-act --format 2 --provider claude --act delete --data "$SMOKE/trash/data" --sid "$sid" \
         --cwd "$SMOKE/proj" --title 'smoke trash' --home "$CLAUDE_CONFIG_DIR" \
         --transcript "$d/$sid.jsonl" --out "$SMOKE/trash/out.json" ||
         no "--chat-act kept it: $(cat "$SMOKE/trash/out.json" 2>/dev/null)"

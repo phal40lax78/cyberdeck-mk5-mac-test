@@ -23,7 +23,7 @@ use std::time::Duration;
 /// raised with any change to it, or to what a scan looks for and keeps, so
 /// that scans made by the old rules are dropped. Not the app's version, which
 /// nearly every install changes.
-const RULES: u32 = 3;
+const RULES: u32 = 4;
 /// How far apart the saves are.
 const EVERY: Duration = Duration::from_secs(60);
 /// The bytes before the offset a transcript is known again by.

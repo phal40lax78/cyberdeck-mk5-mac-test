@@ -215,6 +215,7 @@ fn a_copilot_cli_chat_is_archived_restored_and_deleted() {
 }
 
 /// An antigravity CLI chat, its database beside it when `db`.
+#[cfg(windows)]
 fn agy_chat(b: &Home, db: bool) -> String {
     let rel = format!(".gemini/antigravity-cli/brain/{A}/.system_generated/logs/transcript.jsonl");
     b.file(&rel, "{\"type\":\"USER_INPUT\",\"content\":\"ask agy\"}\n");
@@ -227,6 +228,7 @@ fn agy_chat(b: &Home, db: bool) -> String {
 }
 
 /// An agy of the test's own that leaves a mark, then does `then`.
+#[cfg(windows)]
 fn fake_agy(b: &mut Home, then: &str) {
     let exe = b.file(
         "agy/agy.cmd",

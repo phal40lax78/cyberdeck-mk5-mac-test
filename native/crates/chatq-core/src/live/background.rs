@@ -131,6 +131,22 @@ fn parse_line(text: &str, fl: Flavour) -> Option<Value> {
     }
 }
 
+/// Whether a line's notices say task `id` ended. An agent that ended its turn
+/// with a command of its own still running gets one that reads `completed` too,
+/// but it goes on by itself once the command reports, with no start written
+/// anywhere, and the same id is notified again: its own transcript says
+/// whether it is at work ([agent_done]). Rust only. A line can hold several
+/// notices, so each is judged alone.
+fn notice_ends(line: &str, id: &str) -> bool {
+    line.split(&format!("<task-id>{id}</task-id>"))
+        .skip(1)
+        .any(|rest| {
+            !rest
+                .split_once("</summary>")
+                .is_some_and(|(s, _)| s.ends_with(" is waiting on its own background work"))
+        })
+}
+
 /// One line applied to `open`.
 pub fn step_line(open: &mut CiMap<Start>, line: &str, fl: Flavour, zone: Zone) {
     step_line_cut(open, line, false, fl, zone);
@@ -227,7 +243,7 @@ pub fn step_line_cut(open: &mut CiMap<Start>, line: &str, cut: bool, fl: Flavour
     {
         let keys: Vec<String> = open.keys().map(str::to_string).collect();
         for t in keys {
-            if line.contains(&format!("<task-id>{t}</task-id>")) {
+            if notice_ends(line, &t) {
                 open.remove(&t);
             }
         }
