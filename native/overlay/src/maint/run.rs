@@ -145,6 +145,13 @@ impl Runner for System {
             return p.is_file().then(|| p.to_path_buf());
         }
         let path = self.path.lock().unwrap_or_else(|e| e.into_inner());
+        // VS Code puts a `copilot` of its own on PATH, a launcher that is not
+        // the CLI
+        let real = std::env::split_paths(&*path).filter(|d| {
+            !d.components()
+                .any(|c| c.as_os_str().eq_ignore_ascii_case("copilot-shim"))
+        });
+        let path = std::env::join_paths(real).unwrap_or_else(|_| path.clone());
         clifind::on_path(program, &path, Some(&self.pathext))
     }
 

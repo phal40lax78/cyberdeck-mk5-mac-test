@@ -297,7 +297,19 @@ nothing else; unknown keys are kept for the prototype and the writer.
 | `pacifist` | `name moods{} enter{} refuse{} protest[] modeNoted` | the takeover register |
 | `dialog` | `say you mood rows[] nodes{}` | the character's click-to-talk hub and its monologues (`#### dialog` below) |
 | `status` | `mood opening opened denied deleted answer lock{} relocation brain{} usage{} queue{} reload{} console crash{}` | the status lines for the overlay's own results; `status.mood` is their base mood (below). Loaded and merged over the default's, not said yet: the hosts' own English stands in (FUTURE_WORK.md, "The pack's status lines are not said") |
-| `conversations` | `monologue silence setup habit askmode flip resume confirm`, each `nodes{}` of `say mood src opts[] beat then fx tone` and optionally `lock note silent`; `flip` is keyed by mode (`killer`, `pacifist`), each side a talk of its own | the talks; `conversations.habit.habits[]` the habits, and `conversations.habit.roast{moods killer pacifist tiers combos card streak callbacks blame deflect}` the roast engine's banks; `conversations.habit.roast.moods` holds `t1 t2 t3 t4 pacifist combos card streak callbacks tally blame deflect` |
+| `conversations` | `monologue silence setup habit askmode flip resume confirm`, each `nodes{}` of `say mood src opts[] beat then fx tone` and optionally `lock note silent`; `sounds` is `say opts[]` alone (below); `flip` is keyed by mode (`killer`, `pacifist`), each side a talk of its own | the talks; `conversations.habit.habits[]` the habits, and `conversations.habit.roast{moods killer pacifist tiers combos card streak callbacks blame deflect}` the roast engine's banks; `conversations.habit.roast.moods` holds `t1 t2 t3 t4 pacifist combos card streak callbacks tally blame deflect` |
+
+`conversations.sounds` is the one the engine says today: the question, after
+the first sound ever played, whether to keep the overlay's sounds
+(sound-spec.md, section 3). It has no nodes:
+
+```json
+"sounds": { "say": "I make noise now. Keep it?", "opts": ["Keep them", "Turn them off"] }
+```
+
+`opts` is exactly two replies, the one that keeps them first. Either key may
+be left out. One that is missing, empty or has a `{slot}` is said in the
+engine's words, which are the ones above.
 
 Node extras: `lock: true` holds the node's mood against the phrase
 overrides (see moodmap); `note` is the writer's comment, never read;
@@ -320,6 +332,10 @@ report, below, which also fills `{project}`) and the weekly talk's
 talk's: the roast line said, then its sign-off, which the engine draws from
 `conversations.habit.closes`. A slot the engine cannot fill leaves
 the line out of the draw (it never prints a brace). A pack adds no slots.
+So is one whose fact is not known: `{minutes}` of a chat whose start was not
+seen, `{percent}` and `{window}` with no usage window of that chat's provider,
+`{reset_time}` with no reset time. Give each pool a line without them. Where
+every line of a pool names the reset, it is said as `--:--`.
 
 The usage events `u75` and `u90` keep their ids but follow the user's
 usage thresholds (config `usage.at`, one to three percents, 90 by default;
@@ -349,7 +365,7 @@ starts a node, which is a monologue - its turns are said one after another
 with no further questions - and a node may chain on to another. The key is
 `dialog`, not `talk`: `talk[]` is the idle chatter. A pack with no
 `dialog`, or one that fails the checks below, gets the built-in skin's
-(four plain rows: usage, chats, machine, tokens).
+(three plain rows: usage, which goes on to the tokens, chats and machine).
 
 ```json
 "dialog": {
@@ -574,7 +590,7 @@ what the user just did and must not vanish.
 - At start and on Settings > Skin > Refresh the overlay reads
   `data/skins/*/skin.json`; `data` is the folder `chatq-overlay.exe <data folder>`
   is given (the same one the Brain uses as `data/brain/`).
-- Right-click menu (tray and panel): `Skin > Sparky, My Pack, ...`, the pack pick alone, for a quick switch. The rest is the Skin page of the Settings window (`Settings...` in the same menu): `Show lines in Panel view`, `Character size`, `HUD size`, `Open folder`, `Refresh`, `Import pack...`, each pack's `Export pack` and `Remove pack`, and the packs to download.
+- Right-click menu (tray and panel): `Skin > Sparky, My Pack, ...`, the pack pick alone, for a quick switch. The rest is the Skin page of the Settings window (`Settings...` in the same menu): `Character size`, `HUD size`, `Open folder`, `Refresh`, `Import pack...`, each pack's `Export pack` and `Remove pack`, and the packs to download.
   The list is `name` per valid manifest, sorted, `Default` first. A tick on
   the one on show.
 - The choice is `skin: "<id>"` in `data/overlay-state.json`, next to lock,
@@ -640,7 +656,8 @@ eyes and nothing behind it, red when angry (seven moods, the full closed set,
 so no fallback fires). Each event has one plain line first in its pool
 ("{chat} finished.") and most have jokes at the user's expense after it
 ("{chat} finished. Review: Scheduled for never."), with ten lines of small
-talk; its `voice.md` has the rules. No hum, no pacifist,
+talk. Sparky also minds the work: it is glad, tired or out of patience, but
+never makes up a count, a cause or a repeat. Its `voice.md` has the rules. No hum, no pacifist,
 no conversations: those sections are absent and the engine is
 silent for them. Its rays, all of random length and thickness, flare in
 overlapping groups, so a few are always out. The star is drawn from code by
@@ -1037,6 +1054,11 @@ Four pieces, each pure where it can be and tested with vectors in
    `{project}` its folder. Only a task whose tile stays is spoken of: not
    one stopped, nor one that passed in under 2 seconds or with another
    queued behind it. A pack without the two says nothing.
+   A task that fails again with no pass between is a re-nag: `taskfail`'s
+   `extra` pool with `RE-NAG` in its label, with `{count}` the failures in a
+   row (the same task name in the same folder, whatever the exit code; the
+   count starts over with the VS Code window). Without that pool its usual
+   lines are said.
    The token events come from the Rust host's `header.tokens` (the first
    snapshot, and the first
    that has it, only set the memory):

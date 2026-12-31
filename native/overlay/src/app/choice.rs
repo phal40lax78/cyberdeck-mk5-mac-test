@@ -21,6 +21,7 @@ use crate::card::ask::{AskQ, AskView, Sent, answer_times, hit_bubble};
 use crate::model;
 use crate::scene::Prim;
 use crate::selflog;
+use crate::sound::Slot;
 
 /// The choices take no press this long after they appear or move under the
 /// pointer: a click meant for what was there ticks nothing.
@@ -173,7 +174,7 @@ impl App {
 
     /// What `chat` asks now, `now` the clock: a sent answer taken, turned
     /// down or waited on too long, and the ticks of a question gone dropped.
-    fn choice_took(&mut self, chat: &str, found: Option<Choice>, now: i64) {
+    pub(super) fn choice_took(&mut self, chat: &str, found: Option<Choice>, now: i64) {
         let ch = &mut self.choose;
         let mut found = found.map(Rc::new);
         // typed words to give back to the box, and their question
@@ -523,6 +524,7 @@ impl App {
                 typed: typed.unwrap_or_default(),
             };
             self.choose.sent.insert(chat.to_string(), s);
+            self.sound(Slot::Press);
         }
         self.layout(self.pos[super::PANEL]);
         sent
@@ -588,7 +590,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::app::test_app;
+    use crate::app::{heard, test_app};
     use crate::card::ask::hit_row;
     use crate::card::compose::BOX;
     use crate::device::testkit;
@@ -712,8 +714,11 @@ mod tests {
     #[test]
     fn a_hold_sends_and_the_ticks_stay() {
         let mut a = app("choice-hold", &[false]);
+        a.shown = true;
         click(&mut a, 0, 1);
+        assert!(heard(&mut a).is_empty(), "a tick sends nothing");
         send(&mut a);
+        assert_eq!(heard(&mut a), ["press"]);
         assert_eq!(calls(&a), [(vec![vec![1]], vec![String::new()])]);
         let v = view(&a);
         assert!(matches!(v.sent, Sent::Sending));

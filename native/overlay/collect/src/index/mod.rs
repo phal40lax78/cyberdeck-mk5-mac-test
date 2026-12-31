@@ -39,6 +39,7 @@ use chatq_core::time::{Flavour, Instant, Zone, stamp_in};
 pub(crate) use codex::{
     read_prompt as read_codex_prompt, rollouts as codex_rollouts, thread_names as codex_names,
 };
+pub(crate) use copilot::roots as copilot_roots;
 use scan::Found;
 use std::path::{Path, PathBuf};
 
@@ -63,7 +64,10 @@ pub struct Homes {
     /// `session-state/<id>/events.jsonl` and `workspace.yaml`
     pub copilot: PathBuf,
     /// `$script:ChatCodeUser`, VS Code's User folder:
-    /// `workspaceStorage/<hash>/chatSessions/<id>.json` is Copilot Chat's
+    /// `workspaceStorage/<hash>/chatSessions/<id>.jsonl`, or `.json` before VS
+    /// Code 1.109, is Copilot Chat's; so is
+    /// `globalStorage/emptyWindowChatSessions/<id>.jsonl`, of a window with no
+    /// folder
     pub code_user: PathBuf,
 }
 
@@ -367,6 +371,7 @@ fn sync_hooked(
     let index = data.join(INDEX);
     // before indexing, so a chat the window wrote back never gets indexed
     let [agy_cli, agy] = antigravity::STORES.map(|s| gemini_home.join(s).join("brain"));
+    let copilot_roots = copilot::roots(&code_user);
     let took = tomb::clear(
         &data.join(TOMB),
         &claude_home.join("projects"),
@@ -379,10 +384,11 @@ fn sync_hooked(
         ],
         // VS Code Copilot's lines are decided only by a sync that reads them:
         // the others keep them for one that does
-        ask.names
-            .contains(&Provider::Copilot)
-            .then(|| code_user.join("workspaceStorage"))
-            .as_deref(),
+        if ask.names.contains(&Provider::Copilot) {
+            copilot_roots.as_slice()
+        } else {
+            &[]
+        },
         now,
         zone,
         fl,
@@ -477,7 +483,13 @@ fn sync_hooked(
         }
     }
     if let Some(mine) = mine {
-        mine.extend(rows.into_iter().map(|(_, r)| r));
+        mine.extend(rows.into_iter().map(|(_, mut r)| {
+            // a kept Copilot row's empty field is no folder, as a new row has it
+            if r.provider == "copilot" {
+                r.cwd = r.cwd.filter(|c| !c.is_empty());
+            }
+            r
+        }));
     }
     out
 }
@@ -867,6 +879,12 @@ mod tests {
             .join("h1")
             .join("chatSessions");
         let (chat, ghost) = (chats.join("a.json"), chats.join("b.json"));
+        // and one of a window with no folder
+        let empty = (sb.homes().code_user)
+            .join("globalStorage")
+            .join("emptyWindowChatSessions")
+            .join("c.jsonl");
+        sb.put(&empty, "{\"kind\":0,\"v\":{\"requests\":[]}}\n");
         sb.put(
             &chat,
             "{\"requests\":[{\"message\":{\"text\":\"hi copilot\"}}]}",
@@ -874,7 +892,8 @@ mod tests {
         sb.put(&ghost, "{\"requests\":[]}");
         let tomb = sb.data().join("rewritten.txt");
         let stamp = chatq_core::time::stamp_in(chrono::Utc::now(), Zone::Local);
-        sb.put(&tomb, &format!("{stamp}\t{}\r\n", ghost.display()));
+        let lines = [&ghost, &empty].map(|p| format!("{stamp}\t{}\r\n", p.display()));
+        sb.put(&tomb, &lines.concat());
         // a sync that does not ask for Copilot neither reads nor takes it
         let claude = Ask {
             names: vec![Provider::Claude],
@@ -882,19 +901,23 @@ mod tests {
         };
         let (done, rows) = sync_rows(&sb.data(), &sb.homes(), Flavour::Desktop, &claude);
         assert_eq!((done.took, rows.len()), (0, 0));
-        assert!(ghost.exists());
+        assert!(ghost.exists() && empty.exists());
         let ask = Ask {
             names: vec![Provider::Copilot],
             force: false,
         };
         let (done, rows) = sync_rows(&sb.data(), &sb.homes(), Flavour::Desktop, &ask);
-        assert_eq!(done.took, 1);
-        assert!(!ghost.exists() && chat.exists());
+        assert_eq!(done.took, 2);
+        assert!(!ghost.exists() && !empty.exists() && chat.exists());
         assert_eq!(rows.len(), 1);
         assert_eq!(
             (rows[0].provider.as_str(), rows[0].title.as_str()),
             ("copilot", "hi copilot")
         );
+        // a second sync, which keeps the row, gives it as the scan did
+        let (again, kept) = sync_rows(&sb.data(), &sb.homes(), Flavour::Desktop, &ask);
+        assert_eq!(again.fresh, 0);
+        assert_eq!((&kept[0].cwd, &kept[0].title), (&None, &rows[0].title));
         // read back, an empty cwd is text where the scan had none
         let saved = rows_of(&sb);
         assert_eq!(saved.len(), 1);

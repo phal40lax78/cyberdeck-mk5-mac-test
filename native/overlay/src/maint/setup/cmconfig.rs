@@ -42,6 +42,8 @@ pub const PORTABLE: &[&str] = &[
     "overlay.characterSize",
     "overlay.animations",
     "overlay.panelLines",
+    "overlay.sounds",
+    "overlay.soundVolume",
     "overlay.theme",
     "overlay.prompts",
     "overlay.chipDelayMs",
@@ -180,12 +182,12 @@ mod tests {
             "quietMinutes": 10,
             "folder": "D:/x",
             "usage": {"soonMinutes": 30, "lastFetch": 5},
-            "overlay": {"theme": "dark", "stepPowerShell": "C:/p/pwsh.exe", "panel": {"x": 1}, "host": {"pid": 4}, "hudSize": 120}
+            "overlay": {"theme": "dark", "stepPowerShell": "C:/p/pwsh.exe", "panel": {"x": 1}, "host": {"pid": 4}, "hudSize": 120, "sounds": "off", "soundVolume": 70}
         });
         let (out, taken) = export(&cfg);
         assert_eq!(
             out.unwrap(),
-            json!({"quietMinutes": 10, "usage": {"soonMinutes": 30}, "overlay": {"hudSize": 120, "theme": "dark"}})
+            json!({"quietMinutes": 10, "usage": {"soonMinutes": 30}, "overlay": {"hudSize": 120, "sounds": "off", "soundVolume": 70, "theme": "dark"}})
         );
         assert_eq!(taken, ["join", "reply", "device", "overlay.stepPowerShell"]);
         // nothing portable: no file

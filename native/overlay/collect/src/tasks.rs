@@ -113,13 +113,17 @@ fn window_rows(h: &HostFile, now: Instant, env: &Env) -> Vec<Row> {
             let Value::Object(mut row) = row else {
                 unreachable!("an object literal")
             };
-            // how it ended, till it is read: well, as a finished chat, unread
+            // how it ended, till it is read: unread, and well as a finished chat
             if let Some(code) = get(Some(of), "exitCode") {
                 row.insert("exitCode".into(), code.clone());
+                // failed in a row, from the second time on
+                if let Some(n) = get(Some(of), "fails") {
+                    row.insert("fails".into(), n.clone());
+                }
                 if status == "idle" {
                     row.insert("ended".into(), "done".into());
-                    row.insert("unread".into(), true.into());
                 }
+                row.insert("unread".into(), true.into());
             }
             row.insert("stateText".into(), state_text(&row, now, env.zone).into());
             row.insert("stateWords".into(), state_words(&row).into());
@@ -385,17 +389,20 @@ mod tests {
         t
     }
 
-    /// One that ended says how, from its end on; ended well it is unread.
+    /// One that ended says how, from its end on, and is unread.
     #[test]
     fn an_ended_task_stays_and_says_how_it_ended() {
+        let mut again = ended(2, "Install", 3);
+        again["fails"] = json!(2);
         let r = made(
             json!({ "running": [ran(3, "Lint", 5000)], "queued": [], "held": [],
-            "ended": [ended(1, "Package", 0), ended(2, "Install", 3), task(4, "No code")] }),
+            "ended": [ended(1, "Package", 0), again, task(4, "No code")] }),
         );
         assert_eq!(col(&r, "key"), ["t:7:3", "t:7:1", "t:7:2"]);
         assert_eq!(col(&r, "status"), ["running", "idle", "cutoff"]);
         assert_eq!(col(&r, "stateWords"), ["running", "done", "failed, exit 3"]);
-        assert_eq!(col(&r, "unread"), ["", "True", ""]);
+        assert_eq!(col(&r, "unread"), ["", "True", "True"]);
+        assert_eq!(col(&r, "fails"), ["", "", "2"]);
         assert_eq!(r[1]["since"], NOW - 30_000);
         let c = crate::rows::counts(&r, &[]).to_value();
         assert!(

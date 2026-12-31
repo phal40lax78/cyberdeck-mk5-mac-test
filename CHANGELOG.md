@@ -1,14 +1,11 @@
 # Changelog
 
-## 1.6.50 — queued prompts go into open Antigravity, Codex and Copilot CLI chats
+## 1.6.51 — cut-off chats go on from their own cards, and settings for every AI
 
-**A queued prompt no longer waits for the chat to be closed.** It goes into an
-open Antigravity, Codex or Copilot CLI chat, as it does into a Claude one, and
-the chat does it in its own window. chatq adds a hook to each program's own
-hooks file for this: in Codex, type `/hooks` once and trust chatq's, and open
-chats from before the update again. `chatq -LiveIn none` turns it off. A run
-also ends when its watcher is killed, and queued prompts run in Antigravity
-chats on a Mac. The Mac parts are not yet tried by hand on one.
+**A cut-off chat is continued from its own card**, no longer from the menu.
+The Settings window is in a better order, and its AI setup page and Export /
+Import cover Codex, Antigravity and Copilot, not Claude Code alone. Copilot
+chats of VS Code 1.109 and later are listed again.
 
 ## 1.6.46 — A new GitHub home, cyberdeck-mk5
 

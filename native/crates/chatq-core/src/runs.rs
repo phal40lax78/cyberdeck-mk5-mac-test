@@ -27,6 +27,7 @@ pub mod ops;
 pub mod text;
 
 use crate::fsx;
+use crate::json;
 use crate::live::procs;
 use crate::live::types::Proc;
 use crate::paths::Paths;
@@ -37,6 +38,7 @@ use cli::Refusal;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::cell::OnceCell;
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -381,16 +383,51 @@ pub fn write(p: &Paths, rec: &Record) -> io::Result<()> {
     fsx::save_text(&record_path(p, &rec.id), &text)
 }
 
+/// The record of a run the folder listing showed: tried again until `until` where its
+/// file is missing or locked, as it is for an instant while [write] swaps it
+/// in ([read_settled]). A file that opens is judged by what it holds.
+fn read_listed(p: &Paths, id: &str, until: std::time::Instant) -> Option<Record> {
+    if !is_id(id) {
+        return None;
+    }
+    loop {
+        if let Ok(bytes) = fs::read(record_path(p, id)) {
+            return json::parse_tolerant_in(&bytes, Flavour::Core)
+                .value
+                .and_then(|v| serde_json::from_value(v).ok())
+                .filter(|r: &Record| r.id == id);
+        }
+        if std::time::Instant::now() >= until {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// Every record that reads, newest first.
 pub fn read_all(p: &Paths) -> Vec<Record> {
     let Ok(rd) = fs::read_dir(p.runs_dir()) else {
         return Vec::new();
     };
-    let mut all: Vec<Record> = rd
-        .flatten()
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            read(p, name.strip_suffix(".json")?)
+    // each run, and whether its record was listed: Windows leaves a file out of
+    // a listing while it is swapped, so any file of a run names it
+    let mut ids: BTreeMap<String, bool> = BTreeMap::new();
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if let Some((id, ext)) = name.split_once('.')
+            && is_id(id)
+        {
+            *ids.entry(id.to_string()).or_default() |= ext == "json";
+        }
+    }
+    // one wait for the whole folder, as records pruned meanwhile are gone for
+    // good; a short one where only a log or a lock is left of a run
+    let now = std::time::Instant::now();
+    let mut all: Vec<Record> = ids
+        .iter()
+        .filter_map(|(id, listed)| {
+            let wait = Duration::from_millis(if *listed { 500 } else { 100 });
+            read_listed(p, id, now + wait)
         })
         .collect();
     all.sort_by(|a, b| (&b.started_at, &b.id).cmp(&(&a.started_at, &a.id)));

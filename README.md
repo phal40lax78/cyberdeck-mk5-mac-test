@@ -55,7 +55,25 @@ chat as a tab in VS Code.
 
 </td>
 <td width="50%">
-  <img src="docs/demo-overlay.png" alt="The overlay's panel: the usage gauge of the provider nearest its limit at the top, then a tile for each chat with a seven-segment clock in its state's colour. Beside it, the card of the chat that waits: its last messages and what it asks" width="100%">
+  <img src="docs/demo-overlay.png" alt="The overlay's panel: the usage gauge of the provider nearest its limit at the top, then a tile for each chat with a seven-segment clock in its state's colour. Beside it, the card of the chat that waits: its last messages, the answers it offers and a box to type another" width="100%">
+</td>
+</tr>
+<tr>
+<td colspan="2">
+
+### It wears your VS Code theme
+
+The panel, the queue and the settings take the colours of the theme VS Code
+is in, and change when you change it (Windows). The panel above and the
+queue below are in Dark 2026, VS Code's default. Or pick a fixed dark or
+light look.
+
+  <p align="center"><img src="docs/demo-adapts.png" alt="The panel and a chat's card, changing with VS Code's theme every two seconds: Dark 2026, Light 2026, Monokai, Solarized Dark, Solarized Light and Dark High Contrast" width="420"></p>
+
+  <img src="docs/demo-themes.png" alt="The same panel in six VS Code themes, side by side: Dark 2026, Light 2026, Monokai, Solarized Dark, Solarized Light and Dark High Contrast. The background, lines and accent are each theme's own; waiting stays amber, working green and cut off red" width="100%">
+
+[The VS Code theme →](docs/guide-overlay.md#the-overlay)
+
 </td>
 </tr>
 <tr>
@@ -764,7 +782,7 @@ first), `queue_list` (open and failed jobs; `all` adds finished ones),
 | | |
 |---|---|
 | Claude Code | `~/.claude/projects/<slug>/<uuid>.jsonl` (`CLAUDE_CONFIG_DIR` honoured) |
-| Copilot Chat | `<Code user>/workspaceStorage/<hash>/chatSessions/<uuid>.json` |
+| Copilot Chat | `<Code user>/workspaceStorage/<hash>/chatSessions/<uuid>.jsonl`, or `.json` from before VS Code 1.109; of a window with no folder, `<Code user>/globalStorage/emptyWindowChatSessions/<uuid>.jsonl` |
 | Codex | `~/.codex/sessions/**/rollout-*.jsonl` (`CODEX_HOME` honoured, as it was when the tool loaded: the index, the Codex usage and the archive all read that one home) |
 | Gemini CLI | `~/.gemini/tmp/<project>/chats/session-*.jsonl` (`GEMINI_CLI_HOME` honoured as the folder that holds `.gemini`, as the CLI does); the project's folder is read from `~/.gemini/projects.json`, else the `.project_root` file in its tmp folder. Read-only: found, searched, listed and deleted, not archived or queued ([Gemini CLI chats](docs/guide-find-delete.md#gemini-cli-chats)) |
 | Antigravity CLI | `~/.gemini/antigravity-cli/brain/<uuid>/.system_generated/logs/transcript.jsonl` (`GEMINI_CLI_HOME` honoured by Cyberdeck's reads, as the folder that holds `.gemini`); title and folder from `conversation_summaries.db` (read through the system's SQLite, from a copy), else the first prompt and `cache/last_conversations.json`. Found, searched and listed, queued into (a run is `agy -p ... --conversation <id>`, held while another agy has the chat open) and deleted by `chatrm` (its files go to the bin, then agy is asked to drop its entry); never archived ([Antigravity chats](docs/guide-find-delete.md#antigravity-chats)) |
@@ -801,7 +819,7 @@ the chats a window's idle process was ended for in
 `download/` while it unpacks. No scheduled task. Outside the folder it writes the one line in
 `$PROFILE` and adds the plugin `chatq-ask` to Claude Code (on by default;
 `chatnotify -Ask off` takes it out), and only what you choose besides:
-**Apply** on the Settings window's **Check** page writes the Windows values you ticked (registry
+**Apply** on the Settings window's **Check setup** page writes the Windows values you ticked (registry
 values, user environment variables, services, the update policy),
 **Import** writes into Claude's and VS Code's settings, you can agree to
 `claudeCode.preferredLocation` in your user settings, and a chat history
@@ -871,7 +889,7 @@ the tool folder from every chat - and deletes nothing if it cannot: run
 Claude settings first; it stops until you have. The token saver's hook is in
 the same plugin, so with the saver on `-All` removes it too and its words name
 the plugin, not the question hook; if the plugin cannot be removed, nothing is
-deleted, and **Token saver > Off**, at the top of **Maintenance > Setup view**
+deleted, and **Token saver > Off**, at the top of **Maintenance > AI setup**
 in the overlay's Settings window, is the way to take the saver out first.
 
 ## Requirements

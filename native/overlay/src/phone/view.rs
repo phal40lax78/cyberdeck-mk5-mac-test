@@ -903,7 +903,7 @@ mod tests {
 
     /// At the smallest size the window can be dragged to, no phone page runs
     /// into its right margin, and the footer's last button is there to press:
-    /// Close, and Keep editing on the unsaved bar.
+    /// Save, and Keep editing on the unsaved bar.
     #[test]
     fn the_smallest_window_clips_no_phone_page_and_no_button() {
         const W: u32 = 640;
@@ -912,8 +912,9 @@ mod tests {
             for bar in [false, true] {
                 let mut s = on(paired(), tab);
                 let now = chrono::Utc::now();
+                // a change, so that Save is on
+                update(&mut s, Msg::AtPc(None), now);
                 if bar {
-                    update(&mut s, Msg::AtPc(None), now);
                     update(&mut s, Msg::CloseAsked, now);
                     s.tab = tab;
                 }
@@ -927,8 +928,6 @@ mod tests {
                 let h = heard.clone();
                 ui.global::<PhoneUi>()
                     .on_press(move |id| h.borrow_mut().push(id.to_string()));
-                let h = heard.clone();
-                ui.on_close_asked(move || h.borrow_mut().push("close".into()));
                 // the first picture lays the page out
                 let _ = scene::golden::render(&ui, &win, W, H);
                 let rgb = scene::golden::render(&ui, &win, W, H);
@@ -947,7 +946,7 @@ mod tests {
                     true => (24.0, foot - 26.0),
                 };
                 click(&win, W as f32 - right - 12.0, H as f32 - y);
-                let want = if bar { "BarKeep" } else { "close" };
+                let want = if bar { "BarKeep" } else { "Save" };
                 assert_eq!(*heard.borrow(), [want], "{tab:?} {bar}");
             }
         }

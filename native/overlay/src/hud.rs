@@ -5384,6 +5384,35 @@ mod tests {
         });
     }
 
+    /// The question whether to keep the sounds (App::sounds_content): its
+    /// two replies and its minute, nobody named.
+    #[test]
+    fn golden_hud_say_sounds() {
+        let p: &'static Picker = Box::leak(Box::new(Picker {
+            rows: [
+                ("sounds-keep", "Keep them"),
+                ("sounds-off", "Turn them off"),
+            ]
+            .map(|(id, label)| Reply {
+                id: id.into(),
+                label: label.into(),
+                primary: id == "sounds-keep",
+            })
+            .into(),
+            sel: 0,
+            speaker: String::new(),
+            switch: None,
+            away: false,
+        }));
+        golden_say("hud-say-sounds", |i| {
+            i.text = "I make noise now. Keep it?".into();
+            i.picker = Some(p);
+            i.timer = Some(Timer {
+                left: drain(0, 60_000, 15_000),
+            });
+        });
+    }
+
     /// The picker mid-entrance: its third step, a solid bar 6/9 out, the
     /// cluster at 0.72 and 10 units left of its place, the tag whole.
     #[test]

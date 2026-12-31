@@ -101,40 +101,35 @@ pub trait RunProc {
     fn kill(&self) -> Option<String>;
     /// the exit wait, the stderr wait and the reader's join
     fn wait(&mut self) -> Waited;
-    /// what [RunGuard] kills the tree with
-    fn tree_killer(&self) -> fn(u32) {
-        sys::kill_tree
-    }
+    /// what [RunGuard] ends the run with: [RunProc::kill], with nobody to
+    /// tell what failed
+    fn killer(&self) -> Killer;
 }
 
-/// Kills the CLI's tree on drop unless disarmed: a panic inside [run_job]
+/// Ends a run without its [RunProc].
+pub type Killer = Box<dyn FnOnce()>;
+
+/// Kills the CLI's tree on drop unless disarmed, and sends a hub or sidebar
+/// run's cancel, whose turn is in another program: a panic inside [run_job]
 /// unwinds through it before `watch::run`'s `catch_unwind` hands over (spec
 /// 3.8). A chatqd killed or aborted runs no Drop: [sys::Tie] ends the CLI with
 /// it, and [orphan] has the next one end what is left.
-pub struct RunGuard {
-    pid: u32,
-    kill: fn(u32),
-    armed: bool,
-}
+pub struct RunGuard(Option<Killer>);
 
 impl RunGuard {
-    pub fn arm(pid: u32, kill: fn(u32)) -> RunGuard {
-        RunGuard {
-            pid,
-            kill,
-            armed: true,
-        }
+    pub fn arm(kill: Killer) -> RunGuard {
+        RunGuard(Some(kill))
     }
 
     pub fn disarm(&mut self) {
-        self.armed = false;
+        self.0 = None;
     }
 }
 
 impl Drop for RunGuard {
     fn drop(&mut self) {
-        if self.armed {
-            (self.kill)(self.pid);
+        if let Some(kill) = self.0.take() {
+            kill();
         }
     }
 }
@@ -193,6 +188,15 @@ pub(super) fn send_cancel(exe: &str, args: &[String], wait: Duration) -> Option<
         Some(code) => Some(format!("ended {code}")),
         None => Some(format!("has not ended after {} s", wait.as_secs())),
     }
+}
+
+/// Ends a run's tree, then its turn: a hub or sidebar run died with no code
+/// run, so its `cancel` is sent from a process of its own. Some says what of
+/// that failed.
+fn end_run(pid: u32, cancel: Option<&(String, Vec<String>)>) -> Option<String> {
+    sys::kill_tree(pid);
+    let (exe, args) = cancel?;
+    send_cancel(exe, args, HUB_CANCEL_WAIT)
 }
 
 /// `hub-run ... --cancel` for a launch that is a hub run, or `sidebar-run ...
@@ -286,11 +290,14 @@ impl RunProc for LiveProc {
     }
 
     fn kill(&self) -> Option<String> {
-        sys::kill_tree(self.child.pid());
-        // a hub or sidebar run died with no code run: its cancel is sent from
-        // a process of its own
-        let (exe, args) = self.hub_cancel.as_ref()?;
-        send_cancel(exe, args, HUB_CANCEL_WAIT)
+        end_run(self.child.pid(), self.hub_cancel.as_ref())
+    }
+
+    fn killer(&self) -> Killer {
+        let (pid, cancel) = (self.child.pid(), self.hub_cancel.clone());
+        Box::new(move || {
+            end_run(pid, cancel.as_ref());
+        })
     }
 
     fn wait(&mut self) -> Waited {
@@ -714,7 +721,7 @@ fn launch(
         proc.pid(),
         plan.launch.stdin.len()
     ));
-    let guard = RunGuard::arm(proc.pid(), proc.tree_killer());
+    let guard = RunGuard::arm(proc.killer());
     let started = io.host().now();
     Started::Go(Box::new(Cell {
         picked: Picked::of(a),

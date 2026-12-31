@@ -1152,6 +1152,7 @@ fn live<S: PanelSpawn>(
             &mut extras,
             &mut look,
             shut.on(),
+            column.shown,
             &mut between.commands,
         ) | asks.ended(&ctx, rig, log)
         {
@@ -1333,6 +1334,7 @@ fn live<S: PanelSpawn>(
                 &mut extras,
                 &mut look,
                 shut.on(),
+                column.shown,
                 &mut between.commands,
             ) | asks.ended(&ctx, rig, log)
             {
@@ -1871,6 +1873,7 @@ fn jobs_ended<S: PanelSpawn>(
     extras: &mut extras::Extras,
     look: &mut look::Look,
     closing: bool,
+    console_up: bool,
     commands: &mut verbs::CommandList,
 ) -> bool {
     let mut now = false;
@@ -1882,7 +1885,7 @@ fn jobs_ended<S: PanelSpawn>(
                 e.job.follow,
                 act::Follow::LookQueue | act::Follow::AskAnswer
             )
-            && let chatq_core::step::Answer::Ok(a) = &mut e.answer
+            && let act::Answer::Ok(a) = &mut e.answer
         {
             look.held_say.append(&mut a.say);
         }
@@ -1897,9 +1900,7 @@ fn jobs_ended<S: PanelSpawn>(
         if e.job.follow == act::Follow::Config {
             con.send("reload");
         }
-        if let (act::Follow::Extras(keys), chatq_core::step::Answer::Ok(_)) =
-            (&e.job.follow, &e.answer)
-        {
+        if let (act::Follow::Extras(keys), act::Answer::Ok(_)) = (&e.job.follow, &e.answer) {
             extras.weighed(keys);
         }
         now |= r.pass_now;
@@ -1924,9 +1925,18 @@ fn jobs_ended<S: PanelSpawn>(
             con.send(if stale { "answer stale" } else { "answer" });
             now = true;
         }
-        // after its `answer`, which redraws: what the console's Continue did
+        // after its `answer`, which redraws: what a Continue did, to the
+        // console, and as a balloon while it does not show - a card's
+        // Continue all is the same verb
         if let Some((warn, said)) = look.said.take() {
             con.send(&format!("say {} {said}", if warn { "warn" } else { "dim" }));
+            if !console_up {
+                let b = events::Balloon {
+                    icon: if warn { "Warning" } else { "None" }.into(),
+                    ..events::Balloon::new(said)
+                };
+                events.balloon(&b, at, &mut |s| log.quiet(&s));
+            }
         }
     }
     now
@@ -1945,7 +1955,7 @@ fn own_ended(
     clock: chatq_core::time::Instant,
     slots: u32,
 ) {
-    use chatq_core::step::Answer;
+    use act::Answer;
     let done = matches!(&e.answer, Answer::Ok(a) if a.done);
     match &e.job.follow {
         act::Follow::LookQueue if done => {
@@ -2330,7 +2340,7 @@ mod tests {
     use std::path::Path;
     use std::rc::Rc;
 
-    fn look_queue_ended(answer: chatq_core::step::Answer<act::Acted>) -> act::Ended {
+    fn look_queue_ended(answer: act::Answer<act::Acted>) -> act::Ended {
         act::Ended {
             job: act::look_queue_job(serde_json::json!({})),
             answer,
@@ -2344,7 +2354,7 @@ mod tests {
     /// answered and queued nothing keeps the 5-minute guard.
     #[test]
     fn a_look_queue_job_that_failed_frees_its_set_and_one_that_queued_nothing_does_not() {
-        use chatq_core::step::Answer;
+        use act::Answer;
         let look = &mut look::Look::default();
         let clock = chrono::Utc::now();
         for (answer, freed) in [
@@ -4727,6 +4737,11 @@ mod tests {
             c.iter().position(|l| *l == format!("4101 {SAYS_ONE}")),
         );
         assert!(a.is_some() && say.is_some() && a < say, "{c:?}");
+        // it does not show, so the panel is told as well
+        assert_eq!(
+            continue_balloons(&s),
+            [SAYS_ONE.trim_start_matches("say dim ")]
+        );
         assert!(!c.iter().any(|l| l.contains("stale")), "{c:?}");
         let l = log(&s);
         assert!(
@@ -4736,6 +4751,35 @@ mod tests {
         // and the ask is made no more
         assert_eq!(snap(&s)["header"]["ask"], Value::Null);
         assert!(!l.contains("not taken"), "{l}");
+    }
+
+    /// The balloons that say what a Continue did.
+    fn continue_balloons(s: &Setup) -> Vec<String> {
+        snap(s)["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["kind"] == "balloon")
+            .filter_map(|e| e["text"].as_str())
+            .filter(|t| t.starts_with("queued ") || t.starts_with("the continue "))
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// A console that shows has it on its status line: no balloon.
+    #[test]
+    fn what_a_continue_did_is_no_balloon_while_the_console_shows() {
+        let s = setup("collect-host-continue-con-up");
+        let (r, _, _) = continue_rig(&s, |id| format!("continue c:{id}"));
+        let ui = s.paths.console_ui();
+        r.panel.hooks.borrow_mut().extend([
+            Box::new(|| {}) as Box<dyn FnOnce()>,
+            Box::new(move || con_word(&ui, 4101, true)),
+        ]);
+        assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
+        let c = s.console.rec.borrow().lines.clone();
+        assert!(c.contains(&format!("4101 {SAYS_ONE}")), "{c:?}");
+        assert!(continue_balloons(&s).is_empty(), "{}", snap(&s)["events"]);
     }
 
     #[test]
@@ -4792,6 +4836,10 @@ mod tests {
         let c = s.console.rec.borrow().lines.clone();
         let said = "4101 say warn the continue did not run - failed: the queue folder cannot be listed - nothing was queued.";
         assert!(c.contains(&said.to_string()), "{c:?}");
+        assert_eq!(
+            continue_balloons(&s),
+            [said.trim_start_matches("4101 say warn ")]
+        );
         assert!(!s.paths.auto_dir().join(format!("{key}.json")).exists());
         assert_ne!(snap(&s)["header"]["ask"], Value::Null);
     }

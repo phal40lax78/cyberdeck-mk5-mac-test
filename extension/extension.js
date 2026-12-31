@@ -85,7 +85,7 @@ const GUID = /^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/;
 //   tabFront       a Claude tab counts as in front, for the overlay's unread
 //                  dot (lookFront), once held this long in a focused window
 //   taskStart     a task the queue started has this long to be seen starting
-//   taskRead      a task that ended well is read once its terminal is in front
+//   taskRead      a task that ended is read once its terminal is in front
 //                  this long; the overlay reads the tasks every 2 s, so it
 //                  shows the end first
 //   themeSettle    the colour theme is looked at (lookTheme) this long after
@@ -2036,7 +2036,8 @@ function taskName(t) {
     return n || 'A task';
 }
 
-// Each task seen starting, by its TaskExecution: { id, name, start, proc, pid, background, folder, cwd, stopping }.
+// Each task seen starting, by its TaskExecution: { id, name, start, proc, pid, background, hidden, folder, cwd, stopping }.
+// hidden: its "reveal" is silent or never, so VS Code did not show its terminal.
 // proc: it has a process of its own (a dependsOn-only task has none), pid.
 // stopping: the panel asked it to stop (stopTask).
 const taskRuns = new Map();
@@ -2049,6 +2050,7 @@ function taskStarted(e) {
     const task = e && e.execution && e.execution.task;
     if (!task || taskRuns.has(e.execution)) return;
     const rec = { id: ++taskId, name: taskName(task), start: Date.now(), proc: false, background: !!task.isBackground,
+        hidden: [2, 3].includes((task.presentationOptions || {}).reveal),   // TaskRevealKind Silent, Never
         folder: (task.scope && task.scope.name) || windowName(), cwd: taskCwd(task) };
     taskRuns.set(e.execution, rec);
     // the same task again; or the next step of what just ended well, as the
@@ -2095,26 +2097,44 @@ function taskProcEnded(e) {
     if (outer.length === 1) of = outer[0];
     writeTaskAlert({ name: of.name, folder: of.folder, exitCode, startedAt: of.start, endedAt: Date.now() });
     taskRuns.delete(ex);
-    keepTaskEnd(of, rec.pid, exitCode);
+    keepTaskEnd(of, rec, exitCode, taskFailsInRow(of, exitCode));
+}
+
+// How often each task, by name and folder, has failed with no pass between,
+// a pass too quick to be kept (keepTaskEnd) among them: { id, was, n }, was
+// the count before the run `id`. One run is one failure: a dependsOn-only
+// task ends once for each of its own, and one that failed is how it ended.
+// A stopped run is neither. In memory only.
+const taskFails = new Map();
+function taskFailsInRow(of, exitCode) {
+    const k = of.name + '\n' + of.cwd, x = taskFails.get(k) || { id: 0, was: 0, n: 0 };
+    const same = x.id === of.id, was = same ? x.was : x.n;
+    const n = exitCode !== 0 || (same && x.n > was) ? was + 1 : 0;
+    taskFails.set(k, { id: of.id, was, n });
+    return n;
 }
 
 // How each task ended, kept on the panel until the user has read it, as a
-// chat's unread dot is: { id, name, start, end, exitCode, folder, cwd, pid },
-// the id the one it ran under. Read by the panel (act read, or show), by the
-// same task run again, and, ended well, by its terminal in front
-// (readFrontTask). A failed one waits for one of the first three: VS Code does
-// not say whether the terminals are in view. In memory only: a reload ends it.
+// chat's unread dot is: { id, name, start, end, exitCode, folder, cwd, pid,
+// hidden, fails }, the id the one it ran under, hidden as in taskRuns, fails the times it has failed in a row
+// (taskFailsInRow), there from the second on. Read by the panel (act read, or show), by the
+// same task run again, and by its terminal in front (readFrontTask). VS Code
+// says which terminal is active, not whether the terminals are in view, so a
+// failed one whose terminal was never shown (hidden) is read only by a switch
+// to it since. In memory only: a reload ends it.
 let taskEnds = [], taskReadTimer = null;
+// the terminal last switched to, and when
+let taskCame = { t: null, at: 0 };
 
 // One ended well stays only where it is news: not one too quick to have had a
 // tile, nor one the queue goes on from, whose next task is the news
-function keepTaskEnd(of, pid, exitCode) {
+function keepTaskEnd(of, { pid, hidden }, exitCode, fails) {
     const end = Date.now();
     if (exitCode === 0 && (end - of.start < 2000 || taskQueue.length)) return;
     // several under one dependsOn-only task: a failed one is how it ended
     const was = taskEnds.find(x => x.id === of.id);
     if (was && was.exitCode !== 0 && exitCode === 0) return;
-    taskEnds = [...taskEnds.filter(x => x !== was), { id: of.id, name: of.name, start: of.start, end, exitCode, folder: of.folder, cwd: of.cwd, pid }];
+    taskEnds = [...taskEnds.filter(x => x !== was), { id: of.id, name: of.name, start: of.start, end, exitCode, folder: of.folder, cwd: of.cwd, pid, hidden, ...(fails > 1 ? { fails } : {}) }];
     showTaskQueue();
     armTaskRead();
 }
@@ -2129,7 +2149,7 @@ function dropTaskEnd(x) {
 function armTaskRead() {
     if (taskReadTimer) clearTimeout(taskReadTimer);
     taskReadTimer = null;
-    if (!taskEnds.some(x => x.exitCode === 0)) return;
+    if (!taskEnds.length) return;
     taskReadTimer = setTimeout(() => { taskReadTimer = null; readFrontTask().catch(e => log('tasks: ' + (e && e.message))); }, timing.taskRead);
     if (taskReadTimer.unref) taskReadTimer.unref();
 }
@@ -2140,7 +2160,7 @@ async function readFrontTask() {
     const front = () => !!t && vscode.window.activeTerminal === t && !!(vscode.window.state && vscode.window.state.focused);
     if (!front()) return;
     const pid = await inBudget(1000, () => Promise.resolve(t.processId));
-    const x = front() && taskEnds.find(e => e.exitCode === 0 && e.pid && e.pid === pid);
+    const x = front() && taskEnds.find(e => e.pid && e.pid === pid && (e.exitCode === 0 || !e.hidden || (taskCame.t === t && taskCame.at >= e.end)));
     if (x) dropTaskEnd(x);
 }
 
@@ -2190,9 +2210,10 @@ function watchTasks(context) {
     taskNoDataSaid = false;
     tasksIo.off = false;
     tasksIo.last = null;
-    context.subscriptions.push({ dispose: () => { tasksIo.off = true; taskEnds = []; armTaskRead(); writeTasks(); } });
-    for (const ev of ['onDidChangeActiveTerminal', 'onDidChangeWindowState']) {
-        if (typeof vscode.window[ev] === 'function') context.subscriptions.push(vscode.window[ev](() => armTaskRead()));
+    context.subscriptions.push({ dispose: () => { tasksIo.off = true; taskEnds = []; taskFails.clear(); armTaskRead(); writeTasks(); } });
+    for (const [ev, fn] of [['onDidChangeActiveTerminal', () => { taskCame = { t: vscode.window.activeTerminal, at: Date.now() }; armTaskRead(); }],
+        ['onDidChangeWindowState', armTaskRead]]) {
+        if (typeof vscode.window[ev] === 'function') context.subscriptions.push(vscode.window[ev](() => fn()));
     }
     for (const [ev, fn] of [['onDidStartTask', taskStarted], ['onDidStartTaskProcess', taskProcStarted],
         ['onDidEndTaskProcess', taskProcEnded], ['onDidEndTask', taskEnded]]) {
@@ -2386,7 +2407,7 @@ function showTaskQueue() {
 // This window's tasks for the overlay, in data/tasks/<this host's pid>.json:
 // { v, pid, started, window, running: [{ id, name, start, folder, cwd }],
 // queued: [{ id, name, folder, cwd }], held: [names], heldId, ended: [{ id,
-// name, start, end, exitCode, folder, cwd }] }, ended as taskEnds has it, with
+// name, start, end, exitCode, folder, cwd, fails? }] }, ended as taskEnds has it, with
 // stopping: true on one the panel is stopping, and starting: true on the
 // queued one being started. started is the
 // host's own start, as in the open-tabs file, by which a reader knows a pid
@@ -2416,7 +2437,7 @@ function writeTasks(tries = 0) {
             { id: q.id, name: taskName(q.task), folder: (q.task.scope && q.task.scope.name) || windowName(), cwd: taskCwd(q.task),
                 ...(taskNow && q === taskLast ? { starting: true } : {}), ...on(q.stop) }));
         // a dependsOn-only task still going has not ended with one of its own
-        const ended = taskEnds.filter(x => !running.some(r => r.id === x.id)).map(({ pid, ...x }) => x);
+        const ended = taskEnds.filter(x => !running.some(r => r.id === x.id)).map(({ pid, hidden, ...x }) => x);
         const body = !tasksIo.off && (running.length || queued.length || ended.length) ? JSON.stringify({ v: 1, pid: process.pid, started: hostStarted,
             window: windowName(), running, queued, held: taskHeld ? taskHeld.names : [], heldId: taskHeld ? taskHeld.id : 0, ended }) : '';
         if (body === tasksIo.last) return;
@@ -6429,7 +6450,7 @@ Object.assign(module.exports, { _askReload: askReload, _askSay: askSay, _onReloa
 Object.assign(module.exports, { _openTabChats: openTabChats, _writeTabs: writeTabs, _lookTabs: lookTabs, _watchTabs: watchTabs,
     _tabsFile: tabsFile, _tabsIo: tabsIo, _lookFront: lookFront, _leftTabs: leftTabs, _settleLeft: settleLeft });
 // VS Code tasks that end, as files for the overlay
-Object.assign(module.exports, { _watchTasks: watchTasks, _taskName: taskName, _taskAlertDir: taskAlertDir, _taskRuns: taskRuns, _taskEnds: () => taskEnds, _writeTaskAlert: writeTaskAlert,
+Object.assign(module.exports, { _watchTasks: watchTasks, _taskName: taskName, _taskAlertDir: taskAlertDir, _taskRuns: taskRuns, _taskEnds: () => taskEnds, _taskFailsInRow: taskFailsInRow, _writeTaskAlert: writeTaskAlert,
     _taskQueueBusy: taskQueueBusy, _queueTasks: queueTasks, _stopReadsWell: stopReadsWell, _taskItem: () => taskItem, _tasksFile: tasksFile,
     _onTaskRequest: onTaskRequest, _taskRequestFile: taskRequestFile });
 // VS Code's colour theme, as a file for the overlay

@@ -62,7 +62,9 @@ exports.run = async () => {
             // the question a task asks before it starts: its first answer, or Esc
             accept: async () => { await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem'); return 'ok'; },
             dismiss: async () => { await vscode.commands.executeCommand('workbench.action.closeQuickOpen'); return 'ok'; },
-            other: async () => { const t = vscode.window.createTerminal({ name: 'other' }); t.show(); await wait(800); return (vscode.window.activeTerminal || {}).name; },
+            other: async () => { const t = vscode.window.createTerminal({ name: 'other' }); t.show(); const at = () => (vscode.window.activeTerminal || {}).name;
+                for (let i = 0; i < 50 && at() !== 'other'; i++) await wait(100);   // on a busy PC it has its shell's name first
+                await wait(800); return at(); },
             look: async () => ({ runs: [...ext._taskRuns.values()].map(r => ({ id: r.id, name: r.name, pid: r.pid })), busy: ext._taskQueueBusy(),
                 active: (vscode.window.activeTerminal || {}).name, focused: vscode.window.state.focused, logs: logs.splice(0), warned: warned.splice(0) }),
         };

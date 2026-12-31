@@ -25,6 +25,7 @@ use super::env::{Env, Procs};
 use super::hook::saver::{self, Plugin};
 use super::out::{self, Collect, Sink};
 use super::run::{Cmd, Runner};
+use super::setup::ai::Ai;
 use super::setup::apply::{self, Gear};
 use super::setup::backups;
 use super::setup::elevate::Elevator;
@@ -82,8 +83,9 @@ pub enum Job {
     SetupView(view::Opts),
     /// the project folders the chats name, for the Setup page's picker
     SetupProjects,
-    /// a plugin's `claude plugin details <name>`
-    SetupDetails(String),
+    /// a plugin's `claude plugin details <name>`; another AI's is read from the
+    /// plugin's folder
+    SetupDetails(String, Option<(Ai, PathBuf)>),
     /// a file of the Files section: `code <file>`, else the window opens it
     OpenFile(PathBuf),
     /// the token saver's mode (off, warn, deny): the choice written, then the
@@ -168,7 +170,7 @@ impl Job {
             Job::ApplyRun { .. } => Tag::ApplyRun,
             Job::SetupView(_) => Tag::SetupView,
             Job::SetupProjects => Tag::SetupProjects,
-            Job::SetupDetails(_) => Tag::SetupDetails,
+            Job::SetupDetails(..) => Tag::SetupDetails,
             Job::OpenFile(_) => Tag::SetupOpen,
             Job::Saver(_) => Tag::Saver,
             Job::SwitchPlan(_) => Tag::SwitchPlan,
@@ -220,7 +222,7 @@ impl Job {
             Job::ApplyRun { .. } => "apply",
             Job::SetupView(_) => "setup view",
             Job::SetupProjects => "setup projects",
-            Job::SetupDetails(_) => "plugin details",
+            Job::SetupDetails(..) => "plugin details",
             Job::OpenFile(_) => "open file",
             Job::Saver(_) => "saver",
             Job::SwitchPlan(_) => "switch plan",
@@ -504,7 +506,10 @@ fn run_job(
         }
         Job::SetupView(opts) => view::run(env, runner, &opts, sink),
         Job::SetupProjects => view::projects(env, sink),
-        Job::SetupDetails(name) => sink.emit(view::details(runner, &name)),
+        Job::SetupDetails(name, None) => sink.emit(view::details(runner, &name)),
+        Job::SetupDetails(name, Some((ai, dir))) => {
+            sink.emit(view::plugin_details(ai, &name, &dir))
+        }
         Job::OpenFile(file) => open_file(runner, &file, sink),
         Job::Saver(mode) => {
             let o = saver::set(env, &mode, &*mach.plugin, sink);
@@ -1157,6 +1162,7 @@ mod tests {
         );
         let last = |a: &[Event]| (a.last().unwrap().tag, a.last().unwrap().line.clone());
         w.send(Job::SetupView(view::Opts {
+            ai: Default::default(),
             section: "permissions".into(),
             project: None,
             managed: d.join("managed"),
@@ -1176,7 +1182,7 @@ mod tests {
             (Tag::SetupProjects, Some("projects"), Some(0))
         );
         // no claude here, and no file there: each says so and nothing more
-        w.send(Job::SetupDetails("a@m".into()));
+        w.send(Job::SetupDetails("a@m".into(), None));
         let (tag, o) = last(&answer(&rx));
         assert_eq!(
             (tag, o["outcome"].as_str()),
@@ -1201,13 +1207,14 @@ mod tests {
         );
         assert!(
             !Job::SetupView(view::Opts {
+                ai: Default::default(),
                 section: String::new(),
                 project: None,
                 managed: PathBuf::new()
             })
             .writes()
                 && !Job::SetupProjects.writes()
-                && !Job::SetupDetails(String::new()).writes()
+                && !Job::SetupDetails(String::new(), None).writes()
                 && !Job::OpenFile(PathBuf::new()).writes()
         );
     }

@@ -103,11 +103,15 @@ pub enum Click {
     Reload(String, &'static str),
     /// auto-continue's: `auto-chip <key> dont|continue`
     Auto(String, &'static str),
+    /// every chat that can be continued, as the console's Continue all
+    All,
     /// a held task queue's `go` or `clear` (App::task_ask)
     Task(&'static str),
     /// a permission request's `see it`: the job the Queue window opens at,
     /// where it is answered (App::clicked)
     Permit(String),
+    /// whether to keep the sounds (App::sounds_answer)
+    Sounds(bool),
 }
 
 /// What the reply `id` of `row`'s card (model::card_replies) asks for; None
@@ -115,6 +119,7 @@ pub enum Click {
 pub fn answer(row: &Value, id: &'static str) -> Option<Click> {
     match id {
         "continue" | "dont" => Some(Click::Auto(s(row, "key"), id)),
+        "continue-all" => Some(Click::All),
         "ask-go" | "ask-leave" => {
             let keys: Vec<String> = model::list(row, "keys")
                 .into_iter()
@@ -123,6 +128,7 @@ pub fn answer(row: &Value, id: &'static str) -> Option<Click> {
                 .collect();
             Some(Click::Ask(id, keys.join(",")))
         }
+        "sounds-keep" | "sounds-off" => Some(Click::Sounds(id == "sounds-keep")),
         "task-go" => Some(Click::Task("go")),
         "task-clear" => Some(Click::Task("clear")),
         "permit-see" => {
@@ -320,7 +326,7 @@ impl Chip {
                 c.collapsed
                     && !model::is_in(
                         &s(&e.row, "kind"),
-                        &["usage", "notice", "ask", "reload", "permit"],
+                        &["usage", "notice", "ask", "reload", "permit", "sounds"],
                     )
             }) {
                 entry = None;

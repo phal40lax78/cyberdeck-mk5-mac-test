@@ -240,8 +240,9 @@ EVENTS = {
     "reset": (["{provider} window has reset. Fresh water!", "{provider} reset. Memory freed, no leaks."], None),
     "queue": (["{chat}: queued prompt sent. Moved, not copied.", "{chat}: your queued prompt is away."], None),
     "resume": (["{chat} resumed. Right where it left off.", "{chat} is back out of its shell."], None),
-    "reload": (["VS Code wants a reload, {minutes} minutes now. Time to molt.",
-                "Reload needed, {minutes} minutes ago. New shell, same crab."], None),
+    "reload": (["{window} wants a reload. Time to molt."],
+               ["VS Code wants a reload, {minutes} minutes now. Time to molt.",
+                "Reload needed, {minutes} minutes ago. New shell, same crab."]),
     "crash": (["{chat} panicked at {time}.", "{chat} stopped at {time}. No unwinding this one."], None),
     "restart": (["VS Code restarted. {chat} stopped at {time}."],
                 ["VS Code restarted. {count} chats stopped."]),
@@ -251,13 +252,15 @@ EVENTS = {
     "late": (["It is {time}. Even crabs go under the sand.", "{time}. The code will still compile tomorrow."], None),
     "del": (["{chat} deleted. Out of scope.", "{chat} dropped. Memory reclaimed."], None),
     "back": (["Away for {hours} hours. I kept your rock warm.", "{hours} hours! Your lifetime outlives my patience, just."], None),
+    "drag": (["Moved. Sideways, of course."], None),
     "mute": (["Muted. Into the shell I go."], None),
     "unmute": (["Unmuted. Claws up!"], None),
     "sulk": (["Unmuted. Again. Pick a lifetime."], None),
     "unmask": (["{minutes} min as a panel. Good to have legs again."], None),
     "taskdone": (["{chat} finished. Exit 0, my favourite number.", "{chat} finished. Clean build!"],
                  ["{count} tasks finished. All green!"]),
-    "taskfail": (["{chat} failed, exit {code}. Read the message, it means well.", "{chat} failed, exit {code}. We fix it."], None),
+    "taskfail": (["{chat} failed, exit {code}. Read the message, it means well.", "{chat} failed, exit {code}. We fix it."],
+                 ["{chat} failed again, exit {code}. {count} in a row. We still fix it."]),
     "tokfirst": (["First turn today. {tokens_week} this week, {trend} on last week's {last}.",
                   "First turn today. {tokens_week} this week, {cost_week} at list price.",
                   "First turn today. {tokens_week} this week so far."], None),
@@ -336,6 +339,8 @@ def bank():
     line past MAX_CHARS or a slot the default does not use there stops it."""
     with open(os.path.join(ROOT, "skins", "default", "lines.json"), encoding="utf-8") as f:
         b = json.load(f)
+    for k in ("talk", "talkMood"):     # the small talk is Sparky's own voice
+        del b[k]
 
     def check(where, new, old):
         assert new and slots(new) <= slots(old), (where, slots(new) - slots(old))
@@ -409,7 +414,7 @@ def main(out):
         "format": 1,
         "id": "ferris",
         "name": "Ferris",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "author": "Hae-chan Hong",
         "voice": "FERRIS",
         "tags": ["crab", "en"],

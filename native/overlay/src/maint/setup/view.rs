@@ -3,7 +3,7 @@
 // from. Reading only: the view never edits a file (the switches are step 7's)
 // and runs nothing but `claude plugin list --json` and `claude plugin
 // marketplace list --json` through the [Runner] (a row's Details is
-// [details]). It does not run `claude mcp list`, which starts the servers.
+// [details], another AI's [plugin_details], which runs nothing). It does not run `claude mcp list`, which starts the servers.
 //
 //   plugins      the plugins' enabled state per scope, what `claude plugin
 //                list` says is installed, and the marketplaces
@@ -36,6 +36,8 @@
 // value ([hide_named]), and a hook command or a server's command line has the
 // value a name labels in it hidden ([scrub]). A secret no name labels is not
 // told from other words and shows. A file over a size cap is said, not read.
+//
+// The same sections of Codex, Antigravity and Copilot are view/others.rs's.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -45,6 +47,7 @@ use std::time::Duration;
 use regex::{Captures, Regex};
 use serde_json::{Map, Value, json};
 
+use super::ai::Ai;
 use super::jsonc;
 use super::keys;
 use super::plugins;
@@ -53,6 +56,9 @@ use super::switches::{self, HookId};
 use crate::maint::env::Env;
 use crate::maint::out::{self, Sink};
 use crate::maint::run::{Cmd, Runner};
+
+pub(super) mod others;
+pub use others::plugin_details;
 
 /// The sections, in the order of the Setup page (spec 3.4.2).
 pub const SECTIONS: [&str; 7] = [
@@ -86,10 +92,11 @@ impl Scope {
     }
 }
 
-/// What the view is asked: one section, the project (none: user and managed
+/// What the view is asked: whose setup, one section, the project (none: user and managed
 /// only) and where the managed policy files are.
 #[derive(Clone, Debug)]
 pub struct Opts {
+    pub ai: Ai,
     pub section: String,
     pub project: Option<PathBuf>,
     pub managed: PathBuf,
@@ -133,6 +140,9 @@ struct Row {
     /// a user-scope plugin, MCP server or hook; a hook is named by its key, so
     /// no command is in the view's answer
     switch: Option<Value>,
+    /// the folder of a plugin of another AI, which its Details read
+    /// ([plugin_details])
+    folder: Option<PathBuf>,
 }
 
 fn row(name: &str, detail: &str, scope: &str, from: &Path, state: &str, note: &str) -> Row {
@@ -144,6 +154,7 @@ fn row(name: &str, detail: &str, scope: &str, from: &Path, state: &str, note: &s
         state: state.to_string(),
         note: note.to_string(),
         switch: None,
+        folder: None,
     }
 }
 
@@ -160,6 +171,9 @@ impl Row {
         });
         if let Some(sw) = &self.switch {
             v["switch"] = sw.clone();
+        }
+        if let Some(d) = &self.folder {
+            v["folder"] = json!(d.to_string_lossy());
         }
         v
     }
@@ -1026,7 +1040,8 @@ fn permissions_section(env: &Env, opts: &Opts, f: &mut Found) {
 
 // ---- VS Code --------------------------------------------------------------------------
 
-fn vscode_section(env: &Env, f: &mut Found) {
+/// The keys of VS Code's settings.json that start with one of `prefixes`.
+fn vscode_section(env: &Env, prefixes: &[&str], f: &mut Found) {
     let path = env.vscode_user.join("settings.json");
     if too_large(&path, MAX_JSON, &mut f.notes) {
         return;
@@ -1045,7 +1060,7 @@ fn vscode_section(env: &Env, f: &mut Found) {
         return;
     };
     for (key, v) in &doc {
-        if !(key.starts_with("claudeCode.") || key.starts_with("chatManager.")) {
+        if !prefixes.iter().any(|p| key.starts_with(p)) {
             continue;
         }
         // a key that names a secret (`claudeCode.apiKey`, or `password` inside
@@ -1119,7 +1134,7 @@ fn files_section(env: &Env, opts: &Opts, f: &mut Found) {
 // ---- the operation --------------------------------------------------------------------
 
 /// `setup view --section <s> [--project <dir>]`: one section's rows as
-/// `{"outcome":"view","section","project","header":[...],"notes":[...],"rows":[...]}`.
+/// `{"outcome":"view","ai","section","project","header":[...],"notes":[...],"rows":[...]}`.
 /// `header` is what holds for the whole view (no project picked; a policy that
 /// silences hooks), `notes` the files that could not be read. Nothing is
 /// written.
@@ -1133,21 +1148,23 @@ pub fn run(env: &Env, runner: &dyn Runner, opts: &Opts, sink: &mut dyn Sink) {
         return;
     }
     let mut f = Found::default();
-    if opts.project.is_none() {
+    if opts.ai == Ai::Claude && opts.project.is_none() {
         f.header
             .push("No project is picked: only the user and managed scopes are shown.".into());
     }
     match section {
+        _ if opts.ai != Ai::Claude => others::section(env, opts, &mut f),
         "plugins" => plugins_section(env, runner, opts, &mut f),
         "skills" => skills_section(env, opts, &mut f),
         "hooks" => hooks_section(env, opts, &mut f),
         "mcp" => mcp_section(env, opts, &mut f),
         "permissions" => permissions_section(env, opts, &mut f),
-        "vscode" => vscode_section(env, &mut f),
+        "vscode" => vscode_section(env, &["claudeCode.", "chatManager."], &mut f),
         _ => files_section(env, opts, &mut f),
     }
     sink.emit(json!({
         "outcome": "view",
+        "ai": opts.ai.id(),
         "section": section,
         "project": opts.project.as_ref().map(|p| p.to_string_lossy().into_owned()),
         "header": f.header,
@@ -1158,11 +1175,30 @@ pub fn run(env: &Env, runner: &dyn Runner, opts: &Opts, sink: &mut dyn Sink) {
 
 /// The project folders the chats name, for the Setup page's picker (spec
 /// 3.4.2): the folder each `~/.claude/projects/<key>` holds transcripts for
-/// ([keys::project_cwd]), those still there, sorted. `{"outcome":"projects",
+/// ([keys::project_cwd]), and those the other AIs have a record of
+/// ([others::project_folders]), those still there, sorted. `{"outcome":"projects",
 /// "list":[...]}`. Reads transcripts as far as their first `cwd`; writes
 /// nothing.
 pub fn projects(env: &Env, sink: &mut dyn Sink) {
-    sink.emit(json!({"outcome": "projects", "list": project_folders(env)}));
+    sink.emit(json!({"outcome": "projects", "list": picker_folders(env)}));
+}
+
+/// [project_folders] with the other AIs' folders added, once each, a folder
+/// Claude Code knows spelled as it spells it.
+fn picker_folders(env: &Env) -> Vec<String> {
+    let mut list = project_folders(env);
+    let home = path_key(&env.home.to_string_lossy());
+    let mut seen: Vec<String> = list.iter().map(|p| path_key(p)).collect();
+    for p in others::project_folders(env) {
+        let k = path_key(&p);
+        // the home is no project of theirs: what is there is the user's
+        if k != home && !seen.contains(&k) && Path::new(&p).is_dir() {
+            seen.push(k);
+            list.push(p);
+        }
+    }
+    list.sort_by_key(|p| p.to_lowercase());
+    list
 }
 
 /// The folders the chats name that are still there, sorted, once each.
@@ -1188,6 +1224,7 @@ fn project_folders(env: &Env) -> Vec<String> {
 pub fn settings_docs(env: &Env) -> Vec<Value> {
     let mut notes = Vec::new();
     let opts = |project: Option<PathBuf>| Opts {
+        ai: Ai::Claude,
         section: String::new(),
         project,
         managed: env.managed.clone(),
@@ -1240,6 +1277,7 @@ mod tests {
     impl Fx {
         fn opts(&self, section: &str, project: bool) -> Opts {
             Opts {
+                ai: Ai::Claude,
                 section: section.into(),
                 project: project.then(|| self.project.clone()),
                 managed: self.managed.clone(),
@@ -1925,6 +1963,7 @@ mod tests {
         put(&f.env.claude.join("CLAUDE.md"), "a\n");
         put(&home.join("CLAUDE.md"), "b\n");
         let opts = |section: &str| Opts {
+            ai: Ai::Claude,
             section: section.into(),
             project: Some(home.clone()),
             managed: f.managed.clone(),

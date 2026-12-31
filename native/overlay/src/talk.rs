@@ -1717,21 +1717,22 @@ mod tests {
     }
 
     /// The built-in lines.json carries a dialog that loads, and the
-    /// default skin's reads it: four gold rows, no `you`, every node a
-    /// report that ends the talk.
+    /// default skin's reads it: three gold rows, no `you`, every node a
+    /// report; usage goes on to the tokens, the others end the talk.
     #[test]
     fn the_built_in_dialog_loads() {
         let d = Skin::default();
         let v = d.bank.get("dialog").expect("the built-in has a dialog");
         let dlg = load(v, "default").unwrap();
-        assert_eq!(dlg.rows.len(), 4);
+        assert_eq!(dlg.rows.len(), 3);
+        assert!(dlg.rows.iter().all(|r| r.go != "tokens"));
         assert!(dlg.rows.iter().all(|r| r.primary));
         assert!(dlg.you.is_none());
-        assert!(
-            dlg.nodes
-                .values()
-                .all(|n| n.go.is_none() && n.report.is_some())
-        );
+        assert!(dlg.nodes.values().all(|n| n.report.is_some()));
+        for (id, n) in &dlg.nodes {
+            let go = (id == "usage").then_some("tokens");
+            assert_eq!(n.go.as_deref(), go, "{id}");
+        }
         let skinned = dialog(&d);
         assert_eq!(skinned.max, d.manifest.max_chars as usize);
         assert_eq!(

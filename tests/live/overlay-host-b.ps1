@@ -35,7 +35,7 @@ usage-live            the expired login, gh's Copilot, codex's figures, the gaug
 under-way-hold        a loader bump held by the pointer on the panel; the memory restart (cargo only)
 settings-verbs        Animations on/off/windows; character size apart from HUD size
 registry-stale        a registry entry whose pid is some other program
-reset-ask             the ask at a real limit's reset: toast, console, chips, tray, restart
+reset-ask             the ask at a real limit's reset: toast, console, chips, a chat's card, restart
 pace-context-next     a gauge's pace, a chat's context and branch, the key to the next chat that needs you
 
 Stays by hand (HAND lines): the real extension's `ms -` line, a real limit and
@@ -545,7 +545,7 @@ function Get-HbAuto($Rig) {
 
 # a host with two chats the 5 h limit cut off six and seven minutes ago, autoContinue ask, up to its ask
 function Start-HbAskRig {
-    param([string]$Name, [switch]$NoHost)
+    param([string]$Name, [switch]$NoHost, [switch]$Character)
     $rig = New-HbRig $Name @{ recent = 5 } @{ autoContinue = 'ask' } @{ CHATQ_CONSOLE = 'native'; CHATQ_CONSOLE_NOSYNC = '1' }
     $rig.Env['CHATQ_CONSOLE_DRIVE'] = Join-Path $rig.Data 'console-drive'
     Set-HbClaudeCache $rig 33 12
@@ -553,7 +553,7 @@ function Start-HbAskRig {
     $c2 = New-HbCutOffChat $rig 'ask two' 'kb' -7
     $o = [pscustomobject]@{ Rig = $rig; C1 = $c1; C2 = $c2; Ov = $null; Asked = $false }
     if (-not $NoHost) {
-        $o.Ov = Start-HbHost $rig @{ disguise = $true }
+        $o.Ov = Start-HbHost $rig @{ disguise = -not $Character }
         $o.Asked = Wait-HbFor { (Get-HbLogCount $rig 'ask: 2 cut-off chats can continue') -ge 1 } 40000
         $null = Wait-HbFor { (Get-LiveUi $o.Ov).drawn.items -contains 'ask' } 10000
     }
@@ -846,28 +846,21 @@ $sc['reset-ask.2'] = @{ What = 'the chips on the ask marker: a parked pointer an
         Check $id ($st2.Count -eq 2 -and @($st2 | Where-Object { $_ -eq 'cutoff' }).Count -eq 2) "Leave: both rows keep the cut-off status (magenta): $($st2 -join ', ')"
         Stop-HbHost $rig2 } }
 
-# S41 item 5: the tray's Continue / Leave and the console's Leave and Continue all
-$sc['reset-ask.3'] = @{ What = 'the tray''s Continue N cut-off chats and Leave them, the console''s Leave them (rows stay magenta, nothing queued) and Continue all (still works)'; Run = {
+# S41 item 5: a cut-off chat's card's Continue all, and the console's Leave and Continue all
+$sc['reset-ask.3'] = @{ What = 'a cut-off chat''s card''s Continue all, the console''s Leave them (rows stay magenta, nothing queued) and Continue all (still works)'; Run = {
         $id = 'reset-ask.3'
-        # the tray's Leave
-        $a = Start-HbAskRig 'ask3a'
-        $rig = $a.Rig; $ov = $a.Ov
-        Check $id $a.Asked 'tray: the ask is up'
-        $null = Send-HbDrive $ov 'menu ask-leave' -SettleMs 500
-        Check $id (Wait-HbFor { (Get-HbLogCount $rig 'ask: left 2 as they are') -ge 1 } 120000) "tray Leave them: overlay.log says '$(((Get-HbLog $rig) -split "`r?`n" | Where-Object { $_ -match 'ask: left' } | Select-Object -First 1))'"
-        $au = @(Get-HbAuto $rig)
-        Check $id ($au.Count -eq 2 -and @($au | Where-Object { $_.answer -eq 'leave' }).Count -eq 2 -and @(Get-HbJobs $rig).Count -eq 0) "tray Leave them: two answered files (leave) and nothing queued: queue $(@(Get-HbJobs $rig).Count)"
-        $st = @((Get-HbSnap $rig).rows | Where-Object { $_.sessionId -in $a.C1.Id, $a.C2.Id } | ForEach-Object { [string]$_.status })
-        Check $id ($st.Count -eq 2 -and @($st | Where-Object { $_ -eq 'cutoff' }).Count -eq 2) "tray Leave them: the rows stay cut-off (magenta): $($st -join ', ')"
-        Stop-HbHost $rig
-        # the tray's Continue
+        # the card's Continue all
         $b = Start-HbAskRig 'ask3b'
         $rig2 = $b.Rig; $ov2 = $b.Ov
-        Check $id $b.Asked 'tray: a second ask is up'
-        $null = Send-HbDrive $ov2 'menu ask-go' -SettleMs 500
-        $done2 = Wait-HbFor { (Get-HbLogCount $rig2 'ask: continued 2') -ge 1 } 100000
-        Check $id $done2 "tray Continue N cut-off chats: overlay.log says '$(((Get-HbLog $rig2) -split "`r?`n" | Where-Object { $_ -match 'ask: continued' } | Select-Object -First 1))'"
-        Check $id (@(Get-HbJobs $rig2).Count -eq 2 -and @(Get-HbAuto $rig2).Count -eq 2) "tray Continue: two jobs queued, two answered files: jobs $(@(Get-HbJobs $rig2).Count), auto $(@(Get-HbAuto $rig2).Count)"
+        Check $id $b.Asked 'card: the ask is up'
+        $row = @((Get-HbSnap $rig2).rows | Where-Object { $_.sessionId -eq $b.C1.Id })[0]
+        $on = Send-HbHoverChip $ov2 "$($row.key)"
+        $acts = @((Get-LiveUi $ov2).drawn.acts)
+        Check $id ($on -and $acts -contains 'continue' -and $acts -contains 'continue-all') "resting on a cut-off chat: Continue this chat and Continue all, acts $($acts -join ',')"
+        $null = Send-HbDrive $ov2 'click continue-all' -SettleMs 500
+        $done2 = Wait-HbFor { (Get-HbLogCount $rig2 'ask: continued from the console') -ge 1 } 100000
+        Check $id $done2 "card Continue all: overlay.log says '$(((Get-HbLog $rig2) -split "`r?`n" | Where-Object { $_ -match 'ask: continued' } | Select-Object -First 1))'"
+        Check $id (@(Get-HbJobs $rig2).Count -eq 2 -and @(Get-HbAuto $rig2).Count -eq 2) "card Continue all: two jobs queued, two answered files: jobs $(@(Get-HbJobs $rig2).Count), auto $(@(Get-HbAuto $rig2).Count)"
         Stop-HbHost $rig2
         Stop-HbWatcher $rig2
         # the console's Leave them
@@ -888,7 +881,34 @@ $sc['reset-ask.3'] = @{ What = 'the tray''s Continue N cut-off chats and Leave t
         Check $id $okc "console Continue all, after Leave, still queues the chats: $(@(Get-HbJobs $rig3 | ForEach-Object { "#$($_.seq) $($_.kind)" }) -join ', ')"
         Stop-HbHost $rig3
         Stop-HbWatcher $rig3
-        Hand $id 'by hand: the real tray menu''s wording ("Continue N cut-off chats", "Leave them") and a real click on it; the menu pick here is the panel''s own verb' } }
+    } }
+
+# the replies clicked where the card draws them, by the window's own hit testing (the drive's card-click), in both views
+$sc['reset-ask.5'] = @{ What = 'a cut-off chat''s card, Panel view and Character view: a click where Continue all and Continue this chat are drawn queues what each says'; Run = {
+        $id = 'reset-ask.5'
+        foreach ($panel in $true, $false) {
+            $view = if ($panel) { 'Panel view' } else { 'Character view' }
+            foreach ($r in @(@{ Hit = 'continue-all'; Jobs = 2 }, @{ Hit = 'continue'; Jobs = 1 })) {
+                $b = Start-HbAskRig "ask5$(if ($panel) { 'p' } else { 'c' })$($r.Jobs)" -Character:(-not $panel)
+                $rig = $b.Rig; $ov = $b.Ov
+                $row = @((Get-HbSnap $rig).rows | Where-Object { $_.sessionId -eq $b.C1.Id })[0]
+                $on = Send-HbHoverChip $ov "$($row.key)"
+                $null = Wait-HbFor { @((Get-LiveUi $ov).drawn.acts) -contains $r.Hit } 6000
+                Wait-LiveMs $ov 1500
+                $null = Send-HbDrive $ov "card-click reply:$($r.Hit)" -SettleMs 800
+                $n = 0
+                foreach ($w in @(Get-LiveWindows ([pscustomobject]@{ Pid = $ov.PanelPid }) -Visible)) { $n++; (Save-LiveCapture $w.Hwnd (Join-Path $rig.Sb.Shots "clicked$n.png")).Dispose() }
+                $did = Wait-HbFor { @(Get-HbJobs $rig).Count -ge $r.Jobs } 100000
+                # a job too many has its time to come
+                Start-Sleep -Seconds 3
+                $jobs = @(Get-HbJobs $rig)
+                $mine = @($jobs | Where-Object { (ConvertTo-Json $_ -Compress -Depth 8) -match $b.C1.Id }).Count
+                $miss = Get-HbLogCount $rig 'card-click: not on the card' 'overlay-panel.log'
+                Check $id ($on -and $did -and $jobs.Count -eq $r.Jobs -and $mine -eq 1 -and $miss -eq 0) "$view, clicked on '$($r.Hit)': $($jobs.Count) job(s) queued of $($r.Jobs), $mine for the chat of the card"
+                Stop-HbHost $rig
+                Stop-HbWatcher $rig
+            }
+        } } }
 
 # S41 item 6: the overlay stopped and started again during an ask
 $sc['reset-ask.4'] = @{ What = 'the overlay stopped and started again during an ask: no second toast in overlay.log, the banner marker still there'; Run = {

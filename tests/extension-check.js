@@ -3528,14 +3528,32 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
                     await wait(); const k4 = seen();
                     check('tasks file: one that ended stays with its exit code, times and folder; one that ended well in under 2 s does not, one that failed does',
                         k1 === ' |  |  | Package 0' && k1j.end - k1j.start >= 5000 && k1j.cwd === 'C:\\ws\\F' && !('pid' in k1j) && k2 === k1 && k3 === ' |  |  | Package 0 | Install 3' && k4 === k3, [k1, JSON.stringify(k1j), k2, k3, k4].join(' / '));
-                    // its terminal in front: a passed one is read, once the
-                    // window has the focus; a failed one never so
+                    // its terminal in front: read, passed or failed, once the
+                    // window has the focus
                     front(41, false); tl.term(); await wait(); const f1 = seen();
                     front(41); tl.state(); await wait(); const f2 = seen();
                     front(42); tl.term(); await wait(); const f3 = seen();
                     await run(T.pack, 0); front(41); tl.term(); front(9); tl.term(); await wait(); const f4 = seen();
-                    check('tasks file: one that ended well is read by its terminal in front of a focused window, not by one passed through; a failed one is not',
-                        f1 === k3 && f2 === ' |  |  | Install 3' && f3 === f2 && f4 === ' |  |  | Install 3 | Package 0', [f1, f2, f3, f4].join(' / '));
+                    check('tasks file: one that ended, well or not, is read by its terminal in front of a focused window, not by one passed through',
+                        f1 === k3 && f2 === ' |  |  | Install 3' && f3 === 'none' && f4 === ' |  |  | Package 0', [f1, f2, f3, f4].join(' / '));
+                    // a failed one whose terminal VS Code never showed: active
+                    // is not seen, a switch to it since is
+                    const shown = [];
+                    for (const reveal of [1, 2, 3]) {
+                        await fresh(); front(42); tl.term();
+                        T.inst.presentationOptions = { reveal };
+                        await new Promise(r => setTimeout(r, 5));   // the switch is before the end
+                        await run(T.inst, 3); const j = read().ended[0];
+                        await wait(); shown.push(seen());
+                        tl.state(); await wait(); shown.push(seen());
+                        front(9); tl.term(); front(42); tl.term(); await wait(); shown.push(seen(), 'hidden' in j);
+                    }
+                    delete T.inst.presentationOptions;
+                    const bad = ' |  |  | Install 3';
+                    check('tasks file: a failed one with its terminal active as it failed is read, but where its task does not show it, only by a switch to it since',
+                        shown.join('/') === ['none', 'none', 'none', false, bad, bad, 'none', false, bad, bad, 'none', false].join('/'), shown.join(' / '));
+                    await fresh(); front(9);
+                    await run(T.inst, 3);
                     // run again; a chain's next step; one the queue goes on from
                     begin(T.inst); const g1 = seen();
                     await end(T.inst, 1); const g2 = seen();
@@ -3544,6 +3562,23 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
                     await fresh(); begin(T.pack); ext._taskRuns.get(execOf(T.pack)).start -= 5000; await open(); await pick(T.inst.name); await end(T.pack, 0); const g4 = seen();
                     check('tasks file: run again it is a running one; ended well just before another starts, or with one queued behind it, it is not kept',
                         g1 === 'Install |  | ' && g2 === ' |  |  | Install 1' && g3 === 'Publish |  | ' && g4 === ' | Install | ', [g1, g2, g3, g4].join(' / '));
+                    // failures in a row, by name and folder: from the second on, a
+                    // stopped run neither, one other task's not counted, a pass too
+                    // quick to be kept begins it over; one run's processes are one
+                    await fresh();
+                    const fails = () => { const x = ext._taskEnds().find(x => x.name === 'Publish'); return x ? x.fails : 'none'; };
+                    const h = [];
+                    await run(T.pub, 1); h.push(fails());
+                    await run(T.inst, 1);
+                    await run(T.pub, 2); h.push(fails(), read().ended.find(x => x.name === 'Publish').fails);
+                    await run(T.pub, undefined); h.push(fails());
+                    await run(T.pub, 1); h.push(fails());
+                    await run(T.pub, 0, 0); h.push(fails());
+                    await run(T.pub, 1); h.push(fails());
+                    const dep = c => ext._taskFailsInRow({ id: c[0], name: 'Try', cwd: 'C' }, c[1]);
+                    const d = [[901, 0], [901, 1], [902, 0], [902, 1], [903, 1], [903, 0], [904, 0]].map(dep);
+                    check('tasks file: a task that fails again says how often in a row, one run counted once, and a pass begins it over',
+                        JSON.stringify(h) === '[null,2,2,"none",3,"none",null]' && d.join() === '0,1,0,2,3,3,0', JSON.stringify(h) + ' / ' + d.join());
                 } finally { stub.window.activeTerminal = was.t; stub.window.state = was.s; ext._timing.taskRead = was.r; }
             }
             // what the panel asks: data/task-request
@@ -8319,7 +8354,7 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
         skinCmds.every(([id, title]) => registered.includes(id) && cmds.includes(id) &&
             ((pkg.contributes || {}).commands || []).some(c => c.command === id && c.title === title && c.category === 'Chat Manager')) &&
         !(pkg.contributes || {}).menus, registered.join());
-    const maintCmds = [['chatManager.maintenance', 'Maintenance'], ['chatManager.exportSetup', 'Export setup'], ['chatManager.importSetup', 'Import setup'], ['chatManager.checkSetup', 'Check setup'], ['chatManager.setupView', 'Setup view'],
+    const maintCmds = [['chatManager.maintenance', 'Maintenance'], ['chatManager.exportSetup', 'Export setup'], ['chatManager.importSetup', 'Import setup'], ['chatManager.checkSetup', 'Check setup'], ['chatManager.setupView', 'AI setup'],
         ['chatManager.backupHistory', 'Back up chat history now'], ['chatManager.chatHistory', 'Chat history'], ['chatManager.tokenSaver', 'Token saver']];
     check('maintenance: the three step-2, the step-4, the step-5, the two step-3 and the step-6 palette commands registered and in package.json - Chat Manager\'s category, their titles, no menus entry; the skin commands unchanged',
         maintCmds.every(([id, title]) => registered.includes(id) && cmds.includes(id) &&
@@ -9616,7 +9651,7 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
             got[name] = out === 'started' && starts.length === 1 && starts[0].join('|') === [mPayloadExe, '--settings', page, '--root', mTool].join('|') &&
                 msgs.length === 0 && logged.some(l => l.includes('maintenance: ' + page + ' started'));
         }
-        check('maintenance: Maintenance and Export setup open the export page, Import setup the import page, Check setup the check page, Setup view the setup page, Chat history the history page - the extension\'s exe, --root the tool folder, no message',
+        check('maintenance: Maintenance and Export setup open the export page, Import setup the import page, Check setup the check page, AI setup the setup page, Chat history the history page - the extension\'s exe, --root the tool folder, no message',
             got.maintenance && got.exportSetup && got.importSetup && got.checkSetup && got.setupView && got.chatHistory, JSON.stringify(got));
 
         // not Windows, no loader, no exe: said, and nothing started

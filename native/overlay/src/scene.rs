@@ -983,22 +983,62 @@ pub mod golden {
         e.write_header().unwrap().write_image_data(rgb).unwrap();
     }
 
-    /// `c`, `w` x `h` units, drawn at twice the size into docs/<name>.png:
-    /// a frame for the README and the Marketplace page, not a golden
-    /// (readme_frames.rs).
+    /// `c`, `w` x `h` units, drawn at twice the size: a frame for the README
+    /// and the Marketplace page, not a golden (readme_frames.rs).
     pub fn frame<C: ComponentHandle>(
-        name: &str,
         c: &C,
         win: &MinimalSoftwareWindow,
         w: u32,
         h: u32,
-    ) {
+    ) -> Vec<u8> {
         use slint::platform::WindowEvent;
         let scale_factor = 2.0;
         win.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor });
-        let rgb = render(c, win, w * 2, h * 2);
-        let docs = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs");
-        write(&docs.join(format!("{name}.png")), w * 2, h * 2, &rgb);
+        render(c, win, w * 2, h * 2)
+    }
+
+    fn doc(name: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../docs/{name}.png"))
+    }
+
+    /// `frames` of `w` x `h` pixels as docs/<name>.png, more than one as an
+    /// animated PNG that shows each for two seconds, over and over.
+    pub fn write_doc(name: &str, w: u32, h: u32, frames: &[Vec<u8>]) {
+        if let [one] = frames {
+            return write(&doc(name), w, h, one);
+        }
+        let f = std::fs::File::create(doc(name)).unwrap();
+        let mut e = png::Encoder::new(std::io::BufWriter::new(f), w, h);
+        e.set_color(png::ColorType::Rgb);
+        e.set_depth(png::BitDepth::Eight);
+        e.set_animated(frames.len() as u32, 0).unwrap();
+        e.set_frame_delay(2, 1).unwrap();
+        let mut out = e.write_header().unwrap();
+        for rgb in frames {
+            out.write_image_data(rgb).unwrap();
+        }
+        out.finish().unwrap();
+    }
+
+    /// Whether docs/<name>.png shows these very frames.
+    pub fn doc_shows(name: &str, w: u32, h: u32, frames: &[Vec<u8>]) -> bool {
+        let Ok(f) = std::fs::File::open(doc(name)) else {
+            return false;
+        };
+        let Ok(mut r) = png::Decoder::new(std::io::BufReader::new(f)).read_info() else {
+            return false;
+        };
+        let i = r.info();
+        let count = i.animation_control.map_or(1, |a| a.num_frames as usize);
+        if (i.width, i.height, count) != (w, h, frames.len()) {
+            return false;
+        }
+        frames.iter().all(|rgb| {
+            let mut buf = vec![0; rgb.len()];
+            r.output_buffer_size() == Some(buf.len())
+                && r.next_frame(&mut buf).is_ok()
+                && buf == *rgb
+        })
     }
 
     fn read(path: &PathBuf) -> Option<(u32, u32, Vec<u8>)> {

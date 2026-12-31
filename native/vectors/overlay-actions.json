@@ -829,6 +829,51 @@
       }
     },
     {
+      "name": "config soundVolume '1'",
+      "input": {"kind": "config", "op": "config", "verb": "config soundVolume 1"},
+      "expect": {
+        "done": true,
+        "say": [],
+        "request": null,
+        "config": {"overlay": {"soundVolume": 5}},
+        "auto": null,
+        "reload": {},
+        "jobs": {},
+        "jobsLog": [],
+        "log": [{"text": "settings: soundVolume from the panel", "always": true}]
+      }
+    },
+    {
+      "name": "config soundVolume '70'",
+      "input": {"kind": "config", "op": "config", "verb": "config soundVolume 70"},
+      "expect": {
+        "done": true,
+        "say": [],
+        "request": null,
+        "config": {"overlay": {"soundVolume": 70}},
+        "auto": null,
+        "reload": {},
+        "jobs": {},
+        "jobsLog": [],
+        "log": [{"text": "settings: soundVolume from the panel", "always": true}]
+      }
+    },
+    {
+      "name": "config soundVolume '101'",
+      "input": {"kind": "config", "op": "config", "verb": "config soundVolume 101"},
+      "expect": {
+        "done": true,
+        "say": [],
+        "request": null,
+        "config": {"overlay": {"soundVolume": 100}},
+        "auto": null,
+        "reload": {},
+        "jobs": {},
+        "jobsLog": [],
+        "log": [{"text": "settings: soundVolume from the panel", "always": true}]
+      }
+    },
+    {
       "name": "config recent '0'",
       "input": {"kind": "config", "op": "config", "verb": "config recent 0"},
       "expect": {

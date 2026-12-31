@@ -105,7 +105,8 @@ A chat with a prompt queued for it by `chatq` is kept, and the job named;
 Titles match chats of the directory you are standing in — Claude by its project
 slug, Codex, Gemini CLI and Antigravity by the whole folder the chat ran in, Copilot by the
 folder name — so a sibling repo never answers for this one, not even `D:\b\app`
-for `D:\a\app` with Codex. `-AllProjects` widens it. Ids skip scoping: a whole id is one chat.
+for `D:\a\app` with Codex. A Copilot chat of a window with no folder open is in
+no project. `-AllProjects` widens it. Ids skip scoping: a whole id is one chat.
 
 ## The chat index
 

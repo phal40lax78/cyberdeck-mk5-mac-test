@@ -240,7 +240,7 @@ pub fn set(env: &Env, mode: &str, plugin: &dyn Plugin, sink: &mut dyn Sink) -> V
     })
 }
 
-/// The three choices as the Setup view page's radios and the palette's
+/// The three choices as the AI setup page's radios and the palette's
 /// say them: the key `hook saver` takes, the label, and the tip (spec 3.2).
 pub const CHOICES: [(&str, &str, &str); 3] = [
     ("off", "Off", "Waits run as the model writes them"),

@@ -125,6 +125,8 @@ export global Icons {
     out property <string> monitor: "M 0.8 1.4 L 9.2 1.4 L 9.2 6.8 L 0.8 6.8 Z M 5 6.8 L 5 8.8 M 2.8 8.9 L 7.2 8.9";
     // from one value to another
     out property <string> arrow: "M 0.9 5 L 9 5 M 5.8 1.9 L 9 5 L 5.8 8.1";
+    // the way back
+    out property <string> back: "M 9.1 5 L 1 5 M 4.2 1.9 L 1 5 L 4.2 8.1";
     // marks:end
     // a row's icon by the name Rust gives it (maint/pages.rs Act), and every
     // mark by art::mark's; an unknown name draws the refresh turn
@@ -167,6 +169,7 @@ export global Icons {
         if (name == "page") { return self.page; }
         if (name == "monitor") { return self.monitor; }
         if (name == "arrow") { return self.arrow; }
+        if (name == "back") { return self.back; }
         if (name == "failed" || name == "cross") { return self.cross; }
         return self.refresh;
     }
@@ -1555,6 +1558,8 @@ export component LineView inherits VerticalLayout {
         spacing: 10px;
         Button {
             label: root.r.text;
+            icon: root.r.icon == "" ? "" : Icons.named(root.r.icon);
+            tip: root.r.icon == "" ? "" : root.r.text;
             enabled: root.r.enabled;
             clicked => { root.press(root.r.id); }
         }

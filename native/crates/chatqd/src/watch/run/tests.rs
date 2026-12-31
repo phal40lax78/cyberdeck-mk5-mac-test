@@ -465,8 +465,9 @@ impl RunProc for Scripted {
         }
         self.waited.clone()
     }
-    fn tree_killer(&self) -> fn(u32) {
-        self.killer
+    fn killer(&self) -> Killer {
+        let (kill, pid) = (self.killer, self.pid);
+        Box::new(move || kill(pid))
     }
 }
 
@@ -511,7 +512,7 @@ fn note_kill(pid: u32) {
 
 #[test]
 fn a_guard_kills_the_tree_when_it_drops_armed() {
-    drop(RunGuard::arm(901, note_kill));
+    drop(RunGuard::arm(Box::new(|| note_kill(901))));
     assert_eq!(GUARDED.load(Ordering::SeqCst), 901);
 }
 
@@ -618,7 +619,7 @@ fn a_disarmed_guard_kills_nothing() {
     fn hit(pid: u32) {
         HIT.store(pid, Ordering::SeqCst);
     }
-    let mut g = RunGuard::arm(902, hit);
+    let mut g = RunGuard::arm(Box::new(|| hit(902)));
     g.disarm();
     drop(g);
     assert_eq!(HIT.load(Ordering::SeqCst), 0);
@@ -2453,7 +2454,24 @@ fn only_a_hub_or_sidebar_run_has_a_cancel_of_its_own() {
 /// fake-cli stands for the exe, and the script beside it records the call.
 #[test]
 fn a_killed_runs_own_cancel_is_started() {
-    let c = ctx("hub-cancel");
+    hub_run_ended_by("hub-cancel", |proc| {
+        proc.cut();
+        proc.kill();
+    });
+}
+
+/// A panic mid-run drops the guard alone: the turn in the hub ends with the
+/// run all the same.
+#[test]
+fn a_dropped_guard_starts_the_runs_own_cancel() {
+    hub_run_ended_by("hub-cancel-guard", |proc| {
+        drop(RunGuard::arm(proc.killer()));
+    });
+}
+
+/// A `hub-run` that hangs, ended by `end`: its own cancel was started once.
+fn hub_run_ended_by(name: &str, end: impl FnOnce(&dyn RunProc)) {
+    let c = ctx(name);
     let root = Path::new(&c.args.root);
     let dir = root.join("cancel");
     fs::create_dir_all(&dir).unwrap();
@@ -2485,8 +2503,7 @@ fn a_killed_runs_own_cancel_is_started() {
         fl: c.fl,
     })
     .unwrap();
-    proc.cut();
-    proc.kill();
+    end(proc.as_ref());
     proc.wait();
     let calls = fs::read_to_string(dir.join("fake-calls.txt")).unwrap_or_default();
     assert_eq!(

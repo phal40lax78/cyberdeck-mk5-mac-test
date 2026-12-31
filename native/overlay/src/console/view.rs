@@ -2277,7 +2277,7 @@ pub fn paint(ui: &ConsoleWindow, look: &Look) {
 /// The window drawn off-screen against goldens (TESTING.md says when to
 /// rewrite them): the default layout in both looks, and its parts.
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::console::model::header_text::{header_text, queue_counts};
     use crate::{look, scene};
@@ -4032,11 +4032,10 @@ mod tests {
 
     /// docs/demo-console.png (readme_frames.rs): the whole window at work, a
     /// chat cut off, the queue and a job's details.
-    #[test]
-    #[ignore = "writes docs/demo-console.png"]
-    fn frame_console() {
+    pub(crate) fn readme_picture() -> (u32, u32, Vec<u8>) {
         let j = pick("j-run");
-        let (ui, win) = queued("dark", "j-run", Some((&j, &Facts::default())));
+        let (ui, win) = queued("vscode", "j-run", Some((&j, &Facts::default())));
+        paint(&ui, crate::readme_frames::default_look());
         // each row's clock and words tell the same time
         let row = |kind: &str,
                    id: &str,
@@ -4106,7 +4105,7 @@ mod tests {
             &utc,
         );
         cuts(&ui, &b, job_rows("j-run", ""));
-        scene::golden::frame("demo-console", &ui, &win, W, H);
+        (W, H, scene::golden::frame(&ui, &win, W, H))
     }
 
     /// The chips a pane shows for staged files, one of each state.

@@ -52,11 +52,14 @@ pub(crate) mod demo;
 pub(crate) mod demorun;
 mod dialog;
 mod dock;
+#[cfg(test)]
+pub(crate) mod frames;
 mod next;
 mod opening;
 mod permits;
 mod pointer;
 mod popup;
+mod sounds;
 mod stage;
 mod tasks;
 
@@ -78,11 +81,12 @@ use crate::model::{self, Rect, eq, get, n, s};
 use crate::prefs::{self, Key, Val};
 use crate::scene::{self, Measurer, Prim, Scene};
 use crate::snapshot::Event;
+use crate::sound::Slot;
 use crate::win32::{HWND, RECT};
 use crate::{
     anim, art, aside, banner, card, chip, clock, events, fade, flatlined, hud, look, menu, mood,
-    notes, panel, pick, picklog, selflog, skin, speech, talk, tooltip, trayicon, ui, vstheme,
-    win32,
+    notes, panel, pick, picklog, selflog, skin, sound, speech, talk, tooltip, trayicon, ui,
+    vstheme, win32,
 };
 
 const PANEL: usize = 0;
@@ -649,6 +653,12 @@ pub(crate) struct App {
     /// while the disguise has its lines spoken (App::sync_speaker); the
     /// worn skin's speak otherwise (speaking)
     speaker: Option<(String, skin::Skin, mood::Phrases)>,
+    /// the sounds (docs/sound-spec.md), asked for through App::sound
+    sounds: sound::Player,
+    /// the question whether to keep them (sounds.rs)
+    keep: sounds::Keep,
+    /// the chat whose open card was heard to open (App::card_sound)
+    card_heard: String,
     /// the line events' memory between snapshots (events::Watch)
     watch: events::Watch,
     /// the last snapshot as the lines read it
@@ -1238,6 +1248,15 @@ impl App {
             mood: mood::State::default(),
             phrases,
             speaker: None,
+            // a test's panel makes no sound on this PC
+            sounds: sound::Player::new(
+                &data,
+                ["CHATQ_PANEL_DRIVE", "CHATQ_CLOAK"]
+                    .iter()
+                    .any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty())),
+            ),
+            keep: sounds::Keep::default(),
+            card_heard: String::new(),
             watch: events::Watch::default(),
             look: events::Look::default(),
             lines,
@@ -1730,6 +1749,7 @@ impl App {
             self.hide_chip();
         }
         win32::set_animations(&self.animations());
+        self.sounds_set();
         let u = get(&self.snap, "ui").cloned().unwrap_or(Value::Null);
         let was = (self.host.console_win, self.host.closing);
         self.host = Host {
@@ -1783,6 +1803,15 @@ impl App {
         let mut look = events::Look::of(&self.snap);
         let evs = self.watch.diff(&look, at.ms);
         look.last_work = self.watch.last_work();
+        for e in &evs {
+            match e.id {
+                // a chat still waiting 10 minutes on is no new ask
+                "wait" | "perm" | "ques" if !e.renag => self.sound(Slot::Ask),
+                "queue" => self.sound(Slot::Sent),
+                "reset" => self.sound(Slot::Reset),
+                _ => {}
+            }
+        }
         let talked = evs
             .iter()
             .filter(|e| e.id == "weekly")
@@ -1978,14 +2007,14 @@ impl App {
         })
     }
 
-    /// Show lines in Panel view: the skin's line on a
+    /// Show speech lines in Panel view: the skin's line on a
     /// card beside the panel (aside.rs) instead of only its marker.
     fn panel_lines(&self) -> bool {
         self.pref(Key::PanelLines).flag()
     }
 
-    /// The skin's line goes on the side card (aside.rs): Show lines in Panel
-    /// view and folded on, no HUD, no dialog, no scene's box
+    /// The skin's line goes on the side card (aside.rs): Show speech lines in
+    /// Panel view on, folded or not, no HUD, no dialog, no scene's box
     /// (its click is the box's, App::cue_click), a line on the slot whose
     /// time on the card is not up (App::card_over).
     fn aside_line(&self) -> bool {
@@ -2040,7 +2069,7 @@ impl App {
     /// The box's timer: a single shot to its next turn - a scene's box's,
     /// else the skin line's (App::turns) - only while it shows - Character
     /// view, the panel shown, the box drawn - or the side card saying the
-    /// skin's line (Show lines in Panel view) - and
+    /// skin's line (Show speech lines in Panel view) - and
     /// has one to come - the card, too, the slot's end (App::aside_end) - or
     /// the dialog's go node a move to make (dialog.rs);
     /// stopped otherwise, so an idle panel runs none.
@@ -2422,10 +2451,8 @@ impl App {
 
     /// The menu (trayicon::menu_spec) from the state now, the tray icon's or
     /// the overlay's own.
-    // Deferred: DEFERRED.md "The tray's ask items while the menu is open"
     fn menu(&self, tray: bool) -> Vec<trayicon::Item> {
         let header = get(&self.snap, "header").unwrap_or(&NULL);
-        let ask = get(header, "ask").filter(|a| a.is_object());
         let snoozed = model::list(header, "snoozed");
         let version = self
             .hold
@@ -2435,7 +2462,6 @@ impl App {
         trayicon::menu_spec(&trayicon::MenuIn {
             tray,
             queue_up: self.queue_up(),
-            ask,
             scene_on: self.cue.is_some(),
             version: &version,
             hotkey_text: &self.keys[0],
@@ -2849,7 +2875,7 @@ impl App {
     }
 
     /// The lines' voice in Panel view: with the disguise on and Settings'
-    /// Show lines in Panel view on, the state's skin's - loaded
+    /// Show speech lines in Panel view on, the state's skin's - loaded
     /// as skin::load_or_default has it - while the built-in stays worn,
     /// held only while it is another skin than the worn one and let go
     /// otherwise. Ids compared, the pack read from disk only on a change.
@@ -3384,6 +3410,7 @@ impl App {
             self.set_visible(CHIP, chip_on);
             self.set_visible(CARD, card_on);
             self.card_up = card_on;
+            self.card_sound();
             if was != (chip_on, card_on) {
                 self.stack();
             }
@@ -3439,12 +3466,15 @@ impl App {
             self.notes_items.clear();
             return false;
         }
+        let now_ms = ui::epoch_ms();
+        self.sounds_ask(now_ms);
         let n = notes::build(
             &notes::Input {
                 snap: &self.snap,
                 look: self.look(),
+                sounds: self.sounds_row(now_ms),
                 said: self.foot_said(),
-                now_ms: ui::epoch_ms(),
+                now_ms,
                 wall: &clock::local_wall,
                 opacity: self.opacity(),
             },
@@ -3730,7 +3760,7 @@ impl App {
         let px = f64::from(self.scenes[CARD].window().scale_factor());
         // from the snapshot's row, not the chip's: that one is as it was when
         // the pointer left the panel, and a reply clicked changes the state
-        let replies = model::card_replies(self.row_of(&e.key).unwrap_or(&e.row));
+        let replies = self.replies(e);
         let compose = self.compose_view(&e.row);
         let ask = open
             .then(|| {
@@ -3972,6 +4002,32 @@ impl App {
         self.card.reply_sent = None;
         self.card.hold = None;
         self.card_shortcuts(false);
+        self.card_sound();
+    }
+
+    /// The open card come up or gone since the last look. From one chat's
+    /// to the next one's only the next is heard to open, though Panel view
+    /// draws none until its details are in. A gauge's, a notice's and a
+    /// "(new chat)" row's card opens nothing out, so it has no sound.
+    fn card_sound(&mut self) {
+        let opens = self.chip.entry.as_ref().is_some_and(|e| {
+            (!card::from_row(&e.row) || model::row_task(&e.row)) && !model::row_new(&e.row)
+        });
+        let now = if self.card_up && self.card.open && opens {
+            self.chip.key().to_string()
+        } else {
+            String::new()
+        };
+        let waits = !self.card_up && !self.chip.key().is_empty();
+        if now == self.card_heard || now.is_empty() && waits {
+            return;
+        }
+        self.sound(if now.is_empty() {
+            Slot::CardClose
+        } else {
+            Slot::CardOpen
+        });
+        self.card_heard = now;
     }
 
     /// The pointer come onto the card: it opens, for the chip's row. The
@@ -4385,7 +4441,7 @@ impl App {
                 .map(|a| a.id)
                 // the row as the snapshot has it now, as App::reply_send reads it
                 .chain(self.chip.entry.as_ref().into_iter().flat_map(|e| {
-                    model::card_replies(self.row_of(&e.key).unwrap_or(&e.row))
+                    self.replies(e)
                         .into_iter()
                         .filter(|r| !r.queued)
                         .map(|r| r.id)
@@ -4479,9 +4535,98 @@ fn test_app(name: &str) -> App {
     a
 }
 
+/// The sounds `a` made since the last look, by name. The next ones are not
+/// held back by these: neither by their ranks nor by their rate limits.
+#[cfg(test)]
+fn heard(a: &mut App) -> Vec<String> {
+    let file = a.data.join(sound::NAMES);
+    let names = std::fs::read_to_string(&file).unwrap_or_default();
+    let _ = std::fs::remove_file(&file);
+    a.sounds = sound::Player::new(&a.data, false);
+    names.lines().map(String::from).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A snapshot with `more` in it taken as the host's.
+    fn take(a: &mut App, more: Value) {
+        // `at` tells one snapshot from the next
+        let at = a.hold.last.as_ref().map_or(ui::epoch_ms(), |l| l.at + 1);
+        let mut v = json!({ "schema": 1, "at": at, "rows": [] });
+        v.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        let bytes = serde_json::to_vec(&v).unwrap();
+        assert!(a.hold.take(Some(&bytes), Instant::now()));
+        a.taken(Instant::now());
+    }
+
+    /// A chat of any provider that starts waiting, a queued prompt that
+    /// starts and a usage window that starts anew have their sounds, and
+    /// the first snapshot none. Hidden, or with sounds off, there is none,
+    /// and what was missed is not made up for.
+    #[test]
+    fn the_events_have_their_sounds() {
+        let mut a = test_app("sound-events");
+        a.shown = true;
+        let row = |key: &str, provider: &str, status: &str, detail: &str| {
+            json!({ "key": key, "provider": provider, "title": key, "status": status,
+                "detail": detail, "since": ui::epoch_ms() })
+        };
+        let usage = |resets: i64| {
+            json!({ "header": { "usage": [{ "provider": "claude", "windows": [
+                { "label": "5h", "percent": 5, "resetsAt": resets }] }] } })
+        };
+        take(
+            &mut a,
+            json!({ "rows": [row("s:0", "claude", "waiting", "")] }),
+        );
+        assert!(heard(&mut a).is_empty(), "the first is what there is");
+        for (p, detail) in [
+            ("claude", "permission prompt"),
+            ("codex", "question"),
+            ("antigravity", ""),
+            ("copilot", ""),
+        ] {
+            take(&mut a, json!({ "rows": [row("s:1", p, "busy", "")] }));
+            heard(&mut a);
+            take(
+                &mut a,
+                json!({ "rows": [row("s:1", p, "waiting", detail)] }),
+            );
+            assert_eq!(heard(&mut a), ["ask"], "{p}");
+        }
+        let job = |key: &str, status: &str, state: &str| {
+            let mut r = row(key, "claude", status, "");
+            r["job"] = json!({ "seq": 7, "state": state });
+            json!({ "rows": [r] })
+        };
+        take(&mut a, job("q:7", "queued", "queued"));
+        heard(&mut a);
+        take(&mut a, job("s:2", "busy", "running"));
+        assert_eq!(heard(&mut a), ["sent"]);
+
+        let now = ui::epoch_ms();
+        take(&mut a, usage(now - 1000));
+        heard(&mut a);
+        take(&mut a, usage(now + 3_600_000));
+        assert_eq!(heard(&mut a), ["reset"]);
+
+        let waits = |k: &str| json!({ "rows": [row(k, "claude", "waiting", "")] });
+        a.shown = false;
+        take(&mut a, waits("s:3"));
+        a.shown = true;
+        take(&mut a, waits("s:3"));
+        assert!(heard(&mut a).is_empty(), "missed while hidden");
+        let mut off = waits("s:4");
+        off["config"] = json!({ "sounds": "off", "soundVolume": 50 });
+        take(&mut a, off);
+        assert!(heard(&mut a).is_empty(), "off");
+        take(&mut a, waits("s:5"));
+        assert_eq!(heard(&mut a), ["ask"], "on again");
+    }
 
     /// A test's folder is its run's own: another run of the same exe at once
     /// (its test_app) cannot empty it under the test, which failed the
@@ -5197,6 +5342,8 @@ mod tests {
             Some(("b", now + 20)),
             "a back is not begun"
         );
+        // done_start reads the clock: on a slow PC the banner was over by here
+        a.banner.as_mut().unwrap().3 = ui::epoch_ms();
         a.done_start("b");
         assert_eq!(
             (a.banner.as_ref().map(|b| b.0), a.banners.len()),

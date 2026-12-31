@@ -21,7 +21,8 @@
 // of 5.1.6 (a named value taken out, a hit redacted in a JSON, JSONC or TOML
 // file, any other file with a hit left out unless `--include`d); Claude's
 // plugins and MCP servers, Chat Manager's own settings and choices, the tools
-// as `winget.json`; and, when the caller gives its exe, the launcher beside
+// as `winget.json`; Antigravity's and Copilot's files (carry.rs), whose rules
+// are their own; and, when the caller gives its exe, the launcher beside
 // the setup (`Import.cmd`, the exe, its notices, `README.txt`).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,7 +35,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
-use super::{cmconfig, keys, plugins, secrets, switches};
+use super::{carry, cmconfig, keys, plugins, secrets, switches};
 use crate::maint::env::Env;
 use crate::maint::out::{self, Sink};
 use crate::maint::run::{Cmd, Runner};
@@ -57,8 +58,15 @@ const CLAUDE_ITEMS: [&str; 13] = [
     "rules",
     "keybindings.json",
 ];
-/// VS Code's user files and folders (`VSCODE_ITEMS`).
-const VSCODE_ITEMS: [&str; 3] = ["settings.json", "keybindings.json", "snippets"];
+/// VS Code's user files and folders (`VSCODE_ITEMS`), and what Copilot's chats
+/// there read: the MCP servers, and `prompts` with its instructions and agents.
+const VSCODE_ITEMS: [&str; 5] = [
+    "settings.json",
+    "keybindings.json",
+    "snippets",
+    "mcp.json",
+    "prompts",
+];
 /// Folders pruned at any depth of a walk (`SKIP_DIRS`): runtime data, and
 /// what an install rebuilds.
 pub(super) const SKIP_DIRS: [&str; 5] = ["__pycache__", "data", ".venv", "venv", "node_modules"];
@@ -391,6 +399,19 @@ fn scan(env: &Env, runner: &dyn Runner, stamp: &Stamp, opts: &Options) -> Scan {
         true,
     );
 
+    for (name, path) in carry::items(env) {
+        s.add_tree(&path, name, name, true, true);
+    }
+    s.items.retain(|i| !carry::is_own_file(&i.name));
+    // the models of the user's own providers, their keys in plain text
+    if env.copilot.join("providers.json").is_file() {
+        s.left_out(
+            "home/.copilot/providers.json",
+            "it can hold API keys as plain text; carry it yourself".into(),
+            None,
+        );
+    }
+
     // read from disk: `code --list-extensions` fails inside VS Code's own
     // terminal environment
     let ext = env.extensions.join("extensions.json");
@@ -527,6 +548,21 @@ fn generated(env: &Env, runner: &dyn Runner, stamp: &Stamp, s: &mut Scan) {
         )),
     }
 
+    // Copilot's plugins, and the Antigravity ones that arrive switched on
+    let (list, left) = carry::copilot_plugins(env);
+    for (path, why) in left {
+        s.left_out(&path, why, None);
+    }
+    if let Some(v) = list {
+        s.add_value(carry::COPILOT_PLUGINS, v, stamp);
+    }
+    for name in carry::agy_plugins_off(env) {
+        s.stripped.push((
+            "home/.gemini/config/config.json".into(),
+            format!("plugins.{name}.enabled = false"),
+        ));
+    }
+
     // the hooks and servers switched off (spec 12.7), as Chat Manager's own files
     let off = switches::export_off(env);
     s.stripped.extend(off.stripped);
@@ -603,6 +639,17 @@ fn screen(s: &mut Scan, include: &[String]) {
             s.items.push(item);
             continue;
         };
+        // one whose named values may be keys goes in only when they can be read
+        if carry::is_config(&item.name)
+            && (item.size > SCAN_MAX || !fs::read_to_string(path).is_ok_and(|t| !t.contains('\0')))
+        {
+            s.left_out(
+                &item.name,
+                "it is not UTF-8 text, so a key in it could not be taken out".into(),
+                Some(item.size),
+            );
+            continue;
+        }
         if item.size > SCAN_MAX || !is_scanned(&item.name) {
             s.items.push(item);
             continue;
@@ -624,6 +671,22 @@ fn screen(s: &mut Scan, include: &[String]) {
         let mut changed: Option<Vec<u8>> = None;
         let mut now = body.to_string();
         match kind_of(&item.name) {
+            _ if carry::is_config(&item.name) => match carry::strip(&item.name, body, &mut whats) {
+                carry::Stripped::Nothing => continue,
+                carry::Stripped::Same => {}
+                carry::Stripped::New(t) => {
+                    now = t;
+                    changed = Some(now.clone().into_bytes());
+                }
+                carry::Stripped::Unread => {
+                    s.left_out(
+                        &item.name,
+                        "it is not valid JSON, so a key in it could not be taken out".into(),
+                        Some(item.size),
+                    );
+                    continue;
+                }
+            },
             Kind::Json => {
                 if let Ok(mut v) = serde_json::from_str::<Value>(body) {
                     if item.name == "claude/settings.json" {
@@ -1835,6 +1898,64 @@ mod tests {
         ] {
             assert!(z.contains_key(n), "{n}");
         }
+    }
+
+    #[test]
+    fn export_says_what_of_antigravity_and_copilot_stays_behind() {
+        let m = run_over(
+            "others",
+            &files_of(&[
+                (".copilot/mcp-config.json", "{ broken"),
+                (
+                    ".copilot/providers.json",
+                    "{\"providers\":[{\"apiKey\":\"k\"}]}",
+                ),
+                (
+                    ".copilot/settings.json",
+                    r#"{"extraKnownMarketplaces":{"mine":{"source":{"source":"directory","path":"C:\\m"}}}}"#,
+                ),
+                (
+                    ".copilot/config.json",
+                    r#"{"installedPlugins":[{"name":"a","marketplace":"mine"},{"name":"direct"}]}"#,
+                ),
+                // what PowerShell 5's `>` makes: not text any rule here reads
+                (".copilot/lsp-config.json", "{\0}\0"),
+                (".copilot/hooks/chatq-live.json", "{}\n"),
+                (
+                    ".gemini/config/hooks.json",
+                    r#"{"chatq":{"Stop":[{"command":"x"}]}}"#,
+                ),
+                (".gemini/config/mcp_config.json", ""),
+                EXT_EMPTY,
+            ]),
+            false,
+            &nonpm(),
+        );
+        exported(&m);
+        let z = read_zip(&m.zip);
+        // Chat Manager's own hooks and an empty file are no setup of the user's
+        let others: Vec<&String> = z
+            .keys()
+            .filter(|k| k.starts_with("home/") || k.starts_with("copilot"))
+            .collect();
+        assert_eq!(others, ["home/.copilot/settings.json"]);
+        let left: Vec<String> = manifest_of(&z)["leftOut"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| l["path"].as_str().unwrap().to_string())
+            .collect();
+        for want in [
+            "home/.copilot/mcp-config.json",
+            "home/.copilot/lsp-config.json",
+            "home/.copilot/providers.json",
+            "copilot-plugins.json: marketplace mine",
+            "copilot-plugins.json: plugin a@mine",
+            "copilot-plugins.json: plugin direct",
+        ] {
+            assert!(left.iter().any(|l| l == want), "{want}: {left:?}");
+        }
+        assert_eq!(left.len(), 6, "{left:?}");
     }
 
     #[test]

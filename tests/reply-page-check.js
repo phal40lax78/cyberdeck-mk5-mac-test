@@ -2191,9 +2191,11 @@ async function driveThePage() {
     check('opened, it looks on the down topic for the alert\'s id, and again every 10 s',
         !!asked && asked.searchParams.get('title') === 'liveaaaaaa' && asked.searchParams.get('poll') === '1' && waiting10(lv).length === 1);
     await look(lv);
+    await waitFor(() => lv.gets.length === 2 && waiting10(lv).length === 1);
     check('nothing there: the card as it was, and one more look waiting', lv.gets.length === 2 && waiting10(lv).length === 1 && lv.rows().join('|') === 'Allow once|Deny' && lv.$('status').hidden);
     lv.probe = { throw: new TypeError('Failed to fetch') };
     await look(lv);
+    await waitFor(() => lv.gets.length === 3 && waiting10(lv).length === 1);
     check('a look that fails says nothing, and the next one still comes', lv.gets.length === 3 && waiting10(lv).length === 1 && lv.$('status').hidden && lv.$('title').textContent === 'Allow this once?');
     lv.probe = null;
     lv.pick('permit');
@@ -2203,6 +2205,7 @@ async function driveThePage() {
     check('a "Sent" sentence with seconds in it keeps its words', marksOn(lv.$('statusText')) === '', marksOn(lv.$('statusText')));
     lv.feed.set('liveaaaaaa', [settledMsg('liveaaaaaa', 'pc')]);
     await look(lv);
+    await waitFor(() => lv.$('title').textContent === 'Answered at the PC');
     const noButtons = (pg) => pg.more().length === 0 && pg.place() === 'alone' && pg.$('compose').hidden && pg.$('stat').hidden && pg.$('permitWhat').hidden &&
         pg.$('send').getAttribute('data-act') === 'status';
     check('settled at the PC, after all: "Answered at the PC", no Allow or Deny, and no more looks',
@@ -2246,7 +2249,7 @@ async function driveThePage() {
     await look(ran);
     check('and once no longer open it stops looking', waiting10(ran).length === 0 && ran.gets.length <= looks + 1);
     const queued = await load(pfrag({ a: 'permitrunn' }, Object.assign({}, pcard, { u: clock + 600000 })));
-    await nap();
+    await waitFor(() => queued.gets.length === 1 && waiting10(queued).length === 1);
     check('a run\'s card looks too, and waits for the next look', queued.gets.length === 1 && waiting10(queued).length === 1 && queued.rows().join('|') === 'Allow once|Deny');
     // answered on the desk device, or by nobody: a run has no prompt on the PC to speak of
     const runSaids = [['allowed', 'Allowed'], ['refused', 'Denied'], ['timeout', 'Too late'], ['gone', 'That run is over']];
@@ -2354,6 +2357,8 @@ async function driveThePage() {
         !af.rows().includes('My message') && af.$('send').disabled, af.$('answer').getAttribute('data-state'));
     clock += 31000;
     await af.run((ms) => ms === 0);
+    // the read gone, and its own look waiting for the run below
+    await waitFor(() => af.reads.length === 1 && af.timers.some((x) => !x.done && x.ms === 4000));
     check('the 30 s wait found nothing: exactly one act read goes, the panel says it asked, no button', af.reads.length === 1 && af.posts.length === 0 &&
         af.$('answer').getAttribute('data-state') === 'asked' && noBtn(af), af.$('answer').getAttribute('data-state') + ' / ' + af.reads.length);
     clock += 61000;

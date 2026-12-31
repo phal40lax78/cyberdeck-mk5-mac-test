@@ -1,6 +1,6 @@
 // What an operation reads of the machine (docs/maintenance-spec.md 4.2): the
-// user's home and the folders under it that Claude Code, VS Code and Codex
-// keep their setup in, and the tool's own root and data folder. The rules
+// user's home and the folders under it that VS Code and each AI keep their
+// setup in, and the tool's own root and data folder. The rules
 // are functions of an [Env], so a test builds one over a fixture tree
 // ([Env::under]) and never meets the real home.
 //
@@ -25,6 +25,10 @@ pub struct Env {
     pub extensions: PathBuf,
     /// `CODEX_HOME`, else `<home>\.codex`
     pub codex: PathBuf,
+    /// `<GEMINI_CLI_HOME>\.gemini`, else `<home>\.gemini`: Antigravity's
+    pub gemini: PathBuf,
+    /// `COPILOT_HOME`, else `<home>\.copilot`
+    pub copilot: PathBuf,
     /// The tool's root: the folder holding its loader
     /// ([Paths::loader](chatq_core::paths::Paths::loader)), or on a bare PC
     /// the exe's own folder
@@ -57,6 +61,13 @@ impl Env {
             codex: var("CODEX_HOME")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| home.join(".codex")),
+            gemini: var("GEMINI_CLI_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.clone())
+                .join(".gemini"),
+            copilot: var("COPILOT_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join(".copilot")),
             managed: var("ProgramFiles")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from(r"C:\Program Files"))
@@ -80,6 +91,8 @@ impl Env {
                 .join("User"),
             extensions: home.join(".vscode").join("extensions"),
             codex: home.join(".codex"),
+            gemini: home.join(".gemini"),
+            copilot: home.join(".copilot"),
             managed: home.join("ProgramFiles").join("ClaudeCode"),
             root: root.to_path_buf(),
         }
@@ -293,12 +306,16 @@ mod tests {
                 ("APPDATA", r"E:\Roam"),
                 ("CLAUDE_CONFIG_DIR", r"E:\cc"),
                 ("CODEX_HOME", r"E:\cx"),
+                ("GEMINI_CLI_HOME", r"E:\g"),
+                ("COPILOT_HOME", r"E:\cp"),
             ]),
             Path::new("R"),
         )
         .unwrap();
         assert_eq!(e.claude, PathBuf::from(r"E:\cc"));
         assert_eq!(e.codex, PathBuf::from(r"E:\cx"));
+        assert_eq!(e.gemini, PathBuf::from(r"E:\g\.gemini"));
+        assert_eq!(e.copilot, PathBuf::from(r"E:\cp"));
         assert_eq!(e.vscode_user, PathBuf::from(r"E:\Roam\Code\User"));
         // the extensions folder is under the home whatever else is set
         assert_eq!(

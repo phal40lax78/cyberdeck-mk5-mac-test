@@ -37,6 +37,7 @@ use super::{App, COUNT, MENU, NAMES, rect_of, with_app};
 use crate::look::{self, Look};
 use crate::menu::{self, Key};
 use crate::model::{Rect, eq, row_task};
+use crate::sound::Slot;
 use crate::trayicon::{self, Item};
 use crate::{scene, selflog, tooltip, win32};
 
@@ -151,6 +152,7 @@ impl App {
         } else {
             self.look()
         };
+        self.sound(Slot::MenuOpen);
         let by_row = row.is_some();
         // the opening click is not a press outside: its low bit is spent
         win32::buttons();
@@ -202,6 +204,7 @@ impl App {
         let row = self.popup.as_ref().and_then(|p| p.row.clone());
         if self.popup.is_some() {
             selflog::line(&format!("ui: menu shut: {why}"));
+            self.sound(Slot::MenuClose);
         }
         self.close_from(0);
         if let Some(key) = row
@@ -362,8 +365,12 @@ impl App {
         };
         let it = &p.levels[k].items[r];
         let tip = Some(it.tip.clone()).filter(|t| !t.is_empty() && it.sub.is_empty());
+        let new = p.levels[k].lit != Some(r) && !it.name.is_empty() && !it.grayed;
         p.levels[k].lit = Some(r);
         p.rest = Some((k, r));
+        if new {
+            self.sound(Slot::Hover);
+        }
         self.draw_level(k);
         self.menu_timer.start(TimerMode::SingleShot, OPEN_REST, || {
             with_app(|a| a.menu_rest())
@@ -484,6 +491,7 @@ impl App {
                 p.rest = None;
                 self.menu_timer.stop();
                 self.hide_tip();
+                self.sound(Slot::Hover);
                 self.draw_level(d);
             }
             Key::Right | Key::Enter => {

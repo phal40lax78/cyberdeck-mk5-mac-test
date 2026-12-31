@@ -313,9 +313,12 @@ pub(crate) fn fired(id: &'static str, m: &str, look: &events::Look, now: i64) ->
         "reload" => Some(1),
         _ => None,
     };
+    // one that failed again is told so, as task_ended tells it
+    let again = task.map_or(0, |t| t.0.fails);
     events::Ev {
         id,
         count: 1,
+        renag: id == "taskfail" && again > 1,
         chat,
         hours: usage
             .as_ref()
@@ -329,6 +332,9 @@ pub(crate) fn fired(id: &'static str, m: &str, look: &events::Look, now: i64) ->
         demo: true,
         // a token event's figures: the sums now, as the host wrote them
         slots: match id {
+            "taskfail" if again > 1 => {
+                [("code", code.to_string()), ("count", again.to_string())].into()
+            }
             "taskfail" => [("code", code.to_string())].into(),
             _ => look
                 .tokens
@@ -339,7 +345,6 @@ pub(crate) fn fired(id: &'static str, m: &str, look: &events::Look, now: i64) ->
                     _ => Default::default(),
                 }),
         },
-        ..events::Ev::default()
     }
 }
 

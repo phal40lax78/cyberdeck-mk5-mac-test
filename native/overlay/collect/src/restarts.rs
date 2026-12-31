@@ -78,9 +78,9 @@ struct Look {
     tasks: Option<Vec<RestartTask>>,
     /// `Title`
     title: Option<String>,
-    /// `Exit` and `ExitRead`: the host's exit line's time, read once, and only
-    /// for a chat whose last message is a stop (`Some(None)`: read, none logged)
-    exit: Option<Option<NaiveDateTime>>,
+    /// `Exit` and `ExitRead`: when the host went, read once, and only for a
+    /// chat whose last message is a stop
+    exit: Option<HostExit>,
 }
 
 /// What PowerShell would have written into one note.
@@ -158,27 +158,36 @@ pub fn stopped_by_hand(l: &Last) -> bool {
 /// the restart's own interrupt - Claude Code's "[Request interrupted by
 /// user for tool use]" record, written when the host was killed under a question or a tool
 /// permission - not you stopping the chat: within 5 s before the host's
-/// exit line in VS Code's log, or up to 1 s after. `exit` is [exit_time];
-/// None, no exit line known: not one. `zone` turns the record's UTC
-/// time into the log's local wall time.
+/// exit line in VS Code's log, or up to 1 s after. Of any interrupt, one
+/// written once the window had died is the restart's too: no one could press
+/// Stop there. `end` is [exit_time]; no exit line known: not one. `zone`
+/// turns the record's UTC time into the log's local wall time.
 /// Deferred: DEFERRED.md "Continue the chats a reload stopped"
-pub fn restart_own_interrupt(l: &Last, exit: Option<NaiveDateTime>, zone: Zone) -> bool {
-    let (Some(exit), Some(at)) = (exit, l.at) else {
+pub fn restart_own_interrupt(l: &Last, end: HostExit, zone: Zone) -> bool {
+    let (Some(exit), Some(at)) = (end.at, l.at) else {
         return false;
     };
-    // Only the "for tool use" form: Esc on a plain streaming reply writes
-    // "[Request interrupted by user]", which is you stopping it.
-    if !stopped_by_hand(l)
-        || !l
-            .text
+    if !stopped_by_hand(l) {
+        return false;
+    }
+    let at = zone.wall(at);
+    let d = (at - exit).num_milliseconds();
+    if d > 1000 {
+        return false;
+    }
+    // the host outlives its window by some seconds, and ends a reply under
+    // way with the plain "[Request interrupted by user]" as it goes
+    if end.window_died.is_some_and(|w| at >= w) {
+        return true;
+    }
+    // With the window still up, only the "for tool use" form: Esc on a plain
+    // streaming reply writes "[Request interrupted by user]", which is you
+    // stopping it.
+    d >= -5000
+        && l.text
             .trim_start()
             .to_lowercase()
             .starts_with("[request interrupted by user for tool use")
-    {
-        return false;
-    }
-    let d = (zone.wall(at) - exit).num_milliseconds();
-    (-5000..=1000).contains(&d)
 }
 
 /// The last message owes an answer.
@@ -193,6 +202,16 @@ pub fn restart_mid(l: &Last) -> bool {
 }
 
 // ---------------------------------------------------------------- the host's end
+
+/// When a host went, as VS Code's log tells it: local wall times.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct HostExit {
+    /// its own exit line; None where none is logged (yet)
+    pub at: Option<NaiveDateTime>,
+    /// its window's renderer's death before that, where [end_cause] puts the
+    /// end down to one; None for a reload, a closed window, or not known
+    pub window_died: Option<NaiveDateTime>,
+}
 
 /// `[datetime]::ParseExact(.., 'yyyy-MM-dd HH:mm:ss.fff', Invariant)`: None
 /// where it throws.
@@ -236,35 +255,34 @@ pub fn end_cause(
     seams: &Seams,
     env: &Env,
 ) -> String {
-    host_end(hp, from, to, seams, env, &mut None).unwrap_or_default()
+    host_end(hp, from, to, seams, env, &mut HostExit::default()).unwrap_or_default()
 }
 
-/// The time of host
-/// `hp`'s own exit line in VS Code's log, between `from` and `to`, as a
-/// local wall time; None where none is logged (yet). What
-/// [restart_own_interrupt] measures an interrupt against.
+/// When host `hp` and its window went, by VS Code's log between `from` and
+/// `to`. What [restart_own_interrupt] measures an interrupt against.
 pub fn exit_time(
     hp: i32,
     from: NaiveDateTime,
     to: NaiveDateTime,
     seams: &Seams,
     env: &Env,
-) -> Option<NaiveDateTime> {
-    let mut at = None;
-    let _ = host_end(hp, from, to, seams, env, &mut at);
-    at
+) -> HostExit {
+    let mut end = HostExit::default();
+    let _ = host_end(hp, from, to, seams, env, &mut end);
+    end
 }
 
-/// [end_cause], None where the read fails. `exit_at` takes the
-/// host's exit line's time as soon as the log is read, whatever the answer;
-/// left as it was where the read throws.
+/// [end_cause], None where the read fails. `end` takes the host's exit
+/// line's time as soon as the log is read, whatever the answer, and the
+/// window's death where that is the answer; left as it was where the read
+/// throws.
 fn host_end(
     hp: i32,
     from: NaiveDateTime,
     to: NaiveDateTime,
     seams: &Seams,
     env: &Env,
-    exit_at: &mut Option<NaiveDateTime>,
+    end: &mut HostExit,
 ) -> Option<String> {
     if hp <= 0 {
         return Some(String::new());
@@ -339,7 +357,7 @@ fn host_end(
             }
         }
     }
-    *exit_at = exit;
+    end.at = exit;
     if crashed || (exit.is_some() && !ieq(&code, "0")) {
         return Some("crash".into());
     }
@@ -378,6 +396,7 @@ fn host_end(
         return Some(String::new());
     }
     if ieq(&near.1, "oom") {
+        end.window_died = Some(near.0);
         return Some("oom".into());
     }
     if [
@@ -390,6 +409,7 @@ fn host_end(
     .iter()
     .any(|r| ieq(&near.1, r))
     {
+        end.window_died = Some(near.0);
         return Some("crash".into());
     }
     Some(String::new())
@@ -718,8 +738,9 @@ pub fn cutoffs(
                 // was the restart's own interrupt ([restart_own_interrupt]):
                 // killed under a question or a tool permission, Claude Code
                 // writes the same record a Stop does, a moment before the
-                // host's exit line in VS Code's log. Such a chat was waiting
-                // on you: cut off mid-turn
+                // host's exit line in VS Code's log; so it does for a reply
+                // under way once the window has died. Either is cut off
+                // mid-turn
                 let mut own = false;
                 if stopped_by_hand(&last) {
                     let exit = match look.exit {
@@ -939,10 +960,13 @@ mod tests {
         let zone = Zone::Fixed(chrono::FixedOffset::east_opt(9 * 3600).expect("an offset"));
         let day = NaiveDate::from_ymd_opt(2026, 12, 3).expect("a day");
         // the log's wall time: 21:15:34.239 local, the record's own UTC
-        let exit = day.and_hms_milli_opt(21, 15, 34, 239);
+        let exit = HostExit {
+            at: day.and_hms_milli_opt(21, 15, 34, 239),
+            window_died: None,
+        };
         let stop = |ms_from_exit: i64, text: &str| {
             let mut l = last("user", text, "");
-            let w = exit.expect("an exit") + Duration::milliseconds(ms_from_exit);
+            let w = exit.at.expect("an exit") + Duration::milliseconds(ms_from_exit);
             l.at = Some(zone.instant_of(&w));
             l
         };
@@ -954,7 +978,8 @@ mod tests {
         assert!(!restart_own_interrupt(&stop(1001, tool), exit, zone));
         assert!(!restart_own_interrupt(&stop(-30_000, tool), exit, zone));
         // no exit line known: a stop by hand
-        assert!(!restart_own_interrupt(&stop(-484, tool), None, zone));
+        let none = HostExit::default();
+        assert!(!restart_own_interrupt(&stop(-484, tool), none, zone));
         // your Esc on a plain reply, beside a reload: still your stop
         let plain = "[Request interrupted by user]";
         assert!(!restart_own_interrupt(&stop(-484, plain), exit, zone));
@@ -962,6 +987,18 @@ mod tests {
         // not a stop at all, or one with no time
         assert!(!restart_own_interrupt(&stop(-484, "go on"), exit, zone));
         assert!(!restart_own_interrupt(&last("user", tool, ""), exit, zone));
+        // the window died 6 s before its host: no one pressed Stop after that
+        let died = HostExit {
+            window_died: exit.at.map(|e| e - Duration::milliseconds(6091)),
+            ..exit
+        };
+        assert!(restart_own_interrupt(&stop(-2909, plain), died, zone));
+        assert!(restart_own_interrupt(&stop(-6091, plain), died, zone));
+        assert!(restart_own_interrupt(&stop(-6000, tool), died, zone));
+        assert!(restart_own_interrupt(&stop(1000, plain), died, zone));
+        assert!(!restart_own_interrupt(&stop(-6092, plain), died, zone));
+        assert!(!restart_own_interrupt(&stop(1001, plain), died, zone));
+        assert!(!restart_own_interrupt(&stop(-2909, "go on"), died, zone));
     }
 
     #[test]
@@ -1446,6 +1483,59 @@ mod tests {
             assert_eq!(found.rows.len(), rows, "{name}");
             if rows == 1 {
                 assert!(found.rows[0].mid, "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_reply_interrupted_once_its_window_had_died_is_cut_off() {
+        let oom = "2026-10-20 02:54:56.000 [error] CodeWindow: renderer process gone (reason: oom, code: -536870904)\n";
+        let exit = |pid: i32, s: &str| {
+            format!(
+                "2026-10-20 02:55:{s} [info] Extension host with pid {pid} exited with code: 0, signal: unknown.\n"
+            )
+        };
+        let own = exit(101, "02.100");
+        // (name, the interrupt's time, the log, rows)
+        for (name, stop_at, log, rows) in [
+            (
+                "after",
+                "2026-10-20T02:54:59.200Z",
+                format!("{oom}{own}"),
+                1,
+            ),
+            (
+                "before",
+                "2026-10-20T02:54:55.900Z",
+                format!("{oom}{own}"),
+                0,
+            ),
+            ("reload", "2026-10-20T02:54:59.200Z", own.clone(), 0),
+            // two hosts went and one window died: whose is not known
+            (
+                "two-hosts",
+                "2026-10-20T02:54:59.200Z",
+                format!("{oom}{own}{}", exit(202, "03.000")),
+                0,
+            ),
+        ] {
+            let mut r = Rig::new(&format!("window-died-{name}"));
+            let f = r.chat("c1");
+            write_lines(
+                &f,
+                &[
+                    user_at("go", "2026-10-20T01:00:00.000Z"),
+                    assistant_at("end_turn", "2026-10-20T01:20:00.000Z"),
+                    user_at("[Request interrupted by user]", stop_at),
+                ],
+            );
+            r.note(HOST, 101, AT, vec![Rig::chat_ref("c1", &f)], json!({}));
+            code_log(&r, &log, "2026-10-20 02:59:00");
+            let found = r.gone(now());
+            assert_eq!(found.rows.len(), rows, "{name}");
+            if rows == 1 {
+                assert!(found.rows[0].mid, "{name}");
+                assert_eq!(found.rows[0].cause, "oom", "{name}");
             }
         }
     }

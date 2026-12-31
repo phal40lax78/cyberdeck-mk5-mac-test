@@ -157,7 +157,7 @@ const VERB_MAX: usize = 8000;
 
 /// `continue c:<id>,c:<id>`: the chats' snapshot keys, as many as the verb
 /// takes; none for no chat whose id the host could read.
-pub(super) fn continue_verb(ids: &[String]) -> Option<String> {
+pub(crate) fn continue_verb(ids: &[String]) -> Option<String> {
     let mut keys: Vec<String> = Vec::new();
     let mut len = 0;
     for id in ids.iter().filter(|i| word_ok(i)) {

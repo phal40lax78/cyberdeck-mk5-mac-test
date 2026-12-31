@@ -260,7 +260,7 @@ fn the_pass_runs_on_config_json_read_when_powershells_config_changes() {
     assert_eq!(ids(&s["recentMore"]).len(), 2, "{}", s["recentMore"]);
     assert_eq!(s["config"]["recent"], json!(2));
     assert_eq!(s["config"]["width"], json!(380));
-    assert_eq!(s["config"].as_object().map(|c| c.len()), Some(32));
+    assert_eq!(s["config"].as_object().map(|c| c.len()), Some(34));
     assert_eq!(s["header"]["autoContinue"], "off");
     assert_eq!(s["header"]["autoOn"], json!(false));
 

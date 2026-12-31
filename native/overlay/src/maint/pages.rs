@@ -55,10 +55,11 @@ pub const TRUST_LINE: &str =
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Page {
-    #[default]
     Export,
     Import,
     Check,
+    /// the group's first tab (settings/pages.rs PAGES)
+    #[default]
     History,
     Setup,
 }
@@ -199,7 +200,7 @@ pub struct Row {
     /// place, so the words of the rows line up
     pub face: Option<Arc<Art>>,
     /// the mark before the row's words, by its name in `Icons.named`; "" for
-    /// none
+    /// none. A Kind::Button row with one is that mark, its words the tooltip
     pub icon: &'static str,
     /// a Kind::Facts row's battery and a Kind::Progress row's percent
     pub level: Option<u8>,
@@ -1949,6 +1950,7 @@ mod tests {
     use crate::maint::out::Collect;
     use crate::maint::run::Fake;
     use crate::maint::scratch;
+    use crate::maint::setup::ai::Ai;
     use crate::maint::setup::export::{Mode, Stamp};
     use std::fs;
 
@@ -2400,7 +2402,7 @@ mod tests {
             ..none
         };
         st.on_ask(&head);
-        assert_eq!(st.page, Page::Export);
+        assert_eq!(st.page, Page::History);
     }
 
     #[test]
@@ -2684,7 +2686,7 @@ mod tests {
     /// which tests the table itself.
     #[test]
     fn a_page_reads_its_word_from_the_one_table() {
-        assert_eq!(Page::default(), Page::Export, "the first page opens");
+        assert_eq!(Page::default(), Page::History, "the first tab opens");
         assert_eq!(Page::parse("setup"), Some(Page::Setup));
         assert_eq!(Page::parse("IMPORT"), Some(Page::Import));
         assert_eq!(Page::parse("nonsense"), None);
@@ -3751,7 +3753,7 @@ mod tests {
     fn viewed(section: &str, project: Option<&str>, rows: Value) -> Event {
         event(
             Tag::SetupView,
-            json!({"outcome": "view", "section": section, "project": project,
+            json!({"outcome": "view", "ai": "claude", "section": section, "project": project,
                    "header": [], "notes": [], "rows": rows}),
         )
     }
@@ -3842,6 +3844,81 @@ mod tests {
         assert_eq!(asked(&fx), [("files".to_string(), None)]);
     }
 
+    /// The setup view's answer for another AI than Claude Code.
+    fn viewed_of(ai: &str, section: &str, rows: Value) -> Event {
+        let mut e = viewed(section, None, rows);
+        e.line["ai"] = json!(ai);
+        e
+    }
+
+    #[test]
+    fn the_ai_dropdown_shows_the_same_section_of_another_ai() {
+        let mut st = setup_state("setup-ai");
+        st.start();
+        let rows = st.rows();
+        let ai = row(&rows, "su-ai");
+        assert_eq!((ai.text.as_str(), ai.shown()), ("AI", "Claude Code"));
+        assert_eq!(
+            ai.choices
+                .iter()
+                .map(|c| (c.id.as_str(), c.text.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("su-ai:claude", "Claude Code"),
+                ("su-ai:codex", "Codex"),
+                ("su-ai:antigravity", "Antigravity"),
+                ("su-ai:copilot", "Copilot"),
+            ]
+        );
+        st.press("su-sec:skills");
+        let fx = st.press("su-ai:codex");
+        assert!(matches!(&jobs(&fx)[..], [Job::SetupView(o)]
+                if o.ai == Ai::Codex && o.section == "skills"));
+        // Claude Code's answer, asked for before the pick, is not Codex's
+        let one = |n: &str| json!([vrow(n, "", "user", "", "in effect", "")]);
+        st.on_event(&viewed("skills", None, one("claudes")));
+        assert!(!rows_have(&st.rows(), "claudes"));
+        st.on_event(&viewed_of("codex", "skills", one("codexs")));
+        let rows = st.rows();
+        assert!(rows_have(&rows, "codexs"));
+        assert_eq!(row(&rows, "su-proj").shown(), setup::NO_PROJECT_OTHERS);
+        // the token saver stays, and says whose it is
+        assert!(row(&rows, "su-saver").text.contains("Claude Code only"));
+        let tip = |st: &State, label: &str| {
+            let rows = st.rows();
+            let head = rows
+                .iter()
+                .find(|r| r.kind == Kind::Head && r.text == label);
+            head.expect("the section's head").tip.clone()
+        };
+        assert_eq!(tip(&st, "Skills"), setup::SWITCH_LINE_OTHERS);
+        // Codex's hooks have no switch here, Antigravity's do
+        st.press("su-sec:hooks");
+        assert_eq!(tip(&st, "Hooks"), "");
+        st.press("su-ai:antigravity");
+        assert_eq!(tip(&st, "Hooks"), setup::SWITCH_LINE_OTHERS);
+        // a plugin's details are read from its folder: one with none (it comes
+        // with Antigravity) has no icon, one that is off has it
+        st.press("su-sec:plugins");
+        let mut rows = json!([
+            vrow("p", "", "user", "", "in effect", ""),
+            vrow("q", "disabled", "user", "", "off", ""),
+        ]);
+        rows[1]["folder"] = json!(r"C:\g\q");
+        st.on_event(&viewed_of("antigravity", "plugins", rows));
+        assert!(act(&st.rows(), "su-details:p").is_none());
+        assert!(st.press("su-details:p").is_empty());
+        assert!(act(&st.rows(), r"su-details:C:\g\q").is_some());
+        assert!(st.press(r"su-details:C:\g\x").is_empty(), "not a row's");
+        let fx = st.press(r"su-details:C:\g\q");
+        assert!(matches!(jobs(&fx).as_slice(),
+            [Job::SetupDetails(n, Some((Ai::Antigravity, d)))]
+                if n == "q" && d == Path::new(r"C:\g\q")));
+        // the AI shown already, and one that is none, ask nothing
+        assert!(st.press("su-ai:antigravity").is_empty());
+        assert!(st.press("su-ai:nobody").is_empty());
+    }
+
     #[test]
     fn a_view_shows_each_row_with_its_scope_state_and_where_it_comes_from() {
         let mut st = setup_state("setup-rows");
@@ -3849,7 +3926,7 @@ mod tests {
         assert!(has_text(&st.rows(), "Looking..."));
         st.on_event(&event(
             Tag::SetupView,
-            json!({"outcome": "view", "section": "plugins", "project": null,
+            json!({"outcome": "view", "ai": "claude", "section": "plugins", "project": null,
                    "header": ["No project is picked: only the user and managed scopes are shown."],
                    "notes": ["a.json is not JSON"],
                    "rows": [
@@ -3967,13 +4044,13 @@ mod tests {
         );
         st.start();
         let rows = st.rows();
-        // the three dropdowns, before the section's head
+        // the four dropdowns, before the section's head
         assert_eq!(
             rows.iter()
-                .take(3)
+                .take(4)
                 .map(|r| r.id.as_str())
                 .collect::<Vec<_>>(),
-            ["su-sec", "su-proj", "su-saver"]
+            ["su-ai", "su-sec", "su-proj", "su-saver"]
         );
         // Off, Warn, Deny, the chosen one on
         assert_eq!(
@@ -3987,7 +4064,7 @@ mod tests {
         let saver = row(&rows, "su-saver");
         assert_eq!(
             (saver.text.as_str(), saver.tip.as_str(), saver.shown()),
-            ("Token saver", setup::SAVER_LINE, "Warn")
+            (setup::SAVER_LABEL, setup::SAVER_LINE, "Warn")
         );
         // the pick writes, so it is grey while a write runs; each choice has
         // its own tip
@@ -4171,7 +4248,7 @@ mod tests {
         ));
         let rows = st.rows();
         let project = row(&rows, "su-proj");
-        assert!(project.tip.contains("No chat has named a project folder"));
+        assert!(project.tip.contains("No AI has named a project folder"));
     }
 
     #[test]
@@ -4186,7 +4263,7 @@ mod tests {
         // a name the view does not show is not asked
         assert!(st.press("su-details:b@m").is_empty());
         let fx = st.press("su-details:a@m");
-        assert!(matches!(jobs(&fx).as_slice(), [Job::SetupDetails(n)] if n == "a@m"));
+        assert!(matches!(jobs(&fx).as_slice(), [Job::SetupDetails(n, None)] if n == "a@m"));
         assert!(st.status.contains("details"));
         st.on_event(&event(
             Tag::SetupDetails,
@@ -4194,14 +4271,15 @@ mod tests {
         ));
         assert!(st.status.is_empty());
         let rows = st.rows();
-        assert_eq!(rows[0].text, "Details: a@m");
+        assert_eq!(rows[0].id, "su-back", "on view however long the text is");
+        assert_eq!(rows[0].icon, "back");
         assert_eq!(
             texts(&rows)
                 .iter()
                 .filter(|t| !t.is_empty())
                 .cloned()
                 .collect::<Vec<_>>(),
-            ["Details: a@m", "a", "Tokens: 120", "Back"]
+            ["Back", "Details: a@m", "a", "Tokens: 120"]
         );
         assert!(st.press("su-back").is_empty());
         assert!(has_text(&st.rows(), "a@m  -  enabled"));
@@ -4462,7 +4540,7 @@ mod tests {
             "New chats have it; chats open now after Reload Window."
         ));
         let run = row(&rows, "su-sw-run");
-        assert_eq!(run.text, "Switch off");
+        assert_eq!(run.text, "Save");
         assert!(run.enabled && run.write);
         assert!(act(&rows, "su-sw-cancel").unwrap().enabled);
         // the button runs the plan it was shown, and the window writes meanwhile
@@ -4554,6 +4632,41 @@ mod tests {
     }
 
     #[test]
+    fn the_box_shows_what_was_picked_and_ticked_back_drops_the_plan() {
+        let mut st = switch_state("switch-box");
+        let on = |st: &State, id: &str| row(&st.rows(), id).on;
+        // at once, before the plan has come
+        assert_eq!(st.tick("su-sw:0", false).len(), 1);
+        assert!(!on(&st, "su-sw:0") && !on(&st, "su-sw:1"));
+        st.on_event(&plan_of("plugin", "a@m", false, 1));
+        assert!(!on(&st, "su-sw:0"));
+        // ticked back: nothing is asked, the plan is gone
+        assert!(st.tick("su-sw:0", true).is_empty());
+        assert!(on(&st, "su-sw:0"));
+        assert!(!has_text(&st.rows(), "Switch a@m off"));
+        // back before the plan came: its late answer is not shown
+        st.tick("su-sw:0", false);
+        assert!(st.tick("su-sw:0", true).is_empty());
+        st.on_event(&plan_of("plugin", "a@m", false, 1));
+        assert!(on(&st, "su-sw:0") && st.rows().iter().all(|r| r.id != "su-sw-run"));
+        // another row's tick, and Cancel, put the box back
+        st.tick("su-sw:0", false);
+        st.on_event(&plan_of("plugin", "a@m", false, 1));
+        st.tick("su-sw:1", true);
+        assert!(on(&st, "su-sw:0") && on(&st, "su-sw:1"));
+        st.on_event(&plan_of("plugin", "b@m", true, 1));
+        st.press("su-sw-cancel");
+        assert!(!on(&st, "su-sw:1"));
+        // a refused plan too
+        st.tick("su-sw:0", false);
+        st.on_event(&event(
+            Tag::SwitchPlan,
+            json!({"outcome": "refused", "error": "no"}),
+        ));
+        assert!(on(&st, "su-sw:0"));
+    }
+
+    #[test]
     fn a_plan_that_comes_after_the_page_moved_on_is_not_shown() {
         // a section picked before the plan came
         let mut st = switch_state("switch-late-section");
@@ -4580,7 +4693,7 @@ mod tests {
         assert!(st.rows().iter().all(|r| r.id != "su-sw-run"));
         st.on_event(&plan_of("plugin", "b@m", true, 1));
         assert!(has_text(&st.rows(), "Switch b@m on"));
-        assert_eq!(row(&st.rows(), "su-sw-run").text, "Switch on");
+        assert_eq!(row(&st.rows(), "su-sw-run").text, "Save");
         // a section change while a switch runs leaves the plan and still takes the answer
         st.press("su-sw-run");
         st.pick("setup:skills");

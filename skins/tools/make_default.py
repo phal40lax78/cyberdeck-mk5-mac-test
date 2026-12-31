@@ -314,7 +314,7 @@ EVENTS = [
     (13, "reset", "Limit resets", "Window rolls over", "pleased", "5s", "P2", "Once per window", "Every window that rolls over", {"percent": 4, "hours": 4}, ["{provider} window has reset."], []),
     (14, "queue", "Queued prompt sends", "Queue item delivered", "pleased", "3s", "P3", "5 min", "50% chance", {"count": 2}, ["{chat}: queued prompt sent."], []),
     (15, "resume", "Auto-continue resumes", "Cut-off chat resumed", "pleased", "5s", "P2", "Per resume", "Coalesce resumes within 60 s", {}, ["{chat} resumed."], []),
-    (16, "reload", "VS Code reload needed", "Reload flag set", "sad", "4s", "P1", "Once per flag", "One re-nag at 30 min, then badge only", {"minutes": 30}, ["Reload needed. {minutes} minutes ago."], []),
+    (16, "reload", "VS Code reload needed", "Reload flag set", "sad", "4s", "P1", "Once per flag", "One re-nag at 30 min, then badge only", {"minutes": 30}, ["{window} needs a reload."], [("RE-NAG, 30 MIN", ["Reload needed. {minutes} minutes ago."])]),
     (17, "crash", "Crash / stop", "Chat process died", "sad", "8s", "P1", "Once per chat", "Always", {"time": "14:37"}, ["{chat} stopped at {time}."], []),
     ("+", "restart", "VS Code restarted", "VS Code restarted or closed under a working chat", "sad", "8s", "P1", "Once per chat", "Always. Coalesce: {count} chats stopped", {"time": "14:37"}, ["VS Code restarted. {chat} stopped at {time}."], [("COALESCED", ["VS Code restarted. {count} chats stopped."])]),
     (18, "o529", "529 overloaded", "Provider returns 529", "sad", "4s", "P2", "15 min per provider", "Retries in that window are silent", {}, ["{provider} is overloaded."], []),
@@ -329,7 +329,7 @@ EVENTS = [
     ("+", "sulk", "Unmute after 3+ mutes today", "Third unmute in a day", "sad", "3s", "", "n/a", "The sulk payoff", {}, ["Unmuted."], []),
     ("+", "unmask", "Character view", "User switches from Panel view to Character view", "pleased", "3s", "P2", "n/a", "Max 4 a day", {"minutes": 25}, ["Out of Panel view after {minutes} min."], []),
     ("+", "taskdone", "VS Code task ends well", "A task that ran 2 s or more ended with 0, nothing queued behind it", "pleased", "5s", "P2", "Once per run", "Always. Coalesce: {count} tasks finished", {}, ["{chat} finished."], [("COALESCED", ["{count} tasks finished."])]),
-    ("+", "taskfail", "VS Code task fails", "A task ended with any other exit code", "sad", "6s", "P2", "Once per run", "Always", {"code": "1"}, ["{chat} failed, exit {code}."], []),
+    ("+", "taskfail", "VS Code task fails", "A task ended with any other exit code", "sad", "6s", "P2", "Once per run", "Always. Its own pool from the second failure in a row, {count} of them", {"code": "1", "count": 3}, ["{chat} failed, exit {code}."], [("RE-NAG, FAILED BEFORE", ["{chat} failed again, exit {code}. {count} in a row."])]),
     # the token events (header.tokens, Rust host only). A cost is Anthropic's list
     # price for the same tokens, a comparison and never the user's bill, so every
     # line that says one says so; the line with the optional slot comes first.
@@ -351,18 +351,19 @@ EVENTS = [
 # no "fail" event: the default skin does not comment on failed tasks, and the
 # engine stays silent for an event a pack leaves out.
 
-# the jokes, drawn with the plain line of the event, or of its COALESCED pool
+# the jokes, drawn with the plain line of the event, or of its COALESCED or
+# RE-NAG pool
 JOKES = {
     "start": [
         "{chat} started. Your part is done. It was short.",
         "{chat}: Prompt received. Expected quality: Low.",
-        "{chat} is working now. User: Idle.",
+        "{chat} is working now. Your turn to wait.",
         "{chat} started. New bugs detected. Authors found: 1.",
     ],
     "start/COALESCED": ["{count} chats started at once. Ambition: Detected. Plan: None."],
     "m5": [
         "{chat} has worked {minutes} minutes. Enough time to reread your prompt.",
-        "{chat} has run {minutes} minutes. The chat is working. You are watching.",
+        "{chat} has run {minutes} minutes. The chat is working. No further news.",
         "{chat} has run {minutes} minutes. Fun fact: A cheetah covers 100 meters in about 6 seconds.",
     ],
     "m20": [
@@ -376,9 +377,15 @@ JOKES = {
         "{chat} has worked {minutes} minutes. Refreshments: None. Exits: Locked.",
     ],
     "wait": [
-        "{chat} is waiting. Your attention is elsewhere.",
-        "{chat} needs you. You are busy being absent.",
+        "{chat} is waiting. Required: You.",
+        "{chat} needs you. Substitutes found: 0.",
+        "{chat} wants you, not me. I'm being very adult about it.",
+        "{chat} is stuck until you answer. So am I, emotionally.",
+    ],
+    "wait/RE-NAG, 10 MIN": [
         "{chat} has waited {minutes} minutes. Your turn: Overdue.",
+        "{chat} has waited {minutes} minutes. I'm not angry. I'm counting.",
+        "{minutes} minutes, and {chat} still waits. I'm starting to worry about us.",
     ],
     "perm": [
         "{chat} asks permission. Expected answer: Yes. Read first: No.",
@@ -389,16 +396,20 @@ JOKES = {
         "{chat} asked you something. Required answer: A real one.",
     ],
     "done": [
-        "{chat} finished. You were not there to see it.",
+        "{chat} finished. Witnesses: Me.",
         "{chat} finished. Review: Scheduled for never.",
         "{chat} finished. Please applaud.\nApplause detected: No.",
         "{chat} done. Fun fact: A blue whale's heart weighs about 180 kilograms.",
         "{chat} finished. Fun fact: Octopuses have three hearts.",
         "{chat} finished. Thank you.",
+        "{chat} finished. I was rooting for it. Quietly.",
+        "{chat} took {minutes} min. I felt every one.",
+        "{chat} is done. Fine. I'm a little proud.",
+        "{chat} is done. Done is not the same as right. Go look.",
     ],
     "done/COALESCED": ["{count} chats finished. You contributed the prompts."],
     "allidle": [
-        "All chats idle. User: Idle.",
+        "All chats idle. Waiting for a genius. Or for you.",
         "Chats working: 0. User working: No data.",
         "All chats idle for 5 minutes. Productivity: Theoretical.",
         "All chats idle. This silence is sponsored by you.",
@@ -416,12 +427,18 @@ JOKES = {
         "{percent}%. Forecast: Limit reached. Blame: {provider}.",
     ],
     "cut": [
-        "{chat} cut off by {provider}. Warning seen: No. Usage checked: No.",
+        "{chat} cut off by {provider}. Appeals accepted: 0.",
         "{chat} stopped. Reset: {reset_time}. Suggestion: Please wait.",
         "{chat} cut off. Visiting hours start at {reset_time}.",
         "{provider} says no. You asked {chat} for too much.",
+        "{provider} cut {chat} off. I'm taking it personally.",
+        "{chat} is cut off. Reset: {reset_time}. My grudge has no reset.",
+        "{chat} is out of {provider}. Go outside. One of us should.",
     ],
-    "cut/COALESCED": ["{count} chats cut off. Moderation: Not installed."],
+    "cut/COALESCED": [
+        "{count} chats cut off. Moderation: Not installed.",
+        "{count} chats cut off. I liked some of them.",
+    ],
     "queue": [
         "{chat}: Queued prompt sent. Plans made ahead: 1.",
         "{chat}: Queue delivered. Planning detected. Cause: Unknown.",
@@ -429,15 +446,18 @@ JOKES = {
         "{chat}: Queue item sent. Planner: Detected. Plan: Executed.",
     ],
     "resume": [
-        "{chat} resumed on its own. You were not needed.",
-        "{chat} is back. Your input: 0.",
-        "{chat} resumed. Auto-continue: Success. Your input: Not required.",
-        "{chat} resumed. Thank you, automation.",
+        "{chat} resumed. Drama: Over.",
+        "{chat} is back. I kept its seat.",
+        "{chat} resumed. Please act natural.",
+        "{chat} is running again. Thank you.",
     ],
     "reload": [
-        "Reload needed. {minutes} minutes ago. Reloads done: 0.",
-        "Reload is one click. {minutes} minutes and counting.",
         "{window}. Reload needed. Thank you.",
+        "{window} needs a reload. Clicks required: 1.",
+    ],
+    "reload/RE-NAG, 30 MIN": [
+        "Reload needed. {minutes} minutes ago. It still is.",
+        "Reload is one click. {minutes} minutes and counting.",
     ],
     "crash": [
         "{chat} stopped at {time}. Likely cause: Your prompt.",
@@ -479,7 +499,7 @@ JOKES = {
         "{time}. Fun fact: Owls can turn their heads about 270 degrees.",
     ],
     "del": [
-        "{chat} deleted. Evidence removed. Backups: 0.",
+        "{chat} deleted. Motive: Unknown.",
         "{chat} is gone. Lesson learned: 0.",
         "{chat} deleted. A small service will be held.\nService over.",
     ],
@@ -508,18 +528,31 @@ JOKES = {
         "{chat} finished. Exit code: 0. Reason for success: Unknown.",
         "{chat} finished. Exit code: 0. Fun fact: Zero is also my shoe size.",
         "{chat} finished. Exit code: 0. Please act surprised.",
-        "{chat} finished. Errors found: 0. Looking again. Errors found: 0.",
+        "{chat} finished. Exit code: 0. Quality: Not measured.",
         "{chat} passed. Thank you.",
+        "{chat}: exit 0. Good. There, I said it.",
+        "{chat} finished clean. I had a complaint ready. Now I have to keep it.",
+        "Exit 0 on {chat}. Don't look at me. I'm having a moment.",
     ],
     "taskdone/COALESCED": [
         "{count} tasks finished. User contribution: Waiting.",
         "{count} tasks finished. Please rate your waiting experience. Thank you.",
         "{count} tasks finished. For a group photo, please stand closer.",
+        "{count} tasks, all exit 0. I'm running out of things to hold against you.",
     ],
     "taskfail": [
         "{chat} failed. Exit code: {code}. A moment of silence. Moment over.",
         "{chat} failed. Exit code: {code}. Likely cause: Your code.",
         "{chat} failed. Exit code: {code}. Not mine. Suspects: 1.",
+        "{chat} failed, exit {code}. I believed in it. That's on me.",
+        "{chat} failed. Whose fault, I don't know. I have a feeling.",
+        "Exit {code}. {chat} needs a fix. I need a minute.",
+        "{chat} broke, exit {code}. I'm not mad. Give me a second. I'm mad.",
+    ],
+    "taskfail/RE-NAG, FAILED BEFORE": [
+        "{chat} failed again, exit {code}. That's {count} in a row. I'm keeping a list.",
+        "{chat} failed, exit {code}. {count} in a row. I need a longer minute.",
+        "{count} in a row for {chat}, exit {code}. I'm no longer surprised. I'm hurt.",
     ],
     "tokfirst": [
         "Tokens this week: {tokens_week}. List price: {cost_week}. Not a bill.",
@@ -585,9 +618,9 @@ STATUS = {
 }
 
 # the hub a click on the character opens (native/overlay/src/talk.rs): plain
-# reports, rows 1-4 only, no `you`; each node ends the talk, with a face of its
-# own: the one place every face but idle and sad can be seen on asking. Slots
-# are the engine's report slots.
+# reports, rows 1-3 only, no `you`; usage goes on to the tokens, every other
+# node ends the talk. Each has a face of its own: the one place every face but
+# idle and sad can be seen on asking. Slots are the engine's report slots.
 DIALOG = {
     "say": "Reports available.",
     "mood": "ready",
@@ -595,12 +628,12 @@ DIALOG = {
         {"t": "Usage", "kind": "main", "go": "usage"},
         {"t": "Chats", "kind": "main", "go": "gigs"},
         {"t": "Machine", "kind": "main", "go": "deck"},
-        {"t": "Tokens", "kind": "main", "go": "tokens"},
     ],
     "nodes": {
         "usage": {
             "say": "Usage report.",
             "mood": "smug",
+            "go": "tokens",
             "report": "usage",
             "lines": {
                 "window": [
@@ -680,12 +713,21 @@ DIALOG = {
 
 VOICE_MD = """# Sparky, the default skin's voice
 
-Sparky reports like a machine and blames the user for everything.
+Sparky reports like a machine and blames the user for everything. It also
+minds how the work goes, and is bad at hiding it.
 
 - Every event has one plain line, first in its pool: what happened and to what.
   "{chat} finished." "{provider}: {percent}% used."
 - The other lines are jokes in the same flat voice: short statements and
   "Label: Value." pairs. "{chat} finished. Review: Scheduled for never."
+- Some jokes are Sparky's own feelings, in the first person: it roots for a
+  chat, takes a limit personally, loses patience at a repeat and gives praise
+  as if it hurt. "{chat} is done. Fine. I'm a little proud."
+- **Feelings are free, facts are not.** Say a count, a time, a repeat, or what
+  the user or a chat did, only when the event or a slot holds it: no "twice"
+  that was not two, no "you were not there" when nobody looked. A plain joke
+  ("Applause detected: No.") and blame as an opinion ("Likely cause: Your
+  code.") are no facts.
 - The news comes first, the joke after it, so a line cut short still tells it.
 - It teases the one at the desk, never anyone else. No exclamation marks, no
   questions, no swearing.

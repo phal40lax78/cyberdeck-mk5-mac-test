@@ -1,12 +1,13 @@
-// The Setup page (docs/maintenance-spec.md 3.4.2 and 7.2), pure like the pages
-// beside it: Claude Code's setup one section at a time (plugins, skills,
+// The Setup page, **AI setup** in the Settings window (docs/maintenance-spec.md
+// 3.4.2 and 7.2), pure like the pages beside it: the setup of Claude Code,
+// Codex, Antigravity or Copilot one section at a time (plugins, skills,
 // hooks, MCP servers, permissions, VS Code, files), each row with its scope,
 // its state and the file it comes from, for no project or for one of the
 // folders the chats name. A child of pages.rs, like check.rs.
 //
-// The section, the project and the token saver are dropdowns on top; a
-// section is also reached by its deep word (`setup:<section>`). A plugin's row
-// has a **Details** icon (`claude plugin details`, its text shown in place of
+// The AI, the section, the project and the token saver (Claude Code's alone) are
+// dropdowns on top; a section is also reached by its deep word
+// (`setup:<section>`). A plugin's row of Claude Code has a **Details** icon (`claude plugin details`, its text shown in place of
 // the rows until Back), a file's an **Open** one (VS Code, else the shell).
 // The page writes two things: the token saver's dropdown (spec 3.4.2), whose
 // job `hook saver <mode>` writes the choice and puts the plugin as it says,
@@ -15,9 +16,9 @@
 // plan and no other; while a write runs both are grey like any writing button.
 // The view's other rows write nothing.
 //
-// The view is asked for when the page is first shown, and again when the
+// The view is asked for when the page is first shown, and again when the AI, the
 // section or the project changes or the **Read again** icon is pressed; an answer is
-// the page's only when it is for the section and project now asked, so a quick
+// the page's only when it is for the AI, section and project now asked, so a quick
 // click through two sections never shows the first one's rows under the second.
 
 use std::path::{Path, PathBuf};
@@ -26,16 +27,24 @@ use serde_json::Value;
 
 use super::{Choice, Effect, Event, Job, Kind, Pick, Row, Tag, Tone, list, n, plural, s};
 use crate::maint::hook::saver;
+use crate::maint::setup::ai::Ai;
 use crate::maint::setup::view;
 
 /// What the Show dropdown's label says of the page.
-pub const LINE: &str = "What Claude Code has set up on this PC, and where each part comes from. A row with a tick can be switched; the rest change nothing.";
+pub const LINE: &str = "What this AI has set up on this PC, and where each part comes from. A row with a tick can be switched; the rest change nothing.";
 /// What the sections that have switches say of them.
-pub const SWITCH_LINE: &str = "Ticked is on. A tick shows what the switch would do first; it applies to new chats, and open ones after Reload Window.";
+pub const SWITCH_LINE: &str = "Ticked is on. A tick shows what would change, and Save does it; it applies to new chats, and open ones after Reload Window.";
+/// The same for the AIs whose open chats a Reload Window does not bring it to.
+pub const SWITCH_LINE_OTHERS: &str = "Ticked is on. A tick shows what would change, and Save does it; it applies to new chats, and open ones once restarted.";
+/// The token saver's dropdown: it is a hook of Claude Code's, whichever AI the
+/// page shows.
+pub const SAVER_LABEL: &str = "Token saver (Claude Code only)";
 /// What the token saver's dropdown says of itself.
 pub const SAVER_LINE: &str = "Steers every wait a chat would make into a background one.";
 /// What a page without a project says.
 pub const NO_PROJECT: &str = "none (user and managed only)";
+/// The same for the AIs whose managed settings the view does not read.
+pub const NO_PROJECT_OTHERS: &str = "none (user only)";
 
 /// Each section's id, as the setup view names it, and its name on the page.
 pub const SECTIONS: [(&str, &str); 7] = [
@@ -58,6 +67,13 @@ pub struct Switching {
     running: bool,
 }
 
+impl Switching {
+    /// Whether it is of the row whose `switch` this is.
+    fn is_of(&self, sw: &Value) -> bool {
+        self.pick.kind == s(sw, "kind") && self.pick.name == s(sw, "name")
+    }
+}
+
 /// The text `claude plugin details` gave for a plugin.
 #[derive(Debug)]
 pub struct Details {
@@ -67,6 +83,7 @@ pub struct Details {
 
 #[derive(Debug)]
 pub struct Setup {
+    pub ai: Ai,
     pub section: &'static str,
     pub project: Option<PathBuf>,
     /// the project folders the chats name, once asked for
@@ -103,6 +120,7 @@ impl Setup {
     /// `managed` is where the managed policy files are read from.
     pub fn new(managed: PathBuf, saver: &str) -> Setup {
         Setup {
+            ai: Ai::Claude,
             section: SECTIONS[0].0,
             project: None,
             projects: Vec::new(),
@@ -141,6 +159,7 @@ impl Setup {
     fn ask(&mut self) -> Effect {
         self.out += 1;
         Effect::Job(Job::SetupView(view::Opts {
+            ai: self.ai,
             section: self.section.to_string(),
             project: self.project.clone(),
             managed: self.managed.clone(),
@@ -221,7 +240,16 @@ impl Setup {
                 Vec::new()
             }
             _ => {
-                if let Some(section) = id.strip_prefix("sec:") {
+                if let Some(ai) = id.strip_prefix("ai:") {
+                    // the section stays: the same one of another AI
+                    match Ai::of(ai) {
+                        Some(ai) if ai != self.ai => {
+                            self.ai = ai;
+                            self.again()
+                        }
+                        _ => Vec::new(),
+                    }
+                } else if let Some(section) = id.strip_prefix("sec:") {
                     self.section(section)
                 } else if let Some(mode) = id.strip_prefix("saver:") {
                     // a write: dropped while one runs
@@ -233,18 +261,24 @@ impl Setup {
                 } else if let Some(path) = id.strip_prefix("proj:") {
                     self.project = (!path.is_empty()).then(|| PathBuf::from(path));
                     self.again()
-                } else if let Some(name) = id.strip_prefix("details:") {
+                } else if let Some(key) = id.strip_prefix("details:") {
                     // only a plugin the view shows, and one ask at a time: the
                     // answer is the one asked for
-                    if self.detailing.is_some()
-                        || !self.rows_of("plugins", |r| s(r, "name") == name)
-                    {
+                    let claude = self.ai == Ai::Claude;
+                    let shown = self.shown.as_ref().filter(|_| self.section == "plugins");
+                    let name = shown
+                        .into_iter()
+                        .flat_map(|v| list(v, "rows"))
+                        .find(|r| s(r, if claude { "name" } else { "folder" }) == key)
+                        .map(|r| s(r, "name").to_string());
+                    let Some(name) = name.filter(|_| self.detailing.is_none()) else {
                         return Some(Vec::new());
-                    }
+                    };
                     self.said = None;
-                    self.detailing = Some(name.to_string());
-                    *status = "Asking Claude Code for the plugin's details...".into();
-                    vec![Effect::Job(Job::SetupDetails(name.to_string()))]
+                    self.detailing = Some(name.clone());
+                    *status = "Reading the plugin's details...".into();
+                    let from = (!claude).then(|| (self.ai, PathBuf::from(key)));
+                    vec![Effect::Job(Job::SetupDetails(name, from))]
                 } else if let Some(file) = id.strip_prefix("open:") {
                     // only a file the view shows
                     if !self.rows_of("files", |r| s(r, "from") == file) {
@@ -268,16 +302,12 @@ impl Setup {
     }
 
     /// A tick of a row that can be switched (`su-sw:<its place in the view>`):
-    /// its plan is asked for, nothing is written. Dropped while a write runs,
-    /// while a plan is being made or run, and for a row the view in hand does
-    /// not show or one that is in the state ticked already.
+    /// its plan is asked for, nothing is written, and its box shows what was
+    /// picked; ticked back, the plan goes. Dropped while a write runs, while a
+    /// plan is run or another row's is being made, and for a row the view in
+    /// hand does not show or one that is in the state ticked already.
     fn ticked(&mut self, at: &str, on: bool, writing: bool) -> Vec<Effect> {
-        if writing
-            || self
-                .switching
-                .as_ref()
-                .is_some_and(|w| w.running || w.plan.is_none())
-        {
+        if writing || self.switching.as_ref().is_some_and(|w| w.running) {
             return Vec::new();
         }
         let Some(row) = at
@@ -290,6 +320,15 @@ impl Setup {
         let Some(sw) = row.get("switch") else {
             return Vec::new();
         };
+        if let Some(w) = &self.switching {
+            if w.is_of(sw) && w.pick.on != on {
+                self.switching = None;
+                return Vec::new();
+            }
+            if w.plan.is_none() {
+                return Vec::new();
+            }
+        }
         let (kind, name) = (s(sw, "kind"), s(sw, "name"));
         if kind.is_empty() || name.is_empty() || sw["on"].as_bool() == Some(on) {
             return Vec::new();
@@ -338,7 +377,8 @@ impl Setup {
             Tag::SetupView => {
                 self.out = self.out.saturating_sub(1);
                 let project = line.get("project").and_then(Value::as_str);
-                let mine = s(line, "section") == self.section
+                let mine = s(line, "ai") == self.ai.id()
+                    && s(line, "section") == self.section
                     && project == self.project.as_ref().and_then(|p| p.to_str());
                 match outcome {
                     "view" if mine => {
@@ -462,15 +502,30 @@ impl Setup {
             .iter()
             .find(|(i, _)| *i == self.section)
             .map_or("", |(_, l)| l);
-        let mut r = vec![self.show_row(), self.project_row(), self.saver_row()];
+        let mut r = vec![
+            self.ai_row(),
+            self.show_row(),
+            self.project_row(),
+            self.saver_row(),
+        ];
         if let Some((words, refused)) = &self.saver_said {
             r.push(Row::text(words).tone(if *refused { Tone::Error } else { Tone::Ok }));
         }
         r.push(Row::gap());
         let mut head =
             Row::head(label).with_act("su-again", "refresh", "Read again", self.out == 0);
-        if matches!(self.section, "plugins" | "hooks" | "mcp") {
-            head = head.tip(SWITCH_LINE);
+        let switches = match self.section {
+            "plugins" | "mcp" => true,
+            "hooks" => matches!(self.ai, Ai::Claude | Ai::Antigravity),
+            "skills" => self.ai != Ai::Claude,
+            _ => false,
+        };
+        if switches {
+            head = head.tip(if self.ai == Ai::Claude {
+                SWITCH_LINE
+            } else {
+                SWITCH_LINE_OTHERS
+            });
         }
         r.push(head);
         if let Some(w) = &self.switching {
@@ -482,12 +537,25 @@ impl Setup {
         match (&self.shown, &self.error) {
             (_, Some(e)) => r.push(Row::text(e).tone(Tone::Error)),
             (None, None) => r.push(Row::dim("Looking...")),
-            (Some(v), None) => r.extend(view_rows(v)),
+            (Some(v), None) => r.extend(view_rows(v, self.switching.as_ref())),
         }
         if let Some(said) = &self.said {
             r.push(Row::text(said).tone(Tone::Error));
         }
         r
+    }
+
+    fn ai_row(&self) -> Row {
+        let choices = Ai::ALL
+            .into_iter()
+            .map(|ai| Choice {
+                id: format!("su-ai:{}", ai.id()),
+                text: ai.label().to_string(),
+                on: ai == self.ai,
+                ..Choice::default()
+            })
+            .collect();
+        dropdown("su-ai", "AI", choices)
     }
 
     fn show_row(&self) -> Row {
@@ -525,7 +593,14 @@ impl Setup {
             };
             of(p, words)
         };
-        let mut choices = vec![of("", NO_PROJECT.to_string())];
+        let mut choices = vec![of(
+            "",
+            match self.ai {
+                Ai::Claude => NO_PROJECT,
+                _ => NO_PROJECT_OTHERS,
+            }
+            .to_string(),
+        )];
         choices.extend(self.projects.iter().map(|p| named(p)));
         if let Some(p) = on
             .as_deref()
@@ -536,7 +611,7 @@ impl Setup {
         let mut row = dropdown("su-proj", "Project", choices);
         row.wide = true;
         if self.projects_listed && self.projects.is_empty() {
-            row = row.tip("No chat has named a project folder that is still there.");
+            row = row.tip("No AI has named a project folder that is still there.");
         }
         row
     }
@@ -554,7 +629,7 @@ impl Setup {
             .collect();
         Row {
             write: true,
-            ..dropdown("su-saver", "Token saver", choices).tip(SAVER_LINE)
+            ..dropdown("su-saver", SAVER_LABEL, choices).tip(SAVER_LINE)
         }
     }
 }
@@ -591,12 +666,12 @@ fn switch_rows(w: &Switching) -> Vec<Row> {
     r.push(Row::dim(s(plan, "say")));
     let writes = n(plan, "writes");
     r.push(
-        Row::writer(
-            "su-sw-run",
-            &format!("Switch {state}"),
-            writes > 0 && !w.running,
-        )
-        .with_act("su-sw-cancel", "close", "Cancel", !w.running),
+        Row::writer("su-sw-run", "Save", writes > 0 && !w.running).with_act(
+            "su-sw-cancel",
+            "close",
+            "Cancel",
+            !w.running,
+        ),
     );
     r
 }
@@ -610,9 +685,13 @@ fn mode_of(word: &str) -> &'static str {
     }
 }
 
-/// The text of a plugin's details, line by line, and the way back.
+/// The way back, on view however long the text is, and a plugin's details,
+/// line by line.
 fn details_rows(d: &Details) -> Vec<Row> {
-    let mut r = vec![Row::head(&format!("Details: {}", d.name))];
+    let mut r = vec![
+        Row::button("su-back", "Back", true).icon("back"),
+        Row::head(&format!("Details: {}", d.name)),
+    ];
     for line in d.text.lines() {
         if line.trim().is_empty() {
             r.push(Row::gap());
@@ -620,8 +699,6 @@ fn details_rows(d: &Details) -> Vec<Row> {
             r.push(Row::text(line));
         }
     }
-    r.push(Row::gap());
-    r.push(Row::button("su-back", "Back", true));
     r
 }
 
@@ -636,8 +713,9 @@ fn tone_of(state: &str) -> Tone {
 }
 
 /// A section's rows: what the view said of the whole (header), the files it
-/// could not read (notes), then each row with where it comes from.
-fn view_rows(v: &Value) -> Vec<Row> {
+/// could not read (notes), then each row with where it comes from. The box of
+/// the row being switched shows what was picked.
+fn view_rows(v: &Value, switching: Option<&Switching>) -> Vec<Row> {
     let mut r = Vec::new();
     for h in list(v, "header") {
         r.push(Row::dim(h.as_str().unwrap_or("")));
@@ -651,6 +729,7 @@ fn view_rows(v: &Value) -> Vec<Row> {
         return r;
     }
     let section = s(v, "section");
+    let claude = s(v, "ai") == Ai::Claude.id();
     for (at, i) in rows.iter().enumerate() {
         let (name, detail) = (s(i, "name"), s(i, "detail"));
         let text = if detail.is_empty() {
@@ -674,15 +753,23 @@ fn view_rows(v: &Value) -> Vec<Row> {
                 ..Row::tick(
                     &format!("su-sw:{at}"),
                     &text,
-                    sw["on"].as_bool() == Some(true),
+                    switching
+                        .filter(|w| w.is_of(sw))
+                        .map_or(sw["on"].as_bool() == Some(true), |w| w.pick.on),
                 )
             },
             None => Row::text(&text).tone(tone_of(state)),
         };
         let (from, note) = (s(i, "from"), s(i, "note"));
-        // a plugin that is in effect has its details; a marketplace has none
-        if section == "plugins" && state == "in effect" && !detail.starts_with("marketplace;") {
-            let id = format!("su-details:{name}");
+        // a plugin that is in effect has its details; a marketplace has none.
+        // Another AI's are read from its folder, so one that is off has them too
+        let key = match s(i, "folder") {
+            "" if claude && state == "in effect" && !detail.starts_with("marketplace;") => name,
+            folder if state == "in effect" || state == "off" => folder,
+            _ => "",
+        };
+        if section == "plugins" && !key.is_empty() {
+            let id = format!("su-details:{key}");
             row = row.with_act(&id, "info", "Details", true);
         }
         if section == "files" && !from.is_empty() {

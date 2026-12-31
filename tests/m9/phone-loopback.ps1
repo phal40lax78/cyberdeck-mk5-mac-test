@@ -495,8 +495,7 @@ try {
     Check 'L-close-dirty-shows-bar: the title bar X (WM_CLOSE) on a dirty form shows the bar and the window stays' ((Get-Text 'Bar') -eq 'shown' -and -not $p.HasExited -and (Get-First 'BarSave') -eq 'enabled') ''
     Send-Drive 'click BarKeep'
     Check 'L-close-dirty-shows-bar: Keep editing hides it again' ((Get-Text 'Bar') -eq 'hidden') ''
-    Send-Drive 'click CloseBtn'
-    Check 'L-close-dirty-shows-bar: the Close button on a dirty form shows it too' ((Get-Text 'Bar') -eq 'shown') ''
+    Send-Drive 'key esc'
     Send-Drive 'click BarDiscard'
     $gone = $p.WaitForExit(8000)
     Check 'L-bar-discard-closes: Discard closes at once with nothing saved' ($gone -and $p.ExitCode -eq 0 -and (Get-CallOps) -join ',' -eq 'read') "ops $((Get-CallOps) -join ',')"

@@ -260,7 +260,6 @@ pub fn press_id(id: &str) -> Option<String> {
             "ForgetKeep" => "ForgetKeep",
             "CancelBtn" => "Cancel",
             "SaveBtn" => "Save",
-            "CloseBtn" => "Close",
             "BarSave" => "BarSave",
             "BarDiscard" => "BarDiscard",
             "BarKeep" => "BarKeep",
@@ -302,10 +301,9 @@ pub fn button_enabled(ui: &PhoneUi<'_>, id: &str) -> Option<bool> {
                 "ForgetBtn" => idle && ui.get_job_free() && ui.get_forget_on(),
                 "CancelBtn" => idle && ui.get_job_free() && ui.get_cancel_on(),
                 "ForgetYes" | "ForgetKeep" => ui.get_forget_ask(),
-                // the bar takes the place of both while it shows: a click on a
-                // button that is not drawn does nothing
+                // the bar takes its place while it shows: a click on a button
+                // that is not drawn does nothing
                 "SaveBtn" => ui.get_save_on() && !ui.get_bar_shown(),
-                "CloseBtn" => !ui.get_bar_shown(),
                 "BarSave" => ui.get_job_free(),
                 "BarDiscard" | "BarKeep" => true,
                 "KeyLink" => true,
@@ -628,9 +626,8 @@ fn text_shown(ui: &PhoneUi<'_>, id: &str) -> Option<String> {
         }
         "RetryBtn" if !ui.get_retry_on() => "hidden".to_string(),
         "RetryBtn" => format!("{}\nRetry", enabled(button_enabled(ui, id)?)),
-        "SaveBtn" | "CloseBtn" if ui.get_bar_shown() => "hidden".to_string(),
+        "SaveBtn" if ui.get_bar_shown() => "hidden".to_string(),
         "SaveBtn" => format!("{}\nSave", enabled(button_enabled(ui, id)?)),
-        "CloseBtn" => format!("{}\nClose", enabled(button_enabled(ui, id)?)),
         "BarSave" => format!("{}\nSave and close", enabled(button_enabled(ui, id)?)),
         "BarDiscard" => format!("{}\nDiscard", enabled(button_enabled(ui, id)?)),
         "BarKeep" => format!("{}\nKeep editing", enabled(button_enabled(ui, id)?)),
@@ -1124,14 +1121,10 @@ mod tests {
             box_disabled(&ui.global::<PhoneUi>(), "TunnelBox"),
             "no key reaches it"
         );
-        // the strip and the footer are always on view
+        // the strip is always on view
         assert_eq!(
             button_enabled(&ui.global::<PhoneUi>(), "TabAlerts"),
             Some(true)
-        );
-        assert_eq!(
-            text_of(&ui.global::<PhoneUi>(), "CloseBtn").unwrap(),
-            "enabled\nClose"
         );
 
         // a tab click shows its tab; Replies has its tick and its list
@@ -1290,7 +1283,7 @@ mod tests {
             Some(false)
         );
         assert_eq!(
-            button_enabled(&ui.global::<PhoneUi>(), "CloseBtn"),
+            button_enabled(&ui.global::<PhoneUi>(), "TabAlerts"),
             Some(true)
         );
         assert_eq!(button_enabled(&ui.global::<PhoneUi>(), "Nope"), None);
@@ -1306,11 +1299,11 @@ mod tests {
         );
     }
 
-    /// The unsaved bar takes the place of Save and Close in the footer, so
-    /// the drive reads them `hidden` and presses neither while it shows; the
-    /// bar's own three work.
+    /// The unsaved bar takes the place of Save in the footer, so the drive
+    /// reads it `hidden` and does not press it while the bar shows; the bar's
+    /// own three work.
     #[test]
-    fn the_bar_hides_save_and_close_from_the_drive() {
+    fn the_bar_hides_save_from_the_drive() {
         let (ui, _win) = window();
         let models = Models::new(&ui);
         let now = chrono::Utc::now();
@@ -1321,10 +1314,6 @@ mod tests {
             text_of(&ui.global::<PhoneUi>(), "SaveBtn").unwrap(),
             "enabled\nSave"
         );
-        assert_eq!(
-            text_of(&ui.global::<PhoneUi>(), "CloseBtn").unwrap(),
-            "enabled\nClose"
-        );
         update(&mut s, Msg::CloseAsked, now);
         sync(&ui, &models, &s, now);
         assert_eq!(text_of(&ui.global::<PhoneUi>(), "Bar").unwrap(), "shown");
@@ -1333,15 +1322,7 @@ mod tests {
             "hidden"
         );
         assert_eq!(
-            text_of(&ui.global::<PhoneUi>(), "CloseBtn").unwrap(),
-            "hidden"
-        );
-        assert_eq!(
             button_enabled(&ui.global::<PhoneUi>(), "SaveBtn"),
-            Some(false)
-        );
-        assert_eq!(
-            button_enabled(&ui.global::<PhoneUi>(), "CloseBtn"),
             Some(false)
         );
         for id in ["BarSave", "BarDiscard", "BarKeep"] {

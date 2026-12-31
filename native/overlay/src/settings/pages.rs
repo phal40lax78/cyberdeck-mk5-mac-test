@@ -16,23 +16,23 @@ use crate::phone::model::{Dot, State as Phone, Tab};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PageId {
     General,
-    /// not in a panel-only build, which has no character
-    Skin,
-    /// the round touch display (settings/device.rs)
-    Device,
     /// the group's head: opens the tab last shown (the shell's to say; the
     /// table's first is the default, [PageId::target])
     Phone,
     PhoneConnections,
-    PhoneReplies,
     PhoneAlerts,
+    PhoneReplies,
+    /// not in a panel-only build, which has no character
+    Skin,
+    /// the round touch display (settings/device.rs)
+    Device,
     /// the group's head: opens the page of it last shown, its first at the start
     Maintenance,
+    History,
+    Check,
+    Setup,
     Export,
     Import,
-    Check,
-    History,
-    Setup,
 }
 
 pub struct Def {
@@ -50,31 +50,17 @@ pub struct Def {
 const CARRY: &str = "Export / Import";
 const CARRY_TIP: &str = "Carry Claude Code's and VS Code's setup to another PC as one .zip. Everything is shown before it is saved or written.";
 
-/// The pages in the order the sidebar and the tabs list them. The one place the list is
-/// written: a PageId's index here is its place in the enum.
+/// The pages in the order the sidebar and the tabs list them: what is used most
+/// first, what is alike side by side (Skin and Desk device, which wears one).
+/// The one place the list is written: a PageId's index here is its place in the
+/// enum.
 pub const PAGES: [Def; 13] = [
     Def {
         id: PageId::General,
         word: "general",
         label: "General",
         parent: None,
-        tip: "The panel's theme and size, the chats it lists, and what is done with a chat the limit or a crash cut off",
-        full_only: false,
-    },
-    Def {
-        id: PageId::Skin,
-        word: "skin",
-        label: "Skin",
-        parent: None,
-        tip: "Skin packs, the character's sizes and lines, and Demo mode",
-        full_only: true,
-    },
-    Def {
-        id: PageId::Device,
-        word: "device",
-        label: "Desk device",
-        parent: None,
-        tip: "The round touch display that shows your chats: pairing, its WiFi, its skin and how the link is",
+        tip: "What is done with a chat the limit or a restart cut off, queued prompts into open chats, and the panel's look",
         full_only: false,
     },
     Def {
@@ -82,7 +68,7 @@ pub const PAGES: [Def; 13] = [
         word: "phone",
         label: "Phone alerts",
         parent: None,
-        tip: "Alerts to your phone: where they go, what the phone may answer, and which events reach it",
+        tip: "Alerts to your phone: where they go, which events reach it, and what the phone may answer",
         full_only: false,
     },
     Def {
@@ -94,14 +80,6 @@ pub const PAGES: [Def; 13] = [
         full_only: false,
     },
     Def {
-        id: PageId::PhoneReplies,
-        word: "phone:replies",
-        label: "Replies",
-        parent: Some(PageId::Phone),
-        tip: "Answering from the phone: pairing, the tunnel and what a reply may do",
-        full_only: false,
-    },
-    Def {
         id: PageId::PhoneAlerts,
         word: "phone:alerts",
         label: "Alerts",
@@ -110,11 +88,59 @@ pub const PAGES: [Def; 13] = [
         full_only: false,
     },
     Def {
+        id: PageId::PhoneReplies,
+        word: "phone:replies",
+        label: "Replies",
+        parent: Some(PageId::Phone),
+        tip: "Answering from the phone: pairing, the tunnel and what a reply may do",
+        full_only: false,
+    },
+    Def {
+        id: PageId::Skin,
+        word: "skin",
+        label: "Skin",
+        parent: None,
+        tip: "Skin packs, the character's sizes, and Demo mode",
+        full_only: true,
+    },
+    Def {
+        id: PageId::Device,
+        word: "device",
+        label: "Desk device",
+        parent: None,
+        tip: "The round touch display that shows your chats: pairing, its WiFi, its skin and how the link is",
+        full_only: false,
+    },
+    Def {
         id: PageId::Maintenance,
         word: "maintenance",
         label: "Maintenance",
         parent: None,
-        tip: "Carry, check and tune Claude Code's and VS Code's setup, and the chat history's backup",
+        tip: "The chat history's backup, and Claude Code's and VS Code's setup: check, tune and carry it",
+        full_only: false,
+    },
+    Def {
+        id: PageId::History,
+        word: "history",
+        label: "Chat history",
+        parent: Some(PageId::Maintenance),
+        tip: "Where the backup goes, a daily pass, and bringing chats back; Back up now is here",
+        full_only: false,
+    },
+    Def {
+        id: PageId::Check,
+        word: "check",
+        label: "Check setup",
+        parent: Some(PageId::Maintenance),
+        tip: "What has drifted from your choices in privacy values, the update policy and the hooks, with Apply",
+        full_only: false,
+    },
+    Def {
+        id: PageId::Setup,
+        word: "setup",
+        label: "AI setup",
+        parent: Some(PageId::Maintenance),
+        tip: "The plugins, skills, hooks, MCP servers and permissions of Claude Code, Codex, Antigravity and Copilot, and where each comes from, and the Token saver",
         full_only: false,
     },
     Def {
@@ -133,30 +159,6 @@ pub const PAGES: [Def; 13] = [
         label: CARRY,
         parent: Some(PageId::Maintenance),
         tip: CARRY_TIP,
-        full_only: false,
-    },
-    Def {
-        id: PageId::Check,
-        word: "check",
-        label: "Check",
-        parent: Some(PageId::Maintenance),
-        tip: "What has drifted from your choices in privacy values, the update policy and the hooks, with Apply",
-        full_only: false,
-    },
-    Def {
-        id: PageId::History,
-        word: "history",
-        label: "Chat history",
-        parent: Some(PageId::Maintenance),
-        tip: "Where the backup goes, a daily pass, and bringing chats back; Back up now is here",
-        full_only: false,
-    },
-    Def {
-        id: PageId::Setup,
-        word: "setup",
-        label: "Setup view",
-        parent: Some(PageId::Maintenance),
-        tip: "Claude Code's plugins, skills, hooks, MCP servers and permissions, and where each comes from, and the Token saver",
         full_only: false,
     },
 ];
@@ -433,25 +435,25 @@ mod tests {
             words,
             [
                 "general",
-                "skin",
-                "device",
                 "phone",
                 "phone:connections",
-                "phone:replies",
                 "phone:alerts",
+                "phone:replies",
+                "skin",
+                "device",
                 "maintenance",
-                "export",
-                "import",
-                "check",
                 "history",
-                "setup"
+                "check",
+                "setup",
+                "export",
+                "import"
             ]
         );
-        // the words of the old menu and palette
         assert_eq!(PageId::Export.label(), "Export / Import");
         assert_eq!(PageId::Import.label(), "Export / Import");
         assert_eq!(PageId::History.label(), "Chat history");
-        assert_eq!(PageId::Setup.label(), "Setup view");
+        assert_eq!(PageId::Check.label(), "Check setup");
+        assert_eq!(PageId::Setup.label(), "AI setup");
         assert_eq!(PageId::Phone.label(), "Phone alerts");
     }
 
@@ -480,7 +482,8 @@ mod tests {
     #[test]
     fn a_group_shows_its_first_page_and_a_page_shows_itself() {
         assert!(PageId::Maintenance.is_group() && !PageId::Export.is_group());
-        assert_eq!(PageId::Maintenance.target(), PageId::Export);
+        assert_eq!(PageId::Maintenance.target(), PageId::History);
+        assert_eq!(PageId::Maintenance.target().maint(), Some(Page::default()));
         assert_eq!(PageId::Import.target(), PageId::Import);
         assert_eq!(PageId::Maintenance.maint(), None);
         for p in [
@@ -519,17 +522,17 @@ mod tests {
         let items = bar(&st);
         assert_eq!(
             ids(&items),
-            ["general", "skin", "device", "phone", "[maintenance]"]
+            ["general", "phone", "skin", "device", "[maintenance]"]
         );
         assert!(items.iter().all(|i| !i.dot && !i.tip.is_empty()));
         let ph = Phone::new();
         assert_eq!(
             ids(&tabs(PageId::Check, &ph)),
-            ["export", "[check]", "history", "setup"]
+            ["history", "[check]", "setup", "export"]
         );
         assert_eq!(
             ids(&tabs(PageId::PhoneReplies, &ph)),
-            ["phone:connections", "[phone:replies]", "phone:alerts"]
+            ["phone:connections", "phone:alerts", "[phone:replies]"]
         );
         for page in [PageId::General, PageId::Skin, PageId::Device] {
             assert!(tabs(page, &ph).is_empty(), "{page:?} is a page alone");
@@ -564,13 +567,16 @@ mod tests {
         let only: Vec<&str> = words(false).into_iter().filter(|w| *w != "skin").collect();
         assert_eq!(words(true), only);
         let st = state("panel-only", None);
-        for (panel_only, second) in [(false, PageId::Skin), (true, PageId::Device)] {
-            let items = sidebar(PageId::General, &st, &Phone::new(), panel_only);
-            assert_eq!(step(&items, Move::Next).as_deref(), Some(second.word()));
-            assert_eq!(along(PageId::General, panel_only, Move::Next), Some(second));
+        for (panel_only, next) in [(false, PageId::Skin), (true, PageId::Device)] {
+            let items = sidebar(PageId::PhoneReplies, &st, &Phone::new(), panel_only);
+            assert_eq!(step(&items, Move::Next).as_deref(), Some(next.word()));
+            assert_eq!(
+                along(PageId::PhoneReplies, panel_only, Move::Next),
+                Some(next)
+            );
             assert_eq!(
                 along(PageId::General, panel_only, Move::Prev),
-                Some(PageId::Setup)
+                Some(PageId::Export)
             );
         }
     }
@@ -618,15 +624,15 @@ mod tests {
         let mut st = state("keys", Some(PageId::Export));
         let at = |st: &State, by| step(&bar(st), by).unwrap();
         assert_eq!(at(&st, Move::Next), "general", "wraps to the first entry");
-        assert_eq!(at(&st, Move::Prev), "phone");
+        assert_eq!(at(&st, Move::Prev), "device");
         assert_eq!(at(&st, Move::First), "general");
         assert_eq!(at(&st, Move::Last), "maintenance");
         // the tabs are walked the same way
         st.go(Page::Import);
         let tab = |page, by| step(&tabs(page, &Phone::new()), by).unwrap();
-        assert_eq!(tab(PageId::Import, Move::Next), "check");
+        assert_eq!(tab(PageId::Import, Move::Next), "history");
         assert_eq!(tab(PageId::Export, Move::Prev), "setup");
-        assert_eq!(tab(PageId::PhoneAlerts, Move::Next), "phone:connections");
+        assert_eq!(tab(PageId::PhoneReplies, Move::Next), "phone:connections");
         // no entry on: Next is the first, Prev the last
         let none: Vec<Item> = bar(&st)
             .into_iter()
@@ -650,26 +656,26 @@ mod tests {
         assert_eq!(
             seen,
             [
+                "phone:connections",
+                "phone:alerts",
+                "phone:replies",
                 "skin",
                 "device",
-                "phone:connections",
-                "phone:replies",
-                "phone:alerts",
-                "export",
-                "check",
                 "history",
+                "check",
                 "setup",
+                "export",
                 "general"
             ]
         );
         // the Import half is Export's page: the walk goes on from it
         assert_eq!(
             along(PageId::Import, false, Move::Next),
-            Some(PageId::Check)
+            Some(PageId::General)
         );
         assert_eq!(
             along(PageId::Export, false, Move::Prev),
-            Some(PageId::PhoneAlerts)
+            Some(PageId::Setup)
         );
     }
 }

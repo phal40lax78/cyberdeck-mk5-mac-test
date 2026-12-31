@@ -31,7 +31,9 @@
 //   and not at a limit; the dialog's weekly talk, not a line (app.rs);
 // - reload: a reload ask comes up; one re-nag 30 minutes on;
 // - taskdone, taskfail: a VS Code task ended, by its exit code (the slot
-//   {code}), once each; the only thing said of a task, which is no chat;
+//   {code}), once each; the only thing said of a task, which is no chat. One
+//   that failed before with no pass between is a re-nag, its {count} the
+//   failures in a row, as the extension counts them (the row's fails);
 // - tokfirst, tokheavy, tokday: the host's token sums (header.tokens, new,
 //   no PowerShell original; absent under the PowerShell host and until its
 //   first sum): the local day's first counted turn; today reaching twice the
@@ -87,6 +89,8 @@ pub struct Row {
     /// its job's seq and state, a queued prompt's among them
     pub seq: Option<i64>,
     pub job: String,
+    /// a VS Code task's failures in a row, from 2 on; else 0
+    pub fails: i64,
 }
 
 impl Row {
@@ -183,6 +187,7 @@ impl Look {
                 stopped: t(r, "stoppedByHand"),
                 seq: job.and_then(|j| ms_of(get(j, "seq"))),
                 job: job.map_or(String::new(), |j| s(j, "state").to_lowercase()),
+                fails: n(r, "fails"),
             }
         };
         // a VS Code task is no chat: only its end is spoken of
@@ -354,8 +359,14 @@ pub fn deleted(r: &Value) -> Ev {
 
 /// A VS Code task's end, about its row: how it went by its exit code.
 pub fn task_ended(r: &Row, code: i64) -> Ev {
+    let mut slots = Vars::from([("code", code.to_string())]);
+    let again = code != 0 && r.fails > 1;
+    if again {
+        slots.insert("count", r.fails.to_string());
+    }
     Ev {
-        slots: Vars::from([("code", code.to_string())]),
+        slots,
+        renag: again,
         ..about(if code == 0 { "taskdone" } else { "taskfail" }, r)
     }
 }
@@ -909,6 +920,27 @@ mod tests {
         w.diff(&look(&runs), T0);
         let two = snap(vec![task(1, "idle", Some(0)), task(2, "idle", Some(0))]);
         assert_eq!(ids(&w.diff(&look(&two), T0 + 1000)), ["taskdone*2"]);
+    }
+
+    /// A task that failed before with no pass between says how often; one
+    /// that failed the first time is no re-nag.
+    #[test]
+    fn a_task_that_fails_again_says_how_often() {
+        let end = |id: i64, fails: Option<i64>| {
+            let mut t = row(&format!("t:7:{id}"), "cutoff", T0);
+            t["kind"] = json!("task");
+            t["exitCode"] = json!(1);
+            t["fails"] = json!(fails);
+            snap(vec![t])
+        };
+        let mut w = Watch::default();
+        w.diff(&look(&snap(vec![])), T0);
+        let e = w.diff(&look(&end(1, None)), T0 + 1);
+        assert!(!e[0].renag && !e[0].slots.contains_key("count"));
+        let e = w.diff(&look(&end(2, Some(2))), T0 + 2);
+        assert_eq!(ids(&e), ["taskfail"]);
+        assert!(e[0].renag);
+        assert_eq!(e[0].slots["count"], "2");
     }
 
     /// Every case of overlay-events.json: the rows PowerShell made for the

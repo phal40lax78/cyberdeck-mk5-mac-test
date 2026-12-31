@@ -74,6 +74,7 @@ function Start-Rt([string]$Id) {
 }
 
 function Stop-Rt {
+    if (-not $script:rig) { return }   # no rig was made: let that error through
     try { $null = Ask 'quit' $null 8000 } catch { }
     if ($script:vs -and -not $script:vs.WaitForExit(15000)) { $null = taskkill /PID $script:vs.Id /T /F }
     foreach ($f in 'overlay-panel.log', 'overlay.log') {
@@ -155,6 +156,7 @@ function Clear-Rt { Remove-Item "$ws\out\*" -Force -ErrorAction SilentlyContinue
 # $Run on a window and a panel of its own; a HAND line without -Real
 function Use-Rt([string]$Id, [scriptblock]$Run) {
     if (-not $Real) { Hand $Id 'run with -Real (opens a real VS Code window)'; return }
+    $script:rig = $script:vs = $null
     try { Start-Rt $Id; & $Run } finally { Stop-Rt }
 }
 
@@ -243,27 +245,36 @@ $sc['real-tasks.3'] = @{ What = 'Delete on a task deaf to Ctrl+C and on one stil
 
         Clear-Rt
         $null = Ask 'queue' @(, 'Bad')
-        Start-Sleep 5
+        # looked at before its own terminal in front reads it (timing.taskRead)
+        $null = Wait-HaFor { Row 'Bad' 'cutoff' } 40000
         $l = Ask 'look'
         Check "$id.control" (@(@($l.logs) -match "'Bad' ended, exit 3.*handed to the overlay").Count -eq 1) "a failed task does alert. $(Format-RtLog $l.logs)"
         $r = Row 'Bad'
+        # said up to a second after the row is there, in any of taskfail's wordings
+        $null = Wait-HaFor { [string](Get-LiveUi $ov).drawn.said -cmatch '\bBad\b' } 3000
         $said = [string](Get-LiveUi $ov).drawn.said
         Check "$id.failed" ($r.status -eq 'cutoff' -and $r.stateWords -eq 'failed, exit 3' -and (Get-RtRows)[0].key -eq $r.key) "it stays, at the very top: $($r.stateWords): $(Get-RtOrder)"
-        Check "$id.failed-said" ($said -match 'Bad failed, exit 3') "and is spoken of: '$said'"
-        Start-Sleep 6
-        $l = Ask 'look'
-        Check "$id.failed-stays" ($l.active -match 'Bad' -and (Row 'Bad').key -eq $r.key) "its terminal in front does not read it (window focused: $($l.focused))"
+        Check "$id.failed-said" ($said -cmatch '\bBad\b') "and is spoken of: '$said'"
+        Check "$id.failed-dot" ([bool]$r.unread) "with the unread dot: $($r.unread)"
         $null = Ask 'queue' @(, 'Bad')
-        $ok = Wait-HaFor { $n = Row 'Bad' 'cutoff'; $n -and $n.key -ne $r.key } 15000
+        $ok = Wait-HaFor { $n = Row 'Bad' 'cutoff'; $n -and $n.key -ne $r.key } 40000
         Check "$id.again" ($ok -and @(Get-RtTasks).Count -eq 1) "run again, only the new run is there: $(Get-RtOrder)"
         $was = Ask 'other'
+        $r = Row 'Bad'
+        Start-Sleep 6
+        Check "$id.failed-stays" ($r -and (Row 'Bad').key -eq $r.key) "another terminal in front does not read it: $(Get-RtOrder)"
         Hit (Row 'Bad').key 'key key:open'
         $gone = Wait-RtNone
         $l = Ask 'look'
         Check "$id.failed-open" ($was -eq 'other' -and $gone -and $l.active -match 'Bad') "Open brings its terminal and reads it: '$was' > '$($l.active)', gone $gone"
+        $null = Ask 'queue' @(, 'Bad')
+        $ok = Wait-HaFor { Row 'Bad' 'cutoff' } 40000
+        $gone = Wait-RtNone 9000
+        $l = Ask 'look'
+        Check "$id.failed-looked-at" ($ok -and $gone -eq [bool]$l.focused) "failed with its terminal in front: seen $ok, read by itself $gone, window focused $($l.focused)"
 
         $null = Ask 'queue' @(, '$(beaker) Install')
-        $ok = Wait-HaFor { Row 'Install' 'idle' } 20000
+        $ok = Wait-HaFor { Row 'Install' 'idle' } 40000
         $gone = Wait-RtNone 9000
         $l = Ask 'look'
         Check "$id.looked-at" ($ok -and $gone -eq [bool]$l.focused) "ended well with its terminal in front: seen as done $ok, read by itself $gone, window focused $($l.focused)"

@@ -242,6 +242,7 @@ mod settings;
 mod showcli;
 mod skin;
 mod snapshot;
+mod sound;
 mod speech;
 #[cfg(windows)]
 mod startmenu;

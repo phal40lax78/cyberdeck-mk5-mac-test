@@ -9,7 +9,7 @@ cyberdeck -AutoStart off  # not with every shell and VS Code window (on Windows 
 cyberdeck -Print          # the same, once, in this console
 ```
 
-![The overlay's panel: the usage gauge of the provider nearest its limit at the top, then a tile for each chat with a seven-segment clock in its state's colour. Beside it, the card of the chat that waits: its last messages and what it asks](demo-overlay.png)
+![The overlay's panel: the usage gauge of the provider nearest its limit at the top, then a tile for each chat with a seven-segment clock in its state's colour. Beside it, the card of the chat that waits: its last messages, the answers it offers and a box to type another](demo-overlay.png)
 
 A small panel in the top-right corner that stays above other windows - on
 Windows no wider than a chat's tile, about 150 units:
@@ -254,10 +254,14 @@ Windows no wider than a chat's tile, about 150 units:
   A task shows once it has run 2 seconds, or at once with
   another queued behind it; background tasks
   never show. **One that ended stays until you have read it:** passed, as
-  `done` with the unread dot, among the idle chats; failed, red at the top
-  with its exit code. One that passed is read once its terminal has been in
-  front of a focused window for 4 seconds; a failed one waits for **Open**,
-  **Mark read** or Delete. Running the task again or reloading the window
+  `done` among the idle chats; failed, red at the top with its exit code;
+  both with the unread dot. Looking at its terminal reads it: selected, in a
+  focused window, for 4 seconds. A click on its tile opens that terminal, and
+  reads it at once; so do **Mark read** and Delete. VS Code does not say
+  whether the terminal panel is in view, so a task that fails with the panel
+  hidden can be taken as seen. One whose `presentation.reveal` is `silent` or
+  `never`, which VS Code does not show, is not: failed, it waits until you
+  switch to its terminal. Running the task again or reloading the window
   clears either. One you stopped, one that passed in under 2 seconds, and
   one that passed with another queued behind it, or started within a second
   of it as the next step of a sequence, leave at once. A PowerShell task run
@@ -733,17 +737,17 @@ bubble with its tail at the row's middle. It says:
   `CUT OFF`). A chat at work that has [gone quiet](#a-chat-gone-quiet) says
   `QUIET 14m` there in amber, then its call and when that began;
 - under all of it, pinned at the card's foot and never scrolling with
-  the talk, a cut-off chat's answers as replies not sent yet: sent
+  the talk, a cut-off chat's answers as messages of yours: sent
   bubbles at the right, one over the next, each as wide as its words.
-  **Continue from where you left off.** - what a continue queues - when
-  the chat can be continued; while one is queued, that bubble with a tick
+  **Continue this chat** when it can be continued, and, while other chats
+  can be too, **Continue all 3** under it, for all of them at once (its
+  tooltip names them). While one is queued, what a continue sends,
+  **Continue from where you left off.**, with a tick
   and `queued` and its send time beside it (`queued · 10:31`; no time
   while it waits on the queue or on Claude being back), and **Don't
-  continue** under it. At rest they
-  are dressed as Claude's bubbles; the one under the pointer lights, as
-  a sent bubble with a stronger fill, and both words light the same: the
-  colour says what is chosen, not what the words do. A queued one never
-  lights and takes no click. A click does what the chip's word did, and
+  continue** under it. The one under the pointer has a stronger fill. The
+  queued one is dressed as Claude's bubbles, as it is not sent yet, and
+  never lights or takes a click. A click does what the bubble says, and
   the card stays: the bubble clicked shows as sent with an hourglass beside
   it (Panel view's tooltip says `sending…`), and none other takes a click, until the chat's state moves on and
   the replies are drawn again. A chat with nothing to answer adds
@@ -1066,7 +1070,6 @@ panel's look in the theme's colours in Panel view. Items show their tips, **Skin
 Up, Down, Left, Right, Enter and Esc work it; a click elsewhere, Esc,
 losing focus, or the panel hiding closes it. The panel and the
 character go on moving while it is open. From the top:
-- the ask's two items, while there is one;
 - **Open queue** (**Close queue** while it is open), in the tray icon's menu
   only, as the bar has a button for it;
 - **Snoozed (n)** while a chat is snoozed;
@@ -1086,35 +1089,39 @@ The panel-only build's menu has no views, no **Skin** and no **End demo**.
 window, its pages listed at the left. **Phone alerts** and **Maintenance**
 have several each, as tabs at the top:
 
-- **General**: Theme (Dark, Light, System or VS Code, the default, below),
-  Recent chats, Cut-off chats and **VS Code restarts** (Continue or Ask),
-  dropdowns; sliders for the panel's opacity (30 to 100 %) and rows (1 to
-  30); and **Animations** (On, the default; Off; or As Windows, which
-  follows Windows' own Animation effects): the panel and your chats, where
-  the Skin page is the character's. The panel-only build has a **Show lines
-  in Panel view** tick in place of Animations. Under them, **Queued prompts
-  into open chats**, a tick each for Antigravity, Codex and Copilot CLI
-  ([what they do](guide-queue.md#into-another-chat-at-work));
+- **General**, in two parts:
+  - **Chats**: **After a usage limit** (Continue, Ask or Leave) and **After a
+    VS Code restart** (Continue or Ask), what is done with a chat either cut
+    off; and **Send queued prompts to open chats**, a tick each for
+    Antigravity, Codex and Copilot CLI
+    ([what they do](guide-queue.md#into-another-chat-at-work));
+  - **Appearance**: Theme (Dark, Light, System or VS Code, the default,
+    below); sliders for the panel's opacity (30 to 100 %) and rows (1 to 30);
+    **Recent chats shown** (Off, 5 or 10); **Animations** (On, the default;
+    Off; or As Windows, which follows Windows' own Animation effects; not in
+    the panel-only build); a **Show speech lines in Panel view** tick
+    (off by default), which shows your skin's line in a card beside the panel
+    instead of only a line in the strip above it; and **Sounds** (on by
+    default) with a **Sound volume** slider (5 to 100 %), whose **Play** icon
+    lets you hear it (below);
+- **Phone alerts**: **Connections**, **Alerts** and **Replies**
+  ([guide-alerts.md](guide-alerts.md));
 - **Skin** (not in the panel-only build): the packs, each with its face, a
   **Remove pack** and an **Export pack** icon, and **Open folder**,
   **Refresh** and **Import pack...** (the plus) icons beside the heading
   (rest on an icon for its name); **Ferris**, a pack to download, or to
-  update when yours is older; a **Show lines in Panel view** tick
-  (off by default), which shows your skin's line in a card beside the panel
-  instead of only a line in the strip above it; a **Character size** slider
+  update when yours is older; a **Character size** slider
   (50, 100, 150 or 200 %, default 150), which scales the character, its tags
   and the bar over it; a **HUD size** slider (the same four), which scales
   Character view's speech box, card, gauges and quests; and **Demo mode**;
 - **Desk device**: the round touch display, if you have one (below);
-- **Phone alerts**: **Connections**, **Replies** and **Alerts**
-  ([guide-alerts.md](guide-alerts.md));
-- **Maintenance**: **Export / Import**, one page with both parts,
-  **Check**, **Chat history** (with **Back up now**) and **Setup view** (with
-  the **Token saver** at its top), all described below.
+- **Maintenance**: **Chat history** (with **Back up now**), **Check setup**,
+  **AI setup** (with the **Token saver** at its top) and **Export /
+  Import**, one page with both parts, all described below.
 
 Longer explanations are tooltips: rest on a setting's name or an icon. A
 page's main button (**Export...**, **Import**, **Apply...**, **Back up
-now**, or a phone page's **Save**) is at the bottom, beside **Close**; a save
+now**, or a phone page's **Save**) is at the bottom, at the right; a save
 that went through says `saved 14:05` there.
 
 A pick on General or Skin applies at once. With no overlay running it is
@@ -1130,6 +1137,37 @@ Maintenance job is writing, or a skin pack job is still open, waits
 until it has ended. There is one window: asking for it again brings it
 forward, and takes back a close that is waiting. It takes its colours from
 the panel's **Theme**.
+
+**Sounds.** The overlay plays a short sound when a card opens or closes, when
+you press a card's button or it refuses one, when a chat asks you something, when
+a queued prompt is sent, when the usage limit resets and when a quest is
+finished. After the first one the character asks once whether to keep them;
+leave it and they stay on. Later, turn them off with **Sounds** in the
+Settings window, or on a Mac with `"sounds": "off"` under `overlay` in
+`data/config.json`. While the overlay is hidden, or has stepped aside for a
+full screen app, it is silent.
+
+To use a sound of your own, put a WAV in `data/sounds/`, named `card-open`,
+`card-close`, `press`, `refused`, `ask`, `sent`, `reset` or `complete`, such
+as `data/sounds/ask.wav`: 16-bit PCM, 5 seconds and 2 MB at most. It is used
+from the next time that sound plays, with no restart.
+
+These moments are silent until you give them a file:
+
+| File | Moment |
+|---|---|
+| `hover` | the pointer comes onto an item of the menu, or a reply under a card |
+| `menu-open`, `menu-close` | the menu opens or shuts |
+| `hold` | you press ARCHIVE or DELETE and begin to hold it |
+| `deleted` | you delete a chat or a VS Code task |
+| `loading` | you ask for the usage anew |
+| `created` | you start a new chat with a "+" |
+| `boot` | Character view comes up |
+| `quest-new`, `quest-failed`, `flatlined` | that banner appears |
+| `settings-open`, `settings-close` | the Settings window opens or closes |
+| `tick` | you change a tick in it |
+| `value-up`, `value-down` | you move a slider on its General page |
+| `installed` | a skin pack was imported, downloaded or updated |
 
 **The VS Code theme (Windows).** **Theme: VS Code** (`cyberdeck -Theme
 vscode`), the default, draws the panel, the Queue view and the Settings window in the
@@ -1153,6 +1191,8 @@ reads, and the state colours (waiting, busy, cut off and the rest) keep
 their hues. A theme whose colours cannot be read, one that is not a `.json`
 file among them, is drawn as the stock dark or light look, whichever it is.
 It does not reach Character view, which keeps its own look.
+
+![The same panel in six VS Code themes, side by side: Dark 2026, Light 2026, Monokai, Solarized Dark, Solarized Light and Dark High Contrast. The background, lines and accent are each theme's own; waiting stays amber, working green and cut off red](demo-themes.png)
 
 **The desk device (Windows).** On the **Desk device** page, plug the device
 into the PC by USB, type the 6-digit code its screen shows, the WiFi's name
@@ -1454,7 +1494,7 @@ and wears it; nothing is fetched before you press it, and from then on
 Ferris is a pack like the others. A Ferris older than the one this version
 knows, or one that no longer loads, has the same ringed arrow on its row:
 it **updates** it, keeps the old one in `data\skins\.replaced\` and says
-`Updated Ferris to 1.1.0.` The VS Code extension has Import and Export as **Skin pack:
+`Updated Ferris to 1.2.0.` The VS Code extension has Import and Export as **Skin pack:
 import a .zip...** and **Skin pack: export as a .zip...** in the command
 palette (Windows only).
 
@@ -1465,8 +1505,9 @@ where to save one `.zip`, to carry to another PC. In it: your `~/.claude` items 
 `settings.json`, `ollama.md`, hooks, skills, output styles, scripts,
 memory, plans, agents, commands, rules and `keybindings.json`), each
 project's memory, VS Code's user `settings.json`, `keybindings.json` and
-snippets, the list of VS Code extensions and of npm globals, Codex's
-`config.toml`, Claude Code's plugins, marketplaces and user-scope MCP
+snippets, the list of VS Code extensions and of npm globals,
+Codex's, Antigravity's and Copilot's setup (the table below), Claude
+Code's plugins, marketplaces and user-scope MCP
 servers as a list to reinstall, the tools you tick (installed with
 winget) and Cyberdeck's own settings. Tick **Include chat history** to
 carry the chats too, so `/resume` finds them; the window then warns that
@@ -1474,10 +1515,30 @@ memory and chats are private and hold whatever passed through a chat's
 tools. Cyberdeck never uploads the zip. Logins (`.credentials.json`,
 `~/.ssh`, Codex's `auth.json`), caches and per-PC state are never taken.
 
+| | Goes along | Stays behind |
+|---|---|---|
+| Codex, `~/.codex` | `config.toml`, `AGENTS.md`, `AGENTS.override.md`, `hooks.json`, `rules`, `skills`, `agents` | the login, chats, the skills that come with Codex |
+| Copilot, `~/.copilot` | `settings.json`, `mcp-config.json`, `lsp-config.json`, `copilot-instructions.md`, `instructions`, `agents`, `skills`, `hooks`, `extensions`; its plugins as a list | the login, chats, per-folder approvals; `providers.json`, which can hold API keys |
+| Copilot in VS Code | the user `mcp.json` and `prompts` folder | |
+| Antigravity, `~/.gemini` | `AGENTS.md`, `GEMINI.md`, `skills`; in `config`, rules, skills, agents, plugins, `hooks.json`, `mcp_config.json` and the lists beside them; in `antigravity-cli`, `settings.json`, `keybindings.json`, `themes`, `skills` | the login, chats, the app's own settings, trusted folders |
+| Shared | `~/.agents/skills` | |
+
+- **MCP servers are added, not replaced.** One this PC has already keeps its
+  settings and its keys.
+- **Copilot's plugins** are installed by `copilot plugin install`, and one that
+  was off is switched off again. That needs Copilot CLI on this PC. A plugin on
+  in `settings.json` is installed by Copilot itself at its next start, even if
+  you untick it here.
+- **Antigravity's plugins** go as files and arrive switched on. The to-do list
+  names each one that was off.
+- **Codex's hooks** run only once you have trusted them: look at each with
+  `/hooks` in Codex after an import.
+- Cyberdeck's own hooks are not in the zip, and this PC's stay.
+
 Secrets are never copied. A value under a secret-looking name (`KEY`,
 `TOKEN`, `SECRET`, `PASSWORD`, `AUTH`, `CREDENTIAL`, `COOKIE`, `SESSION`)
 in `settings.json`'s `env`, an MCP server's `env`, `headers` and
-arguments, VS Code's `claudeCode.environmentVariables` and Codex's `env`
+arguments, a hook's `env`, VS Code's `claudeCode.environmentVariables` and Codex's `env`
 tables, and a token found anywhere in a JSON, JSONC or TOML file, is
 replaced with `<removed by Chat Manager>`, and the plan names each one.
 Any other file with a token in it (a script, `CLAUDE.md`, a memory file)
@@ -1511,7 +1572,7 @@ arrow and a field: type where your repo lives on this PC and its memory
 moves there (`Import.cmd` takes `--map=OLD=NEW` too), and the old home path is
 rewritten in the files it writes (VS Code's and Claude's settings, hook
 scripts and so on), each listed. `MEMORY.md` indexes, and the plugin and
-marketplace keys of Claude's `settings.json`, are merged, not replaced. What
+marketplace keys of Claude's and Copilot's `settings.json`, are merged, not replaced. What
 Import would replace is first copied into one dated folder,
 `data\backups\import-<time>\`, and **Undo import** puts it back. While a long
 step runs, the window's footer shows it with a bar. Afterwards the files are
@@ -1592,7 +1653,7 @@ transcript, as it does for the archive and the import backups, and says how
 many of each; `-Force` deletes them. A mirror in a folder you picked is not
 in `data` and is never touched.
 
-**Check and Apply (Windows).** Open the **Maintenance > Check** page of the
+**Check and Apply (Windows).** Open the **Maintenance > Check setup** page of the
 Settings window (in VS Code: **Chat Manager: Check setup**). Nothing is
 written by looking. It is one table of all the privacy and update values:
 what is ticked is checked here and carried by Export, and **Take this PC's
@@ -1646,15 +1707,17 @@ file. Decline the prompt and the rows of your account still go in, the machine
 rows are listed as not applied, and the outcome is *partly*. The child refuses
 any name it does not know, and a backup folder that is a link.
 
-**The setup view (Windows).** The **Maintenance > Setup view** page of the
-Settings window (in VS Code: **Chat Manager: Setup view**): what Claude Code is set
-up with on this PC, and where each thing comes from. Looking writes nothing and
-runs only `claude plugin list` and `claude plugin marketplace list`; the
-switches below change things only when you press **Switch**. Three
-dropdowns are at its top: **Show**, which picks one of seven sections,
-**Project** and **Token saver**. The sections:
+**The setup view (Windows).** The **Maintenance > AI setup** page of the
+Settings window (in VS Code: **Chat Manager: AI setup**): what Claude Code,
+Codex, Antigravity and Copilot are set up with on this PC, and where each thing
+comes from. Looking writes nothing, and runs only `claude plugin list` and
+`claude plugin marketplace list`; the switches below change things only when
+you press **Save**. Four dropdowns are at its top: **AI**, **Show**, which
+picks one of seven sections, **Project** and **Token saver** (Claude Code's
+only). The sections, as Claude Code has them:
 - **Plugins**: each plugin and marketplace, with its scope and whether it is
-  in effect; its **Details** icon shows what `claude plugin details` says.
+  in effect; its **Details** icon shows what `claude plugin details` says,
+  until the **Back** arrow or Esc.
 - **Skills**: your own, the project's and those of enabled plugins.
 - **Hooks**: each scope's hooks and each enabled plugin's, with event, matcher,
   command and timeout. Under a managed policy that allows managed hooks only,
@@ -1665,7 +1728,7 @@ dropdowns are at its top: **Show**, which picks one of seven sections,
   with an **Open in VS Code** icon: VS Code's `code` when it is found, else
   Explorer).
 
-**Project** picks one of the folders your chats name, listed by folder name
+**Project** picks one of the folders your AIs know, listed by folder name
 and path, or none, which shows your user settings and the managed policy
 only. Scopes rank managed, local,
 project, user. A value that more than one scope sets is shown on each row:
@@ -1677,15 +1740,36 @@ shows as a mark. The managed policy is read from files under
 `C:\Program Files\ClaudeCode`; one that arrives through the registry or the
 server is not shown yet.
 
-**Switches on the Setup page (Windows).** A **plugin**, an **MCP server** or a
-**hook** of your user scope has a tick on its row; ticked is on. Ticking shows
-what the switch would do and writes nothing; **Switch** under the section head
+**The other AIs** have the same sections, read from their own files:
+
+| | Codex | Antigravity | Copilot |
+|---|---|---|---|
+| Home | `~/.codex` | `~/.gemini` | `~/.copilot`, which Copilot CLI and Copilot's chats in VS Code share |
+| Plugins | `config.toml` | `config/plugins`, `config/config.json` | `config.json`, `settings.json` |
+| Skills | `~/.agents/skills`, `skills`, the project's `.agents/skills` | `config/skills`, `~/.agents/skills`, `.agents/skills`; the CLI's own are marked *CLI only* | `skills`, `~/.agents/skills`, the project's `.github`, `.agents` and `.claude` skills |
+| Hooks | `hooks.json`, `config.toml` | `config/hooks.json`, `.agents/hooks.json` | `hooks/*.json`, `settings.json`, `.github/hooks`, the project's `.claude/settings.json` |
+| MCP servers | `config.toml` | `config/mcp_config.json`, `.agents/mcp_config.json` | `mcp-config.json`, `.mcp.json`, `.github/mcp.json` |
+| Permissions | the approval policy, the sandbox, `rules/*.rules` | the CLI's rules only | what you allowed for good, by folder |
+| Files | `AGENTS.md` | `GEMINI.md`, `AGENTS.md`, `rules/*.md` | `copilot-instructions.md`, `*.instructions.md`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` |
+
+- Codex takes a project's `.codex` folder only once you trust the project;
+  until then its rows say *not trusted*.
+- Antigravity's app keeps permissions of its own in a place its docs do not
+  name, so the page says they are not listed.
+- A plugin's **Details** are read from its folder, on or off: its version and
+  description, and the skills, agents, rules, commands, hooks and servers it
+  brings. One that comes with Antigravity has no folder and no **Details**.
+- What an administrator has set is not listed for these three.
+
+**Switches on the Setup page (Windows).** For Claude Code, a **plugin**, an
+**MCP server** or a **hook** of your user scope has a tick on its row; ticked is on. Ticking shows
+what the switch would do and writes nothing; **Save** under the section head
 then does exactly that. The change is for **new chats; open ones after Reload
 Window**.
 - A **plugin** goes through `claude plugin disable` and `enable`; it stays
   installed.
 - An **MCP server** is taken out with `claude mcp remove`, and its settings are
-  kept in `data/setup/mcp-off.json` so **Switch** can add it back. That file
+  kept in `data/setup/mcp-off.json` so **Save** can add it back. That file
   holds the server's keys in full, because that is what puts it back.
 - A **hook** is cut out of `settings.json` as text, so every other byte of the
   file stays. The file is copied first into `data/backups/settings-<time>`, and
@@ -1704,6 +1788,20 @@ Window**.
   `data/setup/`, merged by entry with this PC's own kept, so a server or hook
   you turned off arrives off, not lost.
 
+For the other AIs a tick sets the off switch that AI's own docs name; nothing
+is taken out of a file. It is for **new chats; restart the ones open now**.
+
+| | Plugin | Skill | MCP server | Hook |
+|---|---|---|---|---|
+| Codex | `enabled` in `config.toml` | `skills.config` in `config.toml` | `enabled` in `config.toml` | no tick: use `/hooks` in Codex |
+| Antigravity | `agy plugin disable` | `exclude` in `config/skills.json` | `disabled` in `config/mcp_config.json` | `enabled` in `config/hooks.json` |
+| Copilot | `copilot plugin disable` | `disabledSkills` in `settings.json` | `disabledMcpServers` in `settings.json` | no tick: Copilot can only turn off all of them |
+
+A file is copied into `data/backups/settings-<time>` before it is edited, its
+comments and layout stay, and one that cannot be read whole is refused. A
+plugin of Antigravity or Copilot needs that AI's CLI on this PC. **Export
+setup** carries what is off in these files with them.
+
 **The token saver (Windows).** Every time a chat wakes up it re-reads its
 whole context, so a wait that wakes it again and again costs more than the
 work it waits for: once a Monitor tailing a test log woke one chat 51 times
@@ -1715,7 +1813,7 @@ that polls (`while` or `until` with a `sleep`), follows a file (`tail -f`,
 `Wait-Event`), `inotifywait`, `watch`, `chatqd run wait`, `chatrun -Wait`, or
 sleeps 10 seconds or more. The same command started with
 `run_in_background: true` passes. Pick it in the **Token saver** dropdown at
-the top of **Maintenance > Setup view** in the Settings window (Off, Warn,
+the top of **Maintenance > AI setup** in the Settings window (Off, Warn,
 Deny; in VS Code **Chat Manager: Token saver**).
 - **Off** is the default, and nothing is installed for it.
 - **Warn** (recommended) lets the call run and tells the model to wait in the
@@ -1747,8 +1845,8 @@ and Import**: the mode you chose travels in the zip and Import switches it on.
 **Panel view** - the view the first time the panel starts,
 for when someone else can see your screen - is the tile panel alone, no
 character, and the panel and the tray look and speak as the plain
-built-in skin whatever skin you picked (its lines too, unless **Show lines in
-Panel view** on the Settings window's Skin page is on, below). **Character view** is the HUD
+built-in skin whatever skin you picked (its lines too, unless **Show speech lines
+in Panel view** on the Settings window's General page is on, below). **Character view** is the HUD
 below with your skin, the built-in one included, and the skin says how
 long Panel view was on. Both work with every skin, the view stays as
 you left it across restarts, and picking a skin, from the menu's **Skin** or on
@@ -1915,10 +2013,11 @@ since a compaction keeps every earlier message in the transcript. A
 Codex job has no transcript here, so no earlier talk.
 
 A cut-off chat's card has its answers at its foot, under the talk and
-what the chat is doing now, as the phone's reply options: sent bubbles
-at the right, unsent, **Continue from where you left off.** and, while
-that is queued, **Don't continue** under it. The one under the pointer
-lights green and a small cyan disc with its place's number, 1 or 2,
+what the chat is doing now, as messages of yours: sent bubbles at the
+right, **Continue this chat** and, while others are cut off too,
+**Continue all 3**; once queued, **Continue from where you left off.**
+with **Don't continue** under it. The one under the pointer
+has a stronger green and a small cyan disc with its place's number, 1 or 2,
 stands left of it - a marker only, the number keys do nothing yet; a
 click sends it. The keys stay under the card, as before.
 
@@ -2056,17 +2155,17 @@ Click the character - press and let go without moving - and it talks with
 you: its box shows up to five questions, gold ones about your work and blue
 ones just for fun. Click a question, or click the box once and press its
 number (**1** to **5**) and **Enter**. Usage reads every usage window with
-when it resets, chats names the ones that need you, are cut off or are
-working, and the machine reads its memory and the data folder's drive.
-Tokens reads what you spent today, this week against last week, what the
-prompt cache saved, the busiest hour, the top project and model, and the
-next 30 days at this week's pace. The question you pick stays lit a moment and is cut, the box stays empty a
+when it resets, then your tokens: what you spent today, this week against
+last week, what the prompt cache saved, the busiest hour, the top project and
+model, and the next 30 days at this week's pace. Chats names the ones that
+need you, are cut off or are working, and the machine reads its memory and the
+data folder's drive. The question you pick stays lit a moment and is cut, the box stays empty a
 moment, and then the character talks on by itself, one box after another, without
 asking anything more: a box is held as long as it takes to read, and a
 click on it hurries it. When the talk's last box is done it
 closes. Esc, a click anywhere else or another click on the character closes
 it early, and a second click on the character opens the questions again.
-The built-in skin asks the first four plainly; a skin pack can write its
+The built-in skin asks the first three plainly; a skin pack can write its
 own, with the user's own lines in them (docs/skin-pack.md, `dialog`).
 
 The token figures are summed from the Claude transcripts by the native
@@ -2261,7 +2360,7 @@ under `overlay`, like `liveIdle`: `autoContinue`, `"ask"` (the default),
 `"on"` or `"off"` - whether, once the limit is over, the overlay asks to
 continue the chats it cut off ([When the limit is over](guide-queue.md#when-the-limit-is-over)),
 Cyberdeck continues each by itself ([Auto-continue](guide-queue.md#auto-continue)), or they
-are only marked. The settings box's **Cut off** row, the Settings window's **Cut-off chats**, or
+are only marked. The settings box's **Cut off** row, the Settings window's **After a usage limit**, or
 `chatq -AutoContinue ask|on|off` sets it and tells a running overlay.
 `false` reads as `"off"`; anything else, `true` included, as `"ask"`: only
 the word `"on"` turns the automatic mode on. Beside it, `autoContinueCrash`:
@@ -2269,7 +2368,7 @@ whether the chats a VS Code restart cut off - a reload, a closed window, a
 crash, out of memory - are continued by themselves, with no ask ([When a
 reload cut chats off](guide-queue.md#when-a-reload-cut-chats-off)). `true`
 (or `"on"`) does, `false` (or `"off"`) asks about them, and with no key it
-is on unless `autoContinue` is `"off"`. **VS Code restarts** (Continue or
+is on unless `autoContinue` is `"off"`. **After a VS Code restart** (Continue or
 Ask) on the Settings window's General page sets it.
 
 ```powershell
@@ -2287,7 +2386,9 @@ cyberdeck -Recent 10            # ten chats not open under the rest; 0 for none
 | `hudSize` | 150 | 50–200 (%); the **HUD size** slider on the Settings window's Skin page stops at 50, 100, 150 and 200. Scales Character view's HUD (card, speech box, gauges, quests, pickup log, QUEST COMPLETE, NEW QUEST and QUEST FAILED banners) against the monitor's scale; 150 is the game's size. Panel view, menus and chips are not scaled |
 | `characterSize` | 150 | 50–200 (%); **Character size** on the Skin page, the same four. Scales Character view's stage (the character and its tags), as `hudSize` does the HUD; the bar over it stays at the default size |
 | `animations` | `on` | `on`, `off` or `windows`; **Animations** on the Settings window's General page. Whether the native panel moves: `on` whatever Windows says, `off` never, `windows` as Windows' own Animation effects. The look switch's short fade plays either way |
-| `panelLines` | `off` | `on` or `off`; **Show lines in Panel view** on the Settings window's Skin page (General in a panel-only build, which has no Skin page). `on` shows your picked skin's line (in Panel view too, where the rest stays the built-in's) in a card beside the tile panel in Panel view, folded or not, every part of the line at once; a click on it puts it away. Character view is not changed, its quest list folded or not. Lines can name your chats |
+| `panelLines` | `off` | `on` or `off`; **Show speech lines in Panel view** on the Settings window's General page. `on` shows your picked skin's line (in Panel view too, where the rest stays the built-in's) in a card beside the tile panel in Panel view, folded or not, every part of the line at once; a click on it puts it away. Character view is not changed, its quest list folded or not. Lines can name your chats |
+| `sounds` | `ask` | `ask`, `on` or `off`; **Sounds** on the Settings window's General page. `ask` plays them, and the character asks once whether to keep them (**Sounds**, above) |
+| `soundVolume` | 50 | 5–100 (%); the **Sound volume** slider under it |
 | `theme` | `vscode` | `vscode` follows VS Code's colour theme ("The VS Code theme", above); a theme already picked stays, and a word not known draws `dark`. `dark` is the cyber look: blue-black with cyan lines, project names and accent (a faint cyan under the pointer), warm white text, gold for what waits on you and warns, red for cut off and errors, mint green for work in Panel view (cyan in Character view), the chats' titles in a condensed face (Bahnschrift) in the console; `light` is the plain one and `system` follows the OS; `cyberdeck -Theme system` |
 | `prompts` | `true` | `false`: compact rows - in `-Print` no prompt lines, one line a chat, good for screen sharing. The panel's row is its tile alone either way. `cyberdeck -Compact on` |
 | `chipDelayMs` | 400 | 100–3000; how long the pointer rests on a row before its open chip and card come (the short card; it expands when the pointer moves onto it); `cyberdeck -ChipDelay 250` |

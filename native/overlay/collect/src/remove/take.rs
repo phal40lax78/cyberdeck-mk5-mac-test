@@ -721,31 +721,56 @@ fn gemini(cx: &Cx, places: &Places, chat: &Chat, t: &str) -> Taken {
 
 // ---------------------------------------------------------------- VS Code
 
+/// The edits of a chat of a window with no folder. VS Code keeps them under
+/// `workspaceStorage`, in a folder by that window's own id, which the chat
+/// does not name (chatEditingSessionStorage.ts). Where the folder has a copy
+/// of the chat, they are that copy's.
+fn edits_of_no_folder(folders: &Path, id: &str) -> Vec<PathBuf> {
+    let Ok(all) = std::fs::read_dir(folders) else {
+        return Vec::new();
+    };
+    all.flatten()
+        .map(|e| e.path())
+        .filter(|ws| {
+            let chats = ws.join("chatSessions");
+            !["jsonl", "json"]
+                .iter()
+                .any(|x| there(&chats.join(format!("{id}.{x}"))))
+        })
+        .map(|ws| ws.join("chatEditingSessions").join(id))
+        .filter(|p| there(p))
+        .collect()
+}
+
 fn copilot(cx: &Cx, places: &Places, chat: &Chat, t: &str) -> Taken {
-    let root = places.code_user.join("workspaceStorage");
-    let editing = chat
-        .path
-        .parent()
-        .and_then(Path::parent)
-        // a stem of `..` would name the workspace folder itself
-        .zip(
-            chat.path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .filter(|s| leftovers::id_shaped(s)),
-        )
-        .map(|(ws, stem)| ws.join("chatEditingSessions").join(stem));
-    let more: Vec<PathBuf> = editing.iter().cloned().collect();
-    if let Some(no) = fit(cx, chat.path, &root, &more, t) {
+    let [folders, empty] = crate::index::copilot_roots(&places.code_user);
+    let no_folder = guard::inside(chat.path, &empty);
+    // a stem of `..` would name the workspace folder itself
+    let stem = (chat.path.file_stem())
+        .and_then(|s| s.to_str())
+        .filter(|s| leftovers::id_shaped(s));
+    let editing: Vec<PathBuf> = match (stem, chat.path.parent().and_then(Path::parent)) {
+        (Some(stem), _) if no_folder => edits_of_no_folder(&folders, stem),
+        (Some(stem), Some(ws)) => vec![ws.join("chatEditingSessions").join(stem)],
+        _ => Vec::new(),
+    };
+    let root = if no_folder { &empty } else { &folders };
+    // the chat's other file, where it has one: the `.json` of before VS Code
+    // 1.109 beside its `.jsonl`. Left, it brings the chat back
+    let log = (chat.path.extension()).is_some_and(|e| e.eq_ignore_ascii_case("jsonl"));
+    let twin = chat.path.with_extension(if log { "json" } else { "jsonl" });
+    let more: Vec<PathBuf> = editing.iter().cloned().chain([twin.clone()]).collect();
+    if let Some(no) = fit(cx, chat.path, root, &more, t) {
         return no;
     }
-    if let Some(no) = first(cx, chat.path, &root, t) {
+    if let Some(no) = first(cx, chat.path, root, t) {
         return no;
     }
     let mut notes = Vec::new();
-    for p in &more {
-        put(cx, p, &root, &mut notes);
+    for p in &editing {
+        put(cx, p, &folders, &mut notes);
     }
+    put(cx, &twin, root, &mut notes);
     Taken {
         gone: true,
         notes,

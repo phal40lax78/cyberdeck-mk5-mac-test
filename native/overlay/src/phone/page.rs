@@ -34,8 +34,6 @@ pub trait Host {
     fn moved(&self);
     /// A sidebar entry picked, as a click on it would.
     fn pick(&self, page: PageId);
-    /// The close rule (settings::close), as Esc or the Close button ask it.
-    fn close(&self);
     /// The model's `Effect::Close`: the window goes, once no write holds it.
     fn closed(&self);
     /// An answer came: one more for a drive `wait` of its kind to take.
@@ -106,7 +104,6 @@ fn button_of(id: &str) -> Option<Button> {
         "ForgetKeep" => Button::ForgetKeep,
         "Cancel" => Button::Cancel,
         "Save" => Button::Save,
-        "Close" => Button::Close,
         "BarSave" => Button::BarSave,
         "BarDiscard" => Button::BarDiscard,
         "BarKeep" => Button::BarKeep,
@@ -378,14 +375,13 @@ impl Phone {
         }
     }
 
-    /// A press by the view's id. `Close` is the window's rule; a tab is a
-    /// pick of its sidebar entry; the rest are the model's buttons.
+    /// A press by the view's id. A tab is a pick of its sidebar entry; the
+    /// rest are the model's buttons.
     pub fn press(&self, h: &dyn Host, id: &str) {
-        match (id, button_of(id)) {
-            ("Close", _) => h.close(),
-            (_, Some(Button::Tab(t))) => h.pick(PageId::of_tab(t)),
-            (_, Some(b)) => self.dispatch(h, Msg::Click(b)),
-            _ => {}
+        match button_of(id) {
+            Some(Button::Tab(t)) => h.pick(PageId::of_tab(t)),
+            Some(b) => self.dispatch(h, Msg::Click(b)),
+            None => {}
         }
     }
 
@@ -522,7 +518,6 @@ mod focus_tests {
         }
         fn moved(&self) {}
         fn pick(&self, _: PageId) {}
-        fn close(&self) {}
         fn closed(&self) {}
         fn arrive(&self, _: Until) {}
     }

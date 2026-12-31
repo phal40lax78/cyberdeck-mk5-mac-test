@@ -226,8 +226,8 @@ pub struct In<'a> {
     /// the runs of calls in its stream drawn opened out, by their keys
     /// (run_key); the rest of the runs are folded to a chip
     pub open_runs: &'a [String],
-    /// the row's answers, drawn as unsent replies at the foot of its card
-    /// (model::card_replies): a cut-off chat's open one in either view, the
+    /// the row's answers, drawn as messages of yours at the foot of its card
+    /// (model::replies_among): a cut-off chat's open one in either view, the
     /// ask's, a reload's and a task's in Panel view alone - Character view
     /// has the speech box and the keys for those
     pub replies: &'a [model::Reply],
@@ -5320,16 +5320,14 @@ const CHECK_GAP: f64 = 4.0;
 const REPLY_KEY_D: f64 = 14.0;
 const REPLY_KEY_GAP: f64 = 4.0;
 
-/// A row's replies (`In::replies`) under what its card says, from `y`, as the
-/// phone's unsent ones: the sent bubble's outline, right-aligned, each as
-/// wide as its words, one over the next. At rest each is dressed as Claude's
-/// (received) with its words dimmed; the one under the pointer (`In::reply_lit`)
-/// is lit, as sent but with a stronger fill, and in Character view has a key
-/// disc left of it with its place's number. Colour is by selection alone:
-/// "continue" and "don't continue" look alike. A queued one is the choice
-/// made - a check before its words, "queued" and its send time beside it
-/// (`Reply::at`) - and never lights or
-/// takes a click. A sent one (`In::reply_sent`) is a sent bubble saying
+/// A row's replies (`In::replies`) under what its card says, from `y`, as
+/// your own messages: the sent bubble, right-aligned, each as wide as its
+/// words, one over the next. The one under the pointer (`In::reply_lit`) has
+/// a stronger fill, and in Character view a key disc left of it with its
+/// place's number. "continue" and "don't continue" look alike. A queued one is
+/// the choice made, not sent yet: dressed as Claude's (received) with its
+/// words dimmed, a check before them, "queued" and its send time beside it
+/// (`Reply::at`) - and never lights or takes a click. A sent one (`In::reply_sent`) is a sent bubble saying
 /// "sending…"; the others stay in their places, faint, and take no click, so
 /// the card does not shrink from under the pointer that clicked. Its hit is
 /// "reply:<id>". The height it takes, the gap over it included.
@@ -5372,10 +5370,10 @@ fn replies(d: &mut Draw, m: &dyn Measure, inp: &In, bub: &Bubbles, y: f64) -> f6
         let bx = INNER - bw;
         let (fill, edge, ink) = if lit {
             (bub.lit_fill, bub.sent_edge, bub.sent_ink)
-        } else if sent {
-            (bub.sent_fill, bub.sent_edge, bub.sent_ink)
-        } else {
+        } else if r.queued || off {
             (bub.fill, bub.edge, if off { faint } else { bub.dim })
+        } else {
+            (bub.sent_fill, bub.sent_edge, bub.sent_ink)
         };
         let mb = MsgBox {
             x: bx,
@@ -6535,8 +6533,8 @@ mod tests {
         assert!(word(&c, "Don't continue").y >= c.height as f32 - 60.0);
     }
 
-    /// Colour is by selection: at rest both commands wear the received
-    /// colours with dim ink; the hovered one is lit as sent, stronger.
+    /// At rest both commands wear the sent colours, as your own messages; the
+    /// hovered one is lit, stronger; the queued one wears the received ones.
     #[test]
     fn hover_lights_only_the_hovered_option_and_both_commands_look_alike_at_rest() {
         for hud in [false, true] {
@@ -6566,12 +6564,17 @@ mod tests {
             let rest = picture_of(&go, "Continue");
             assert_eq!(
                 rest,
-                (col(bub.fill), col(bub.edge), col(bub.dim)),
+                (col(bub.sent_fill), col(bub.sent_edge), col(bub.sent_ink)),
                 "hud {hud}"
             );
 
             let pair = queued_pair();
             let at_rest = reply_card(&pair, None, None, true, hud).unwrap();
+            assert_eq!(
+                picture_of(&at_rest, chatq_core::jobstore::CONTINUE_TEXT),
+                (col(bub.fill), col(bub.edge), col(bub.dim)),
+                "hud {hud}"
+            );
             let lit = reply_card(&pair, Some("dont"), None, true, hud).unwrap();
             assert_eq!(
                 picture_of(&lit, "Don't continue"),
@@ -10837,20 +10840,19 @@ mod tests {
         hud_golden("card-hud-cutoff", &row, Some(&md), &Value::Null, None);
     }
 
-    /// A cut-off chat's card in Panel view, its one answer (continue)
-    /// hovered: lit green and stronger, the way a game phone lights the
-    /// reply under the pointer.
+    /// A cut-off chat's card in Panel view, others cut off too: its two
+    /// answers as messages of yours, the hovered one stronger, the way a game
+    /// phone lights the reply under the pointer.
     #[test]
     fn golden_card_chat_cutoff_reply() {
         let (scene_, win) = scene::golden::scene();
         let m = scene::Measurer::new(&scene_);
         let (row, md) = (cut_row(), cut_model());
         let wall = |ms| utc(ms);
-        let rs = [reply(
-            "continue",
-            chatq_core::jobstore::CONTINUE_TEXT,
-            false,
-        )];
+        let rs = [
+            reply("continue", "Continue this chat", false),
+            reply("continue-all", "Continue all 3", false),
+        ];
         let mut inp = input(&row, Some(&md), &wall);
         inp.replies = &rs;
         inp.reply_lit = Some("continue");

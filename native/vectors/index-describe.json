@@ -1463,7 +1463,7 @@
       "expect": {"found": [], "csv": null, "current": []}
     },
     {
-      "name": "copilot: only <hash>/chatSessions/*.json is listed",
+      "name": "copilot: only <hash>/chatSessions/*.json and *.jsonl are listed",
       "input": {
         "kind": "chats",
         "provider": "copilot",
@@ -1486,7 +1486,7 @@
           {
             "at": "workspaceStorage/h1/chatSessions/newer.jsonl",
             "mtime": "2026-11-02T00:00:00Z",
-            "lines": ["{\"kind\":0}"]
+            "lines": ["{\"kind\":0,\"v\":{\"requests\":[{\"message\":{\"text\":\"in log\"}}]}}"]
           },
           {"at": "workspaceStorage/h1/other.json", "mtime": "2026-11-02T00:00:00Z", "lines": ["{}"]},
           {
@@ -1502,18 +1502,20 @@
         "Desktop": {
           "found": [
             "workspaceStorage/h1/chatSessions/c0c0.json",
+            "workspaceStorage/h1/chatSessions/newer.jsonl",
             "workspaceStorage/h2/chatSessions/beef.json"
           ],
-          "csv": "\ufeff\"Provider\",\"Path\",\"Size\",\"Mtime\",\"Id\",\"Title\",\"Titled\",\"Group\",\"Hidden\",\"When\",\"First\",\"Last\",\"Cwd\",\"NoCwd\"\r\n\"copilot\",\"{D}\\code-user\\workspaceStorage\\h1\\chatSessions\\c0c0.json\",\"98\",\"639291744000000000\",\"c0c0\",\"in one\",\"first message\",\"h1\",\"False\",\"2026-11-02T09:00:00.0000000+09:00\",\"in one\",\"in one\",,\"False\"\r\n\"copilot\",\"{D}\\code-user\\workspaceStorage\\h2\\chatSessions\\beef.json\",\"98\",\"639291744000000000\",\"beef\",\"in two\",\"first message\",\"h2\",\"False\",\"2026-11-02T09:00:00.0000000+09:00\",\"in two\",\"in two\",,\"False\"\r\n",
-          "current": [true, true]
+          "csv": "\ufeff\"Provider\",\"Path\",\"Size\",\"Mtime\",\"Id\",\"Title\",\"Titled\",\"Group\",\"Hidden\",\"When\",\"First\",\"Last\",\"Cwd\",\"NoCwd\"\r\n\"copilot\",\"{D}\\code-user\\workspaceStorage\\h1\\chatSessions\\c0c0.json\",\"98\",\"639291744000000000\",\"c0c0\",\"in one\",\"first message\",\"h1\",\"False\",\"2026-11-02T09:00:00.0000000+09:00\",\"in one\",\"in one\",,\"False\"\r\n\"copilot\",\"{D}\\code-user\\workspaceStorage\\h1\\chatSessions\\newer.jsonl\",\"60\",\"639291744000000000\",\"newer\",\"in log\",\"first message\",\"h1\",\"False\",\"2026-11-02T09:00:00.0000000+09:00\",\"in log\",\"in log\",,\"False\"\r\n\"copilot\",\"{D}\\code-user\\workspaceStorage\\h2\\chatSessions\\beef.json\",\"98\",\"639291744000000000\",\"beef\",\"in two\",\"first message\",\"h2\",\"False\",\"2026-11-02T09:00:00.0000000+09:00\",\"in two\",\"in two\",,\"False\"\r\n",
+          "current": [true, true, true]
         },
         "Core": {
           "found": [
             "workspaceStorage/h1/chatSessions/c0c0.json",
+            "workspaceStorage/h1/chatSessions/newer.jsonl",
             "workspaceStorage/h2/chatSessions/beef.json"
           ],
-          "csv": "\"Provider\",\"Path\",\"Size\",\"Mtime\",\"Id\",\"Title\",\"Titled\",\"Group\",\"Hidden\",\"When\",\"First\",\"Last\",\"Cwd\",\"NoCwd\"\r\n\"copilot\",\"{D}\\code-user\\workspaceStorage\\h1\\chatSessions\\c0c0.json\",\"98\",\"639291744000000000\",\"c0c0\",\"in one\",\"first message\",\"h1\",\"False\",\"2026-11-02T09:00:00.0000000+09:00\",\"in one\",\"in one\",,\"False\"\r\n\"copilot\",\"{D}\\code-user\\workspaceStorage\\h2\\chatSessions\\beef.json\",\"98\",\"639291744000000000\",\"beef\",\"in two\",\"first message\",\"h2\",\"False\",\"2026-11-02T09:00:00.0000000+09:00\",\"in two\",\"in two\",,\"False\"\r\n",
-          "current": [true, true]
+          "csv": "\"Provider\",\"Path\",\"Size\",\"Mtime\",\"Id\",\"Title\",\"Titled\",\"Group\",\"Hidden\",\"When\",\"First\",\"Last\",\"Cwd\",\"NoCwd\"\r\n\"copilot\",\"{D}\\code-user\\workspaceStorage\\h1\\chatSessions\\c0c0.json\",\"98\",\"639291744000000000\",\"c0c0\",\"in one\",\"first message\",\"h1\",\"False\",\"2026-11-02T09:00:00.0000000+09:00\",\"in one\",\"in one\",,\"False\"\r\n\"copilot\",\"{D}\\code-user\\workspaceStorage\\h1\\chatSessions\\newer.jsonl\",\"60\",\"639291744000000000\",\"newer\",\"in log\",\"first message\",\"h1\",\"False\",\"2026-11-02T09:00:00.0000000+09:00\",\"in log\",\"in log\",,\"False\"\r\n\"copilot\",\"{D}\\code-user\\workspaceStorage\\h2\\chatSessions\\beef.json\",\"98\",\"639291744000000000\",\"beef\",\"in two\",\"first message\",\"h2\",\"False\",\"2026-11-02T09:00:00.0000000+09:00\",\"in two\",\"in two\",,\"False\"\r\n",
+          "current": [true, true, true]
         }
       }
     },

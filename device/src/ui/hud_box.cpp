@@ -19,9 +19,9 @@ constexpr float kPadL = 13 * kU, kPadT = 30 * kU, kPadR = 19 * kU, kPadB = 17 * 
 constexpr float kFeather = 9 * kU;
 constexpr float kRowsGap = 4 * kU;
 constexpr int kRowH = 25, kRowLine = 23;  // ROW_H; a wrapped reply's next line
-// Between two replies, for a finger and not a mouse: 3 on the PC (ROW_PITCH). A few
-// stand well apart, more only where there is room.
-constexpr int kRowGap = 3, kRowGapFew = 12, kRowGapMost = 18, kFew = 4;
+// Between two replies, the PC's and the game's (ROW_PITCH less ROW_H). It is the same for
+// two as for six: a reply less makes the box lower and spreads nothing.
+constexpr int kRowGap = 3;
 constexpr float kRowText = 21 * kU, kRowPad = 43 * kU, kRowCut = 12 * kU;
 constexpr float kTagH = 32 * kU, kTagGap = 57 * kU, kTagCut = 12 * kU, kTagL = 18 * kU, kTagR = 9 * kU;
 constexpr float kReach = 47 * kU;  // the key badge's left
@@ -279,7 +279,7 @@ void boxLay(Box& b, const BoxIn& in, bool fresh) {
     b.timerY = b.high;
     if (b.timed) b.high += kTimerH + kTimerGap;
     b.rowsY = roundf(b.high);
-    float y = b.rowsY, rows = 0;
+    float y = b.rowsY;
     for (int i = 0; i < b.count; i++) {
       Box::Row& r = b.rows[i];
       r.n = pen::wrap(&font_row, in.rows[i].text, in.right - b.x - kRowPad, Box::kRowLines, r.words, sizeof(r.words), r.at);
@@ -289,11 +289,9 @@ void boxLay(Box& b, const BoxIn& in, bool fresh) {
       r.high = kRowH + max(0, r.n - 1) * kRowLine;
       r.main = in.rows[i].main;
       r.lit = in.rows[i].lit;
-      rows += r.high;
       right = max(right, b.x + r.wide);
     }
-    const int room = (in.foot - (lines ? kTopWide : kTopMost) - b.rowsY - rows) / b.count;
-    b.gap = constrain(room, b.count <= kFew ? kRowGapFew : kRowGap, kRowGapMost);
+    b.gap = kRowGap;
     for (int i = 0; i < b.count; i++) {
       b.rows[i].y = y;
       y += b.rows[i].high + b.gap;

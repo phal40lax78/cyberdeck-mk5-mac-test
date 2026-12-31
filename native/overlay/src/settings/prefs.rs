@@ -8,6 +8,7 @@
 // to be done ([Effect]); [read] and [write] are the two ends that touch the
 // files, and the shell's (shell.rs) is the rest.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -30,6 +31,7 @@ use crate::packget::{self, OFFERS, Offer, offer, size_words};
 use crate::packs::{self, Op, Said};
 use crate::prefs::{HOLD_FOR, Holds, Key, spec};
 use crate::skin;
+use crate::sound::Slot;
 use crate::trayicon::{self, Art};
 
 const DOWN: &str =
@@ -42,7 +44,7 @@ const VS_UNSENT: &str =
     "VS Code has not sent its colours yet. In VS Code, run Developer: Reload Window.";
 
 /// A row's name in its choices' ids (`theme:light`), and its key.
-const ROWS: [(&str, Key); 10] = [
+const ROWS: [(&str, Key); 12] = [
     ("theme", Key::Theme),
     ("recent", Key::Recent),
     ("cut", Key::Auto),
@@ -53,6 +55,8 @@ const ROWS: [(&str, Key); 10] = [
     ("lines", Key::PanelLines),
     ("charSize", Key::CharSize),
     ("hudSize", Key::HudSize),
+    ("sounds", Key::Sounds),
+    ("volume", Key::Volume),
 ];
 
 /// What the two pages read.
@@ -89,6 +93,8 @@ pub(crate) enum Effect {
     /// a CLI's tick: `chatq -LiveIn`'s work, done here ([live]) with an
     /// overlay or without, which has no verb for it
     Live(Tool, bool),
+    /// a sound at this volume, %, played by the window itself
+    Play(i32),
     /// data/skins/ read again
     Rescan,
     /// data/skins/ in Explorer
@@ -108,6 +114,8 @@ pub(crate) struct Prefs {
     pub status: String,
     /// a pack child is out
     pub busy: bool,
+    /// the last pack child brought a pack in, or a newer one
+    pub came: bool,
     /// kept through a read ([look]); one that is not here has no picture
     pub faces: Faces,
 }
@@ -185,29 +193,13 @@ impl Prefs {
     }
 
     fn general(&self, out: &mut Vec<Row>) {
-        out.push(self.choice("theme", "Theme"));
-        // else VS Code picked, or left as it comes, looks like Dark with no
-        // word why
-        if self.seen.vs_unsent && self.holds.get(Key::Theme, &self.seen.cfg).text() == "vscode" {
-            out.push(Row::dim(VS_UNSENT));
-        }
-        out.push(self.choice("recent", "Recent chats"));
+        out.push(Row::head("Chats"));
         // each choice says what it does in its own tip
         let cut = "What happens to a chat the usage limit cuts off.";
-        out.push(self.choice("cut", "Cut-off chats").tip(cut));
+        out.push(self.choice("cut", "After a usage limit").tip(cut));
         let crash = "What happens to the chats cut off when VS Code reloads, closes, crashes or runs out of memory.";
-        out.push(self.choice("crash", "VS Code restarts").tip(crash));
-        out.push(self.choice("opacity", "Panel opacity"));
-        out.push(self.choice("rows", "Panel rows"));
-        // a panel-only build keeps animations as config.json says, unoffered;
-        // it has no Skin page, so the lines' choice is here
-        out.push(if self.panel_only {
-            self.lines()
-        } else {
-            self.choice("animations", "Animations")
-        });
-        out.push(Row::gap());
-        out.push(Row::head("Queued prompts into open chats"));
+        out.push(self.choice("crash", "After a VS Code restart").tip(crash));
+        out.push(Row::text("Send queued prompts to open chats"));
         for t in Tool::ALL {
             let name = t.name();
             let tip = format!(
@@ -219,16 +211,42 @@ impl Prefs {
                 ..Row::new(Kind::Tick, name).tip(&tip)
             });
         }
+        out.push(Row::gap());
+        out.push(Row::head("Appearance"));
+        out.push(self.choice("theme", "Theme"));
+        // else VS Code picked, or left as it comes, looks like Dark with no
+        // word why
+        if self.seen.vs_unsent && self.holds.get(Key::Theme, &self.seen.cfg).text() == "vscode" {
+            out.push(Row::dim(VS_UNSENT));
+        }
+        out.push(self.choice("opacity", "Panel opacity"));
+        out.push(self.choice("rows", "Panel rows"));
+        out.push(self.choice("recent", "Recent chats shown"));
+        // a panel-only build keeps animations as config.json says, unoffered
+        if !self.panel_only {
+            out.push(self.choice("animations", "Animations"));
+        }
+        let lines = "Show speech lines in Panel view";
+        out.push(self.on_off("lines", Key::PanelLines, lines));
+        let when = "A short sound as a card opens, a chat asks, a prompt is sent, the usage limit resets or a quest is finished. Silent while the overlay is hidden.";
+        out.push(self.on_off("sounds", Key::Sounds, "Sounds").tip(when));
+        out.push(Row {
+            acts: vec![Act {
+                id: "play".into(),
+                icon: "run",
+                tip: "Play: hear a sound at this volume".into(),
+                enabled: true,
+            }],
+            ..self.choice("volume", "Sound volume")
+        });
     }
 
-    /// The pages' one tick, on Skin, and on General in a panel-only build,
-    /// which has no Skin page. A press of it is its `lines:on` or
-    /// `lines:off`.
-    fn lines(&self) -> Row {
+    /// An on or off setting. A press of it is its `<id>:on` or `<id>:off`.
+    fn on_off(&self, id: &str, key: Key, label: &str) -> Row {
         Row {
-            id: "lines".into(),
-            on: self.holds.get(Key::PanelLines, &self.seen.cfg).flag(),
-            ..Row::new(Kind::Tick, "Show lines in Panel view")
+            id: id.into(),
+            on: self.holds.get(key, &self.seen.cfg).flag(),
+            ..Row::new(Kind::Tick, label)
         }
     }
 
@@ -313,7 +331,6 @@ impl Prefs {
             });
         }
         out.push(Row::gap());
-        out.push(self.lines());
         out.push(self.choice("charSize", "Character size"));
         out.push(self.choice("hudSize", "HUD size"));
         out.push(Row::gap());
@@ -344,15 +361,12 @@ impl Prefs {
         let Some(&(_, key)) = ROWS.iter().find(|r| r.0 == name) else {
             unreachable!("no row {name}")
         };
-        let slides = matches!(
-            key,
-            Key::Opacity | Key::MaxRows | Key::CharSize | Key::HudSize
-        );
+        let slides = slides(key);
         let on = spec(key).id_of(&self.holds.get(key, &self.seen.cfg));
         let mut offered = offered(key);
         if !offered.iter().any(|c| c.0 == on) {
             let words = match key {
-                Key::Opacity => format!("{on}%"),
+                Key::Opacity | Key::Volume => format!("{on}%"),
                 _ => on.clone(),
             };
             let at = match on.parse::<i64>() {
@@ -381,6 +395,26 @@ impl Prefs {
         }
     }
 
+    /// `sounds` and `soundVolume`: what was picked here, else `cfg`'s.
+    pub fn sounds(&self, cfg: &Value) -> (&'static str, i32) {
+        let of = |key| self.holds.get(key, cfg);
+        let on = if of(Key::Sounds).flag() { "on" } else { "off" };
+        (on, of(Key::Volume).int() as i32)
+    }
+
+    /// The sound of a press on `id`, a slider's stop: up or down from where
+    /// it stands. None for the others, and for the stop it is on.
+    pub fn slid(&self, id: &str) -> Option<Slot> {
+        let (name, to) = id.split_once(':')?;
+        let &(_, key) = ROWS.iter().find(|r| r.0 == name && slides(r.1))?;
+        let at = spec(key).id_of(&self.holds.get(key, &self.seen.cfg));
+        match to.parse::<i64>().ok()?.cmp(&at.parse().ok()?) {
+            Ordering::Greater => Some(Slot::ValueUp),
+            Ordering::Less => Some(Slot::ValueDown),
+            Ordering::Equal => None,
+        }
+    }
+
     /// A button, a radio or a choice pressed, by its id.
     pub fn press(&mut self, id: &str, now: Instant) -> Vec<Effect> {
         self.status.clear();
@@ -392,6 +426,11 @@ impl Prefs {
             "demo" if on && self.seen.demo => vec![Effect::Send("demo".into())],
             "import" => self.pack(Op::Import),
             "folder" => vec![Effect::Folder],
+            // with the sounds off too: it is heard before they are turned on
+            "play" => {
+                let volume = self.holds.get(Key::Volume, &self.seen.cfg).int();
+                vec![Effect::Play(volume as i32)]
+            }
             _ => match id.split_once(':') {
                 Some(("export", pack)) if self.loads(pack) => {
                     self.pack(Op::Export(pack.to_string()))
@@ -480,7 +519,9 @@ impl Prefs {
         now: Instant,
     ) -> Vec<Effect> {
         self.busy = false;
-        match packs::said(op, code, stdout, data) {
+        let said = packs::said(op, code, stdout, data);
+        self.came = matches!(said, Said::Wear { .. } | Said::Updated { .. });
+        match said {
             Said::Wear { id, text } => {
                 if self.down() {
                     self.status = format!(
@@ -515,12 +556,24 @@ impl Prefs {
     }
 }
 
+/// Whether a key's row is a slider.
+fn slides(key: Key) -> bool {
+    matches!(
+        key,
+        Key::Opacity | Key::MaxRows | Key::CharSize | Key::HudSize | Key::Volume
+    )
+}
+
 /// What a key's row offers in its order, each an id, its words and its tip:
 /// the menu's choices, but for opacity and the rows, whose sliders have finer
-/// stops than the menu has.
+/// stops than the menu has, and the volume, which it never had.
 fn offered(key: Key) -> Vec<(String, String, &'static str)> {
     match key {
         Key::Opacity => (30..=100)
+            .step_by(5)
+            .map(|n| (n.to_string(), format!("{n}%"), ""))
+            .collect(),
+        Key::Volume => (5..=100)
             .step_by(5)
             .map(|n| (n.to_string(), format!("{n}%"), ""))
             .collect(),
@@ -559,14 +612,19 @@ pub(crate) fn offer_faces(faces: &mut Faces) {
     }
 }
 
-/// config.json, the worn pack, data/skins/ and the overlay, as they are now.
-pub(crate) fn read(data: &Path) -> Seen {
+/// config.json's overlay settings as the host reads them.
+pub(crate) fn read_cfg(data: &Path) -> Value {
     let plat = Plat {
         windows: true,
         mac: false,
     };
-    let cfg = read_overlay_config(&data.join("config.json"), plat, Flavour::Desktop)
-        .map_or(Value::Null, |c| config_value(&c));
+    read_overlay_config(&data.join("config.json"), plat, Flavour::Desktop)
+        .map_or(Value::Null, |c| config_value(&c))
+}
+
+/// config.json, the worn pack, data/skins/ and the overlay, as they are now.
+pub(crate) fn read(data: &Path) -> Seen {
+    let cfg = read_cfg(data);
     let packs = skin::scan(data);
     let state = chatq_core::config::read_config(&data.join("overlay-state.json"), Flavour::Desktop);
     Seen {
@@ -777,7 +835,7 @@ mod tests {
         json!({"theme": "dark", "recent": 5, "autoContinue": "ask",
             "autoContinueCrash": false, "opacity": 0.9, "maxRows": 8,
             "animations": "on", "panelLines": "off", "hudSize": 150,
-            "characterSize": 150})
+            "characterSize": 150, "sounds": "ask", "soundVolume": 50})
     }
 
     /// A label that is already a word has no mark beside it: no row of General
@@ -804,18 +862,23 @@ mod tests {
         assert_eq!(
             ids,
             [
-                (Kind::Choice, "theme"),
-                (Kind::Choice, "recent"),
+                (Kind::Head, ""),
                 (Kind::Choice, "cut"),
                 (Kind::Choice, "crash"),
-                (Kind::Slider, "opacity"),
-                (Kind::Slider, "rows"),
-                (Kind::Choice, "animations"),
-                (Kind::Gap, ""),
-                (Kind::Head, ""),
+                (Kind::Text, ""),
                 (Kind::Tick, "live:antigravity"),
                 (Kind::Tick, "live:codex"),
-                (Kind::Tick, "live:copilotcli")
+                (Kind::Tick, "live:copilotcli"),
+                (Kind::Gap, ""),
+                (Kind::Head, ""),
+                (Kind::Choice, "theme"),
+                (Kind::Slider, "opacity"),
+                (Kind::Slider, "rows"),
+                (Kind::Choice, "recent"),
+                (Kind::Choice, "animations"),
+                (Kind::Tick, "lines"),
+                (Kind::Tick, "sounds"),
+                (Kind::Slider, "volume")
             ]
         );
         assert_eq!(
@@ -873,7 +936,7 @@ mod tests {
     }
 
     #[test]
-    fn a_panel_only_build_has_the_lines_in_place_of_animations() {
+    fn a_panel_only_build_offers_no_animations() {
         let mut p = Prefs::new(true);
         p.take(seen(Overlay::On, cfg()), Instant::now());
         let rows = p.rows(PageId::General);
@@ -881,7 +944,7 @@ mod tests {
         let lines = row(&rows, "lines");
         assert_eq!(
             (lines.kind, lines.on, lines.text.as_str()),
-            (Kind::Tick, false, "Show lines in Panel view")
+            (Kind::Tick, false, "Show speech lines in Panel view")
         );
     }
 
@@ -896,8 +959,7 @@ mod tests {
                 (vec!["50%", "100%", "150%", "200%"], "150%")
             );
         }
-        let lines = row(&rows, "lines");
-        assert_eq!((lines.kind, lines.on), (Kind::Tick, false));
+        assert!(rows.iter().all(|r| r.id != "lines"), "General has them");
         assert_eq!(act(&rows, "import").icon, "plus");
         // what the shell sends for the tick going on, then off
         let now = Instant::now();
@@ -905,13 +967,56 @@ mod tests {
             p.press("lines:on", now),
             [Effect::Send("config panelLines on".into())]
         );
-        assert!(row(&p.rows(PageId::Skin), "lines").on);
+        assert!(row(&p.rows(PageId::General), "lines").on);
         assert_eq!(p.press("lines:on", now), []);
         assert_eq!(
             p.press("lines:off", now),
             [Effect::Send("config panelLines off".into())]
         );
-        assert!(!row(&p.rows(PageId::Skin), "lines").on);
+        assert!(!row(&p.rows(PageId::General), "lines").on);
+    }
+
+    /// `ask` shows as ticked, and off is the answer to it. Play has the
+    /// volume the slider shows, sent or not, with the sounds off too.
+    #[test]
+    fn the_sounds_are_a_tick_and_a_volume_that_can_be_heard() {
+        let mut p = prefs(Overlay::On, cfg());
+        let now = Instant::now();
+        let rows = p.rows(PageId::General);
+        assert!(row(&rows, "sounds").on);
+        let (stops, on) = choices(&rows, "volume");
+        assert_eq!(
+            (stops.len(), stops[0], stops[19], on),
+            (20, "5%", "100%", "50%")
+        );
+        assert_eq!(p.press("play", now), [Effect::Play(50)]);
+        assert_eq!(
+            p.press("sounds:off", now),
+            [Effect::Send("config sounds off".into())]
+        );
+        assert!(!row(&p.rows(PageId::General), "sounds").on);
+        assert_eq!(
+            p.press("volume:80", now),
+            [Effect::Send("config soundVolume 80".into())]
+        );
+        assert_eq!(p.press("play", now), [Effect::Play(80)]);
+        assert_eq!(p.sounds(&cfg()), ("off", 80), "as picked");
+        // a slider is heard to go up and down from where it stands
+        assert_eq!(p.slid("volume:85"), Some(Slot::ValueUp));
+        assert_eq!(p.slid("volume:5"), Some(Slot::ValueDown));
+        for id in [
+            "volume:80",
+            "theme:light",
+            "sounds:on",
+            "play",
+            "get:ferris",
+        ] {
+            assert_eq!(p.slid(id), None, "{id}");
+        }
+        // the panel-only build has them too
+        let mut p = Prefs::new(true);
+        p.take(seen(Overlay::On, cfg()), now);
+        assert!(row(&p.rows(PageId::General), "sounds").on);
     }
 
     /// With the overlay up each pick is the menu's line.
@@ -988,6 +1093,8 @@ mod tests {
             "rows:3",
             "animations:off",
             "lines:on",
+            "sounds:off",
+            "volume:20",
             "charSize:50",
             "hudSize:100",
         ];
@@ -1292,11 +1399,13 @@ mod tests {
         let fx = p.answered(&get, Some(1), &out.to_string(), Path::new("data"), now);
         assert_eq!(fx, [Effect::Rescan]);
         assert_eq!(p.status, "Not downloaded: GitHub answered 404.");
+        assert!(!p.came);
         assert!(act(&p.rows(PageId::Skin), "get:ferris").enabled);
 
         let out = json!({"outcome": "imported", "id": "ferris", "name": "Ferris", "version": "1"});
         let fx = p.answered(&get, Some(0), &out.to_string(), Path::new("data"), now);
         assert_eq!(fx, [Effect::Rescan, Effect::Send("skin ferris".into())]);
+        assert!(p.came);
         let mut s = seen(Overlay::On, cfg());
         s.packs.push(pack("ferris", "1"));
         p.take(s, now);
@@ -1335,7 +1444,7 @@ mod tests {
             assert_eq!((update.icon, update.enabled), ("get", true));
             assert_eq!(
                 update.tip,
-                "Update Ferris to 1.1.0, 2.8 MB from GitHub. The old one is kept in data\\skins\\.replaced."
+                "Update Ferris to 1.2.0, 2.8 MB from GitHub. The old one is kept in data\\skins\\.replaced."
             );
             let ferris: Vec<&Row> = rows.iter().filter(|r| r.id == "pack:ferris").collect();
             assert_eq!(ferris.len(), 1);
@@ -1348,7 +1457,7 @@ mod tests {
             assert_eq!(p.status, "Downloading Ferris...");
             assert!(!act(&p.rows(PageId::Skin), "get:ferris").enabled);
         }
-        for version in ["1.1.0", "1.2.0", ""] {
+        for version in ["1.2.0", "1.3.0", ""] {
             let mut p = with(pack("ferris", version));
             let rows = p.rows(PageId::Skin);
             assert!(
@@ -1367,7 +1476,7 @@ mod tests {
     fn an_update_is_said_and_switches_to_nothing() {
         let get = Op::Get("ferris".into());
         let out = json!({"outcome": "imported", "id": "ferris", "name": "Ferris",
-            "version": "1.1.0", "replaced": ".replaced/ferris-1"})
+            "version": "1.2.0", "replaced": ".replaced/ferris-1"})
         .to_string();
         let with = |worn: &str, version: &str| {
             let mut s = seen(Overlay::On, cfg());
@@ -1386,14 +1495,14 @@ mod tests {
                 [Effect::Rescan, Effect::Send("skin-refresh".into())],
                 "{worn}"
             );
-            assert_eq!(p.status, "Updated Ferris to 1.1.0.");
+            assert_eq!(p.status, "Updated Ferris to 1.2.0.");
             assert_eq!(p.worn(), worn);
-            p.take(with(worn, "1.1.0"), now);
+            p.take(with(worn, "1.2.0"), now);
             let rows = p.rows(PageId::Skin);
             let ferris = row(&rows, "pack:ferris");
             assert_eq!(
                 (ferris.detail.as_str(), ferris.on),
-                ("1.1.0", worn == "ferris")
+                ("1.2.0", worn == "ferris")
             );
             assert!(ferris.acts.iter().all(|a| a.id != "get:ferris"));
         }
@@ -1401,7 +1510,7 @@ mod tests {
         let mut p = prefs(Overlay::Off, cfg());
         let fx = p.answered(&get, Some(0), &out, Path::new("data"), now);
         assert_eq!(fx, [Effect::Rescan]);
-        assert_eq!(p.status, "Updated Ferris to 1.1.0.");
+        assert_eq!(p.status, "Updated Ferris to 1.2.0.");
     }
 
     /// The folder icon and the bin: a removed pack is said, the overlay reads

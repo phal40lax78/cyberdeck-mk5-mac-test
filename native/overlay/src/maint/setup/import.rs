@@ -8,7 +8,7 @@
 //   1. the backup folder (backups.rs)       2. tools, through the runner
 //   3. Claude's items                       4. each project, its key mapped
 //   5. VS Code's files, the home's files    6. the home path rewritten
-//   7. extensions, npm globals              8. marketplaces and plugins
+//   7. extensions, npm globals              8. marketplaces and plugins, Copilot's too
 //   9. MCP servers                          10. Chat Manager's settings
 //   11. privacy and update values           12. what is left for the user
 //
@@ -38,7 +38,7 @@ use super::apply::{self, Gear};
 use super::backups::{Backup, Was, set_mtime};
 use super::export::{Mode, Stamp};
 use super::plan::{self, Ctx, Install, Plan, Source};
-use super::{cmconfig, merge, plugins, switches};
+use super::{carry, cmconfig, merge, plugins, switches};
 use crate::maint::env::{Env, Procs, blocked_words, refreshed_path};
 use crate::maint::hook::saver;
 use crate::maint::out::{self, Sink};
@@ -260,7 +260,8 @@ fn json_bytes(bytes: &[u8]) -> Option<Value> {
 
 /// One file written (steps 3 to 5): the file already there copied into the
 /// backup folder first, a MEMORY.md merged, Claude's settings.json merged with
-/// this PC's plugin entries, the rest copied over; the home path rewritten in
+/// this PC's plugin entries, a file of [carry::merges] by its rule, the rest
+/// copied over; the home path rewritten in
 /// its text when the plan counted it (step 6); the zip's modified time on it.
 fn write_row(
     env: &Env,
@@ -305,6 +306,11 @@ fn write_row(
                     && let Some(v) = plugins::merge_settings(&m, &t)
                 {
                     merged = Some(chatq_core::json::to_pretty(&v) + "\n");
+                    was = Was::Merge;
+                }
+            } else if carry::merges(&row.rel) {
+                merged = carry::merge(&row.rel, &fs::read(&row.target)?, &src.read(row.src)?);
+                if merged.is_some() {
                     was = Was::Merge;
                 }
             }
@@ -403,6 +409,65 @@ fn claude_installs(
                 &ins.what,
                 &why_not(&r, "timed out", "failed"),
             ));
+        }
+    }
+}
+
+/// Step 8 for Copilot: its marketplaces and plugins, by its own CLI. The
+/// settings.json written before this may have named a marketplace already,
+/// which Copilot answers as a failure and is none.
+fn copilot_installs(
+    runner: &dyn Runner,
+    plan: &Plan,
+    backup: &mut Backup,
+    sink: &mut dyn Sink,
+    acc: &mut Acc,
+) {
+    let wanted: Vec<&Install> = plan
+        .installs
+        .iter()
+        .filter(|i| i.pick && matches!(i.kind, carry::MARKETPLACE | carry::PLUGIN))
+        .collect();
+    if wanted.is_empty() {
+        return;
+    }
+    if runner.find("copilot").is_none() {
+        acc.notes.push("copilot was not found, so no marketplace or plugin of Copilot was added. Install Copilot CLI, then import again for them.".into());
+        return;
+    }
+    let of = wanted.len() as u64;
+    for (n, ins) in wanted.iter().enumerate() {
+        if let Some(why) = &ins.skip {
+            acc.not_done.push(json!({"id": ins.id, "why": why}));
+            continue;
+        }
+        sink.emit(out::step_item(ins.kind, &ins.what, n as u64 + 1, of));
+        match runner.run(&ins.cmd) {
+            Ok(r)
+                if r.ok()
+                    || (ins.kind == carry::MARKETPLACE
+                        && format!("{}{}", r.stdout, r.stderr).contains("already registered")) =>
+            {
+                backup.installs.push(ins.id.clone());
+                if ins.disable_after {
+                    let off = Cmd::new("copilot", &["plugin", "disable", &ins.what])
+                        .timeout(std::time::Duration::from_secs(60));
+                    if !runner.run(&off).is_ok_and(|r| r.ok()) {
+                        acc.notes.push(format!(
+                            "{} was installed but could not be disabled again; disable it in Copilot.",
+                            ins.what
+                        ));
+                    }
+                }
+            }
+            Ok(r) => acc.failed.push(failure(
+                ins.kind,
+                &ins.what,
+                &why_not(&r, "timed out", "failed"),
+            )),
+            Err(e) => acc
+                .failed
+                .push(failure(ins.kind, &ins.what, &e.to_string())),
         }
     }
 }
@@ -701,6 +766,7 @@ fn run(
         &mut acc,
     );
     claude_installs(runner, plan, &mut backup, sink, &mut acc);
+    copilot_installs(runner, plan, &mut backup, sink, &mut acc);
     chat_manager(env, gear, plan, &mut backup, sink, &mut acc);
     off_files(env, plan, &mut backup, &mut acc);
     privacy_step(env, runner, gear, stamp, plan, &mut backup, sink, &mut acc);
@@ -2140,6 +2206,278 @@ mod tests {
         assert_eq!(r.outcome["files"]["merge"], 1);
         let held = tree(&env.backups_dir().join("import-20261211-101500/files"));
         assert!(held["home/.claude/settings.json"].contains("\"other\":1"));
+    }
+
+    // ---- Antigravity and Copilot (carry.rs) -------------------------------
+
+    /// What the two keep: the user's own files, and beside them what never
+    /// leaves the PC (each of those holds the word NEVER).
+    const OTHERS: [(&str, &str); 34] = [
+        (".codex/AGENTS.md", "c\n"),
+        (
+            ".codex/rules/default.rules",
+            "prefix_rule(pattern=[\"ls\"])\n",
+        ),
+        (".codex/skills/s/SKILL.md", "s\n"),
+        (".codex/skills/.system/i/SKILL.md", "NEVER\n"),
+        (
+            ".codex/agents/r.toml",
+            "name = \"r\"\nbearer_token = \"NEVER\"\n",
+        ),
+        (
+            ".codex/hooks.json",
+            "{\"hooks\": {\"PostToolUse\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"C:/NEVER/chatqd.exe offer-hook --tool codex --root C:/NEVER\"}]}, {\"matcher\": \"Bash\", \"hooks\": [{\"type\": \"command\", \"command\": \"fmt.sh\", \"commandWindows\": \"fmt.cmd\"}]}]}}",
+        ),
+        (".codex/auth.json", "{\"NEVER\": 1}"),
+        (".codex/sessions/2026/r.jsonl", "NEVER\n"),
+        (".codex/version.json", "{\"NEVER\": 1}"),
+        (
+            ".copilot/settings.json",
+            "{\n  // mine\n  \"model\": \"m\",\n  \"extraKnownMarketplaces\": {\n    \"pub\": {\"source\": {\"source\": \"github\", \"repo\": \"o/r\"}},\n    \"dir\": {\"source\": {\"source\": \"directory\", \"path\": \"C:/NEVER\"}}\n  },\n  \"enabledPlugins\": {\"a@pub\": true, \"b@pub\": false}\n}\n",
+        ),
+        (
+            ".copilot/config.json",
+            "// managed\n{\"login\": \"NEVER\", \"installedPlugins\": [{\"name\": \"a\", \"marketplace\": \"pub\", \"version\": \"1\", \"enabled\": true}, {\"name\": \"b\", \"marketplace\": \"pub\", \"enabled\": true}, {\"name\": \"c\", \"marketplace\": \"dir\"}, {\"name\": \"direct\"}]}",
+        ),
+        (
+            ".copilot/mcp-config.json",
+            "{\"mcpServers\": {\"both\": {\"command\": \"theirs\"}, \"new\": {\"command\": \"n.exe\", \"env\": {\"MY_TOKEN\": \"NEVER\", \"A\": \"b\"}}}}",
+        ),
+        (".copilot/copilot-instructions.md", "Be brief.\n"),
+        (".copilot/skills/s/SKILL.md", "s\n"),
+        (".copilot/agents/x.agent.md", "x\n"),
+        (
+            ".copilot/hooks/mine.json",
+            "{\"version\": 1, \"hooks\": {\"stop\": [{\"type\": \"command\", \"powershell\": \"beep\"}]}}",
+        ),
+        (".copilot/hooks/chatq-live.json", "{\"NEVER\": 1}"),
+        (
+            ".copilot/providers.json",
+            "{\"providers\": [{\"apiKey\": \"NEVER\"}]}",
+        ),
+        (".copilot/permissions-config.json", "{\"NEVER\": 1}"),
+        (".copilot/mcp-oauth-config/t.json", "{\"NEVER\": 1}"),
+        (".copilot/session-state/i/events.jsonl", "NEVER\n"),
+        (".gemini/GEMINI.md", "g\n"),
+        (".gemini/oauth_creds.json", "{\"NEVER\": 1}"),
+        (
+            ".gemini/config/hooks.json",
+            "{\"chatq\": {\"Stop\": [{\"command\": \"NEVER\"}]}, \"lint\": {\"PostToolUse\": [{\"matcher\": \"edit\", \"hooks\": [{\"command\": \"lint.cmd\"}]}]}}",
+        ),
+        // Antigravity makes it empty
+        (".gemini/config/mcp_config.json", ""),
+        (".gemini/config/rules/r.md", "r\n"),
+        (".gemini/config/plugins/p/plugin.json", "{\"name\": \"p\"}"),
+        (
+            ".gemini/config/config.json",
+            "{\"plugins\": {\"p\": {\"enabled\": false}, \"NEVER\": {\"enabled\": false}}}",
+        ),
+        (
+            ".gemini/antigravity-cli/settings.json",
+            "{\"trustedWorkspaces\": [\"C:/NEVER\"], \"permissions\": {\"allow\": [\"command(<OLDHOME>/x.cmd)\"]}}",
+        ),
+        (".gemini/antigravity-cli/brain/i/t.md", "NEVER\n"),
+        (
+            ".gemini/antigravity/mcp_oauth_tokens.json",
+            "{\"NEVER\": 1}",
+        ),
+        (".agents/skills/g/SKILL.md", "g\n"),
+        (
+            "AppData/Roaming/Code/User/mcp.json",
+            "{\"inputs\": [{\"id\": \"k\"}], \"servers\": {\"v\": {\"command\": \"v.exe\", \"env\": {\"KEY\": \"${input:k}\"}}}}",
+        ),
+        ("AppData/Roaming/Code/User/prompts/i.instructions.md", "i\n"),
+    ];
+
+    #[test]
+    fn the_other_ais_come_over_without_logins_state_or_keys() {
+        let p = pair("others", &OTHERS);
+        let tools = Fake::new(&["copilot"]).reply(
+            "copilot",
+            Ran {
+                code: Some(1),
+                stderr: "Failed to add marketplace: Marketplace \"pub\" already registered".into(),
+                ..Ran::default()
+            },
+        );
+        let r = go(&p.new, &tools, &p.zip, &[]);
+        assert_eq!(r.outcome["outcome"], "imported", "{}", r.outcome);
+        let now = tree(&p.new.home);
+        let others: Vec<&str> = now
+            .keys()
+            .map(String::as_str)
+            .filter(|k| {
+                [".codex/", ".copilot/", ".gemini/", ".agents/"]
+                    .iter()
+                    .any(|d| k.starts_with(d))
+                    || k.contains("mcp.json")
+                    || k.contains("prompts/")
+            })
+            .collect();
+        assert_eq!(
+            others,
+            [
+                ".agents/skills/g/SKILL.md",
+                ".codex/AGENTS.md",
+                ".codex/agents/r.toml",
+                ".codex/config.toml",
+                ".codex/hooks.json",
+                ".codex/rules/default.rules",
+                ".codex/skills/s/SKILL.md",
+                ".copilot/agents/x.agent.md",
+                ".copilot/copilot-instructions.md",
+                ".copilot/hooks/mine.json",
+                ".copilot/mcp-config.json",
+                ".copilot/settings.json",
+                ".copilot/skills/s/SKILL.md",
+                ".gemini/GEMINI.md",
+                ".gemini/antigravity-cli/settings.json",
+                ".gemini/config/hooks.json",
+                ".gemini/config/plugins/p/plugin.json",
+                ".gemini/config/rules/r.md",
+                "AppData/Roaming/Code/User/mcp.json",
+                "AppData/Roaming/Code/User/prompts/i.instructions.md",
+            ]
+        );
+        for (name, text) in &now {
+            assert!(!text.contains("NEVER"), "{name}: {text}");
+        }
+        assert!(now["AppData/Roaming/Code/User/mcp.json"].contains("${input:k}"));
+        // the old home in a rule is this one's
+        let new_home = p.new.home.to_string_lossy().replace('\\', "/");
+        assert!(
+            now[".gemini/antigravity-cli/settings.json"]
+                .contains(&format!("command({new_home}/x.cmd)"))
+        );
+
+        // Copilot's own CLI adds what it had, and the one that was off is off
+        assert_eq!(
+            cmd_lines(&tools),
+            [
+                "copilot plugin marketplace add o/r",
+                "copilot plugin install a@pub",
+                "copilot plugin install b@pub",
+                "copilot plugin disable b@pub",
+            ]
+        );
+        let ids: Vec<&str> = r.plan["installs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|i| i["id"].as_str())
+            .filter(|i| i.starts_with('c'))
+            .collect();
+        assert_eq!(ids, ["cma:pub", "cpl:a@pub", "cpl:b@pub"]);
+
+        // the plan names what they run, and the to-do what to set again
+        let hooks: Vec<&str> = r.plan["hooks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|h| h["command"].as_str())
+            .collect();
+        assert_eq!(hooks.len(), 3, "{hooks:?}");
+        for want in ["beep", "lint.cmd", "fmt.cmd"] {
+            assert!(hooks.contains(&want), "{want}: {hooks:?}");
+        }
+        let todo = r.outcome["todo"].to_string();
+        for want in [
+            "Antigravity, Copilot",
+            "/hooks in Codex",
+            "mcpServers.new.env.MY_TOKEN",
+            "plugins.p.enabled = false",
+            "trustedWorkspaces",
+        ] {
+            assert!(todo.contains(want), "{want}: {todo}");
+        }
+        assert!(!todo.contains("plugins.NEVER"), "{todo}");
+
+        // the second time there is nothing to add
+        put(
+            &p.new.home,
+            ".copilot/config.json",
+            "{\"installedPlugins\": [{\"name\": \"a\", \"marketplace\": \"pub\"}, {\"name\": \"b\", \"marketplace\": \"pub\"}]}",
+        );
+        let again = Fake::new(&["copilot"]);
+        go(&p.new, &again, &p.zip, &[]);
+        assert!(again.lines().is_empty(), "{:?}", again.lines());
+    }
+
+    #[test]
+    fn this_pcs_servers_hooks_and_trust_stay_and_undo_puts_the_files_back() {
+        let p = pair("others-merge", &OTHERS);
+        let here = [
+            (
+                ".copilot/mcp-config.json",
+                "{\"mcpServers\": {\"both\": {\"command\": \"mine\", \"env\": {\"K_TOKEN\": \"t\"}}}}",
+            ),
+            (".copilot/hooks/chatq-live.json", "{\"own\": 1}"),
+            (
+                ".codex/hooks.json",
+                "{\"hooks\": {\"PostToolUse\": [{\"hooks\": [{\"command\": \"C:/here/chatqd.exe offer-hook --tool codex --root C:/here\"}]}]}}",
+            ),
+            (
+                ".gemini/config/hooks.json",
+                "{\"chatq\": {\"Stop\": [{\"command\": \"here.exe\"}]}}",
+            ),
+            (
+                ".gemini/antigravity-cli/settings.json",
+                "{\"trustedWorkspaces\": [\"D:/w\"]}",
+            ),
+            (".gemini/GEMINI.md", "old\n"),
+        ];
+        for (rel, text) in here {
+            put(&p.new.home, rel, text);
+        }
+        let before = tree(&p.new.home);
+        let r = go(&p.new, &nothing(), &p.zip, &[]);
+        assert_eq!(r.outcome["outcome"], "imported", "{}", r.outcome);
+        assert!(r.outcome["notes"].to_string().contains("copilot was not"));
+        let action = |end: &str| {
+            r.plan["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| f["target"].as_str().unwrap().ends_with(end))
+                .unwrap()["action"]
+                .clone()
+        };
+        assert_eq!(action("mcp-config.json"), "merge");
+        assert_eq!(action("GEMINI.md"), "replace");
+        let now = |rel: &str| -> Value {
+            serde_json::from_slice(&fs::read(p.new.home.join(rel)).unwrap()).unwrap()
+        };
+        assert_eq!(
+            now(".copilot/mcp-config.json")["mcpServers"],
+            json!({"both": {"command": "mine", "env": {"K_TOKEN": "t"}},
+                   "new": {"command": "n.exe", "env": {"A": "b"}}})
+        );
+        assert_eq!(now(".copilot/hooks/chatq-live.json"), json!({"own": 1}));
+        let codex = now(".codex/hooks.json")["hooks"]["PostToolUse"].to_string();
+        assert!(
+            codex.contains("fmt.cmd") && codex.contains("C:/here/chatqd.exe"),
+            "{codex}"
+        );
+        let hooks = now(".gemini/config/hooks.json");
+        assert_eq!(hooks["chatq"]["Stop"][0]["command"], "here.exe");
+        assert!(hooks["lint"].is_object());
+        let cli = now(".gemini/antigravity-cli/settings.json");
+        assert_eq!(cli["trustedWorkspaces"], json!(["D:/w"]));
+        assert!(cli["permissions"].is_object());
+
+        let undo = |mode: Mode| {
+            let st = Stamp {
+                made: "2026-12-12T08:00:00Z".into(),
+                unix: 1_797_062_400,
+                machine: "NEWPC".into(),
+            };
+            let mut c = Collect::default();
+            super::super::backups::undo(&p.new, &Table(vec![]), &st, None, mode, &mut c);
+            c.outcome().unwrap().clone()
+        };
+        let id = undo(Mode::Plan)["planId"].as_str().unwrap().to_string();
+        assert_eq!(undo(Mode::Run(&id))["outcome"], "undone");
+        assert_eq!(tree(&p.new.home), before);
     }
 
     #[test]

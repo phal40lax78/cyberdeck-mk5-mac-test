@@ -159,7 +159,8 @@ window. If the skin has no line for that event, nothing is said. The three
 token events (`tokfirst tokheavy tokday`) say the token sums as the host
 last wrote them (`header.tokens`); with none, a line that names a figure is
 out of the draw. `taskdone` and `taskfail` are about a VS Code task that
-ended so, or with none about the chat, with exit code 1.
+ended so, or with none about the chat, with exit code 1. A task that has
+failed more than once in a row gets the lines for that.
 
 ## Drive it headless
 

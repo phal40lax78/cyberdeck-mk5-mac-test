@@ -466,6 +466,39 @@ fn copilot_takes_the_chat_and_its_editing_session_only() {
 }
 
 #[test]
+fn copilot_takes_both_files_of_a_chat() {
+    let b = scratch("copilot-twin");
+    let chat = b.file("code/workspaceStorage/w/chatSessions/s1.jsonl", "{}");
+    let old = b.file("code/workspaceStorage/w/chatSessions/s1.json", "{}");
+    let other = b.file("code/workspaceStorage/w/chatSessions/s2.jsonl", "{}");
+    assert!(b.run(Ai::Copilot, "s1", &chat).gone);
+    assert!(!chat.exists() && !old.exists() && other.exists());
+}
+
+#[test]
+fn copilot_takes_a_chat_of_a_window_with_no_folder() {
+    let b = scratch("copilot-empty");
+    let at = "code/globalStorage/emptyWindowChatSessions";
+    let chat = b.file(&format!("{at}/s1.jsonl"), "{}");
+    let old = b.file(&format!("{at}/s1.json"), "{}");
+    let other = b.file(&format!("{at}/s2.jsonl"), "{}");
+    let edits = b.file(
+        "code/workspaceStorage/1767/chatEditingSessions/s1/state",
+        "x",
+    );
+    // the copy VS Code made as a folder was opened is a chat of its own
+    let copy = b.file("code/workspaceStorage/w/chatSessions/s1.jsonl", "{}");
+    let copys = b.file("code/workspaceStorage/w/chatEditingSessions/s1/state", "x");
+    let state = b.file("code/globalStorage/state.vscdb", "x");
+    let got = b.run(Ai::Copilot, "s1", &chat);
+    assert!(got.gone && got.notes.is_empty(), "{got:?}");
+    assert!(!chat.exists() && !old.exists() && !edits.exists());
+    assert!(other.exists() && copy.exists() && copys.exists() && state.exists());
+    // nothing else of globalStorage is a chat
+    assert!(!b.run(Ai::Copilot, "state", &state).gone && state.exists());
+}
+
+#[test]
 fn a_chat_outside_its_ais_folder_is_kept() {
     let b = scratch("outside");
     let stray = b.file("elsewhere/workspaceStorage/w/chatSessions/s1.json", "{}");

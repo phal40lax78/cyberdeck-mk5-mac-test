@@ -1034,11 +1034,16 @@ impl Engine {
                 .max_by_key(|r| r.since.unwrap_or(0))
         };
         let lead = c.or_else(|| latest(true)).or_else(|| latest(false));
-        let u =
-            p.ev.usage
-                .as_ref()
-                .or_else(|| look.usage.iter().find(|u| u.limited))
-                .or_else(|| look.usage.first());
+        // about a chat, its own provider's window: another's limit is not
+        // what cut it off
+        let u = p.ev.usage.as_ref().or_else(|| match c {
+            Some(r) => look.usage_of(&r.provider),
+            None => look
+                .usage
+                .iter()
+                .find(|u| u.limited)
+                .or_else(|| look.usage.first()),
+        });
         let mut v = BTreeMap::new();
         v.insert(
             "project",
@@ -1055,17 +1060,25 @@ impl Engine {
         }
         let active =
             c.filter(|r| r.working() || r.status == "waiting" || r.status == "needs-input");
-        let minutes = p.ev.minutes.unwrap_or_else(|| {
-            let from = active.and_then(|r| r.since).unwrap_or(self.start);
-            ((n - from) / MIN).max(1)
-        });
-        v.insert("minutes", minutes.to_string());
+        // with no chat, the session's; a chat whose start is not known has
+        // none, and the line that names them is out of the draw
+        let from = match c {
+            Some(_) => active.and_then(|r| r.since),
+            None => Some(self.start),
+        };
+        let minutes = p.ev.minutes.or(from.map(|f| ((n - f) / MIN).max(1)));
+        if let Some(m) = minutes {
+            v.insert("minutes", m.to_string());
+        }
         let hours = p
             .ev
             .hours
             .unwrap_or_else(|| (((n - look.last_work) as f64 / H as f64).round() as i64).max(1));
         v.insert("hours", hours.to_string());
-        v.insert("percent", u.map_or(0, |u| u.percent).to_string());
+        if let Some(u) = u {
+            v.insert("percent", u.percent.to_string());
+            v.insert("window", u.window.clone());
+        }
         let provider = u.map(|u| u.provider.clone()).or_else(|| {
             c.map(|r| r.provider.clone())
                 .filter(|p| !p.is_empty())
@@ -1077,11 +1090,12 @@ impl Engine {
                 })
         });
         v.insert("provider", provider.unwrap_or_else(|| "Claude".into()));
-        v.insert("window", u.map_or("5h".into(), |u| u.window.clone()));
         let reset = c
             .and_then(|r| r.resets_at)
             .or_else(|| u.and_then(|u| u.resets_at));
-        v.insert("reset_time", reset.map_or("--:--".into(), |r| at.hhmm(r)));
+        if let Some(r) = reset {
+            v.insert("reset_time", at.hhmm(r));
+        }
         v.insert("time", at.hhmm(n));
         let count = if p.ev.count > 1 {
             i64::from(p.ev.count)
@@ -1153,11 +1167,19 @@ impl Engine {
             let re = MORN.get_or_init(|| Regex::new(r"(?i)morning").unwrap());
             src.retain(|t| !re.is_match(t));
         }
-        let vals = self.slots(p, look, at);
-        let filled: Vec<(String, String)> = src
-            .iter()
-            .filter_map(|t| fill(t, &vals).map(|f| (t.clone(), f)))
-            .collect();
+        let mut vals = self.slots(p, look, at);
+        let all = |vals: &BTreeMap<_, _>| -> Vec<(String, String)> {
+            src.iter()
+                .filter_map(|t| fill(t, vals).map(|f| (t.clone(), f)))
+                .collect()
+        };
+        let mut filled = all(&vals);
+        // the news is said even so: a pool that names the reset in every line,
+        // with no reset known
+        if filled.is_empty() {
+            vals.entry("reset_time").or_insert_with(|| "--:--".into());
+            filled = all(&vals);
+        }
         let fits = |f: &String| f.chars().count() + 5 <= words.max;
         let mut cand: Vec<&(String, String)> = filled.iter().filter(|(_, f)| fits(f)).collect();
         if cand.is_empty() {
@@ -1760,6 +1782,105 @@ mod tests {
         assert_eq!(said(both.clone(), 1), "proj restarted.");
         assert_eq!(said(both, 3), "3 restarted.");
         assert_eq!(said(json!([crash]), 1), "proj crashed.");
+    }
+
+    /// A line says no fact the look has not: minutes and a reset not known,
+    /// or another provider's window, are out of the draw. A cut whose every
+    /// line names the reset is still said, `--:--` in its place.
+    #[test]
+    fn a_line_with_a_fact_not_known_is_out_of_the_draw() {
+        let chat = |provider: &str| Row {
+            key: "s:1".into(),
+            title: "Fix it".into(),
+            provider: provider.into(),
+            status: "cutoff".into(),
+            ..Row::default()
+        };
+        // the other provider's window is at its limit, with a reset
+        let look = Look {
+            usage: vec![Usage {
+                provider: "Claude".into(),
+                window: "5h".into(),
+                percent: 100,
+                limited: true,
+                resets_at: Some(NOON + H),
+            }],
+            ..Look::default()
+        };
+        let said = |id: &'static str, pool: Value, chat: Row| {
+            let b = json!({ "events": [{ "id": id, "pri": "P1", "killer": pool }] });
+            let sec = BTreeMap::new();
+            let ph = Phrases::default();
+            let words = Words {
+                bank: &b,
+                max: 95,
+                sections: &sec,
+                phrases: &ph,
+            };
+            let mut e = Engine::new(State::default(), 1, NOON - H);
+            let ev = Ev {
+                id,
+                count: 1,
+                chat: Some(chat),
+                ..Ev::default()
+            };
+            e.emit(ev, &words, &at(NOON));
+            e.pump(&look, &words, None, &at(NOON)).map(|l| l.text)
+        };
+        let took = "{chat} took {minutes} min.";
+        assert_eq!(said("done", json!([took]), chat("codex")), None);
+        let both = json!([took, "{chat} finished."]);
+        assert_eq!(
+            said("done", both, chat("codex")).unwrap(),
+            "Fix it finished."
+        );
+        let back = "{provider}: back at {reset_time}.";
+        let both = json!([back, "{provider} cut {chat} off."]);
+        assert_eq!(
+            said("cut", both.clone(), chat("codex")).unwrap(),
+            "Codex cut Fix it off."
+        );
+        assert_eq!(
+            said("cut", json!([back]), chat("codex")).unwrap(),
+            "Codex: back at --:--."
+        );
+        assert_eq!(
+            said("cut", json!([back]), chat("claude")).unwrap(),
+            "Claude: back at 13:00."
+        );
+    }
+
+    /// Sparky on a task that fails time after time: the first from the plain
+    /// pool, the next said too, with how often.
+    #[test]
+    fn sparky_counts_a_task_that_fails_again() {
+        let b: Value =
+            serde_json::from_str(include_str!("../../../skins/default/lines.json")).unwrap();
+        let sec = BTreeMap::new();
+        let ph = Phrases::default();
+        let words = Words {
+            bank: &b,
+            max: 95,
+            sections: &sec,
+            phrases: &ph,
+        };
+        let mut e = Engine::new(State::default(), 1, NOON);
+        e.st.next_talk = i64::MAX;
+        for fails in [0, 2, 3, 4, 5] {
+            let now = at(NOON + fails * 10 * MIN);
+            let task = Row {
+                key: format!("t:7:{fails}"),
+                title: "Build".into(),
+                fails,
+                ..Row::default()
+            };
+            e.emit(crate::events::task_ended(&task, 3), &words, &now);
+            let l = e.pump(&Look::default(), &words, None, &now).unwrap().text;
+            assert!(l.contains("Build"), "{l}");
+            let told = l.contains(&format!("{fails} in a row"));
+            assert_eq!(told, fails > 1, "{l}");
+            e.ended(&now);
+        }
     }
 
     /// Muted: a P1 held, the rest dropped, nothing said; unmuted, what was

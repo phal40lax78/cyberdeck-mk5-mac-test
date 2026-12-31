@@ -48,13 +48,14 @@ use serde_json::{Value, json};
 use super::bend::{self, Bent};
 use super::{
     App, BAR, DONE, FLAT, GAUGE, LOAD, LOG, PANEL, QUESTS, SAY, banner, cue, dialog, picklog,
-    pointer, rect_of, with_app,
+    pointer, rect_of, sounds, with_app,
 };
 use crate::art::P;
 use crate::banner::Kind;
 use crate::hud::{self, Colours, Motion, Picker, Reply};
 use crate::model::{self, Rect, eq, s};
 use crate::scene::{self, Prim};
+use crate::sound::Slot;
 use crate::{
     bars, brief, card, clock, controls, events, fade, flatlined, look, panel, skin, snapshot, ui,
     visor, win32,
@@ -252,6 +253,7 @@ impl App {
         if self.fx.is_some() || self.loading_at.is_some() {
             return;
         }
+        self.sound(Slot::Boot);
         self.motion = win32::animations_on();
         self.boot_at = self.motion.then(ui::epoch_ms);
         self.seen_primed = false;
@@ -344,6 +346,11 @@ impl App {
                 title = model::quest_title(row);
             }
             self.banner = Some((kind, key, title, now));
+            self.sound(match kind {
+                Kind::New => Slot::QuestNew,
+                Kind::Done => Slot::Complete,
+                Kind::Failed => Slot::QuestFailed,
+            });
         }
     }
 
@@ -386,6 +393,7 @@ impl App {
             hover: None,
             press: None,
         });
+        self.sound(Slot::Flatlined);
     }
 
     /// A quest new to the list: its NEW QUEST banner at the screen's left
@@ -1124,7 +1132,7 @@ impl App {
 
     /// What the box says now: a scene's box, else the talk's (dialog.rs),
     /// else the skin's line, else the host's said, else a permission request,
-    /// else the ask.
+    /// else the ask, else whether to keep the sounds (sounds.rs).
     pub(super) fn say_content(&mut self, now: i64) -> Option<Content> {
         if let Some(c) = self.scene_content(now) {
             return Some(c);
@@ -1184,7 +1192,7 @@ impl App {
             .filter(|a| model::n(a, "count") > 0)
         else {
             self.say.answered = None;
-            return None;
+            return self.sounds_content(now);
         };
         let notice = model::ask_notice(ask, now, &clock::local_wall);
         let text = s(&notice, "text").lines().next().unwrap_or("").to_string();
@@ -1607,6 +1615,7 @@ impl App {
         let Some(r) = c.replies.get(i) else {
             return;
         };
+        self.sound(Slot::Press);
         if c.key.starts_with(dialog::KEY) {
             self.talk_pick(r.id.parse().ok());
             return;
@@ -1617,6 +1626,13 @@ impl App {
             self.say.cut();
             self.say_wake();
             self.queue_open(Some(&format!("job:{}", c.keys)));
+            self.layout(self.pos[PANEL]);
+            return;
+        }
+        if c.key == sounds::KEY {
+            self.say.cut();
+            self.say_wake();
+            self.sounds_answer(i == 0);
             self.layout(self.pos[PANEL]);
             return;
         }
@@ -2020,7 +2036,11 @@ mod tests {
         assert!(a.cue_line(SCENE_SAY, now));
         let c = a.say_content(now);
         a.set_say(c);
+        a.shown = true;
+        a.say_pick(7);
+        assert!(super::super::heard(&mut a).is_empty(), "no such reply");
         a.say_pick(1);
+        assert_eq!(super::super::heard(&mut a), ["press"]);
         assert_eq!(sent(&a), ["scene wait"]);
         assert!(!a.data.join("overlay-cmd").exists(), "not the host's");
         assert!(a.say.now.is_none());

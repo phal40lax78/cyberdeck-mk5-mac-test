@@ -24,6 +24,8 @@
 //
 // Skills are not switched: see [parse].
 //
+// The switches of the other AIs are a child's: switches/others.rs.
+//
 // Export carries the two off-files (`chat-manager/hooks-off.json`,
 // `chat-manager/mcp-off.json`) and Import merges them into this PC's by entry,
 // this PC's kept ([export_off], [merge_off]). User scope only: a project's
@@ -36,6 +38,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use super::ai::Ai;
 use super::backups::{self, Backup, State, Was};
 use super::export::{Mode, Stamp};
 use super::import::{clear_read_only, link_in_way, set_read_only};
@@ -44,6 +47,8 @@ use super::{merge, secrets};
 use crate::maint::env::Env;
 use crate::maint::out::{self, Sink};
 use crate::maint::run::{Cmd, Ran, Runner};
+
+mod others;
 
 /// The off-files' `format`.
 pub const FORMAT: u64 = 1;
@@ -349,6 +354,8 @@ enum Op {
         key: Option<String>,
         value: Value,
     },
+    /// another value in place of the one there
+    Set(Vec<Seg>, Value),
 }
 
 fn value_at_mut<'a>(v: &'a mut Value, trail: &[Seg]) -> Option<&'a mut Value> {
@@ -383,6 +390,7 @@ fn apply_value(v: &mut Value, op: &Op) -> Option<()> {
             (None, Value::Array(a)) => a.push(value.clone()),
             _ => return None,
         },
+        Op::Set(trail, value) => *value_at_mut(v, trail)? = value.clone(),
     }
     Some(())
 }
@@ -446,6 +454,10 @@ fn child_text(key: Option<&str>, value: &Value, indent: &str, multi: bool, nl: &
 fn edit_text(text: &str, op: &Op) -> Option<String> {
     let root = jsonc::parse(text)?;
     let edit = match op {
+        Op::Set(trail, value) => {
+            let n = node_at(&root, trail)?;
+            (n.start, n.end, value.to_string())
+        }
         Op::Remove(trail) => {
             let (last, parent) = trail.split_last()?;
             let p = node_at(&root, parent)?;
@@ -740,6 +752,10 @@ enum Act {
         settings: Option<Put>,
         off: Put,
     },
+    /// another AI's own program, and the edit of a settings file of its
+    /// (switches/others.rs)
+    Run(Ai, Cmd),
+    Edit(Put),
 }
 
 struct Planned {
@@ -1160,6 +1176,9 @@ fn plan_hook(env: &Env, stamp: &Stamp, name: &str, on: bool) -> Result<Planned, 
 }
 
 fn plan_of(env: &Env, runner: &dyn Runner, stamp: &Stamp, want: &Want) -> Result<Planned, String> {
+    if others::is(want.kind) {
+        return others::plan_of(env, runner, stamp, want);
+    }
     match parse(want.kind)? {
         "plugin" => plan_plugin(runner, want.name, want.on),
         "mcp" => plan_mcp(env, runner, want.name, want.on),
@@ -1192,7 +1211,7 @@ fn plan_json(p: &Planned, id: &str) -> Value {
         "scope": "user",
         "rows": p.rows,
         "writes": writes,
-        "say": SAY,
+        "say": if others::is(p.kind) { others::SAY } else { SAY },
     })
 }
 
@@ -1271,6 +1290,8 @@ fn not_switched(p: &Planned, why: &str) -> Value {
 fn run(env: &Env, runner: &dyn Runner, stamp: &Stamp, p: &Planned) -> Value {
     match &p.act {
         Act::Nothing(why) => switched(p, false, why),
+        Act::Run(ai, cmd) => others::run_cmd(env, runner, p, *ai, cmd),
+        Act::Edit(put) => others::run_edit(env, stamp, p, put),
         Act::Plugin(cmd) => match claude(runner, cmd) {
             Ok(()) => switched(p, true, SAY),
             Err(e) => not_switched(p, &e),

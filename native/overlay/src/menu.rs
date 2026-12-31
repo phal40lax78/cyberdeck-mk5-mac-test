@@ -570,7 +570,6 @@ mod tests {
         let items = crate::trayicon::menu_spec(&crate::trayicon::MenuIn {
             tray: true,
             queue_up: false,
-            ask: None,
             scene_on: false,
             version: "0.11.32",
             hotkey_text: "Ctrl+Alt+Shift+O",

@@ -40,6 +40,8 @@ pub(crate) enum Key {
     PanelLines,
     HudSize,
     CharSize,
+    Sounds,
+    Volume,
 }
 
 /// A setting's value: the kind each key reads and sends is in SPECS.
@@ -171,9 +173,9 @@ impl Spec {
     pub(crate) fn val(&self, id: &str) -> Val {
         match self.key {
             Key::Theme | Key::Auto | Key::Animations => Val::Text(id.into()),
-            Key::Crash | Key::PanelLines => Val::Flag(id == "on"),
+            Key::Crash | Key::PanelLines | Key::Sounds => Val::Flag(id == "on"),
             Key::Opacity => Val::Num(id.parse().unwrap_or(94.0) / 100.0),
-            Key::Recent | Key::MaxRows | Key::HudSize | Key::CharSize => {
+            Key::Recent | Key::MaxRows | Key::HudSize | Key::CharSize | Key::Volume => {
                 Val::Int(id.parse().unwrap_or(0))
             }
         }
@@ -241,6 +243,14 @@ fn read_size(c: &Value, name: &str) -> Val {
     Val::Int(if HUD_SIZES.contains(&v) { v } else { 150 })
 }
 
+/// `soundVolume` is 50 where the config has none, and stays in 5 to 100.
+fn read_volume(c: &Value) -> Val {
+    Val::Int(match n(c, "soundVolume") {
+        0 => 50,
+        v => v.clamp(5, 100),
+    })
+}
+
 /// The cut-off pick's verb: `on` is Continue.
 fn auto_verb(v: &Val) -> String {
     match v.text() {
@@ -251,7 +261,7 @@ fn auto_verb(v: &Val) -> String {
     .into()
 }
 
-pub(crate) static SPECS: [Spec; 10] = [
+pub(crate) static SPECS: [Spec; 12] = [
     Spec {
         key: Key::Theme,
         read: read_theme,
@@ -322,6 +332,23 @@ pub(crate) static SPECS: [Spec; 10] = [
         agrees: |c, v| n(c, "characterSize") == v.int(),
         verb: |v| format!("config characterSize {}", v.int()),
         choices: SIZES,
+    },
+    // on until `off`: `ask` plays them, the character's question not answered
+    // yet (app/sounds.rs), and is not the config saying `on`
+    Spec {
+        key: Key::Sounds,
+        read: |c| Val::Flag(s(c, "sounds") != "off"),
+        agrees: |c, v| s(c, "sounds") == if v.flag() { "on" } else { "off" },
+        verb: |v| format!("config sounds {}", if v.flag() { "on" } else { "off" }),
+        choices: ON_OFF,
+    },
+    // its stops are the Settings window's alone (settings/prefs.rs offered)
+    Spec {
+        key: Key::Volume,
+        read: read_volume,
+        agrees: |c, v| n(c, "soundVolume") == v.int(),
+        verb: |v| format!("config soundVolume {}", v.int()),
+        choices: &[],
     },
 ];
 
@@ -605,6 +632,29 @@ mod tests {
         );
         assert_eq!(v(Key::HudSize, Val::Int(100)), "config hudSize 100");
         assert_eq!(v(Key::CharSize, Val::Int(200)), "config characterSize 200");
+        assert_eq!(v(Key::Sounds, Val::Flag(true)), "config sounds on");
+        assert_eq!(v(Key::Sounds, Val::Flag(false)), "config sounds off");
+        assert_eq!(v(Key::Volume, Val::Int(35)), "config soundVolume 35");
+    }
+
+    /// The sounds are on until turned off, `ask` too, which a held `on`
+    /// outlasts; the volume stays in its range.
+    #[test]
+    fn the_sounds_are_on_until_off_and_the_volume_in_its_range() {
+        let none = Holds::default();
+        for (c, on, volume) in [
+            (Value::Null, true, 50),
+            (json!({"sounds": "ask", "soundVolume": 70}), true, 70),
+            (json!({"sounds": "on", "soundVolume": 2}), true, 5),
+            (json!({"sounds": "off", "soundVolume": 400}), false, 100),
+        ] {
+            assert_eq!(none.get(Key::Sounds, &c).flag(), on, "{c}");
+            assert_eq!(none.get(Key::Volume, &c).int(), volume, "{c}");
+        }
+        let agrees = |c: Value, v| (spec(Key::Sounds).agrees)(&c, &Val::Flag(v));
+        assert!(!agrees(json!({"sounds": "ask"}), true));
+        assert!(agrees(json!({"sounds": "on"}), true));
+        assert!(agrees(json!({"sounds": "off"}), false));
     }
 
     /// A held value shows over the config; one sent lets go when the config

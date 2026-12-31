@@ -3221,6 +3221,22 @@ mod tests {
         golden_of("panel-tasks-light", &s, |i| i.look = look("light"));
     }
 
+    /// Tasks that ended, failed and passed: the unread dot on both.
+    #[test]
+    fn golden_panel_tasks_ended() {
+        let ended = |key: &str, status: &str, code: i64| {
+            json!({ "key": key, "kind": "task", "status": status, "exitCode": code,
+                "unread": true, "since": NOW - 95_000, "cwd": "C:/w/web" })
+        };
+        let s = snap(vec![
+            ended("t:7:1", "cutoff", 3),
+            chat_in("a", "busy", "C:/w/web"),
+            ended("t:7:2", "idle", 0),
+        ]);
+        golden_of("panel-tasks-ended-dark", &s, |_| {});
+        golden_of("panel-tasks-ended-light", &s, |i| i.look = look("light"));
+    }
+
     /// Two folders and a window with no chat: a divider over each group,
     /// the one with the chat that waits first, the empty one last.
     #[test]

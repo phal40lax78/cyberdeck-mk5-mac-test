@@ -1,7 +1,7 @@
 // The Settings window (docs/settings-window-spec.md 2.1, 2.7), Slint's own
 // elements as the console's are: the sidebar at the left, and at the right
 // the page's heading, the tabs of its group, its rows in a Flickable and a
-// footer with the status line, the page's main button and Close. The rows are
+// footer with the status line and the page's main button. The rows are
 // generic (maint/pages.rs makes them): a line of text, a heading, one that
 // folds, a tick, a radio, a field, a button, a dropdown, a slider, a table's
 // row. The phone
@@ -44,7 +44,7 @@ slint::slint! {
         // the group's pages, none for a top-level page
         in property <[PageItem]> tabs;
         in property <[Line]> lines;
-        // the page's main buttons, beside Close: the last one is filled
+        // the page's main buttons, in the footer: the last one is filled
         in property <[Line]> mains;
         in property <string> status;
         // a counted step the status line says: its words, and its percent (-1
@@ -58,7 +58,6 @@ slint::slint! {
         callback tab-step(string);
         // Esc, Ctrl+S, Ctrl+Tab (next) and Ctrl+Shift+Tab (prev)
         callback key(string);
-        callback close-asked();
         callback press(string);
         callback tick(string, bool);
         callback edited(string, string);
@@ -272,8 +271,8 @@ slint::slint! {
                         inner := VerticalLayout {
                             padding-left: 18px;
                             padding-right: 14px;
-                            // the unsaved bar: it takes the place of Save and
-                            // Close while it shows (Ctrl+S and Esc work as ever)
+                            // the unsaved bar: it takes the place of Save while
+                            // it shows (Ctrl+S and Esc work as ever)
                             if foot.bar : Rectangle {
                                 height: foot.note-row ? 46px : 52px;
                                 VerticalLayout {
@@ -412,14 +411,6 @@ slint::slint! {
                                             enabled: m.enabled;
                                             clicked => { root.press(m.id); }
                                         }
-                                    }
-                                }
-                                if !(PhoneUi.shown && PhoneUi.bar-shown) : VerticalLayout {
-                                    alignment: center;
-                                    Button {
-                                        label: "Close";
-                                        tip: PhoneUi.shown ? "Esc. Asks first when something is not saved." : "";
-                                        clicked => { root.close-asked(); }
                                     }
                                 }
                             }
@@ -802,7 +793,7 @@ mod tests {
         let mut paths = vec![icons.get_refresh()];
         for name in [
             "bin", "close", "edit", "export", "folder", "get", "info", "open", "pair", "plus",
-            "search", "send", "undo", "arrow", "box", "cut", "done", "shield",
+            "search", "send", "undo", "arrow", "box", "cut", "done", "shield", "run",
         ] {
             let path = icons.invoke_named(name.into());
             assert!(!paths.contains(&path), "{name}");
@@ -906,7 +897,7 @@ mod tests {
         let a = t.ui.global::<Pal>().get_accent();
         let accent = [a.red(), a.green(), a.blue()];
         // a column over the empty part of the tracks, right of the knobs, down
-        // to the foot, where the Close button is
+        // to the foot, where a page's main button is
         let foot = 600;
         let knob = (206..w)
             .filter(|&x| (0..foot).any(|y| at(x, y) == accent))
@@ -1254,7 +1245,7 @@ mod tests {
         t.click((left + right) / 2.0, y - 14.0);
         assert_eq!(t.said(), ["pick check"]);
         t.click(right + 40.0, y - 14.0);
-        assert_eq!(t.said(), ["pick history"]);
+        assert_eq!(t.said(), ["pick setup"]);
         for (key, word) in [
             (Key::LeftArrow, "up"),
             (Key::RightArrow, "down"),
@@ -1412,8 +1403,6 @@ mod tests {
         ui.on_page_pick(move |id| log(&s, format!("pick {id}")));
         let s = said.clone();
         ui.on_key(move |k| log(&s, format!("key {k}")));
-        let s = said.clone();
-        ui.on_close_asked(move || log(&s, "close".into()));
         let rows = ["general", "skin", "device"].map(|id| super::super::pages::Item {
             id: id.into(),
             label: id.into(),
@@ -1541,12 +1530,12 @@ mod tests {
     }
 
     /// At the smallest size the window can be dragged to, no row runs into
-    /// the page's right margin, the last row can be scrolled to, and Close is
-    /// there to press, with the longest status too.
+    /// the page's right margin, the last row can be scrolled to, and the
+    /// footer's main button is there to press, with the longest status too.
     #[test]
-    fn the_smallest_window_clips_no_row_and_no_close() {
+    fn the_smallest_window_clips_no_row_and_no_main_button() {
         use slint::platform::{PointerEventButton, WindowEvent};
-        use std::cell::Cell;
+        use std::cell::RefCell;
         const W: u32 = 640;
         const H: u32 = 420;
         let prefs = shown_prefs(false);
@@ -1580,11 +1569,15 @@ mod tests {
                 let sum = format!("SHA-256: {}", "ab".repeat(32));
                 rows.insert(1, row(Kind::Text, "", &sum));
             }
+            rows.retain(|r| !r.main);
+            let mut go = row(Kind::Button, "go", "Back up now");
+            go.main = true;
+            rows.push(go);
             put(&ui, &rows);
             ui.set_status(status.into());
-            let closes = Rc::new(Cell::new(0));
-            let c = closes.clone();
-            ui.on_close_asked(move || c.set(c.get() + 1));
+            let heard: Rc<RefCell<Vec<String>>> = Rc::default();
+            let h = heard.clone();
+            ui.on_press(move |id| h.borrow_mut().push(id.to_string()));
             // the first picture lays the page out
             let _ = scene::golden::render(&ui, &win, W, H);
             let rgb = scene::golden::render(&ui, &win, W, H);
@@ -1633,7 +1626,7 @@ mod tests {
                     WindowEvent::PointerReleased { position, button }
                 });
             }
-            assert_eq!(closes.get(), 1, "{page:?}: Close");
+            assert_eq!(*heard.borrow(), ["go"], "{page:?}: the main button");
         }
     }
 
@@ -1797,7 +1790,8 @@ mod tests {
     }
 
     /// The answer to Export pack on the default is the longest the status
-    /// line gets: it wraps, all of it, and the footer grows to hold it.
+    /// line gets: it wraps, all of it. One longer still, and the footer grows
+    /// to hold it.
     #[test]
     fn golden_settings_skin_said_dark() {
         let mut prefs = shown_prefs(false);
@@ -1822,7 +1816,9 @@ mod tests {
             &prefs,
             false,
         );
-        // three lines do not fit the row's own 44 px
+        // its two lines fit the row's own 44 px; more do not
+        assert_eq!(ui.get_foot_h(), 44.0);
+        ui.set_status(prefs.status.repeat(2).into());
         assert!(ui.get_foot_h() > 44.0, "{}", ui.get_foot_h());
         ui.set_status("Saved.".into());
         assert_eq!(ui.get_foot_h(), 44.0);
@@ -1862,7 +1858,7 @@ mod tests {
     #[test]
     fn golden_settings_setup_sections_dark() {
         let mut st = state_on("golden-setup", PageId::Setup);
-        st.status = "Reading Claude Code's setup...".into();
+        st.status = "Reading the setup...".into();
         golden("golden_settings_setup_sections_dark", true, &st);
     }
 
@@ -2080,7 +2076,7 @@ mod tests {
         off["switch"] = json!({"kind": "plugin", "name": "lint@market", "on": false});
         st.on_event(&Event {
             tag: Tag::SetupView,
-            line: json!({"outcome": "view", "section": "plugins", "project": null,
+            line: json!({"outcome": "view", "ai": "claude", "section": "plugins", "project": null,
             "header": [], "notes": [], "rows": [
                 row("chatq-ask@chatq", "enabled; installed 1.2.0", "user", "in effect"),
                 off,
@@ -2100,6 +2096,60 @@ mod tests {
             "",
             false,
         );
+    }
+
+    /// Another AI's section: Codex picked in the first dropdown, a tick on a
+    /// server its config can turn off, none on one a project brings.
+    #[test]
+    fn golden_settings_setup_codex_light() {
+        use crate::maint::work::{Event, Tag};
+        use serde_json::json;
+        let mut st = state_on("golden-setup-codex", PageId::Setup);
+        st.press("su-sec:mcp");
+        st.press("su-ai:codex");
+        let config = r"C:\Users\me\.codex\config.toml";
+        let row = |name: &str, detail: &str, on: bool| {
+            json!({"name": name, "detail": detail, "scope": "user", "from": config, "note": "",
+                   "state": if on { "in effect" } else { "off" },
+                   "switch": {"kind": "codex:mcp", "name": name, "on": on}})
+        };
+        st.on_event(&Event {
+            tag: Tag::SetupView,
+            line: json!({"outcome": "view", "ai": "codex", "section": "mcp", "project": null,
+            "header": [], "notes": [], "rows": [
+                row("docs", "http; https://example.com/mcp", true),
+                row("browser", "stdio; npx browser-mcp", false),
+            ]}),
+        });
+        golden("golden_settings_setup_codex_light", false, &st);
+    }
+
+    /// A Codex plugin's details: the arrow back over them.
+    #[test]
+    fn golden_settings_setup_details_dark() {
+        use crate::maint::work::{Event, Tag};
+        use serde_json::json;
+        let mut st = state_on("golden-setup-details", PageId::Setup);
+        st.press("su-ai:codex");
+        st.on_event(&Event {
+            tag: Tag::SetupView,
+            line: json!({"outcome": "view", "ai": "codex", "section": "plugins", "project": null,
+            "header": [], "notes": [], "rows": [
+                {"name": "a@m", "detail": "enabled", "scope": "user", "from": "", "note": "",
+                 "state": "in effect", "folder": r"C:\a"},
+            ]}),
+        });
+        st.press(r"su-details:C:\a");
+        st.on_event(&Event {
+            tag: Tag::SetupDetails,
+            line: json!({"outcome": "details", "name": "a@m",
+                         "text": "a 1.0.0\nReviews pull requests.\nBy Ann\n\nSkills (2)\n  \
+                                  review: reads a change and says what is wrong with it\n  \
+                                  fix: fixes what a review found\n\nMCP servers (1)\n  \
+                                  hub: https://example.com/mcp"}),
+        });
+        assert!(st.rows().iter().any(|r| r.id == "su-back"));
+        golden("golden_settings_setup_details_dark", true, &st);
     }
 
     #[test]

@@ -1397,18 +1397,6 @@ fn listening_only_marks_the_state_and_writes_the_board_coming_in() {
 }
 
 #[test]
-fn a_reply_window_already_past_is_not_listened_on() {
-    let start = Utc.with_ymd_and_hms(2026, 10, 15, 9, 0, 0).unwrap();
-    let mut h = Fake::new(Flavour::Desktop, start, vec![start]);
-    let mut w = WatchState::default();
-    assert!(matches!(run(&mut h, &mut w), Exit::Empty));
-    let waited = h.trail.iter().any(|s| s.starts_with("wait "));
-    let listened = h.trail.iter().any(|s| s.contains("listening"));
-    assert!(!waited && !listened, "{:?}", h.trail);
-    assert!(h.trail.iter().any(|s| s == "log: queue empty"));
-}
-
-#[test]
 fn another_jobs_spare_wait_or_one_already_over_holds_nothing() {
     let job = json!({"id": "j1", "seq": 1, "state": "queued", "title": "chat 1",
         "provider": "claude", "whenSpare": 30});

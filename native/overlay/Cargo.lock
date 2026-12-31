@@ -662,7 +662,7 @@ dependencies = [
 
 [[package]]
 name = "chatq-cli"
-version = "1.6.50"
+version = "1.6.51"
 dependencies = [
  "base64 0.22.1",
  "chatq-core",
@@ -683,7 +683,7 @@ dependencies = [
 
 [[package]]
 name = "chatq-core"
-version = "1.6.50"
+version = "1.6.51"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -703,7 +703,7 @@ dependencies = [
 
 [[package]]
 name = "chatq-overlay"
-version = "1.6.50"
+version = "1.6.51"
 dependencies = [
  "aes",
  "block2 0.6.2",
@@ -730,6 +730,7 @@ dependencies = [
  "serde_json",
  "skrifa",
  "slint",
+ "toml_edit 0.25.17+spec-1.1.0",
  "tray-icon",
  "windows",
  "windows-future",
@@ -738,7 +739,7 @@ dependencies = [
 
 [[package]]
 name = "chatq-overlay-collect"
-version = "1.6.50"
+version = "1.6.51"
 dependencies = [
  "chatq-core",
  "chrono",
@@ -755,7 +756,7 @@ dependencies = [
 
 [[package]]
 name = "chatq-send"
-version = "1.6.50"
+version = "1.6.51"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -776,7 +777,7 @@ dependencies = [
 
 [[package]]
 name = "chatqd"
-version = "1.6.50"
+version = "1.6.51"
 dependencies = [
  "chatq-core",
  "chatq-send",
@@ -5279,6 +5280,7 @@ dependencies = [
  "indexmap",
  "toml_datetime 1.1.2+spec-1.1.0",
  "toml_parser",
+ "toml_writer",
  "winnow 1.0.4",
 ]
 

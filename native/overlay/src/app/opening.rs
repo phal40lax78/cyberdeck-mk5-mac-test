@@ -33,6 +33,7 @@ use slint::TimerMode;
 
 use super::{App, with_app};
 use crate::model::{self, s};
+use crate::sound::Slot;
 use crate::{open, open_native, selflog};
 
 /// How long an open's child is waited for.
@@ -152,6 +153,7 @@ impl App {
             transcript: None,
         });
         self.chip.say("", "dim");
+        self.sound(Slot::Created);
         self.opening = Some(Opening {
             steps,
             at: Instant::now(),

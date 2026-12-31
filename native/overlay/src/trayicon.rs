@@ -76,14 +76,12 @@ pub const NEXT: i32 = 8;
 /// (App::card_shortcuts): F, R, Z and X, as the game's
 pub const CARD_KEYS: [(i32, u32); 4] = [(4, 0x46), (5, 0x52), (6, 0x5A), (7, 0x58)];
 
-/// What the menu is built from: Update-ChatOverlayMenu's state, and the
-/// ask (the snapshot's header.ask) while one is out.
+/// What the menu is built from: Update-ChatOverlayMenu's state.
 pub struct MenuIn<'a> {
     /// opened from the tray icon, not on the overlay itself
     pub tray: bool,
     /// the queue's column is up beside the panel
     pub queue_up: bool,
-    pub ask: Option<&'a Value>,
     /// a scene on (App::cue): End demo is offered
     pub scene_on: bool,
     pub version: &'a str,
@@ -119,10 +117,9 @@ fn separator() -> Item {
 
 /// The one menu of both views - the tray icon's, and a right click on the
 /// panel, its bar or the HUD's character, and a click on the bar's gear.
-/// The ask first, while one is out (its keys in its verbs: a pick answers
-/// for the chats the menu showed); then opening things (the Snoozed chats'
-/// submenu among them, while any is snoozed), the looks, the Settings
-/// window, the menu's own, and quitting.
+/// Opening things first (the Snoozed chats' submenu among them, while any is
+/// snoozed), then the looks, the Settings window, the menu's own, and
+/// quitting. A cut-off chat is continued from its card (model::replies_among).
 pub fn menu_spec(m: &MenuIn) -> Vec<Item> {
     menu_of(m, crate::app::PANEL_ONLY)
 }
@@ -131,32 +128,6 @@ pub fn menu_spec(m: &MenuIn) -> Vec<Item> {
 /// which a test cannot switch.
 fn menu_of(m: &MenuIn, panel_only: bool) -> Vec<Item> {
     let mut items = Vec::new();
-    if let Some(ask) = m.ask.filter(|a| model::n(a, "count") > 0) {
-        let n = model::n(ask, "count");
-        let keys: Vec<String> = model::list(ask, "keys")
-            .iter()
-            .filter_map(|k| k.as_str().map(String::from))
-            .collect();
-        let keys = keys.join(",");
-        let titles: Vec<String> = model::list(ask, "titles")
-            .iter()
-            .filter_map(|t| t.as_str().map(String::from))
-            .collect();
-        let s = if n != 1 { "s" } else { "" };
-        items.push(item(
-            "ask-go",
-            &format!("Continue {n} cut-off chat{s}"),
-            &titles.join("\n"),
-            &format!("ask-go {keys}"),
-        ));
-        items.push(item(
-            "ask-leave",
-            "Leave them",
-            model::ask_leave_tip(ask),
-            &format!("ask-leave {keys}"),
-        ));
-        items.push(separator());
-    }
     // the tray's alone: on the overlay the bar's queue button is beside it
     if m.tray {
         let (text, tip, verb) = if m.queue_up {
@@ -180,8 +151,8 @@ fn menu_of(m: &MenuIn, panel_only: bool) -> Vec<Item> {
     if !m.snoozed.is_empty() {
         items.push(snoozed_menu(m.snoozed, m.now_ms, &clock::local_wall));
     }
-    // on the overlay itself, with no ask and nothing snoozed, nothing stands
-    // above the looks
+    // on the overlay itself, with nothing snoozed, nothing stands above the
+    // looks
     if items.last().is_some_and(|i| !i.name.is_empty()) {
         items.push(separator());
     }
@@ -1216,11 +1187,10 @@ mod tests {
         );
     }
 
-    fn menu_in<'a>(ask: Option<&'a Value>) -> MenuIn<'a> {
+    fn menu_in<'a>() -> MenuIn<'a> {
         MenuIn {
             tray: true,
             queue_up: false,
-            ask,
             scene_on: false,
             version: "0.10.22",
             hotkey_text: "Ctrl+Alt+Shift+O",
@@ -1253,7 +1223,7 @@ mod tests {
 
     #[test]
     fn the_menu_has_its_items_in_their_order() {
-        let items = menu_of(&menu_in(None), false);
+        let items = menu_of(&menu_in(), false);
         assert_eq!(
             names(&items),
             [
@@ -1317,7 +1287,7 @@ mod tests {
         }
 
         // a panel-only build (app::PANEL_ONLY): no views, no Skin
-        let items = menu_of(&menu_in(None), true);
+        let items = menu_of(&menu_in(), true);
         assert_eq!(
             names(&items),
             [
@@ -1332,7 +1302,7 @@ mod tests {
         // Snoozed stands after the queue's item, ahead of the separator, in both
         let snoozed = [json!({"sessionId": "a", "title": "A", "until": 1})];
         let list: Vec<&Value> = snoozed.iter().collect();
-        let mut m = menu_in(None);
+        let mut m = menu_in();
         m.snoozed = &list;
         for panel_only in [false, true] {
             assert_eq!(
@@ -1346,7 +1316,7 @@ mod tests {
     /// The queue's item says what a pick does: open, or close the column up.
     #[test]
     fn the_queues_item_follows_the_column() {
-        let mut m = menu_in(None);
+        let mut m = menu_in();
         let word = |m: &MenuIn| {
             let i = found(&menu_spec(m), "console");
             (i.text, i.verb)
@@ -1360,22 +1330,19 @@ mod tests {
     /// Open queue, and no separator is left at the top or doubled.
     #[test]
     fn open_queue_is_in_the_trays_menu_alone() {
-        let ask = json!({"count": 1, "keys": ["a1"], "titles": ["one"]});
         let snoozed = [json!({"sessionId": "a", "title": "A", "until": 1})];
         let list: Vec<&Value> = snoozed.iter().collect();
-        for ask in [None, Some(&ask)] {
-            for snoozed in [&[][..], &list[..]] {
-                for panel_only in [false, true] {
-                    let mut m = menu_in(ask);
-                    m.snoozed = snoozed;
-                    let tray = menu_of(&m, panel_only);
-                    assert!(tray.iter().any(|i| i.name == "console"));
-                    m.tray = false;
-                    let got = names(&menu_of(&m, panel_only));
-                    assert!(!got.contains(&"console"), "{got:?}");
-                    assert!(!got[0].is_empty(), "{got:?}");
-                    assert!(!got.windows(2).any(|w| w == ["", ""]), "{got:?}");
-                }
+        for snoozed in [&[][..], &list[..]] {
+            for panel_only in [false, true] {
+                let mut m = menu_in();
+                m.snoozed = snoozed;
+                let tray = menu_of(&m, panel_only);
+                assert!(tray.iter().any(|i| i.name == "console"));
+                m.tray = false;
+                let got = names(&menu_of(&m, panel_only));
+                assert!(!got.contains(&"console"), "{got:?}");
+                assert!(!got[0].is_empty(), "{got:?}");
+                assert!(!got.windows(2).any(|w| w == ["", ""]), "{got:?}");
             }
         }
     }
@@ -1384,7 +1351,7 @@ mod tests {
     /// never in a panel-only build.
     #[test]
     fn end_demo_is_there_only_while_a_scene_runs() {
-        let mut m = menu_in(None);
+        let mut m = menu_in();
         assert!(!menu_of(&m, false).iter().any(|i| i.name == "demo"));
         m.scene_on = true;
         let items = menu_of(&m, false);
@@ -1400,7 +1367,7 @@ mod tests {
 
     #[test]
     fn the_menu_words_follow_the_state() {
-        let mut m = menu_in(None);
+        let mut m = menu_in();
         m.hotkey_held = false;
         assert_eq!(
             found(&menu_spec(&m), "hotkey").text,
@@ -1408,25 +1375,6 @@ mod tests {
         );
         m.hotkey_text = "none";
         assert_eq!(found(&menu_spec(&m), "hotkey").text, "no hotkey");
-    }
-
-    #[test]
-    fn an_ask_heads_the_menu_with_its_keys_in_the_verbs() {
-        let ask = json!({"count": 2, "restart": 0, "keys": ["a1", "b2"], "titles": ["one", "two"]});
-        let items = menu_spec(&menu_in(Some(&ask)));
-        assert_eq!(names(&items)[..4], ["ask-go", "ask-leave", "", "console"]);
-        assert_eq!(items[0].text, "Continue 2 cut-off chats");
-        assert_eq!(items[0].tip, "one\ntwo");
-        assert_eq!(items[0].verb, "ask-go a1,b2");
-        assert_eq!(items[1].verb, "ask-leave a1,b2");
-        assert_eq!(items[1].tip, model::ask_leave_tip(&ask));
-        let one = json!({"count": 1, "keys": ["a1"], "titles": ["one"]});
-        assert_eq!(
-            menu_spec(&menu_in(Some(&one)))[0].text,
-            "Continue 1 cut-off chat"
-        );
-        let none = json!({"count": 0});
-        assert_eq!(menu_spec(&menu_in(Some(&none)))[0].name, "console");
     }
 
     fn pack(id: &str, name: &str, broken: Option<&str>) -> skin::Pack {
@@ -1452,7 +1400,7 @@ mod tests {
             pack("alpha", "alpha", Some("missing")),
             pack("zed", "Zed & Co", None),
         ];
-        let mut m = menu_in(None);
+        let mut m = menu_in();
         (m.skins, m.skin_on) = (&packs, "zed");
         let items = menu_of(&m, false);
         let at = items.iter().position(|i| i.name == "skin").unwrap();
@@ -1490,7 +1438,7 @@ mod tests {
     /// column, after a tab, as Windows right-aligns it.
     #[test]
     fn the_views_are_never_greyed_whatever_the_skin() {
-        let mut m = menu_in(None);
+        let mut m = menu_in();
         let by = |m: &MenuIn, n: &str| menu_of(m, false).into_iter().find(|i| i.name == n).unwrap();
         for (skin, disguised) in [
             ("default", false),
@@ -1550,7 +1498,7 @@ mod tests {
             }
         }
         let packs = [pack("default", "Default", None)];
-        let mut m = menu_in(None);
+        let mut m = menu_in();
         m.skins = &packs;
         let items = menu_of(&m, false);
         assert_eq!(levels(&items), crate::menu::LEVELS);
@@ -1782,7 +1730,7 @@ mod tests {
     /// each by its title and when it wakes, a pick sending `unsnooze`.
     #[test]
     fn the_tray_lists_the_snoozed_chats_to_wake() {
-        let mut m = menu_in(None);
+        let mut m = menu_in();
         assert!(!menu_spec(&m).iter().any(|i| i.name == "snoozed"));
         let at = |d, h, mi| {
             use chrono::TimeZone as _;

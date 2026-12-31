@@ -8,7 +8,7 @@ pub const WIDTH: isize = 400;
 
 /// Where a menu row's tip goes, top left, screen pixels: beside its level
 /// at the row's height, or under the level when there is no room beside
-/// it, so it never covers the list's other rows (the Cut-off chats list's
+/// it, so it never covers the list's other rows (the After a usage limit list's
 /// marked one). A tip is `w` by `h` at most; it must fit `work` and touch
 /// none of `others`, the menu's other levels. Under the level is the last
 /// resort, taken whether it fits or not.
@@ -41,7 +41,7 @@ pub fn beside_menu(
 mod tests {
     use super::*;
 
-    /// The Cut-off chats list's Continue tip, placed at the pointer, lay
+    /// The After a usage limit list's Continue tip, placed at the pointer, lay
     /// over the rows under Continue; beside the list or under it, it
     /// touches none of them.
     #[test]

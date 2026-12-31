@@ -225,14 +225,6 @@ impl Paths {
     pub fn fuse(&self) -> PathBuf {
         self.native_file("fuse.json")
     }
-    /// `D/native/step-<n>.in.json`: a name a starting chatqd removes (SPEC 3.6)
-    pub fn step_in(&self, n: u32) -> PathBuf {
-        self.native_file(&format!("step-{n}.in.json"))
-    }
-    /// `D/native/step-<n>.out.json`: the same, the answer's name
-    pub fn step_out(&self, n: u32) -> PathBuf {
-        self.native_file(&format!("step-{n}.out.json"))
-    }
     /// D/native/down.json: why no watcher could be started, until one holds
     /// the lock again
     pub fn down(&self) -> PathBuf {
@@ -332,8 +324,8 @@ mod tests {
         let p = Paths::new(r"C:\Users\me\chatq");
         assert_eq!(p.logs, r"C:\Users\me\chatq\data\logs");
         assert_eq!(
-            p.step_in(3),
-            PathBuf::from(r"C:\Users\me\chatq\data\native\step-3.in.json")
+            p.native_file("fuse.json"),
+            PathBuf::from(r"C:\Users\me\chatq\data\native\fuse.json")
         );
     }
 

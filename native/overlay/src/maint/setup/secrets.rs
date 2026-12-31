@@ -129,10 +129,25 @@ pub fn redact_strings(v: &mut Value, at: &str, whats: &mut Vec<String>) {
     }
 }
 
-/// The entries of `obj` whose name is a secret's, taken out; `whats` gets
-/// `<at>.<name>` of each.
+/// Whether a value only names where a secret is (`${input:key}`, `Bearer
+/// ${TOKEN}`). One with a default (`${TOKEN:-abc}`) may hold it.
+fn is_reference(v: &Value) -> bool {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(r"^(?:[A-Za-z]+ )?\$\{[A-Za-z0-9_:.-]+\}$").expect("a fixed pattern")
+    });
+    v.as_str()
+        .is_some_and(|s| re.is_match(s) && !s.contains(":-"))
+}
+
+/// The entries of `obj` whose name is a secret's, taken out unless the value is
+/// only a reference to one; `whats` gets `<at>.<name>` of each.
 pub fn strip_named(obj: &mut Map<String, Value>, at: &str, whats: &mut Vec<String>) {
-    let gone: Vec<String> = obj.keys().filter(|k| secret_name(k)).cloned().collect();
+    let gone: Vec<String> = obj
+        .iter()
+        .filter(|(k, v)| secret_name(k) && !is_reference(v))
+        .map(|(k, _)| k.clone())
+        .collect();
     for k in gone {
         obj.shift_remove(&k);
         whats.push(format!("{at}.{k}"));
@@ -141,7 +156,8 @@ pub fn strip_named(obj: &mut Map<String, Value>, at: &str, whats: &mut Vec<Strin
 
 /// One MCP server (`claude-mcp.json`): the secret-named entries of its `env`
 /// and `headers`, a flag in `args` named so (`--token=x`, or `--token x`),
-/// and a query parameter of its `url` named so, all taken out.
+/// a query parameter of its `url` (Antigravity's `serverUrl`) named so, and an
+/// OAuth client's secret, all taken out.
 pub fn strip_mcp_server(name: &str, server: &mut Value, whats: &mut Vec<String>) {
     let at = format!("mcpServers.{name}");
     let Some(s) = server.as_object_mut() else {
@@ -177,9 +193,18 @@ pub fn strip_mcp_server(name: &str, server: &mut Value, whats: &mut Vec<String>)
             args.push(a);
         }
     }
-    if let Some(url) = s.get("url").and_then(Value::as_str).map(str::to_string)
-        && let Some((base, query)) = url.split_once('?')
+    if let Some(o) = s.get_mut("oauth").and_then(Value::as_object_mut)
+        && o.shift_remove("clientSecret").is_some()
     {
+        whats.push(format!("{at}.oauth.clientSecret"));
+    }
+    for key in ["url", "serverUrl"] {
+        let Some(url) = s.get(key).and_then(Value::as_str).map(str::to_string) else {
+            continue;
+        };
+        let Some((base, query)) = url.split_once('?') else {
+            continue;
+        };
         let (query, frag) = match query.split_once('#') {
             Some((q, f)) => (q, Some(f)),
             None => (query, None),
@@ -188,7 +213,7 @@ pub fn strip_mcp_server(name: &str, server: &mut Value, whats: &mut Vec<String>)
         for pair in query.split('&') {
             let n = pair.split('=').next().unwrap_or("");
             if secret_name(n) {
-                whats.push(format!("{at}.url {n}"));
+                whats.push(format!("{at}.{key} {n}"));
             } else {
                 kept.push(pair);
             }
@@ -203,7 +228,7 @@ pub fn strip_mcp_server(name: &str, server: &mut Value, whats: &mut Vec<String>)
                 u.push('#');
                 u.push_str(f);
             }
-            s.insert("url".into(), Value::String(u));
+            s.insert(key.into(), Value::String(u));
         }
     }
 }

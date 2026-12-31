@@ -1,4 +1,4 @@
-// The skin's line beside the panel (the setting Show lines in Panel view and
+// The skin's line beside the panel (the setting Show speech lines in Panel view and
 // folded): the panel's frame and the words, every turn at once, one under the
 // other - never paged, so an earlier turn stays readable. Drawn in units; App
 // places it (aside::corner) and fades it (aside::Up).

@@ -20,7 +20,7 @@ use super::{claude, codex, copilot};
 use chatq_core::time::{Flavour, Instant, Zone, parse_text};
 use chrono::Duration;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const BOM: &[u8] = b"\xEF\xBB\xBF";
 
@@ -130,7 +130,7 @@ pub(super) fn clear(
     claude_root: &Path,
     codex_root: &Path,
     no_stub: &[&Path],
-    copilot_root: Option<&Path>,
+    copilot_roots: &[PathBuf],
     now: Instant,
     zone: Zone,
     fl: Flavour,
@@ -145,7 +145,7 @@ pub(super) fn clear(
     let body = if bom { &bytes[BOM.len()..] } else { &bytes[..] };
     let (claude_root, codex_root) = (claude_root.to_string_lossy(), codex_root.to_string_lossy());
     let no_stub: Vec<_> = no_stub.iter().map(|r| r.to_string_lossy()).collect();
-    let copilot_root = copilot_root.map(|r| r.to_string_lossy());
+    let copilot_roots: Vec<_> = copilot_roots.iter().map(|r| r.to_string_lossy()).collect();
     let cutoff = zone.wall(now) - Duration::days(DAYS);
     let mut kept: Vec<&[u8]> = Vec::new();
     let mut took = 0;
@@ -173,7 +173,7 @@ pub(super) fn clear(
                 Some(Prov::Codex)
             } else if no_stub.iter().any(|r| under(path, r)) {
                 Some(Prov::NoStub)
-            } else if copilot_root.as_deref().is_some_and(|r| under(path, r)) {
+            } else if copilot_roots.iter().any(|r| under(path, r)) {
                 Some(Prov::Copilot)
             } else {
                 None
@@ -315,7 +315,7 @@ mod tests {
                 &sb.homes().gemini.join("antigravity-cli").join("brain"),
                 &sb.homes().gemini.join("antigravity").join("brain"),
             ],
-            None,
+            &[],
             now(),
             zone(),
             Flavour::Desktop,

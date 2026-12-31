@@ -952,6 +952,41 @@ fn a_stop_against_a_supervisor_finishing_never_overwrites_its_record() {
     }
 }
 
+/// A run is listed, and so found by its name, however often its record is
+/// written over meanwhile.
+#[test]
+fn a_record_written_over_and_over_is_in_every_listing() {
+    let p = root("listed-while-written");
+    let r = rec(1, State::Running);
+    write(&p, &r).unwrap();
+    // the supervisor's, there for as long as the run goes
+    fs::write(lock_path(&p, &r.id), "").unwrap();
+    let done = std::sync::atomic::AtomicBool::new(false);
+    let missed = std::thread::scope(|sc| {
+        sc.spawn(|| {
+            while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                // a reader's open handle can fail a write: the next one goes
+                let _ = write(&p, &r);
+            }
+        });
+        let missed = (0..500).filter(|_| read_all(&p).len() != 1).count();
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        missed
+    });
+    assert_eq!(missed, 0, "of 500 listings");
+}
+
+/// A record that opens and is none is passed over at once, not waited for.
+#[test]
+fn a_broken_record_is_passed_over() {
+    let p = root("listed-broken");
+    write(&p, &rec(1, State::Done)).unwrap();
+    fs::write(record_path(&p, &id(2)), "{ no").unwrap();
+    let t = std::time::Instant::now();
+    assert_eq!(read_all(&p).len(), 1);
+    assert!(t.elapsed() < std::time::Duration::from_millis(400));
+}
+
 // --- prune ---------------------------------------------------------------------------
 
 #[test]

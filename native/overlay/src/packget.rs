@@ -37,10 +37,10 @@ pub static OFFERS: [Offer; 1] = [
     Offer {
         id: "ferris",
         name: "Ferris",
-        version: "1.1.0",
-        bytes: 2_824_209,
-        sha256: "b1f20c67f093a0549e8e31c597d416394e035a6b333b14b3fb5d25ce2a0f6f4a",
-        url: "https://raw.githubusercontent.com/phal40lax78/cyberdeck-mk5/main/skins/packs/ferris-1.1.0.zip",
+        version: "1.2.0",
+        bytes: 2_825_021,
+        sha256: "13916f95a549e009ce3756267dabfbcf55a762a0a5ebea194dbb952173c4855b",
+        url: "https://raw.githubusercontent.com/phal40lax78/cyberdeck-mk5/main/skins/packs/ferris-1.2.0.zip",
         face: include_bytes!("../../../skins/packs/ferris.png"),
     },
 ];

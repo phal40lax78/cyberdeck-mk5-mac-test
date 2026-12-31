@@ -65,7 +65,7 @@ fn plugin(r: &Request, c: &Ctx, cfg: &Value, all: bool, preflight: bool) -> bool
     }
     let off = if saver {
         format!(
-            "{} and Token saver Off in Settings > Setup view",
+            "{} and Token saver Off in Settings > AI setup",
             offs.join(", ")
         )
     } else {
@@ -150,7 +150,7 @@ fn plugin(r: &Request, c: &Ctx, cfg: &Value, all: bool, preflight: bool) -> bool
     }
     if saver && !all {
         out::say(
-            "  the token saver stays - turn it Off in Settings > Setup view to remove it",
+            "  the token saver stays - turn it Off in Settings > AI setup to remove it",
             Colour::DarkGray,
         );
     }

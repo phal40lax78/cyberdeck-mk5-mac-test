@@ -575,7 +575,7 @@ mod tests {
         assert_eq!(get(&data, &offer(), now()).1, 0);
         let manifest = data.join("skins/ferris/skin.json");
         let whole = std::fs::read_to_string(&manifest).unwrap();
-        let at = |version: &str| whole.replace("\"1.1.0\"", &format!("\"{version}\""));
+        let at = |version: &str| whole.replace("\"1.2.0\"", &format!("\"{version}\""));
         assert_ne!(at("1.0.0"), whole);
         // an older one, and one that does not load
         for there in [at("1.0.0"), "{".to_string()] {
@@ -583,7 +583,7 @@ mod tests {
             let (v, code) = get(&data, &offer(), now());
             assert_eq!(
                 (code, v["outcome"].as_str(), v["version"].as_str()),
-                (0, Some("imported"), Some("1.1.0")),
+                (0, Some("imported"), Some("1.2.0")),
                 "{v}"
             );
             let old = data.join("skins").join(v["replaced"].as_str().unwrap());
@@ -592,11 +592,11 @@ mod tests {
                 there
             );
         }
-        std::fs::write(&manifest, at("1.2.0")).unwrap();
+        std::fs::write(&manifest, at("1.3.0")).unwrap();
         let (v, code) = get(&data, &offer(), now());
         assert_eq!(code, 1, "{v}");
         assert_eq!(v["error"], "A pack with the id ferris is there already.");
-        assert_eq!(std::fs::read_to_string(&manifest).unwrap(), at("1.2.0"));
+        assert_eq!(std::fs::read_to_string(&manifest).unwrap(), at("1.3.0"));
         // older, but with a file that is no pack's
         std::fs::write(&manifest, at("1.0.0")).unwrap();
         std::fs::write(data.join("skins/ferris/art.psd"), "x").unwrap();

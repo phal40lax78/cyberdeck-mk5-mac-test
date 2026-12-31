@@ -39,6 +39,10 @@ pub struct OverlayConfig {
     pub animations: String,
     /// `panelLines`: on or off - the skin's lines written at the tile panel's foot, folded or in Panel view
     pub panel_lines: String,
+    /// `sounds`: ask (on, the user not asked yet), on or off
+    pub sounds: String,
+    /// `soundVolume`, [5, 100], 50: %
+    pub sound_volume: i32,
     /// `theme`: dark, light, system or vscode; vscode where none is set,
     /// dark for a word it does not know
     pub theme: String,
@@ -159,6 +163,8 @@ pub fn overlay_config(cfg: &Value, plat: Plat, fl: Flavour) -> Option<OverlayCon
         animations: word("animations", "on", &["on", "off", "windows"])?
             .unwrap_or_else(|| "on".into()),
         panel_lines: word("panelLines", "off", &["on", "off"])?.unwrap_or_else(|| "off".into()),
+        sounds: word("sounds", "ask", &["ask", "on", "off"])?.unwrap_or_else(|| "ask".into()),
+        sound_volume: int("soundVolume", 50, 5, 100)?,
         theme: word("theme", "vscode", &["dark", "light", "system", "vscode"])?
             .unwrap_or_else(|| "dark".into()),
         prompts: flag("prompts", true),
@@ -315,6 +321,8 @@ pub fn config_value(c: &OverlayConfig) -> Value {
     m.insert("characterSize".into(), c.character_size.into());
     m.insert("animations".into(), c.animations.clone().into());
     m.insert("panelLines".into(), c.panel_lines.clone().into());
+    m.insert("sounds".into(), c.sounds.clone().into());
+    m.insert("soundVolume".into(), c.sound_volume.into());
     m.insert("theme".into(), c.theme.clone().into());
     m.insert("prompts".into(), c.prompts.into());
     m.insert("chipDelayMs".into(), c.chip_delay_ms.into());

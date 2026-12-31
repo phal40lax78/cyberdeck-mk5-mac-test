@@ -401,6 +401,20 @@ pub fn chip_actions(row: &Value) -> Vec<Action> {
             "Open the Queue window at this job, to answer it there.".into(),
         )];
     }
+    if eq(&kind, "sounds") {
+        return vec![
+            action(
+                "sounds-keep",
+                "keep them",
+                "The overlay goes on playing its sounds.".into(),
+            ),
+            action(
+                "sounds-off",
+                "turn them off",
+                "The overlay is silent from now on.".into(),
+            ),
+        ];
+    }
     if eq(&kind, "reload") {
         let mut w = s(row, "window");
         if w.is_empty() {
@@ -571,12 +585,12 @@ pub struct Reply {
 /// task queue's words of chip_actions, and a cut-off chat's by its state.
 /// The chip draws none of them. A chat's continue
 /// already queued (armed, due) shows as the choice made, with "Don't
-/// continue" under it to take it back; a chat that can be continued has the
-/// one reply. The prompt is the one a continue queues
-/// (jobrow::continue_chats).
+/// continue" under it to take it back, its words the prompt a continue queues
+/// (jobrow::continue_chats); a chat that can be continued has the one reply,
+/// and Continue all under it with others to continue ([replies_among]).
 pub fn card_replies(row: &Value) -> Vec<Reply> {
     let kind = s(row, "kind");
-    if is_in(&kind, &["ask", "reload", "task", "permit"]) {
+    if is_in(&kind, &["ask", "reload", "task", "permit", "sounds"]) {
         return chip_actions(row)
             .into_iter()
             .filter(|a| a.id != "open")
@@ -617,7 +631,7 @@ pub fn card_replies(row: &Value) -> Vec<Reply> {
     } else if acts.iter().any(|a| a.id == "continue") {
         vec![Reply {
             id: "continue",
-            text,
+            text: "Continue this chat".into(),
             queued: false,
             at: String::new(),
             tip: String::new(),
@@ -625,6 +639,38 @@ pub fn card_replies(row: &Value) -> Vec<Reply> {
     } else {
         Vec::new()
     }
+}
+
+/// The chats of `rows` a continue by hand takes now: those whose card has
+/// Continue this chat.
+pub fn continuable(rows: &[Value]) -> Vec<&Value> {
+    rows.iter()
+        .filter(|r| {
+            card_replies(r)
+                .iter()
+                .any(|x| x.id == "continue" && !x.queued)
+        })
+        .collect()
+}
+
+/// [card_replies] of `row`, one of the snapshot's `rows`: a chat that can be
+/// continued offers all of them too, where there are others.
+pub fn replies_among(row: &Value, rows: &[Value]) -> Vec<Reply> {
+    let mut out = card_replies(row);
+    if out.iter().any(|r| r.id == "continue" && !r.queued) {
+        let all = continuable(rows);
+        if all.len() > 1 {
+            let titles: Vec<String> = all.iter().map(|r| auto_title(&s(r, "title"), 40)).collect();
+            out.push(Reply {
+                id: "continue-all",
+                text: format!("Continue all {}", all.len()),
+                queued: false,
+                at: String::new(),
+                tip: format!("Queue a continue for each: {}", titles.join(", ")),
+            });
+        }
+    }
+    out
 }
 
 /// Whether a press on the chip counts: `ms` or more after it was shown, by a
@@ -1784,9 +1830,22 @@ pub fn reload_notice(reload: &Value) -> Value {
         "tone": "dim", "word": "RELOAD?", "text": text })
 }
 
+/// The question whether to keep the sounds, as its line in Panel view's
+/// strip (app/sounds.rs): `text` is its words, whole on the line's card. The
+/// strip is too narrow for them, so the line itself says the short `brief`.
+pub fn sounds_notice(text: &str) -> Value {
+    json!({ "key": "sounds", "kind": "sounds", "provider": "", "sessionId": "", "cwd": "",
+        "tone": "dim", "word": "SOUNDS?", "text": text, "brief": "Keep the sounds?" })
+}
+
 /// A marker's card - word, tone, text.
 pub fn notice_model(row: &Value) -> Option<(String, String, String)> {
-    if !row.is_object() || !is_in(&s(row, "kind"), &["notice", "ask", "reload", "permit"]) {
+    if !row.is_object()
+        || !is_in(
+            &s(row, "kind"),
+            &["notice", "ask", "reload", "permit", "sounds"],
+        )
+    {
         return None;
     }
     Some((s(row, "word"), s(row, "tone"), s(row, "text")))
@@ -2153,7 +2212,7 @@ pub fn card_row(row: &Value) -> bool {
             &s(row, "kind"),
             &[
                 "session", "cutoff", "recent", "job", "usage", "notice", "ask", "reload", "task",
-                "permit",
+                "permit", "sounds",
             ],
         )
 }
@@ -3032,6 +3091,10 @@ mod tests {
             "off", "never", "declined", "failed", "stopped", "far", "late", "ready",
         ] {
             assert_eq!(ids(&row("session", st)), [("continue", false)], "{st}");
+            assert_eq!(
+                card_replies(&row("session", st))[0].text,
+                "Continue this chat"
+            );
         }
         // anything else, no auto, a row that is not a session: none
         assert!(card_replies(&row("session", "running")).is_empty());
@@ -3046,6 +3109,39 @@ mod tests {
             ids(&json!({ "key": "c:abc", "kind": "cutoff", "auto": { "state": "armed" } })),
             [("continue", true), ("dont", false)]
         );
+    }
+
+    /// Continue all stands under Continue this chat while another chat can be
+    /// continued too, counting those alone: not one queued already, nor one
+    /// at work.
+    #[test]
+    fn a_cut_off_chat_offers_all_of_them_while_there_are_others() {
+        let row = |key: &str, state: &str| json!({ "key": key, "kind": "session", "title": key, "auto": { "state": state } });
+        let rows = [
+            row("a", "late"),
+            row("b", "off"),
+            row("c", "armed"),
+            json!({ "key": "d", "kind": "session" }),
+        ];
+        let said = |r: &Value, rows: &[Value]| {
+            replies_among(r, rows)
+                .into_iter()
+                .map(|x| x.text)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            said(&rows[0], &rows),
+            ["Continue this chat", "Continue all 2"]
+        );
+        assert_eq!(
+            replies_among(&rows[0], &rows)[1].tip,
+            "Queue a continue for each: a, b"
+        );
+        assert_eq!(said(&rows[0], &rows[..1]), ["Continue this chat"]);
+        // one queued has its own two, one at work none
+        assert_eq!(said(&rows[2], &rows).len(), 2);
+        assert_eq!(said(&rows[2], &rows)[1], "Don't continue");
+        assert!(said(&rows[3], &rows).is_empty());
     }
 
     /// The ask's, a reload's and a held task queue's answers are replies in

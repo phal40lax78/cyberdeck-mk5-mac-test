@@ -1636,6 +1636,25 @@ fn fake_ntfy(body: String) -> (String, std::sync::Arc<std::sync::Mutex<Vec<Strin
     (base, seen)
 }
 
+/// A reply window that closed a minute ago: the watcher asks nothing and ends.
+#[test]
+fn a_reply_window_already_past_is_not_listened_on() {
+    let r = root("window-past");
+    let (base, seen) = fake_ntfy(String::new());
+    let s = json!({"spawn": true, "capture": r.capture(), "ntfyBase": base});
+    let cfg = json!({"reply": {"on": true,
+        "topic": {"value": "chatqtest-past-topic", "protected": false},
+        "key": {"value": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8", "protected": false}}});
+    fs::write(r.p.config(), cfg.to_string()).unwrap();
+    let past = stamp_utc(chrono::Utc::now() - chrono::Duration::minutes(1));
+    fs::write(r.p.replies(), json!({"openUntil": past}).to_string()).unwrap();
+    assert_eq!(r.start(&mut r.cmd_with(&s)).exit_within(60), 0);
+    let lines = r.lines();
+    assert!(lines.iter().any(|l| l == "queue empty"), "{lines:?}");
+    assert!(!lines.iter().any(|l| l.contains("listening")), "{lines:?}");
+    assert!(seen.lock().unwrap().is_empty(), "nothing was asked");
+}
+
 /// chatqd's own lines, in order, with its steps a stub. The same window
 /// against the PS watcher, line for line, is the harness's twin run
 /// (tests/sections/native.ps1, "the twin run, listening").
@@ -2225,6 +2244,51 @@ fn slow_or_hung(r: &Root) {
     fs::write(fake_path(&r.dir, "claude"), text).unwrap();
 }
 
+/// A claude whose run lasts about nine seconds and then answers what
+/// `claude-<n>.out` holds, by the `OUT<n>` in its prompt; one with none, the
+/// lane's probe, gets `claude.out`.
+fn each_its_own(r: &Root, jobs: usize) {
+    for n in 1..=jobs {
+        let own = GOOD.replace(r#""result":"ok""#, &format!(r#""result":"answer {n}""#));
+        assert_ne!(own, GOOD);
+        fs::write(r.dir.join(format!("claude-{n}.out")), own).unwrap();
+    }
+    let text = if cfg!(windows) {
+        concat!(
+            "@echo off\r\n",
+            "if \"%~1\"==\"--version\" (echo 2.1.300& exit /b 0)\r\n",
+            "echo ran>>\"%~dp0claude.ran\"\r\n",
+            // a folder of this run's own for its prompt: mkdir fails on one
+            // that is there
+            "set n=0\r\n",
+            ":slot\r\n",
+            "set /a n+=1\r\n",
+            "mkdir \"%~dp0slot-%n%\" 2>nul || goto slot\r\n",
+            "findstr \"^\" >\"%~dp0slot-%n%\\in\"\r\n",
+            "ping -n 10 127.0.0.1 >nul\r\n",
+            "set out=claude.out\r\n",
+            "for %%i in (1 2 3 4) do ",
+            "findstr /c:\"OUT%%i\" \"%~dp0slot-%n%\\in\" >nul && set out=claude-%%i.out\r\n",
+            "type \"%~dp0%out%\"\r\n"
+        )
+    } else {
+        concat!(
+            "#!/bin/sh\n",
+            "d=$(dirname \"$0\")\n",
+            "[ \"$1\" = \"--version\" ] && echo 2.1.300 && exit 0\n",
+            "echo ran >> \"$d/claude.ran\"\n",
+            "in=$(cat)\n",
+            "sleep 9\n",
+            "out=claude.out\n",
+            "for i in 1 2 3 4; do\n",
+            "case \"$in\" in *OUT$i*) out=claude-$i.out;; esac\n",
+            "done\n",
+            "cat \"$d/$out\"\n"
+        )
+    };
+    fs::write(fake_path(&r.dir, "claude"), text).unwrap();
+}
+
 fn job_of(r: &Root, id: &str) -> Value {
     r.json(&r.p.queue_dir().join(format!("{id}.json")))
 }
@@ -2255,7 +2319,8 @@ fn state_now(r: &Root) -> Value {
 }
 
 /// Four jobs, three of them in one folder, end the same whether they go one
-/// at a time or all at once: stream, alerts and run-state.
+/// at a time or all at once: stream, alerts and run-state. Each has its own
+/// answer and no other's.
 #[test]
 fn four_jobs_leave_the_same_at_parallel_1_and_with_no_limit() {
     let ids = [ID, ID2, ID3, ID4];
@@ -2269,9 +2334,11 @@ fn four_jobs_leave_the_same_at_parallel_1_and_with_no_limit() {
             } else {
                 &r.p.root
             };
-            more_job(&r, id, i as u32 + 1, "claude", cwd, "say more");
+            let prompt = format!("say OUT{}", i + 1);
+            more_job(&r, id, i as u32 + 1, "claude", cwd, &prompt);
         }
-        slow_or_hung(&r);
+        fs::write(r.p.queue_dir().join(format!("{ID}.md")), "say OUT1").unwrap();
+        each_its_own(&r, ids.len());
         assert_eq!(r.start(&mut c).exit_within(240), 0);
         let d = r.log("chatqd.log");
         let at = |s: &str| d.find(s).unwrap_or_else(|| panic!("no {s:?} in {d}"));
@@ -2279,9 +2346,11 @@ fn four_jobs_leave_the_same_at_parallel_1_and_with_no_limit() {
             assert!(at("run #4: started") < at("run #1: ended"), "{d}");
         }
         let left: Vec<_> = ids.iter().map(|id| left_by(&r, id)).collect();
-        for (state, stream, phase) in &left {
+        for (i, (state, stream, phase)) in left.iter().enumerate() {
             assert_eq!(state, "done", "{d}");
-            assert!(stream.contains("\"result\""), "{stream}");
+            let own = format!("\"answer {}\"", i + 1);
+            assert!(stream.contains(&own), "{stream}");
+            assert_eq!(stream.matches("\"answer ").count(), 1, "{stream}");
             assert_eq!(phase, "ended");
         }
         both.push((left, alert_lines(&r)));
@@ -2333,23 +2402,42 @@ fn a_cancel_of_one_run_of_three_leaves_the_others_to_end() {
     }
 }
 
-/// Of three runs going, the one past the deadline fails as timed out and the
-/// others end done.
+/// Of three runs going, the one past the deadline fails as timed out, and the
+/// others, begun 15 s later and 22 s long, are still going then and end done.
 #[test]
 fn a_deadline_on_one_run_of_three_fails_that_one_alone() {
     let (r, mut c) = native_case(
         "deadline-one-of-three",
-        json!({"parallel": null, "runTimeout": 45}),
+        json!({"parallel": null, "runTimeout": 30}),
     );
-    more_job(&r, ID2, 2, "claude", &r.p.root, "HANG");
-    more_job(&r, ID3, 3, "claude", &r.p.root, "say more");
+    fs::write(r.p.queue_dir().join(format!("{ID}.md")), "HANG").unwrap();
     slow_or_hung(&r);
-    assert_eq!(r.start(&mut c).exit_within(240), 0);
+    let mut watcher = r.start(&mut c);
+    r.until(60, || r.log("chatqd.log").contains("run #1: started"));
+    sleep(Duration::from_secs(15));
+    // as long as before on Windows: the first run's cmd reads on by its offset
+    let fake = fake_path(&r.dir, "claude");
+    let longer = (fs::read_to_string(&fake).unwrap())
+        .replace("ping -n 10 ", "ping -n 23 ")
+        .replace("sleep 9\n", "sleep 22\n");
+    fs::write(&fake, longer).unwrap();
+    more_job(&r, ID2, 2, "claude", &r.p.root, "say more");
+    more_job(&r, ID3, 3, "claude", &r.p.root, "say more");
+    fs::write(r.p.wake(), "").unwrap();
+    assert_eq!(watcher.exit_within(240), 0);
     let d = r.log("chatqd.log");
-    let late = job_of(&r, ID2);
+    let at = |s: &str| d.find(s).unwrap_or_else(|| panic!("no {s:?} in {d}"));
+    for n in [2, 3] {
+        assert!(
+            at(&format!("run #{n}: started")) < at("run #1: ended"),
+            "{d}"
+        );
+        assert!(at("run #1: ended") < at(&format!("run #{n}: ended")), "{d}");
+    }
+    let late = job_of(&r, ID);
     assert_eq!(late["state"], "failed", "{late} {d}");
     assert_eq!(late["result"]["reason"], "timeout", "{late}");
-    for id in [ID, ID3] {
+    for id in [ID2, ID3] {
         assert_eq!(job_of(&r, id)["state"], "done", "{} {d}", job_of(&r, id));
     }
 }

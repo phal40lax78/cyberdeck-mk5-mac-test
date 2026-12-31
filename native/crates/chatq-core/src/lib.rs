@@ -111,7 +111,6 @@ pub mod setupchoices;
 pub mod sidebarrun;
 pub mod spare;
 pub mod state;
-pub mod step;
 pub mod stray;
 pub mod stream;
 pub mod tailscan;

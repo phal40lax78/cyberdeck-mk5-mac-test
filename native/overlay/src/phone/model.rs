@@ -683,7 +683,6 @@ pub enum Button {
     ForgetKeep,
     Cancel,
     Save,
-    Close,
     BarSave,
     BarDiscard,
     BarKeep,
@@ -712,6 +711,7 @@ pub enum Tab {
 }
 
 impl Tab {
+    /// body.slint's indexes; the order on the window is settings/pages.rs's
     pub const ALL: [Tab; 3] = [Tab::Connections, Tab::Replies, Tab::Alerts];
 
     pub fn index(self) -> usize {
@@ -2895,7 +2895,6 @@ impl State {
                     self.request_close(now, fx);
                 }
             }
-            Msg::Click(Button::Close) => self.request_close(now, fx),
             Msg::Click(Button::BarDiscard) => self.do_close(now, fx),
             Msg::Click(Button::BarKeep) => self.bar = false,
             // the form is not live yet, so this one is let through above the
@@ -3039,8 +3038,7 @@ impl State {
                     self.focus(USAGE_BOX_IDS[i.saturating_sub(1)], fx);
                 }
             }
-            Button::Close
-            | Button::BarDiscard
+            Button::BarDiscard
             | Button::BarKeep
             | Button::Retry
             | Button::Tab(_)

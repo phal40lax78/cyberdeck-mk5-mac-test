@@ -66,7 +66,8 @@ function New-HaRig {
     }
     Copy-Item -LiteralPath (Join-Path $script:HaRoot 'Chat-Session-Agent-Mk5.ps1') -Destination $tool
     Copy-Item -Recurse -LiteralPath (Join-Path $script:HaRoot 'src') -Destination $tool
-    . (Join-Path $PSScriptRoot 'rig-exe.ps1')
+    # not $PSScriptRoot: empty here when real-tasks.ps1 takes this function as text
+    . (Join-Path $script:HaRoot 'tests\live\rig-exe.ps1')
     Copy-RigExe -Repo $script:HaRoot -Tool $tool
     $ov = [ordered]@{ liveUsage = $false; copilotUsage = $false; codexUsage = $false; antigravityUsage = $false; autoStart = $false }
     if ($Overlay) { foreach ($k in $Overlay.Keys) { $ov[$k] = $Overlay[$k] } }

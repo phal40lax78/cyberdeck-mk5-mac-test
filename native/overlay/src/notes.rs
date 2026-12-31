@@ -59,6 +59,9 @@ fn shade(ink: u32) -> u32 {
 pub struct Input<'a> {
     pub snap: &'a Value,
     pub look: &'static Look,
+    /// the question whether to keep the sounds, while it is asked
+    /// (App::sounds_row)
+    pub sounds: Option<Value>,
     /// what the chip's open, delete or reload said (App::foot_said)
     pub said: Option<&'a Said>,
     pub now_ms: i64,
@@ -99,8 +102,8 @@ fn ask_tip(snap: &Value) -> String {
 /// The notices in the order they are said (Add-ChatOverlayHeadNotices, the
 /// reloads, Add-ChatOverlayOpenSay), each with its tooltip: the permission
 /// requests first, the most urgent, then the header's notes and the ask's -
-/// its tip the ask's chats - each reload with its why, then the said one, a
-/// skin's line's too, in the skin's word.
+/// its tip the ask's chats - each reload with its why, whether to keep the
+/// sounds, then the said one, a skin's line's too, in the skin's word.
 pub fn rows(inp: &Input) -> Vec<(Value, String)> {
     let mut out = Vec::new();
     for p in model::permits(inp.snap) {
@@ -116,6 +119,9 @@ pub fn rows(inp: &Input) -> Vec<(Value, String)> {
     }
     for rl in model::reloads(inp.snap) {
         out.push((model::reload_notice(rl), s(rl, "text")));
+    }
+    if let Some(row) = &inp.sounds {
+        out.push((row.clone(), String::new()));
     }
     if let Some(say) = inp.said {
         let mut n = model::said_notice(&say.kind, &say.tone, &say.text, &say.about);
@@ -311,6 +317,7 @@ mod tests {
         Input {
             snap,
             look: look("dark"),
+            sounds: None,
             said,
             now_ms: NOW,
             wall,
@@ -555,5 +562,27 @@ mod tests {
         scene::show(&scene_, n.prims);
         let rgb = scene::golden::render(&scene_, &win, w, h);
         scene::golden::check("notes-strip-permit", w, h, &rgb);
+    }
+
+    /// The same with the question whether to keep the sounds: under the
+    /// other asks, over the said one.
+    #[test]
+    fn golden_notes_strip_sounds() {
+        let (scene_, win) = scene::golden::scene();
+        let m = scene::Measurer::new(&scene_);
+        let (s, say) = (rich(), said());
+        let wall = |ms| utc(ms);
+        let mut inp = input(&s, Some(&say), &wall);
+        inp.sounds = Some(model::sounds_notice("Sparky: I make noise now. Keep it?"));
+        let n = build(&inp, &m);
+        assert_eq!(
+            keys(&n)[2..],
+            ["ask", "reload:4321", "sounds", "notice:said"]
+        );
+        assert_eq!(texts(&n)[4], "Keep the sounds?");
+        let (w, h) = (n.w as u32, n.h as u32);
+        scene::show(&scene_, n.prims);
+        let rgb = scene::golden::render(&scene_, &win, w, h);
+        scene::golden::check("notes-strip-sounds", w, h, &rgb);
     }
 }

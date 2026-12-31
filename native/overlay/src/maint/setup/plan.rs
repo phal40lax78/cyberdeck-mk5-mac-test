@@ -29,7 +29,7 @@ use chatq_core::setupchoices;
 
 use super::backups::{State, iso};
 use super::export::{SKIP_DIRS, unix_of};
-use super::{cmconfig, keys, merge, plugins, privacy, switches};
+use super::{carry, cmconfig, keys, merge, plugins, privacy, switches};
 use crate::maint::env::{Env, Procs, blockers};
 use crate::maint::run::{Cmd, Runner};
 use crate::maint::zip::{Limits, Reader};
@@ -201,7 +201,7 @@ pub struct Row {
     pub rel: String,
     pub target: PathBuf,
     /// the pick row it belongs to: `claude/<item>`, `claude/projects/<key>`,
-    /// `vscode/<item>` or `home/<file>`
+    /// `vscode/<item>` or `home/<item>`
     pub group: String,
     pub size: u64,
     pub unix: Option<i64>,
@@ -217,7 +217,8 @@ pub struct Row {
 }
 
 impl Row {
-    /// `new`, `replace`, `merge` for a MEMORY.md that exists here, or `kept`
+    /// `new`, `replace`, `merge` for a MEMORY.md or a [carry::merges] file that
+    /// exists here, or `kept`
     /// for a transcript Claude's copy of which is as long or longer, and a
     /// file beside a transcript that is here already.
     pub fn action(&self) -> &'static str {
@@ -226,6 +227,7 @@ impl Row {
             (Some(h), _) if self.part == Part::Transcript && h.bytes >= self.size => "kept",
             (Some(_), _) if self.part == Part::Leftover => "kept",
             (Some(_), Some("MEMORY.md")) => "merge",
+            (Some(h), _) if h.bytes > 0 && carry::merges(&self.rel) => "merge",
             (Some(_), _) => "replace",
         }
     }
@@ -237,9 +239,11 @@ pub const INSTALLERS_ASK: &str = "Some installers ask Windows for permission the
 /// One command an import would run.
 #[derive(Clone, Debug)]
 pub struct Install {
-    /// `w:<id>`, `e:<id>`, `n:<name>`, `ma:<marketplace>`, `pl:<id>` or `m:<name>`
+    /// `w:<id>`, `e:<id>`, `n:<name>`, `ma:<marketplace>`, `pl:<id>`, `m:<name>`,
+    /// or Copilot's `cma:<marketplace>` and `cpl:<id>`
     pub id: String,
-    /// `winget`, `extension`, `npm`, `marketplace`, `plugin` or `mcp`
+    /// `winget`, `extension`, `npm`, `marketplace`, `plugin`, `mcp`,
+    /// [carry::MARKETPLACE] or [carry::PLUGIN]
     pub kind: &'static str,
     pub what: String,
     pub cmd: Cmd,
@@ -357,11 +361,12 @@ fn place_with(
             t.extend(&parts[1..]);
             (1, t, format!("vscode/{}", parts[1]), 2)
         }
-        "home" if parts.len() >= 2 => {
-            let mut t = env.home.clone();
-            t.extend(&parts[1..]);
-            (1, t, rel.to_string(), 3)
-        }
+        "home" if parts.len() >= 2 => (
+            1,
+            carry::target(env, rel)?,
+            carry::group(rel).to_string(),
+            3,
+        ),
         _ => return None,
     };
     // the script's walk prunes these below the folder it was given, at any depth
@@ -643,15 +648,23 @@ fn installs_of(env: &Env, runner: &dyn Runner, src: &mut Source) -> Result<Vec<I
             }
         }
     }
+
+    // Copilot's marketplaces and plugins, against its own files
+    if let Some(v) = json_of(src, carry::COPILOT_PLUGINS) {
+        for w in carry::copilot_wanted(env, &v) {
+            let mut i = missing_install(w.id, w.kind, &w.what, w.cmd);
+            i.disable_after = w.off_after;
+            i.skip = w.skip;
+            out.push(i);
+        }
+    }
     Ok(out)
 }
 
-/// The hooks the zip's Claude `settings.json` brings: event, matcher and
-/// command of each.
+/// The hooks the zip brings, Claude's of its `settings.json`, then Copilot's
+/// and Antigravity's: event, matcher and command of each.
 fn hooks_of(src: &mut Source) -> Vec<Value> {
-    let Some(v) = json_of(src, "claude/settings.json") else {
-        return Vec::new();
-    };
+    let v = json_of(src, "claude/settings.json").unwrap_or(Value::Null);
     let mut out = Vec::new();
     for (event, groups) in v
         .get("hooks")
@@ -673,6 +686,14 @@ fn hooks_of(src: &mut Source) -> Vec<Value> {
             }
         }
     }
+    let names: Vec<String> = src.files.iter().map(|f| f.rel.clone()).collect();
+    for (i, name) in names.iter().enumerate() {
+        if carry::has_hooks(name)
+            && let Ok(bytes) = src.read(i)
+        {
+            out.extend(carry::hooks(name, &bytes));
+        }
+    }
     out
 }
 
@@ -680,7 +701,7 @@ fn hooks_of(src: &mut Source) -> Vec<Value> {
 /// (5.2.3 step 12).
 fn todo() -> Vec<String> {
     vec![
-        "Logins stay behind: sign in again to Claude Code (`claude`, then /login), Codex, `gh auth login`, `tailscale login`, and copy your SSH keys by hand.".into(),
+        "Logins stay behind: sign in again to Claude Code (`claude`, then /login), Codex, Antigravity, Copilot, `gh auth login`, `tailscale login`, and copy your SSH keys by hand.".into(),
         "Don't sign in to VS Code Settings Sync: it would sync over what was just imported.".into(),
         "Account-side privacy stays with each account: claude.ai data privacy, ChatGPT data controls and Codex \"Include environments\", Antigravity \"Enable Telemetry\".".into(),
     ]
@@ -920,6 +941,12 @@ pub fn build(env: &Env, src: &mut Source, ctx: &Ctx) -> Result<Plan, String> {
         .filter(|l| !l.is_empty())
     {
         todo.push(format!("Install by hand: {line}"));
+    }
+    if src.find(carry::CODEX_HOOKS).is_some() {
+        todo.push(
+            "Codex runs a hook only once you have trusted it: look at each with /hooks in Codex."
+                .into(),
+        );
     }
     todo.extend(off_todo);
     if !installed {

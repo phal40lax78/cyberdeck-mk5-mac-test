@@ -70,7 +70,9 @@
 // and lets go on the open slot's "+", by its own `new:` hit. `plus-click
 // <group>` rests on a divider, then clicks the "+" that brings. `type
 // <words>` puts words in the card's message box, and `click compose:<part>`
-// clicks a part of it (app/compose.rs); no real key is sent.
+// clicks a part of it (app/compose.rs); no real key is sent. `card-click
+// <hit>` clicks where the card draws that hit (`reply:continue`), through the
+// window's own hit testing (App::card_click).
 
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -87,6 +89,7 @@ use crate::controls;
 use crate::events::Ev;
 use crate::model::{self, Rect, eq};
 use crate::prefs::{self, Key, Pick, Val};
+use crate::sound::Slot;
 use crate::{chip, clock, hud, menu, selflog, trayicon, ui, win32};
 
 /// A divider's tooltip, with its "+" up.
@@ -140,7 +143,10 @@ fn auto_state(row: &Value) -> String {
 /// Whether `row` is a line of the notes' strip that asks: it is in no list
 /// of the snapshot's rows (App::row_of).
 fn strip_asks(row: &serde_json::Value) -> bool {
-    model::is_in(&model::s(row, "kind"), &["ask", "reload", "permit"])
+    model::is_in(
+        &model::s(row, "kind"),
+        &["ask", "reload", "permit", "sounds"],
+    )
 }
 
 /// What a reply's answer changes of its row: the ask's chats, a reload's
@@ -1045,6 +1051,7 @@ impl App {
         {
             e.row = row;
         }
+        let sounds = self.sounds_row(ui::epoch_ms());
         if let Some(e) = self.chip.entry.as_mut().filter(|e| strip_asks(&e.row)) {
             let now = model::head_notices(&self.snap, ui::epoch_ms(), &clock::local_wall)
                 .into_iter()
@@ -1058,6 +1065,7 @@ impl App {
                         .into_iter()
                         .map(model::reload_notice),
                 )
+                .chain(sounds)
                 .find(|r| eq(&model::s(r, "key"), &e.key));
             match now {
                 Some(row) => e.row = row,
@@ -1396,10 +1404,13 @@ impl App {
                 let now = (kind == "enter").then(|| reply.to_string());
                 let tip = now.as_ref().and_then(|id| {
                     let e = self.chip.entry.as_ref()?;
-                    let rs = model::card_replies(self.row_of(&e.key).unwrap_or(&e.row));
+                    let rs = self.replies(e);
                     rs.into_iter().find(|r| r.id == id.as_str()).map(|r| r.tip)
                 });
                 if now.is_some() || self.card.reply_lit.as_deref() == Some(reply) {
+                    if now.is_some() && now != self.card.reply_lit {
+                        self.sound(Slot::Hover);
+                    }
                     self.card.reply_lit = now;
                     match tip.filter(|t| !t.is_empty()) {
                         Some(t) => self.want_tip(t),
@@ -1446,6 +1457,19 @@ impl App {
         }
     }
 
+    /// The snapshot's rows.
+    fn rows(&self) -> &[Value] {
+        model::get(&self.snap, "rows")
+            .and_then(Value::as_array)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// What the card of `e` offers, from the snapshot's row as it is now
+    /// (model::replies_among).
+    pub(super) fn replies(&self, e: &chip::Entry) -> Vec<model::Reply> {
+        model::replies_among(self.row_of(&e.key).unwrap_or(&e.row), self.rows())
+    }
+
     /// A reply of the card's foot clicked (or the drive's `click <id>`):
     /// what it asks for (chip::answer) is sent, and the card stays, the
     /// reply drawn as sending until the row's state moves on
@@ -1465,7 +1489,7 @@ impl App {
         else {
             return;
         };
-        let Some(r) = model::card_replies(row)
+        let Some(r) = model::replies_among(row, self.rows())
             .into_iter()
             .find(|r| r.id == id && !r.queued)
         else {
@@ -1482,6 +1506,7 @@ impl App {
         }
         self.card.reply_lit = None;
         self.hide_tip();
+        self.sound(Slot::Press);
         self.clicked(Some(click));
     }
 
@@ -1671,6 +1696,7 @@ impl App {
         let Some(&(id, _, _, ok)) = self.card_keys(&row).iter().find(|k| k.0 == id) else {
             return;
         };
+        self.sound(if ok { Slot::Press } else { Slot::Refused });
         if !ok {
             if !self.card.refused.iter().any(|r| r.0 == id) {
                 self.card.refused.push((id, ui::epoch_ms()));
@@ -1741,6 +1767,7 @@ impl App {
             }
             return;
         }
+        self.sound(Slot::Hold);
         self.card.hold = Some(Hold {
             id,
             at: ui::epoch_ms(),
@@ -2075,6 +2102,7 @@ impl App {
     /// Claude, Codex and Copilot asked for usage now, the gauges pulsing
     /// until the ask is answered, or SPIN has gone.
     fn refresh_usage(&mut self) {
+        self.sound(Slot::Loading);
         self.cmd("refresh");
         self.spin_until = Some(Instant::now() + SPIN);
         self.wake();
@@ -2304,7 +2332,21 @@ impl App {
             chip::Click::Reload(id, a) => self.cmd(&format!("reload-answer {id} {a}")),
             // the Queue window at that job, where alone it is answered
             chip::Click::Permit(job) => self.queue_open(Some(&format!("job:{job}"))),
+            // its line goes with the answer, and the card with the line
+            chip::Click::Sounds(keep) => {
+                self.sounds_answer(keep);
+                self.hide_chip();
+            }
             chip::Click::Auto(k, a) => self.cmd(&format!("auto-chip {k} {a}")),
+            chip::Click::All => {
+                let ids: Vec<String> = model::continuable(self.rows())
+                    .into_iter()
+                    .map(|r| model::s(r, "sessionId"))
+                    .collect();
+                if let Some(verb) = crate::console::acts::continue_verb(&ids) {
+                    self.cmd(&verb);
+                }
+            }
             chip::Click::Task(act) => {
                 if let Some(row) = row {
                     self.task_ask(&model::s(&row, "key"), act);
@@ -2738,6 +2780,7 @@ impl App {
             self.redraw();
             return;
         }
+        self.sound(Slot::Deleted);
         // never the host's `delete`, which is a chat's
         if self.row_of(key).is_some_and(model::row_task) {
             self.task_delete(key);
@@ -3457,6 +3500,41 @@ impl App {
         self.write_ui(true);
     }
 
+    /// The drive's click on the card where it draws the hit `id`: moved
+    /// there, pressed and let go through Slint's own `dispatch_event`, so
+    /// what lies over the hit takes it, as from a mouse. A step to a timer,
+    /// each outside the state's borrow: the card is drawn again between them.
+    fn card_click(&mut self, id: &str) {
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let at = slint::Model::iter(&self.scenes[CARD].get_prims())
+            .find(|p| p.kind == 3 && p.id.as_str() == id)
+            .map(|p| (p.x + p.w / 2.0, p.y + p.h / 2.0));
+        let Some((x, y)) = at.filter(|_| self.visible[CARD]) else {
+            selflog::line("ui drive: card-click: not on the card");
+            return;
+        };
+        let px = self.scenes[CARD].window().scale_factor();
+        let win = self.win_rect(CARD);
+        self.fake = Some((
+            win.x + (x * px).round() as i32,
+            win.y + (y * px).round() as i32,
+        ));
+        let position = slint::LogicalPosition::new(x, y);
+        let button = PointerEventButton::Left;
+        for (ms, ev) in [
+            (0, WindowEvent::PointerMoved { position }),
+            (150, WindowEvent::PointerPressed { position, button }),
+            (300, WindowEvent::PointerReleased { position, button }),
+        ] {
+            let card = self.scenes[CARD].as_weak();
+            slint::Timer::single_shot(Duration::from_millis(ms), move || {
+                if let Some(card) = card.upgrade() {
+                    card.window().dispatch_event(ev);
+                }
+            });
+        }
+    }
+
     /// A drive line's row of `key`, and a point `off` units from the middle
     /// of its tile, in screen pixels.
     fn row_point(&self, key: &str, off: (f64, f64)) -> Option<((i32, i32), chip::Entry)> {
@@ -3521,15 +3599,19 @@ impl App {
                         | "reload-go"
                         | "reload-later"
                         | "permit-see"
+                        | "sounds-keep"
+                        | "sounds-off"
                         | "task-go"
                         | "task-clear"
                         | "dont"
                         | "continue"
+                        | "continue-all"
                 ) =>
             {
                 self.reply_send(rest)
             }
             "click" => self.press_part(rest),
+            "card-click" => self.card_click(rest),
             // a key under the hovered card clicked, as its blink-and-send
             // is (App::key_click); the hold ARCHIVE and DELETE take of a
             // real press is skipped. `click key:delete` reaches no key:
@@ -3820,6 +3902,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::heard;
 
     const T: i64 = 1_800_000_000_000;
 
@@ -5975,7 +6058,9 @@ mod tests {
     #[test]
     fn a_reply_click_sends_once_and_keeps_the_card() {
         let mut a = reply_app("reply-click", "off");
+        a.shown = true;
         reply_click(&mut a, "reply:continue");
+        assert_eq!(heard(&mut a), ["press"]);
         assert_eq!(sent(&a), ["auto-chip s:1 continue"]);
         assert!(a.chip.entry.is_some(), "the card stays");
         assert_eq!(
@@ -5985,6 +6070,39 @@ mod tests {
         reply_click(&mut a, "reply:continue");
         reply_click(&mut a, "reply:dont");
         assert_eq!(sent(&a).len(), 1, "no click again, no second send");
+        assert!(heard(&mut a).is_empty(), "nor a sound");
+    }
+
+    /// Continue all sends one verb for every chat that can be continued, once,
+    /// and the card stays; the drive's is the same send.
+    #[test]
+    fn continue_all_sends_every_chat_that_can_be_continued() {
+        let app = |name: &str| {
+            let mut a = reply_app(name, "off");
+            let rows = Rc::make_mut(&mut a.snap)["rows"].as_array_mut().unwrap();
+            rows[0]["sessionId"] = "aa-1".into();
+            for (id, state) in [("bb-2", "late"), ("cc-3", "armed")] {
+                rows.push(
+                    serde_json::json!({ "key": format!("c:{id}"), "kind": "cutoff",
+                    "status": "cutoff", "sessionId": id, "auto": { "state": state } }),
+                );
+            }
+            a
+        };
+        let want = ["continue c:aa-1,c:bb-2"];
+        let mut a = app("reply-all");
+        assert_eq!(
+            a.drawn()["acts"],
+            serde_json::json!(["continue", "continue-all"])
+        );
+        reply_click(&mut a, "reply:continue-all");
+        reply_click(&mut a, "reply:continue-all");
+        reply_click(&mut a, "reply:continue");
+        assert_eq!(sent(&a), want);
+        assert!(a.chip.entry.is_some() && a.card.reply_sent.is_some());
+        let mut a = app("reply-all-drive");
+        a.drive_line("click continue-all");
+        assert_eq!(sent(&a), want);
     }
 
     /// The queued prompt takes no click; the other answer sends its own.
@@ -6017,7 +6135,12 @@ mod tests {
     #[test]
     fn the_pointer_on_a_reply_lights_it_until_it_leaves() {
         let mut a = reply_app("reply-lit", "armed");
+        a.shown = true;
+        crate::sound::give_all(&a.data);
+        heard(&mut a);
         a.hit(CARD, "reply:dont", "enter");
+        a.hit(CARD, "reply:dont", "enter");
+        assert_eq!(heard(&mut a), ["hover"], "your own file, once");
         assert_eq!(a.card.reply_lit.as_deref(), Some("dont"));
         a.hit(CARD, "reply:continue", "leave");
         assert_eq!(a.card.reply_lit.as_deref(), Some("dont"));
@@ -6292,6 +6415,55 @@ mod tests {
         a.hide_chip();
         assert!(!a.card.open);
         assert_eq!(a.card.key, "s:1", "the card is kept for the same row");
+    }
+
+    /// The open card is heard to come and to go, once each. Onto the next
+    /// chat's, whose details are still to come, only that one's opening is
+    /// heard; a compact card and a gauge's have no sound, and a hidden
+    /// overlay takes its card away in silence.
+    #[test]
+    fn the_open_card_is_heard_to_come_and_to_go() {
+        let mut a = card_app("card-sound");
+        a.shown = true;
+        a.card_up = true;
+        a.card_sound();
+        assert!(heard(&mut a).is_empty(), "shut");
+        a.card.open = true;
+        a.card_sound();
+        a.card_sound();
+        assert_eq!(heard(&mut a), ["card-open"]);
+        a.chip.st.key = ROWS[1].into();
+        a.card_up = false;
+        a.card_sound();
+        assert!(heard(&mut a).is_empty(), "its details to come");
+        a.card_up = true;
+        a.card_sound();
+        assert_eq!(heard(&mut a), ["card-open"], "the next chat's");
+        a.hide_chip();
+        a.hide_chip();
+        assert_eq!(heard(&mut a), ["card-close"]);
+
+        let up = |a: &mut App, row: serde_json::Value| {
+            let mut e = a.entries().remove(0);
+            e.row = row;
+            a.chip.st.key = e.key.clone();
+            a.chip.entry = Some(e);
+            a.card_up = true;
+            a.card.open = true;
+            a.card_sound();
+        };
+        up(
+            &mut a,
+            serde_json::json!({ "key": "usage:claude", "kind": "usage" }),
+        );
+        assert!(heard(&mut a).is_empty(), "a gauge's");
+        let row = a.row_of(ROWS[0]).cloned().unwrap();
+        up(&mut a, row);
+        assert_eq!(heard(&mut a), ["card-open"]);
+        a.shown = false;
+        a.hide_chip();
+        assert!(heard(&mut a).is_empty(), "hidden");
+        assert!(a.card_heard.is_empty(), "and it is gone");
     }
 
     /// Panel view skips the compact card: the details show at once.
@@ -7380,7 +7552,9 @@ mod tests {
         let want = format!("{} {}", if unread { "read" } else { "unread" }, ROWS[0]);
         let read_ok = a.card_keys(&row)[1].3;
         assert_eq!(sent(&a), if read_ok { vec![want] } else { vec![] });
+        assert_eq!(heard(&mut a), [if read_ok { "press" } else { "refused" }]);
         hold_key(&mut a, "key:delete");
+        assert_eq!(heard(&mut a), ["press", "complete"]);
         assert!(sent(&a).contains(&format!("delete {}", ROWS[0])));
         assert!(
             a.banner
@@ -7389,6 +7563,55 @@ mod tests {
             "a quest deleted: its banner"
         );
         card_goes_after_blink(&mut a, "key:delete");
+    }
+
+    /// The optional slots, each heard once at its moment with a file of the
+    /// user's in place, and none while the overlay is hidden.
+    #[test]
+    fn your_own_files_are_heard_at_the_optional_moments() {
+        stand_still();
+        let app = |name: &str| {
+            let mut a = quest_app(name);
+            crate::sound::give_all(&a.data);
+            heard(&mut a);
+            a
+        };
+        for (key, done) in [
+            ("key:delete", &["press", "deleted", "complete"][..]),
+            ("key:archive", &["press", "quest-failed"][..]),
+        ] {
+            let mut a = app("sound-hold");
+            card_on(&mut a, ROWS[0]);
+            heard(&mut a);
+            a.hit(CARD, key, "down");
+            assert_eq!(heard(&mut a), ["hold"], "{key}");
+            a.card.hold.as_mut().unwrap().at -= HOLD_MS;
+            a.hold_tick();
+            assert_eq!(heard(&mut a), done, "{key}");
+        }
+        let mut a = app("sound-optional");
+        let now = ui::epoch_ms();
+        a.begun_start(ROWS[0], now);
+        assert_eq!(heard(&mut a), ["quest-new"]);
+        a.flat_start("claude:5h", now);
+        a.flat_start("claude:5h", now);
+        assert_eq!(heard(&mut a), ["flatlined"]);
+        a.refresh_usage();
+        assert_eq!(heard(&mut a), ["loading"]);
+        a.boot_start();
+        assert_eq!(heard(&mut a), ["boot"]);
+        let items = a.menu(true);
+        a.open_menu_at(Rect::new(0, 0, 0, 0), items, None);
+        assert_eq!(heard(&mut a), ["menu-open"]);
+        a.drive_line("menu-key down");
+        assert_eq!(heard(&mut a), ["hover"]);
+        a.drive_line("menu-close");
+        a.drive_line("menu-close");
+        assert_eq!(heard(&mut a), ["menu-close"]);
+        a.shown = false;
+        a.refresh_usage();
+        a.boot_start();
+        assert!(heard(&mut a).is_empty(), "hidden");
     }
 
     /// The card's Archive sends the row's `archive` and leaves the quest's

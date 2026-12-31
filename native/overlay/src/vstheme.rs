@@ -367,7 +367,9 @@ pub(crate) mod tests {
         v.to_string()
     }
 
-    fn made(text: &str) -> &'static VsTheme {
+    /// The theme of a file's text, for the README's frames too
+    /// (readme_frames.rs).
+    pub(crate) fn made(text: &str) -> &'static VsTheme {
         Cache::default()
             .intern(text.to_string())
             .expect("a JSON object")

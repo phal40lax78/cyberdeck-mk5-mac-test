@@ -505,6 +505,26 @@
       "expect": [true, true, false, false, false, false]
     },
     {
+      "name": "arg: config: sounds on or off, soundVolume three digits at most",
+      "input": {
+        "kind": "arg",
+        "verb": "config",
+        "args": [
+          "sounds on",
+          "sounds off",
+          "sounds ask",
+          "sounds On",
+          "sounds",
+          "soundVolume 5",
+          "soundVolume 100",
+          "soundVolume 1000",
+          "soundVolume -5",
+          "soundVolume"
+        ]
+      },
+      "expect": [true, true, false, false, false, true, true, false, false, false]
+    },
+    {
       "name": "arg: config: characterSize the menu's four",
       "input": {
         "kind": "arg",

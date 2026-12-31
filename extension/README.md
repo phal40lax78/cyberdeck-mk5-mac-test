@@ -13,7 +13,15 @@ this extension installs those commands and keeps them up to date.
 
 <a href="https://slint.dev"><img src="https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png" alt="Made with Slint" height="20"></a>
 
-![The overlay's panel: usage gauges for Claude and Codex at the top, then a tile for each chat with a seven-segment clock in its state's colour. Beside it, the card of the chat that waits: its last messages and what it asks](https://raw.githubusercontent.com/phal40lax78/cyberdeck-mk5/main/docs/demo-overlay.png)
+![The overlay's panel: usage gauges for Claude and Codex at the top, then a tile for each chat with a seven-segment clock in its state's colour. Beside it, the card of the chat that waits: its last messages, the answers it offers and a box to type another](https://raw.githubusercontent.com/phal40lax78/cyberdeck-mk5/main/docs/demo-overlay.png)
+
+**It wears your VS Code theme.** The panel, the queue and the settings take
+the colours of the theme VS Code is in, and change when you change it
+(Windows):
+
+<img src="https://raw.githubusercontent.com/phal40lax78/cyberdeck-mk5/main/docs/demo-adapts.png" alt="The panel and a chat's card, changing with VS Code's theme every two seconds: Dark 2026, Light 2026, Monokai, Solarized Dark, Solarized Light and Dark High Contrast" width="420">
+
+![The same panel in six VS Code themes, side by side: Dark 2026, Light 2026, Monokai, Solarized Dark, Solarized Light and Dark High Contrast. The background, lines and accent are each theme's own; waiting stays amber, working green and cut off red](https://raw.githubusercontent.com/phal40lax78/cyberdeck-mk5/main/docs/demo-themes.png)
 
 ![Character view: the usage gauges as health bars at the top left, the chats as a quest log at the right, and the character asking a chat's question with two replies to pick from](https://raw.githubusercontent.com/phal40lax78/cyberdeck-mk5/main/docs/demo-character.png)
 
@@ -31,7 +39,7 @@ this extension installs those commands and keeps them up to date.
 - **The live view** follows the run as it goes: Claude's text, each tool and how long it has run, results, subagents, edits, the todo being done, a permission waiting on your phone, and the end - with **Cancel**, **Log** and **Open chat**. Open it from the status bar item (a play mark and `#15`), **Watch the running queued prompt** in the command palette, the overlay's chip, or **Open chat...**. It follows your theme and survives a window reload.
 - **Show it closes before it ends anything.** After a run that went in beside the chat's tab, **Show it** closes that tab, ends its process only if it outlived the close, and opens the chat again up to date. A tab it cannot be sure of is left alone, never left on a dead process. A chat that had Ultracode on, or an effort level for the session only, keeps it: Claude Code holds either only in the chat's process, so chatq hands both to the new tab's process as it starts. Where they did not go in within a minute - a tab only revealed, not started again, say - the notice names the `/effort` to type. In a remote window, where claude starts on the other machine, or with `chatManager.keepSessionSettings` off, the new tab's input box holds `/effort ultracode` (or the level) to send at once, as before.
 - **Phone alerts...** in the command palette opens the overlay's Settings window on its Phone alerts pages, which set up alerts on your phone through Join - and answering them from the phone, with the phone paired once - with no terminal needed (Windows).
-- **Continues what the usage limit cut off:** once the limit is over the overlay asks, and continues the chats it cut off on a click - the default - or, chosen, a chat the limit stopped gets "Continue from where you left off." by itself a minute after the reset. **Auto-continue cut-off chats...** in the command palette picks Continue, Ask or Leave, the same switch as `chatq -AutoContinue on|ask|off` and **Cut-off chats** in the overlay's Settings window, kept in `data/config.json` rather than a VS Code setting. After an automatic run the window offers to show the chat in words of its own.
+- **Continues what the usage limit cut off:** once the limit is over the overlay asks, and continues the chats it cut off on a click - the default - or, chosen, a chat the limit stopped gets "Continue from where you left off." by itself a minute after the reset. **Auto-continue cut-off chats...** in the command palette picks Continue, Ask or Leave, the same switch as `chatq -AutoContinue on|ask|off` and **After a usage limit** in the overlay's Settings window, kept in `data/config.json` rather than a VS Code setting. After an automatic run the window offers to show the chat in words of its own.
 - **Skin pack: import a .zip...** in the command palette (Windows only) adds a character's skin pack from a .zip to the overlay's `data/skins/` folder and has the running overlay wear it. A pack with the id of one you have asks before it replaces it, and keeps the old one in `data/skins/.replaced/`; a refusal says what to fix.
 - **Skin pack: export as a .zip...** (Windows only) saves a pack you have as a .zip to share or keep, or the built-in skin as a starter of your own to import and edit: [Make your first skin](https://github.com/phal40lax78/cyberdeck-mk5/blob/main/docs/skin-pack.md#make-your-first-skin).
 - **Uninstall everything...** in the command palette runs `chatuninstall -All` and then uninstalls this extension, asking first. It stops, and keeps the extension, if the tool folder is still there afterwards.
@@ -136,7 +144,7 @@ ones, token saver and chat history backup are Windows only.
 | Export setup | opens the Settings window on its Export / Import page, at the top (Windows) |
 | Import setup | opens the Settings window on its Export / Import page, at the Import part (Windows) |
 | Check setup | opens the Settings window on its Check page (Windows) |
-| Setup view | opens the Settings window on its Setup view page (Windows) |
+| AI setup | opens the Settings window on its AI setup page: what Claude Code, Codex, Antigravity and Copilot are set up with (Windows) |
 | Back up chat history now | runs one pass of the chat history backup and says how it went (Windows) |
 | Chat history | opens the Settings window on its Chat history page (Windows) |
 | Token saver | picks Off, Warn or Deny for waits that wake a chat again and again (Windows) |

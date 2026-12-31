@@ -8,7 +8,7 @@
 # release: build.rs refuses to build when they differ.
 [package]
 name = "chatq-overlay"
-version = "1.6.50"
+version = "1.6.51"
 edition = "2024"
 publish = false
 
@@ -66,6 +66,9 @@ skrifa = "=0.44.0"
 # unstable-fontique-011: the Han fallback list (main.rs, han_fallbacks).
 # software-renderer-path: the panel's marks, clocks and glyphs are paths.
 slint = { version = "=1.18.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "unstable-winit-030", "unstable-fontique-011", "software-renderer-path"] }
+# Codex's config.toml read, and edited with its comments kept
+# (maint/setup/view/others.rs, switches/others.rs): already in this lock
+toml_edit = "0.25.17"
 tray-icon = "0.26.1"
 # the link key and the keys derived from it, zeroed on drop (src/device/seal.rs);
 # chatq-core's own, already in this lock
@@ -92,6 +95,8 @@ windows = { version = "0.62.2", features = [
     "Win32_Graphics_Imaging",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_Variant",
+    # the overlay's sounds (src/sound/win.rs)
+    "Win32_Media_Audio",
     "Win32_Security",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_Com",
@@ -146,6 +151,7 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSResponder",
     "NSRunningApplication",
     "NSScreen",
+    "NSSound",
     "NSText",
     "NSTextField",
     "NSView",

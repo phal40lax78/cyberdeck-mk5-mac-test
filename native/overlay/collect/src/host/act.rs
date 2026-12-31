@@ -23,12 +23,32 @@ use crate::ostep::STEP_MAX;
 use crate::types::{Ctx, Env};
 use crate::words::text;
 use chatq_core::json::{get, truthy};
-use chatq_core::step::Answer;
 use serde_json::{Map, Value, json};
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
+
+/// How a job ended.
+#[derive(Debug, PartialEq)]
+pub enum Answer<T> {
+    Ok(T),
+    /// it failed, with its error
+    Failed(String),
+    /// it was given up on, or ended with this code and said nothing
+    NoAnswer(i32),
+}
+
+impl<T> Answer<T> {
+    /// Why it is no good answer, for the log; None for Ok.
+    pub fn reason(&self) -> Option<String> {
+        match self {
+            Answer::Ok(_) => None,
+            Answer::Failed(e) => Some(format!("failed: {e}")),
+            Answer::NoAnswer(code) => Some(format!("exited {code} with no answer")),
+        }
+    }
+}
 
 /// What an acting step answered: its `result`'s `done`, whether the verb
 /// was carried out (for its follow-up), and `say`, the events its host

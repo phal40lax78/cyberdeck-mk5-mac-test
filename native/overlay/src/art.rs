@@ -951,7 +951,7 @@ pub const ICON_STROKE: f64 = 1.2;
 
 /// Every name `mark` draws, as the tests walk them.
 #[cfg(test)]
-pub const MARKS: [&str; 36] = [
+pub const MARKS: [&str; 37] = [
     "branch",
     "detached",
     "context",
@@ -979,6 +979,7 @@ pub const MARKS: [&str; 36] = [
     "page",
     "monitor",
     "arrow",
+    "back",
     "bin",
     "plus",
     "folder",
@@ -1069,6 +1070,8 @@ pub fn mark(name: &str) -> Shape {
         }
         // from one value to another
         "arrow" => "M 0.9 5 L 9 5 M 5.8 1.9 L 9 5 L 5.8 8.1",
+        // the way back
+        "back" => "M 9.1 5 L 1 5 M 4.2 1.9 L 1 5 L 4.2 8.1",
         "folder" => "M 1 8.6 L 1 1.8 L 3.9 1.8 L 4.9 3.1 L 9 3.1 L 9 8.6 Z",
         "search" => "M 7.2 4.2 A 3 3 0 1 1 1.2 4.2 A 3 3 0 1 1 7.2 4.2 Z M 6.4 6.4 L 9 9",
         "info" => {

@@ -223,7 +223,7 @@
 // a test presses a button for what it does, not for its [Answered]
 #![cfg_attr(test, allow(unused_must_use))]
 
-mod acts;
+pub(crate) mod acts;
 mod chats;
 pub(crate) mod clip;
 pub(crate) mod compose;
@@ -246,7 +246,7 @@ mod tasks;
 #[cfg(test)]
 mod testkit;
 mod tips;
-mod view;
+pub(crate) mod view;
 mod window;
 mod wire;
 mod worker;

@@ -252,8 +252,8 @@ taken like any other.
   - **Which programs** is `chatq -LiveIn all`, which it is until you change it,
     `chatq -LiveIn none`, or a list: `chatq -LiveIn antigravity,codex`. The
     hook of one left out is taken out of its file. The Settings window's
-    General page has the same as three ticks, **Queued prompts into open
-    chats**; what a tick could not do, and Codex's ask to trust the hook, are
+    General page has the same as three ticks, **Send queued prompts to
+    open chats**; what a tick could not do, and Codex's ask to trust the hook, are
     said in the window's bottom line.
   - A Codex turn that only writes its answer runs no tool, so it takes nothing.
     With `parallel` set to 1, other jobs wait until the chat is done.
@@ -606,8 +606,9 @@ and one prompt offers all of them:
   cut-off red; rest the pointer on it and its card says
   `limit over at 13:00 · 3 chats it cut off can continue` and names them,
   with **Continue 3** and **Leave them** as replies at its foot;
-- **the tray's menu**, at its top: **Continue 3 cut-off chats** and
-  **Leave them**;
+- **each cut-off chat's own card**, with **Continue this chat** and
+  **Continue all 3** at its foot, there as long as the chat can be
+  continued, asked about or not;
 - **beside the console's search box**, with **Leave them** next to it
   **Continue all**;
 - **the phone**, when you are away: one `limited` alert, answered at the
@@ -674,7 +675,7 @@ Cyberdeck's own reload - and the overlay's, which keeps one for every window
 whose chats work, from what each pass reads anyway, so a window that goes
 with no warning leaves one too. Within a minute of the window going the
 overlay reads it and continues the chats by itself, with nothing to click
-([below](#continued-by-themselves)). With **VS Code restarts** on **Ask**
+([below](#continued-by-themselves)). With **After a VS Code restart** on **Ask**
 it asks instead, as it asks when the limit is over:
 `VS Code restarted · 2 chats it cut off can continue` - the same toast,
 banner, tray items, console header and phone alert, and
@@ -701,7 +702,7 @@ process up to the window's extension host, and off Windows Cyberdeck cannot
 read a process's parent, so no note is written there. The overlay's notes
 need it running before the window goes. Continuing and asking both need
 the overlay running. With `autoContinue` `off` and no choice made for
-**VS Code restarts**, or that on **Ask**, the chats show only as red rows
+**After a VS Code restart**, or that on **Ask**, the chats show only as red rows
 (config `cutOff`, on by default), to continue from the console's
 **Continue**.
 
@@ -717,7 +718,9 @@ job queued, or one whose process another window held all along. A chat
 waiting on a question or a tool permission when the window went counts
 as cut off, though Claude Code writes the same *interrupted* line a Stop
 does: one written within 5 s before VS Code's own log says the window's
-extension host exited (1 s after) is the restart's. A tab the
+extension host exited (1 s after) is the restart's. So is any
+*interrupted* line written once the log says the window had run out of
+memory or crashed: no Stop could be pressed there any more. A tab the
 reload brought back counts as long as it sits idle. A window you closed
 yourself while its chats worked is offered too, as restarted: Cyberdeck
 cannot tell that close from a reload. A chat that had finished its turn
@@ -743,10 +746,10 @@ Unless you turn it off, Cyberdeck not ask: it sends each of these chats its prom
 overlay sees the window gone. That covers a reload, a closed window, a
 crash and running out of memory, with no limit on how many chats go at
 once, how long ago the window went (while its note is there, 12 hours) or
-how often the same chat is continued. **VS Code restarts** on the Settings
+how often the same chat is continued. **After a VS Code restart** on the Settings
 window's General page (**Continue** or **Ask**) - config
 `autoContinueCrash`, at the top of `data/config.json` - switches it. With
-no choice made it is on, unless **Cut-off chats** is on **Leave**. Left
+no choice made it is on, unless **After a usage limit** is on **Leave**. Left
 alone are only a chat with a job waiting, one set to never, one you
 stopped yourself, and one open in a terminal meanwhile: a run beside that
 `claude` would make two writers, so its red row stays for you.
@@ -806,7 +809,7 @@ stop work.
 | open in a terminal's `claude`, or held by any other process (a background session, a `claude -p`) | **no** while that holds it - Claude Code's own wait is there. Once that exits, the next look queues it |
 | a side chat, a chat under another `CLAUDE_CONFIG_DIR`, a Codex, Copilot or Copilot CLI chat | no |
 | cut off by a 529 | **yes**, once Claude is back - status.claude.com says Claude Code is operational, or 15 minutes after the 529 |
-| cut off by its VS Code window's reload, crash or running out of memory | **yes**, at once, whatever this switch says - unless **VS Code restarts** is on **Ask** ([When a reload cut chats off](#when-a-reload-cut-chats-off)) |
+| cut off by its VS Code window's reload, crash or running out of memory | **yes**, at once, whatever this switch says - unless **After a VS Code restart** is on **Ask** ([When a reload cut chats off](#when-a-reload-cut-chats-off)) |
 
 **What it checks,** in order: the switch (or the chat's always or never);
 that nothing but a VS Code panel holds it; that nothing is queued for it

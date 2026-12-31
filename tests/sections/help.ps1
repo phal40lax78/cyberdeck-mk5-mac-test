@@ -71,9 +71,9 @@ else {
         $env:CHATQ_CLAUDE = Join-Path $sb 'no-such-claude.exe'
         $svNo = (chatuninstall -All -Force -ByExtension -Preflight *>&1 | Out-String -Width 300)
         Check 'chatuninstall with the saver on: the plain one says the saver stays, -All -Preflight removes nothing, and with no claude it names the plugin and Token saver Off in Settings' (
-            $svPlain -like '*the token saver stays - turn it Off in Settings > Setup view to remove it*' -and $svPlain -match '(?m)^preflight ok\s*$' -and
+            $svPlain -like '*the token saver stays - turn it Off in Settings > AI setup to remove it*' -and $svPlain -match '(?m)^preflight ok\s*$' -and
             $svAll -match '(?m)^preflight ok\s*$' -and $svAll -notlike '*the token saver stays*' -and (Test-Path -LiteralPath $hpPlug) -and
-            $svNo -like '*the Claude Code plugin chatq-ask could not be removed (claude is not on PATH)*Token saver Off in Settings > Setup view*' -and $svNo -notmatch 'preflight ok') "$svPlain / $svAll / $svNo"
+            $svNo -like '*the Claude Code plugin chatq-ask could not be removed (claude is not on PATH)*Token saver Off in Settings > AI setup*' -and $svNo -notmatch 'preflight ok') "$svPlain / $svAll / $svNo"
     }
     finally {
         $env:CHATQ_CLAUDE = $hpClaudeWas

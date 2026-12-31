@@ -46,6 +46,7 @@ use crate::packs::{self, Op};
 use crate::phone::drive::Until;
 use crate::phone::model::{Button, Msg, Tab};
 use crate::phone::page::{Host, Phone, Then};
+use crate::sound::{Player, Slot};
 use crate::{cmdline, open, vstheme, win32};
 
 mod drive;
@@ -109,6 +110,9 @@ struct Shell {
     in_phone: Cell<bool>,
     /// General and Skin's model (prefs.rs)
     prefs: RefCell<Prefs>,
+    /// what Play and the optional slots are heard through: the window's own, so it plays
+    /// with no overlay too
+    player: RefCell<Player>,
     /// Desk device's model (device.rs), and the skins it offers, read on a visit
     device: RefCell<Device>,
     device_packs: RefCell<Vec<(String, String)>>,
@@ -183,10 +187,6 @@ impl Host for Shell {
 
     fn pick(&self, page: PageId) {
         self.pick_elsewhere(page.word());
-    }
-
-    fn close(&self) {
-        Shell::close(self);
     }
 
     /// The phone's `Effect::Close`: the window goes, and with its last window
@@ -536,6 +536,15 @@ impl Shell {
         d.take(seen, chrono::Utc::now())
     }
 
+    /// The slot's sound, by the window itself and as the settings now are.
+    fn hear(&self, slot: Slot) {
+        let cfg = prefs::read_cfg(&self.data);
+        let (sounds, volume) = self.prefs.borrow().sounds(&cfg);
+        let mut p = self.player.borrow_mut();
+        p.set(sounds, volume);
+        p.play(slot);
+    }
+
     fn press(&self, id: &str) {
         // the user is at work on the page: it is not scrolled for them again
         self.ui.invoke_let_go();
@@ -545,8 +554,12 @@ impl Shell {
             return;
         }
         if self.in_prefs.get().is_some() {
+            let slid = self.prefs.borrow().slid(id);
             let fx = self.prefs.borrow_mut().press(id, Instant::now());
             self.run_prefs(fx);
+            if let Some(slot) = slid {
+                self.hear(slot);
+            }
             return;
         }
         let fx = self.state.borrow_mut().press(id);
@@ -558,16 +571,19 @@ impl Shell {
         // the keys are on a box now, not on what was pressed before
         self.pressed.borrow_mut().clear();
         // on General and Skin a radio is a pick as a press is, a CLI's tick
-        // the other state, and the lines' tick picks what it now says
+        // the other state, and the lines' and the sounds' pick what they now say
         if self.in_prefs.get().is_some() {
             match id {
-                "lines" => self.press(if on { "lines:on" } else { "lines:off" }),
+                "lines" | "sounds" => {
+                    self.press(&format!("{id}:{}", if on { "on" } else { "off" }));
+                }
                 _ => self.press(id),
             }
-            return;
+        } else {
+            let fx = self.state.borrow_mut().tick(id, on);
+            self.run(fx);
         }
-        let fx = self.state.borrow_mut().tick(id, on);
-        self.run(fx);
+        self.hear(Slot::Tick);
     }
 
     /// config.json, the worn pack, the skins and the overlay read again.
@@ -617,6 +633,12 @@ impl Shell {
                     self.prefs.borrow_mut().wrote(says);
                     self.read_prefs();
                 }
+                prefs::Effect::Play(volume) => {
+                    let mut p = self.player.borrow_mut();
+                    p.set("on", volume);
+                    // the one that is to be noticed
+                    p.play(Slot::Ask);
+                }
                 prefs::Effect::Rescan => self.rescan(),
                 prefs::Effect::Folder => self.open_skins(),
                 prefs::Effect::Pack(op) => self.pack(op),
@@ -654,9 +676,14 @@ impl Shell {
         let fx = match ran {
             Ok((code, out)) => {
                 let now = Instant::now();
-                self.prefs
-                    .borrow_mut()
-                    .answered(op, code, &out, &self.data, now)
+                let mut p = self.prefs.borrow_mut();
+                let fx = p.answered(op, code, &out, &self.data, now);
+                let came = p.came;
+                drop(p);
+                if came {
+                    self.hear(Slot::Installed);
+                }
+                fx
             }
             Err(e) => {
                 self.prefs.borrow_mut().not_started(op, &e.to_string());
@@ -860,7 +887,7 @@ impl Shell {
         }
     }
 
-    /// A close, from the window's frame, Esc or Close, by the one rule (2.8).
+    /// A close, from the window's frame or Esc, by the one rule (2.8).
     /// Refused while a write or a pack child runs, which says so (on the page
     /// it belongs to) and closes the window when it has ended. Otherwise the
     /// phone is asked, on whatever page: a change not saved brings its tab
@@ -922,7 +949,7 @@ impl Shell {
         }
     }
 
-    /// Esc and Close: a close as the frame's x asks it.
+    /// Esc: a close as the frame's x asks it.
     fn close(&self) {
         if self.close_request() == CloseRequestResponse::HideWindow {
             let _ = self.ui.hide();
@@ -945,9 +972,17 @@ impl Shell {
     }
 
     /// Esc: the phone's own first (the Forget ask, the unsaved bar), then a
-    /// close.
+    /// plugin's details, which fill the page as a window of their own would,
+    /// then a close. The frame's x always closes.
     fn esc(&self) {
-        if !(self.in_phone.get() && self.phone.esc(self)) {
+        if self.in_phone.get() && self.phone.esc(self) {
+            return;
+        }
+        let details =
+            self.shown_page() == PageId::Setup && self.state.borrow().setup.details.is_some();
+        if details {
+            self.press("su-back");
+        } else {
             self.close();
         }
     }
@@ -1080,6 +1115,7 @@ impl Shell {
             p => self.visit_prefs(p.unwrap_or(PageId::General)),
         }
         self.ui.show().expect("the window of Settings");
+        self.hear(Slot::SettingsOpen);
         sys::centre(hwnd);
         // the user's own open: in front, not behind the window they clicked from
         if !open::nofront() {
@@ -1102,7 +1138,6 @@ impl Shell {
         self.ui
             .on_tab_step(|to| with_shell(|s| s.walk(&s.tabs(), &to)));
         self.ui.on_key(|k| with_shell(|s| s.key(&k)));
-        self.ui.on_close_asked(|| with_shell(|s| s.close()));
         self.ui.on_press(|id| with_shell(|s| s.press(&id)));
         self.ui.on_tick(|id, on| with_shell(|s| s.tick(&id, on)));
         self.ui.on_edited(|id, t| with_shell(|s| s.edited(&id, &t)));
@@ -1115,8 +1150,18 @@ impl Shell {
 
         let p = self.ui.global::<PhoneUi>();
         p.on_text_edited(|id, t| with_shell(|s| s.phone.edited(&**s, &id, &t)));
-        p.on_flag(|id, on| with_shell(|s| s.phone.flag(&**s, &id, on)));
-        p.on_list_tick(|list, i, on| with_shell(|s| s.phone.tick(&**s, &list, i, on)));
+        p.on_flag(|id, on| {
+            with_shell(|s| {
+                s.phone.flag(&**s, &id, on);
+                s.hear(Slot::Tick);
+            });
+        });
+        p.on_list_tick(|list, i, on| {
+            with_shell(|s| {
+                s.phone.tick(&**s, &list, i, on);
+                s.hear(Slot::Tick);
+            });
+        });
         p.on_press(|id| with_shell(|s| s.phone.press(&**s, &id)));
         p.on_key_box_enter(|| with_shell(|s| s.phone.enter_in_key_box(&**s)));
 
@@ -1235,8 +1280,11 @@ pub fn run(env: Env, root_by: &str, exe: PathBuf, args: Args) -> i32 {
             },
         )
     });
+    // a test's window makes no sound on this PC
+    let quiet = std::env::var_os("CHATQ_SETTINGS_DRIVE").is_some_and(|v| !v.is_empty());
     let shell = Rc::new(Shell {
         ui,
+        player: RefCell::new(Player::new(&data, quiet)),
         state: RefCell::new(state),
         lines: Rc::new(VecModel::default()),
         shown: RefCell::new(Vec::new()),
@@ -1276,13 +1324,17 @@ pub fn run(env: Env, root_by: &str, exe: PathBuf, args: Args) -> i32 {
     let ran = slint::run_event_loop();
     SHELL.with(|c| c.borrow_mut().take());
     let code = if ran.is_ok() { 0 } else { 1 };
+    shell.hear(Slot::SettingsClose);
     // before window.lock is let go: the next window reads what this writes
     shell.worker.finish();
     // window.up is let go first, then window.lock: a second window before
     // this is an ask, and after it a window
     drop(shell.up.borrow_mut().take());
+    let player = shell.player.replace(Player::new(&shell.data, true));
     drop(shell);
     drop(lock);
+    // the window is gone and the next may open: only the sound is waited for
+    player.finish();
     code
 }
 
@@ -1290,6 +1342,7 @@ pub fn run(env: Env, root_by: &str, exe: PathBuf, args: Args) -> i32 {
 mod tests {
     use super::*;
     use crate::maint::work::Tag;
+    use crate::sound;
     use serde_json::json;
     use slint::Model;
 
@@ -1328,6 +1381,7 @@ mod tests {
             asks: RefCell::new(Asks::new(&setup)),
             hwnd: Cell::new(None),
             timers: RefCell::new(Vec::new()),
+            player: RefCell::new(Player::new(data, false)),
             data: data.to_path_buf(),
             setup,
             palette: Cell::new(Palette::of(true)),
@@ -1411,7 +1465,43 @@ mod tests {
         let config = std::fs::read_to_string(data.join("config.json")).unwrap();
         assert!(config.contains("light"), "{config}");
         assert!(!shell.palette.get().dark());
+        // the sounds turned off by their tick, one still heard at Play
+        shell.tick("sounds", false);
+        let config = std::fs::read_to_string(data.join("config.json")).unwrap();
+        assert!(config.contains(r#""sounds""#), "{config}");
+        shell.press("play");
+        let heard = std::fs::read_to_string(data.join(sound::NAMES)).unwrap();
+        assert_eq!(heard, "ask\n");
         assert!(!data.join("overlay-cmd").exists());
+
+        // the optional ones: none with the sounds off, the tick that turns
+        // them on heard, a slider up and down, and a pack that came
+        sound::give_all(&data);
+        let heard = || {
+            let file = data.join(sound::NAMES);
+            let names = std::fs::read_to_string(&file).unwrap_or_default();
+            let _ = std::fs::remove_file(&file);
+            shell.player.replace(Player::new(&data, false));
+            names.lines().map(String::from).collect::<Vec<_>>()
+        };
+        heard();
+        shell.press("opacity:90");
+        assert!(heard().is_empty(), "off");
+        shell.tick("sounds", true);
+        assert_eq!(heard(), ["tick"]);
+        shell.press("opacity:95");
+        assert_eq!(heard(), ["value-up"]);
+        shell.press("opacity:50");
+        assert_eq!(heard(), ["value-down"]);
+        shell.press("opacity:50");
+        shell.press("theme:dark");
+        assert!(heard().is_empty());
+        let out = json!({"outcome": "imported", "id": "zed", "name": "Zed", "version": "1"});
+        shell.pack_done(&packs::Op::Import, Ok((Some(0), out.to_string())));
+        assert_eq!(heard(), ["installed"]);
+        let out = json!({"outcome": "refused", "error": "No.", "shown": false});
+        shell.pack_done(&packs::Op::Import, Ok((Some(1), out.to_string())));
+        assert!(heard().is_empty(), "none came");
 
         shell.page_pick("export");
         assert_eq!(shell.shown_page(), PageId::Export);
@@ -1690,7 +1780,7 @@ mod tests {
             last() == "su-sec:skills"
         });
         assert!(reached, "{:?}", said.borrow());
-        let view = json!({"outcome": "view", "section": "skills", "header": [], "notes": [],
+        let view = json!({"outcome": "view", "ai": "claude", "section": "skills", "header": [], "notes": [],
                           "rows": [{"name": "s", "scope": "user", "state": "in effect"}]});
         answer(&shell, Tag::SetupView, view);
         slint::platform::update_timers_and_animations();
@@ -1701,6 +1791,32 @@ mod tests {
         said.borrow_mut().clear();
         pick();
         assert_eq!(said.borrow().as_slice(), ["su-sec:skills"]);
+    }
+
+    /// Esc over a plugin's details goes back to the page; the next closes the
+    /// window.
+    #[test]
+    fn a_plugins_details_close_before_the_window() {
+        let (shell, _) = driven("details-close");
+        shell.page_pick("setup");
+        let view = json!({"outcome": "view", "ai": "claude", "section": "plugins", "header": [], "notes": [],
+                          "rows": [{"name": "a@m", "value": "enabled", "scope": "user", "state": "in effect"}]});
+        answer(&shell, Tag::SetupView, view);
+        let open = || {
+            shell.press("su-details:a@m");
+            let text = json!({"outcome": "details", "name": "a@m", "text": "x"});
+            answer(&shell, Tag::SetupDetails, text);
+            assert!(shell.state.borrow().setup.details.is_some());
+        };
+        open();
+        shell.key("esc");
+        assert!(shell.state.borrow().setup.details.is_none());
+        assert!(shell.ui.window().is_visible());
+        // on another page they are not on view, so nothing is gone back from
+        open();
+        shell.page_pick("general");
+        shell.key("esc");
+        assert!(!shell.ui.window().is_visible());
     }
 
     /// A Cancel goes with the plan it cancels, and with the keys it had: the
@@ -2171,7 +2287,7 @@ mod tests {
             assert_eq!(held(), "", "{other}");
         }
         // the keys walk onto the page at its top
-        shell.page_pick("check");
+        shell.page_pick("general");
         shell.key("prev");
         assert_eq!(
             (shell.shown_page(), held()),
@@ -2190,20 +2306,22 @@ mod tests {
         shell.page_pick("phone");
         assert_eq!(
             tabs(),
-            ["phone:connections", "phone:replies", "phone:alerts"]
+            ["phone:connections", "phone:alerts", "phone:replies"]
         );
         assert_eq!(shell.ui.get_heading(), "Phone alerts");
         shell.walk(&shell.tabs(), "up");
-        assert_eq!(shell.shown_page(), PageId::PhoneAlerts, "wraps");
+        assert_eq!(shell.shown_page(), PageId::PhoneReplies, "wraps");
+        shell.page_pick("device");
         shell.key("next");
-        assert_eq!(shell.shown_page(), PageId::Export);
+        assert_eq!(shell.shown_page(), PageId::History);
         assert_eq!(shell.ui.get_heading(), "Maintenance");
         shell.walk(&shell.tabs(), "end");
-        assert_eq!(shell.shown_page(), PageId::Setup);
+        assert_eq!(shell.shown_page(), PageId::Export);
         shell.key("next");
         assert_eq!(shell.shown_page(), PageId::General);
         shell.key("prev");
-        assert_eq!(shell.shown_page(), PageId::Setup);
+        assert_eq!(shell.shown_page(), PageId::Export);
+        shell.page_pick("setup");
         // Maintenance is the tab it was left on, Import being Export's
         shell.page_pick("skin");
         shell.page_pick("maintenance");

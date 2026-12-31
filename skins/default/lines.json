@@ -15,7 +15,7 @@
         "{chat} started.",
         "{chat} started. Your part is done. It was short.",
         "{chat}: Prompt received. Expected quality: Low.",
-        "{chat} is working now. User: Idle.",
+        "{chat} is working now. Your turn to wait.",
         "{chat} started. New bugs detected. Authors found: 1."
       ],
       "extra": [
@@ -44,7 +44,7 @@
       "killer": [
         "{chat}: {minutes} minutes.",
         "{chat} has worked {minutes} minutes. Enough time to reread your prompt.",
-        "{chat} has run {minutes} minutes. The chat is working. You are watching.",
+        "{chat} has run {minutes} minutes. The chat is working. No further news.",
         "{chat} has run {minutes} minutes. Fun fact: A cheetah covers 100 meters in about 6 seconds."
       ]
     },
@@ -103,15 +103,19 @@
       },
       "killer": [
         "{chat} is waiting.",
-        "{chat} is waiting. Your attention is elsewhere.",
-        "{chat} needs you. You are busy being absent.",
-        "{chat} has waited {minutes} minutes. Your turn: Overdue."
+        "{chat} is waiting. Required: You.",
+        "{chat} needs you. Substitutes found: 0.",
+        "{chat} wants you, not me. I'm being very adult about it.",
+        "{chat} is stuck until you answer. So am I, emotionally."
       ],
       "extra": [
         {
           "lb": "RE-NAG, 10 MIN",
           "killer": [
-            "{chat} is still waiting."
+            "{chat} is still waiting.",
+            "{chat} has waited {minutes} minutes. Your turn: Overdue.",
+            "{chat} has waited {minutes} minutes. I'm not angry. I'm counting.",
+            "{minutes} minutes, and {chat} still waits. I'm starting to worry about us."
           ]
         }
       ]
@@ -165,12 +169,16 @@
       },
       "killer": [
         "{chat} finished.",
-        "{chat} finished. You were not there to see it.",
+        "{chat} finished. Witnesses: Me.",
         "{chat} finished. Review: Scheduled for never.",
         "{chat} finished. Please applaud.\nApplause detected: No.",
         "{chat} done. Fun fact: A blue whale's heart weighs about 180 kilograms.",
         "{chat} finished. Fun fact: Octopuses have three hearts.",
-        "{chat} finished. Thank you."
+        "{chat} finished. Thank you.",
+        "{chat} finished. I was rooting for it. Quietly.",
+        "{chat} took {minutes} min. I felt every one.",
+        "{chat} is done. Fine. I'm a little proud.",
+        "{chat} is done. Done is not the same as right. Go look."
       ],
       "extra": [
         {
@@ -195,7 +203,7 @@
       "s": {},
       "killer": [
         "All chats are idle.",
-        "All chats idle. User: Idle.",
+        "All chats idle. Waiting for a genius. Or for you.",
         "Chats working: 0. User working: No data.",
         "All chats idle for 5 minutes. Productivity: Theoretical.",
         "All chats idle. This silence is sponsored by you.",
@@ -256,17 +264,21 @@
       "s": {},
       "killer": [
         "{chat} was cut off by {provider}. Resets at {reset_time}.",
-        "{chat} cut off by {provider}. Warning seen: No. Usage checked: No.",
+        "{chat} cut off by {provider}. Appeals accepted: 0.",
         "{chat} stopped. Reset: {reset_time}. Suggestion: Please wait.",
         "{chat} cut off. Visiting hours start at {reset_time}.",
-        "{provider} says no. You asked {chat} for too much."
+        "{provider} says no. You asked {chat} for too much.",
+        "{provider} cut {chat} off. I'm taking it personally.",
+        "{chat} is cut off. Reset: {reset_time}. My grudge has no reset.",
+        "{chat} is out of {provider}. Go outside. One of us should."
       ],
       "extra": [
         {
           "lb": "COALESCED",
           "killer": [
             "{count} chats were cut off. Resets at {reset_time}.",
-            "{count} chats cut off. Moderation: Not installed."
+            "{count} chats cut off. Moderation: Not installed.",
+            "{count} chats cut off. I liked some of them."
           ]
         }
       ]
@@ -323,10 +335,10 @@
       "s": {},
       "killer": [
         "{chat} resumed.",
-        "{chat} resumed on its own. You were not needed.",
-        "{chat} is back. Your input: 0.",
-        "{chat} resumed. Auto-continue: Success. Your input: Not required.",
-        "{chat} resumed. Thank you, automation."
+        "{chat} resumed. Drama: Over.",
+        "{chat} is back. I kept its seat.",
+        "{chat} resumed. Please act natural.",
+        "{chat} is running again. Thank you."
       ]
     },
     {
@@ -343,10 +355,19 @@
         "minutes": 30
       },
       "killer": [
-        "Reload needed. {minutes} minutes ago.",
-        "Reload needed. {minutes} minutes ago. Reloads done: 0.",
-        "Reload is one click. {minutes} minutes and counting.",
-        "{window}. Reload needed. Thank you."
+        "{window} needs a reload.",
+        "{window}. Reload needed. Thank you.",
+        "{window} needs a reload. Clicks required: 1."
+      ],
+      "extra": [
+        {
+          "lb": "RE-NAG, 30 MIN",
+          "killer": [
+            "Reload needed. {minutes} minutes ago.",
+            "Reload needed. {minutes} minutes ago. It still is.",
+            "Reload is one click. {minutes} minutes and counting."
+          ]
+        }
       ]
     },
     {
@@ -510,7 +531,7 @@
       "s": {},
       "killer": [
         "{chat} deleted.",
-        "{chat} deleted. Evidence removed. Backups: 0.",
+        "{chat} deleted. Motive: Unknown.",
         "{chat} is gone. Lesson learned: 0.",
         "{chat} deleted. A small service will be held.\nService over."
       ]
@@ -623,8 +644,11 @@
         "{chat} finished. Exit code: 0. Reason for success: Unknown.",
         "{chat} finished. Exit code: 0. Fun fact: Zero is also my shoe size.",
         "{chat} finished. Exit code: 0. Please act surprised.",
-        "{chat} finished. Errors found: 0. Looking again. Errors found: 0.",
-        "{chat} passed. Thank you."
+        "{chat} finished. Exit code: 0. Quality: Not measured.",
+        "{chat} passed. Thank you.",
+        "{chat}: exit 0. Good. There, I said it.",
+        "{chat} finished clean. I had a complaint ready. Now I have to keep it.",
+        "Exit 0 on {chat}. Don't look at me. I'm having a moment."
       ],
       "extra": [
         {
@@ -633,7 +657,8 @@
             "{count} tasks finished.",
             "{count} tasks finished. User contribution: Waiting.",
             "{count} tasks finished. Please rate your waiting experience. Thank you.",
-            "{count} tasks finished. For a group photo, please stand closer."
+            "{count} tasks finished. For a group photo, please stand closer.",
+            "{count} tasks, all exit 0. I'm running out of things to hold against you."
           ]
         }
       ]
@@ -647,15 +672,31 @@
       "hold": "6s",
       "pri": "P2",
       "cd": "Once per run",
-      "freq": "Always",
+      "freq": "Always. Its own pool from the second failure in a row, {count} of them",
       "s": {
-        "code": "1"
+        "code": "1",
+        "count": 3
       },
       "killer": [
         "{chat} failed, exit {code}.",
         "{chat} failed. Exit code: {code}. A moment of silence. Moment over.",
         "{chat} failed. Exit code: {code}. Likely cause: Your code.",
-        "{chat} failed. Exit code: {code}. Not mine. Suspects: 1."
+        "{chat} failed. Exit code: {code}. Not mine. Suspects: 1.",
+        "{chat} failed, exit {code}. I believed in it. That's on me.",
+        "{chat} failed. Whose fault, I don't know. I have a feeling.",
+        "Exit {code}. {chat} needs a fix. I need a minute.",
+        "{chat} broke, exit {code}. I'm not mad. Give me a second. I'm mad."
+      ],
+      "extra": [
+        {
+          "lb": "RE-NAG, FAILED BEFORE",
+          "killer": [
+            "{chat} failed again, exit {code}. {count} in a row.",
+            "{chat} failed again, exit {code}. That's {count} in a row. I'm keeping a list.",
+            "{chat} failed, exit {code}. {count} in a row. I need a longer minute.",
+            "{count} in a row for {chat}, exit {code}. I'm no longer surprised. I'm hurt."
+          ]
+        }
       ]
     },
     {
@@ -867,17 +908,13 @@
         "t": "Machine",
         "kind": "main",
         "go": "deck"
-      },
-      {
-        "t": "Tokens",
-        "kind": "main",
-        "go": "tokens"
       }
     ],
     "nodes": {
       "usage": {
         "say": "Usage report.",
         "mood": "smug",
+        "go": "tokens",
         "report": "usage",
         "lines": {
           "window": [
