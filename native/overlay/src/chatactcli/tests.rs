@@ -264,6 +264,16 @@ fn a_quiet_chat_is_archived() {
 fn a_closed_chat_of_another_ai_is_deleted_and_archived() {
     for ai in [Ai::Codex, Ai::Antigravity, Ai::CopilotCli] {
         let n = ai.name();
+        // off Windows nothing tells whether agy has it open, so it stays
+        if ai == Ai::Antigravity && !cfg!(windows) {
+            let c = Chat::of(ai, "other-unsure");
+            for (act, done) in [("delete", "deleted"), ("archive", "archived")] {
+                let say =
+                    format!("could not tell whether agy has \"a chat\" open - nothing {done}.");
+                c.kept(act, &say);
+            }
+            continue;
+        }
         let c = Chat::of(ai, &format!("other-{n}"));
         let (code, out) = c.act("delete");
         assert_eq!((code, &out["ok"]), (0, &json!(true)), "{n}: {out}");
