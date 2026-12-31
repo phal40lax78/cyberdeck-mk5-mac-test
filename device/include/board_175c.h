@@ -79,7 +79,7 @@ constexpr int BTN_PWR = 3;
 constexpr int USB_DM = 19;
 constexpr int USB_DP = 20;
 
-// ---- Audio pins: the chime (src/sys/chime.cpp) ----------------------------
+// ---- Audio pins: the chime and the voice (src/sys/sound.cpp) ----------------------------
 // Vendor: pin_config.h. The two chips share the clocks; the ES7210 (the
 // microphones) is not used, and its DIN is listed so nothing else claims it.
 constexpr int PIN_ES7210_BCLK = 9;

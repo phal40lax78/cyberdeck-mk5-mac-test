@@ -17,7 +17,9 @@
 //!   only says it is there (20). Only where a [ChipSeams::terminal] is given;
 //! - the open of another provider's chat in a terminal is that terminal and
 //!   nothing else ([ChipIn::pids]): 28, or 20 where it is not found.
-//!   PowerShell has no twin of it.
+//!   PowerShell has no twin of it;
+//! - nor of the open of any other chat of another AI's ([show_other]): its
+//!   terminal, its VS Code window (32, 33), or a console of its own (29, 31).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -31,8 +33,9 @@ use chatq_core::time::{Flavour, Instant, Zone};
 use serde_json::Value;
 
 use crate::background::print_live;
-use crate::code::{CodeOutcome, CodeRun, open_window};
+use crate::code::{CodeOutcome, CodeRun, open_codex, open_window};
 use crate::judge::{Lookup, Old, judge, lookup_in};
+use crate::openother::{self, Held};
 use crate::registry::{RegistryCache, read_registry};
 use crate::request::{
     NewChat, Open, Watch, read_run_state_for, run_hosts, running_job, write_new, write_open,
@@ -43,6 +46,7 @@ use crate::text::find_chat_transcript_path;
 use crate::types::{Entry, Env, Proc, Seams};
 use crate::unlisted::{Unlisted, head_tail, unlisted_why};
 use chatq_core::paths::Paths;
+use chatq_core::provider::Cli;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
@@ -69,6 +73,15 @@ pub enum Outcome {
     NoTab,
     /// 28: a terminal holds the chat, and its window was shown
     Terminal,
+    /// 29: another AI's closed chat was opened in a console, or one of the
+    /// overlay's runs it
+    Console,
+    /// 31: no console could be started for it
+    ConsoleFailed,
+    /// 32: the VS Code window whose sidebar has it was brought forward
+    Window,
+    /// 33: that window has other folders open too, so it was left where it is
+    WindowElsewhere,
     Bad,
 }
 
@@ -94,6 +107,10 @@ impl Outcome {
             Outcome::NoTaker => 24,
             Outcome::NoTab => 27,
             Outcome::Terminal => 28,
+            Outcome::Console => 29,
+            Outcome::ConsoleFailed => 31,
+            Outcome::Window => 32,
+            Outcome::WindowElsewhere => 33,
             Outcome::Bad => 50,
         }
     }
@@ -119,6 +136,10 @@ impl Outcome {
             Outcome::NoTaker => "no-taker",
             Outcome::NoTab => "no-tab",
             Outcome::Terminal => "terminal",
+            Outcome::Console => "console",
+            Outcome::ConsoleFailed => "console-failed",
+            Outcome::Window => "window",
+            Outcome::WindowElsewhere => "window-elsewhere",
             Outcome::Bad => "bad",
         }
     }
@@ -137,6 +158,8 @@ impl Outcome {
 }
 
 pub struct ChipIn {
+    /// whose chat it is, as a row's `provider`; "" is Claude's
+    pub provider: String,
     pub sid: String,
     pub cwd: String,
     pub title: String,
@@ -159,10 +182,11 @@ type Alive = Arc<dyn Fn(&Entry) -> bool + Send + Sync>;
 type Looker = Arc<dyn Fn(&Entry) -> Lookup + Send + Sync>;
 type Exact = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 type Code = Arc<dyn Fn(&str) -> CodeRun + Send + Sync>;
+type Holder = Arc<dyn Fn(Cli, &str) -> Option<(String, Held)> + Send + Sync>;
 /// The terminal window of one of these processes shown: whether one was.
 pub type Terminal = Arc<dyn Fn(&[i32]) -> bool + Send + Sync>;
 type Now = Arc<dyn Fn() -> Instant + Send + Sync>;
-/// `claude --resume` in a console: [resume::console], or a test's.
+/// The chat's own program in a console: [resume::console], or a test's.
 pub type Console = Arc<dyn Fn(&Launch<'_>) -> Started + Send + Sync>;
 
 /// What a test replaces, as [crate::remove::RemoveSeams] does: `Send + Sync`
@@ -179,10 +203,14 @@ pub struct ChipSeams {
     pub window_exact: Exact,
     /// `code -n <folder>`
     pub code: Code,
+    /// a Codex thread opened in Codex's sidebar, by its id ([open_codex])
+    pub codex: Code,
+    /// who has another AI's chat; None reads its files ([openother::held])
+    pub held: Option<Holder>,
     pub now: Now,
     /// `claude --resume` in a console, for an unlisted chat no window took;
     /// None does as PowerShell does: says the window offers a terminal, and
-    /// waits for nothing
+    /// waits for nothing. For another AI's closed chat, its own program.
     pub console: Option<Console>,
     /// the terminal a chat runs in, shown; None does as PowerShell does and
     /// only says that one has it
@@ -202,12 +230,15 @@ impl ChipSeams {
     /// that builds these seams ever starts one. No terminal either, for the
     /// same reason: showing one takes the foreground.
     pub fn real(window_exact: Exact, log_dir: PathBuf) -> ChipSeams {
+        let logs = log_dir.clone();
         ChipSeams {
             procs: Arc::new(crate::sys::procs::table),
             alive: None,
             lookup: None,
             window_exact,
             code: Arc::new(move |folder| open_window(folder, &log_dir)),
+            codex: Arc::new(move |id| open_codex(id, &logs)),
+            held: None,
             now: Arc::new(chrono::Utc::now),
             console: None,
             terminal: None,
@@ -397,15 +428,7 @@ impl Run<'_> {
         let (i, s) = (self.i, self.s);
         let sid = i.sid.trim_end_matches('\n');
         let (fl, zone) = (Flavour::Desktop, Zone::Local);
-        let say = |t: &str| {
-            let line = format!("open (chip) {}: {t}", sid.get(..8).unwrap_or(sid));
-            let _ = chatq_core::log::add_log_line(
-                &i.data.join("logs"),
-                "watcher.log",
-                &line,
-                (s.now)(),
-            );
-        };
+        let say = |t: &str| note(i, s, t);
         let folder = |table: &Option<Vec<Proc>>| {
             resume::folder_windows(&i.data, &i.cwd, &seams_of(s, table), zone.wall((s.now)()))
         };
@@ -498,6 +521,7 @@ impl Run<'_> {
         }
 
         let started = console(&Launch {
+            cli: Cli::Claude,
             sid,
             cwd: &i.cwd,
             title: &i.title,
@@ -525,6 +549,129 @@ impl Run<'_> {
             }
         }
     }
+
+    /// The live view of the queued run that is going into the chat, asked of
+    /// the window its handover asked.
+    fn watch_run(&mut self, job: &Value, wrote: &AtomicBool, tell: &dyn Fn(Step)) {
+        let (fl, zone) = (Flavour::Desktop, Zone::Local);
+        let (i, s) = (self.i, self.s);
+        let job_id = to_ps_string(get(Some(job), "id"));
+        let rs = read_run_state_for(&i.data, &job_id, fl);
+        let hp = run_hosts(rs.as_ref(), &job_id);
+        let from_job = |k: &str| to_ps_string(get(Some(job), k));
+        let job_home = if i.config_dir.is_empty() {
+            from_job("home")
+        } else {
+            i.config_dir.clone()
+        };
+        let name = if i.title.is_empty() {
+            from_job("title")
+        } else {
+            i.title.clone()
+        };
+        let seq = get(Some(job), "seq").cloned().unwrap_or(Value::Null);
+        wrote.store(true, Ordering::SeqCst);
+        write_watch(
+            &i.data.join("open-request"),
+            &i.data.join("signal.lock"),
+            &Watch {
+                sid: &i.sid,
+                cwd: &i.cwd,
+                title: &name,
+                home: &job_home,
+                job_id: &job_id,
+                seq: &seq,
+                host_pids: &hp,
+            },
+            (s.now)(),
+            zone,
+            fl,
+        );
+        let o = self.raise(&hp, Outcome::Watch, None, tell);
+        self.end(o, "held", None, &hp, tell);
+    }
+
+    /// The VS Code window whose sidebar has another AI's chat, brought
+    /// forward. Codex's sidebar is then asked for the chat itself, by its
+    /// link, which the window used last takes; the other two have none known.
+    /// A window that also has other folders cannot be told from the rest, so
+    /// it is left where it is, and Codex is asked nothing: the link in another
+    /// window would have a second program on the chat.
+    fn in_vscode(&mut self, cli: Cli, id: &str, tell: &dyn Fn(Step)) -> Outcome {
+        let exact = (self.s.window_exact)(&self.i.cwd);
+        self.lap("windows");
+        if !exact {
+            return Outcome::WindowElsewhere;
+        }
+        let codex = cli == Cli::Codex;
+        let ok = if codex { Outcome::Ok } else { Outcome::Window };
+        let o = self.raise(&[], ok, None, tell);
+        if !codex || o != Outcome::Ok {
+            return o;
+        }
+        let run = (self.s.codex)(id);
+        self.lap("link");
+        match run.outcome {
+            CodeOutcome::Ok => o,
+            CodeOutcome::NoCode => Outcome::NoCode,
+            CodeOutcome::CodeFailed => Outcome::CodeFailed,
+        }
+    }
+
+    /// Another AI's closed chat gone on with in a console, by its own
+    /// program. The guard is [Run::no_taker]'s: two clicks start one console.
+    fn in_console(&mut self, cli: Cli, id: &str, table: &[Proc]) -> Outcome {
+        let (i, s) = (self.i, self.s);
+        let Some(console) = &s.console else {
+            note(i, s, "no console to open it in here");
+            return Outcome::ConsoleFailed;
+        };
+        let me = std::process::id();
+        let alive = |p: u32| table.iter().any(|x| x.pid == p);
+        match resume::guard(&i.data, id, me, (s.now)(), &alive) {
+            Guard::Mine => {}
+            Guard::Held(_) => {
+                note(i, s, "a console of the overlay's already runs it");
+                return Outcome::Console;
+            }
+            Guard::Io(e) => {
+                note(i, s, &format!("its console guard was not written ({e})"));
+                return Outcome::ConsoleFailed;
+            }
+        }
+        let started = console(&Launch {
+            cli,
+            sid: id,
+            cwd: &i.cwd,
+            title: &i.title,
+            config_dir: "",
+        });
+        self.lap("console");
+        let name = cli.name();
+        match started {
+            Started::Pid(p, from) => {
+                resume::guard_child(&i.data, id, me, p, (s.now)());
+                note(i, s, &format!("{name} in a console, pid {p} (from {from})"));
+                Outcome::Console
+            }
+            failed => {
+                resume::unguard(&i.data, id);
+                let why = match failed {
+                    Started::Failed(e) => format!("{name} not started in a console ({e})"),
+                    _ => format!("no {name} program found to start in a console"),
+                };
+                note(i, s, &why);
+                Outcome::ConsoleFailed
+            }
+        }
+    }
+}
+
+/// A line of the open's own in watcher.log, beside its end's. ASCII only: the
+/// id is checked, and no title goes in.
+fn note(i: &ChipIn, s: &ChipSeams, t: &str) {
+    let line = format!("open (chip) {}: {t}", i.sid.get(..8).unwrap_or(&i.sid));
+    let _ = chatq_core::log::add_log_line(&i.data.join("logs"), "watcher.log", &line, (s.now)());
 }
 
 fn is_unlisted(o: Outcome) -> bool {
@@ -611,6 +758,10 @@ pub fn show(i: &ChipIn, s: &ChipSeams, wrote: &AtomicBool, tell: &dyn Fn(Step)) 
         lapped: Mono::now(),
         laps: Vec::new(),
     };
+    let cli = Cli::of(&i.provider);
+    if cli != Cli::Claude {
+        return show_other(cli, r, wrote, tell);
+    }
     let home = home_of(i);
     let found = i.transcript.clone().or_else(|| {
         // the transcript's path: the index's folders, else the project folders
@@ -653,42 +804,7 @@ pub fn show(i: &ChipIn, s: &ChipSeams, wrote: &AtomicBool, tell: &dyn Fn(Step)) 
     let job = running_job(&i.data.join("queue"), &i.sid, fl, zone);
     r.lap("jobs");
     if let Some(job) = job {
-        // that run's live view, in the window its handover asked
-        let job_id = to_ps_string(get(Some(&job), "id"));
-        let rs = read_run_state_for(&i.data, &job_id, fl);
-        let hp = run_hosts(rs.as_ref(), &job_id);
-        let from_job = |k: &str| to_ps_string(get(Some(&job), k));
-        let job_home = if i.config_dir.is_empty() {
-            from_job("home")
-        } else {
-            i.config_dir.clone()
-        };
-        let name = if i.title.is_empty() {
-            from_job("title")
-        } else {
-            i.title.clone()
-        };
-        let seq = get(Some(&job), "seq").cloned().unwrap_or(Value::Null);
-        wrote.store(true, Ordering::SeqCst);
-        write_watch(
-            &request,
-            &lock,
-            &Watch {
-                sid: &i.sid,
-                cwd: &i.cwd,
-                title: &name,
-                home: &job_home,
-                job_id: &job_id,
-                seq: &seq,
-                host_pids: &hp,
-            },
-            (s.now)(),
-            zone,
-            fl,
-        );
-        let o = r.raise(&hp, Outcome::Watch, None, tell);
-        r.end(o, "held", None, &hp, tell);
-        return;
+        return r.watch_run(&job, wrote, tell);
     }
     if print_live(&live, &i.sid) {
         // someone's own claude -p has no live view
@@ -753,6 +869,53 @@ pub fn show(i: &ChipIn, s: &ChipSeams, wrote: &AtomicBool, tell: &dyn Fn(Step)) 
         }
     }
     r.end(o, j.old.word(), None, &j.host_pids, tell);
+}
+
+/// The open of a chat of Codex, Antigravity or Copilot CLI, by who has it as
+/// it is opened ([openother::held]): a queued run's live view, the terminal
+/// or the VS Code window it is in, and a console of its own for a closed one.
+/// `wrote` is set before the first of them that does anything, though only
+/// the live view writes a request: a second open would start a second one.
+fn show_other(cli: Cli, mut r: Run<'_>, wrote: &AtomicBool, tell: &dyn Fn(Step)) {
+    let (fl, zone) = (Flavour::Desktop, Zone::Local);
+    let (i, s) = (r.i, r.s);
+    let sid = i.sid.trim_end_matches('\n');
+    // no table is no knowledge of who has it: never one nobody has
+    let table = (s.procs)();
+    let Some(rows) = &table else {
+        tell(Step::Fallback("process table".into()));
+        return;
+    };
+    let job = running_job(&i.data.join("queue"), sid, fl, zone);
+    r.lap("jobs");
+    if let Some(job) = job {
+        return r.watch_run(&job, wrote, tell);
+    }
+    let found = match &s.held {
+        Some(h) => h(cli, sid),
+        None => openother::held(cli, sid, &i.data, &seams_of(s, &table), &Env::real(fl)),
+    };
+    r.lap("held");
+    let Some((id, held)) = found else {
+        r.end(Outcome::Missing, "kept", None, &[], tell);
+        return;
+    };
+    wrote.store(true, Ordering::SeqCst);
+    let (o, old) = match &held {
+        Held::Terminal(pids) => {
+            let shown = s.terminal.as_ref().is_some_and(|t| t(pids));
+            r.lap("terminal");
+            let o = if shown {
+                Outcome::Terminal
+            } else {
+                Outcome::Other
+            };
+            (o, "other")
+        }
+        Held::VsCode => (r.in_vscode(cli, &id, tell), "held"),
+        Held::Closed => (r.in_console(cli, &id, rows), "none"),
+    };
+    r.end(o, old, None, &[], tell);
 }
 
 /// Another provider's chat's open: the terminal of the row's processes
@@ -936,6 +1099,10 @@ mod tests {
             (NoTaker, 24, "no-taker"),
             (NoTab, 27, "no-tab"),
             (Terminal, 28, "terminal"),
+            (Console, 29, "console"),
+            (ConsoleFailed, 31, "console-failed"),
+            (Window, 32, "window"),
+            (WindowElsewhere, 33, "window-elsewhere"),
             (Bad, 50, "bad"),
         ];
         for (o, c, w) in all {
@@ -965,6 +1132,10 @@ mod tests {
             NoTaker,
             NoTab,
             Terminal,
+            Console,
+            ConsoleFailed,
+            Window,
+            WindowElsewhere,
         ] {
             assert_eq!(o.unlisted(), o);
         }
@@ -1006,6 +1177,7 @@ mod tests {
         )
         .unwrap();
         ChipIn {
+            provider: String::new(),
             sid: SID.into(),
             cwd: d.join("cwd").to_string_lossy().into_owned(),
             title: "a chat".into(),
@@ -1024,6 +1196,8 @@ mod tests {
             lookup: None,
             window_exact: Arc::new(|_| true),
             code: Arc::new(code),
+            codex: Arc::new(|_| panic!("the link")),
+            held: Some(Arc::new(|_, _| panic!("who has it"))),
             now: Arc::new(chrono::Utc::now),
             console: None,
             terminal: None,
@@ -1155,6 +1329,169 @@ mod tests {
         }
         assert_eq!(*asked.lock().unwrap(), [[51, 52], [51, 52]]);
         assert!(!i.data.join("open-request").exists());
+    }
+
+    const AIS: [&str; 3] = ["codex", "antigravity", "copilotcli"];
+
+    fn by(held: Held) -> Option<Holder> {
+        Some(Arc::new(move |_, sid: &str| {
+            Some((sid.to_string(), held.clone()))
+        }))
+    }
+
+    /// The seams of another AI's chat that `held` has: every call written
+    /// down, each answering that it worked.
+    fn watched(held: Held) -> (ChipSeams, Arc<Mutex<Vec<String>>>) {
+        let said = Arc::new(Mutex::new(Vec::new()));
+        let put = |word: &'static str| {
+            let said = said.clone();
+            move |t: String| said.lock().unwrap().push(format!("{word} {t}"))
+        };
+        let code = put("code");
+        let mut s = seams(move |_| {
+            code("-n".into());
+            ran(CodeOutcome::Ok)
+        });
+        let (link, term, con) = (put("link"), put("terminal"), put("console"));
+        s.codex = Arc::new(move |id| {
+            link(id.into());
+            ran(CodeOutcome::Ok)
+        });
+        s.terminal = Some(Arc::new(move |pids: &[i32]| {
+            term(format!("{pids:?}"));
+            true
+        }));
+        s.console = Some(Arc::new(move |l: &Launch<'_>| {
+            con(format!("{} {}", l.cli.name(), l.sid));
+            Started::Pid(std::process::id(), "test")
+        }));
+        s.held = by(held);
+        (s, said)
+    }
+
+    fn other(name: &str, ai: &str) -> ChipIn {
+        let mut i = rig(&format!("{name}-{ai}"));
+        i.provider = ai.into();
+        i
+    }
+
+    #[test]
+    fn another_ais_closed_chat_is_gone_on_with_in_one_console() {
+        for ai in AIS {
+            let i = other("chip-other-closed", ai);
+            let (mut s, said) = watched(Held::Closed);
+            assert_eq!(run(&i, &s), (vec![Step::Done(29)], true), "{ai}");
+            assert_eq!(*said.lock().unwrap(), [format!("console {ai} {SID}")]);
+            // the second click finds the first one's console: this process,
+            // which the table has to list for it to be alive
+            s.procs = Arc::new(|| {
+                Some(vec![Proc {
+                    pid: std::process::id(),
+                    parent: 0,
+                    name: "x".into(),
+                    created: None,
+                }])
+            });
+            assert_eq!(run(&i, &s).0, [Step::Done(29)], "{ai}");
+            assert_eq!(said.lock().unwrap().len(), 1, "{ai}");
+            assert!(!i.data.join("open-request").exists());
+        }
+    }
+
+    #[test]
+    fn a_console_that_does_not_start_is_31_and_the_next_click_tries_again() {
+        let i = other("chip-other-nostart", "codex");
+        let (mut s, said) = watched(Held::Closed);
+        let works = s.console.take();
+        assert_eq!(run(&i, &s).0, [Step::Done(31)]);
+        s.console = Some(Arc::new(|_: &Launch<'_>| Started::NoClaude));
+        assert_eq!(run(&i, &s).0, [Step::Done(31)]);
+        let log = std::fs::read_to_string(i.data.join("logs").join("watcher.log")).unwrap();
+        assert!(log.contains("no codex program found"), "{log}");
+        s.console = works;
+        assert_eq!(run(&i, &s).0, [Step::Done(29)]);
+        assert_eq!(said.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn codex_in_vs_code_is_asked_for_the_chat_and_the_others_have_their_window() {
+        for ai in AIS {
+            let i = other("chip-other-vscode", ai);
+            let (mut s, said) = watched(Held::VsCode);
+            let (want, code) = if ai == "codex" {
+                (vec!["code -n".to_string(), format!("link {SID}")], 0)
+            } else {
+                (vec!["code -n".to_string()], 32)
+            };
+            let steps = vec![Step::Judged(code), Step::Done(code)];
+            assert_eq!(run(&i, &s), (steps, true), "{ai}");
+            assert_eq!(*said.lock().unwrap(), want, "{ai}");
+            // among other folders: nothing brought forward and nothing asked
+            s.window_exact = Arc::new(|_| false);
+            assert_eq!(run(&i, &s).0, [Step::Done(33)], "{ai}");
+            assert_eq!(*said.lock().unwrap(), want, "{ai}");
+        }
+    }
+
+    #[test]
+    fn a_link_that_could_not_be_opened_is_not_an_open() {
+        let i = other("chip-other-link", "codex");
+        let (mut s, _) = watched(Held::VsCode);
+        s.codex = Arc::new(|_| ran(CodeOutcome::CodeFailed));
+        assert_eq!(run(&i, &s).0, [Step::Judged(0), Step::Done(41)]);
+        let (mut s, said) = watched(Held::VsCode);
+        s.code = Arc::new(|_| ran(CodeOutcome::NoCode));
+        assert_eq!(run(&i, &s).0, [Step::Judged(0), Step::Done(40)]);
+        assert!(said.lock().unwrap().is_empty());
+    }
+
+    /// A row a pass old says closed or in VS Code: by the click a terminal
+    /// has the chat, and no second program is started on it.
+    #[test]
+    fn another_ais_chat_a_terminal_has_by_now_is_that_terminal() {
+        for ai in AIS {
+            let i = other("chip-other-terminal", ai);
+            let (mut s, said) = watched(Held::Terminal(vec![51, 52]));
+            assert_eq!(run(&i, &s).0, [Step::Done(28)], "{ai}");
+            assert_eq!(*said.lock().unwrap(), ["terminal [51, 52]"]);
+            // the phone's open shows none
+            s.terminal = None;
+            assert_eq!(run(&i, &s).0, [Step::Done(20)], "{ai}");
+        }
+    }
+
+    #[test]
+    fn another_ais_chat_is_not_opened_when_who_has_it_cannot_be_told() {
+        let i = other("chip-other-table", "codex");
+        let (mut s, said) = watched(Held::Closed);
+        s.procs = Arc::new(|| None);
+        assert_eq!(
+            run(&i, &s),
+            (vec![Step::Fallback("process table".into())], false)
+        );
+        let (mut s, gone) = watched(Held::Closed);
+        s.held = Some(Arc::new(|_, _| None));
+        assert_eq!(run(&i, &s), (vec![Step::Done(30)], false));
+        assert!(said.lock().unwrap().is_empty() && gone.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_queued_run_in_another_ais_chat_has_its_live_view_opened() {
+        let i = other("chip-other-run", "codex");
+        let q = i.data.join("queue");
+        std::fs::create_dir_all(&q).unwrap();
+        std::fs::write(
+            q.join("20261230-100000-0001.json"),
+            json!({"id": "20261230-100000-0001", "seq": 1, "state": "running",
+                "sessionId": SID, "provider": "codex", "cwd": i.cwd, "prompt": "p"})
+            .to_string(),
+        )
+        .unwrap();
+        let (s, said) = watched(Held::Closed);
+        assert_eq!(run(&i, &s), (vec![Step::Judged(16), Step::Done(16)], true));
+        assert_eq!(*said.lock().unwrap(), ["code -n"]);
+        let text = std::fs::read_to_string(i.data.join("open-request")).unwrap();
+        assert!(text.contains("\"kind\":\"watch\""), "{text}");
     }
 
     #[test]

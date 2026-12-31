@@ -281,6 +281,8 @@ Msg msgType(JsonObjectConst msg) {
   if (!strcmp(t, "ev")) return Msg::Ev;
   if (!strcmp(t, "say")) return Msg::Say;
   if (!strcmp(t, "say-end")) return Msg::SayEnd;
+  if (!strcmp(t, "sound")) return Msg::Sound;
+  if (!strcmp(t, "sound-end")) return Msg::SoundEnd;
   if (!strcmp(t, "talk")) return Msg::Talk;
   if (!strcmp(t, "talk-end")) return Msg::TalkEnd;
   if (!strcmp(t, "crash-ok")) return Msg::CrashOk;
@@ -318,6 +320,7 @@ void readSnap(JsonObjectConst m, Snapshot& s) {
       to.expReset = u["exp"]["reset"].as<int64_t>();
       to.expLen = u["exp"]["len"].as<int64_t>();
     }
+    to.level = constrain(u["lv"] | 0, 0, 99);
     to.back = u["back"] | -1;
     for (JsonObjectConst w : u["w"].as<JsonArrayConst>()) {
       if (to.windowCount == kWindows) break;
@@ -452,6 +455,7 @@ void readCfg(JsonObjectConst m, Cfg& c) {
   }
   c.hasMute = m["mute"].is<bool>();
   c.mute = m["mute"] | false;
+  c.speech = m["speech"] | false;
   c.hasLook = readLook(m["look"], c.look);
 }
 
@@ -539,6 +543,19 @@ bool readSayEnd(JsonObjectConst m, int64_t& id) {
   id = m["id"];
   return true;
 }
+
+bool readSound(JsonObjectConst m, int64_t& id, int16_t* out, size_t& n) {
+  if (!m["id"].is<int64_t>() || !m["pcm"].is<const char*>()) return false;
+  const JsonString text = m["pcm"];
+  const size_t bytes = text.size() * 3 / 4;
+  if (!bytes || bytes % 2 || bytes > kSoundMax) return false;
+  if (!b64urlDecode(text.c_str(), reinterpret_cast<uint8_t*>(out), bytes)) return false;
+  id = m["id"];
+  n = bytes / 2;
+  return true;
+}
+
+bool readSoundEnd(JsonObjectConst m, int64_t& id) { return readSayEnd(m, id); }
 
 bool readTalk(JsonObjectConst m, Talk& t) {
   memset(&t, 0, sizeof(t));
@@ -695,6 +712,13 @@ size_t writeTalk(const char* what, int64_t n, int row, char* out, size_t cap) {
   doc["do"] = what;
   if (n >= 0) doc["n"] = n;
   if (row >= 0) doc["row"] = row;
+  return finish(doc, out, cap);
+}
+
+size_t writeSpeak(int64_t id, char* out, size_t cap) {
+  JsonDocument doc(psramAllocator());
+  doc["t"] = "speak";
+  doc["id"] = id;
   return finish(doc, out, cap);
 }
 

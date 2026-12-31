@@ -8,7 +8,8 @@
 //! it is doing is read off the end of its `events.jsonl`. VS Code's Copilot
 //! Chat keeps its chats in the same store.
 
-use crate::live_chats::{Dialect, Live, Open, session_row};
+use crate::daemons::Daemon;
+use crate::live_chats::{Dialect, Live, Open, read_on, session_row, time_of};
 use crate::tabs::due;
 use crate::types::{CiSet, Entry, Env, Pass, Row, Seams};
 use crate::words::format_title;
@@ -40,6 +41,8 @@ pub struct CopilotState {
     tails: HashMap<PathBuf, Tail>,
     /// by events.jsonl: the first prompt, which never changes
     firsts: HashMap<PathBuf, String>,
+    /// by events.jsonl: how far it was read for [Shells]
+    shells: HashMap<PathBuf, (u64, Shells)>,
     /// the locks' pids when the processes were last listed, those of them
     /// that are a CLI's, and when
     pids: Vec<u32>,
@@ -61,6 +64,8 @@ struct Chat {
     /// when its program started: the oldest live lock's process, else the
     /// record's first `session.start`
     born: Option<Instant>,
+    /// its background commands still out
+    work: Vec<Daemon>,
 }
 
 /// What the end of one events.jsonl says.
@@ -75,6 +80,16 @@ struct Tail {
     since: Option<i64>,
     /// the last prompt sent
     prompt: Option<String>,
+    /// the last turn was stopped by hand (`abort`)
+    stopped: bool,
+}
+
+/// The commands a chat has sent to the background and not seen end.
+#[derive(Clone, Debug, Default)]
+struct Shells {
+    /// each shell call not yet answered: its command and when
+    calls: HashMap<String, (String, Option<i64>)>,
+    out: Vec<Daemon>,
 }
 
 /// The 2 s read. With no store it is the one failed listing.
@@ -87,6 +102,7 @@ pub fn refresh(st: &mut CopilotState, pass: &Pass, seams: &Seams, env: &Env) {
     let Ok(dirs) = std::fs::read_dir(env.copilot_home.join("session-state")) else {
         st.tails.clear();
         st.firsts.clear();
+        st.shells.clear();
         return;
     };
     // the folders some lock is in: (id, folder, the locks' pids)
@@ -150,6 +166,16 @@ pub fn refresh(st: &mut CopilotState, pass: &Pass, seams: &Seams, env: &Env) {
             .min()
             .and_then(crate::background::instant_of_filetime)
             .or_else(|| started(&path));
+        let shells = st.shells.entry(path.clone()).or_default();
+        read_on(&path, shells, shell_line);
+        // one begun before the CLI started died with the one that ran it
+        let work = (shells.1.out.iter())
+            .filter(|d| {
+                born.zip(d.since)
+                    .is_none_or(|(b, at)| at >= b.timestamp_millis())
+            })
+            .cloned()
+            .collect();
         st.chats.push(Chat {
             sid,
             pids,
@@ -159,14 +185,41 @@ pub fn refresh(st: &mut CopilotState, pass: &Pass, seams: &Seams, env: &Env) {
             path,
             tail,
             born,
+            work,
         });
     }
     let open: HashSet<&PathBuf> = st.chats.iter().map(|c| &c.path).collect();
     st.tails.retain(|p, _| open.contains(p));
     st.firsts.retain(|p, _| open.contains(p));
+    st.shells.retain(|p, _| open.contains(p));
 }
 
 impl CopilotState {
+    /// Where the open chat `sid` is, `vscode` or `terminal`, and its
+    /// processes; None for one that is not open.
+    pub(crate) fn held(&self, sid: &str) -> Option<(&'static str, Vec<u32>)> {
+        let c = self
+            .chats
+            .iter()
+            .find(|c| c.sid.eq_ignore_ascii_case(sid))?;
+        Some((c.place, c.pids.clone()))
+    }
+
+    /// Whether the last turn of the open chat `sid` was stopped by hand.
+    pub fn stopped(&self, sid: &str) -> bool {
+        self.chats
+            .iter()
+            .any(|c| c.tail.stopped && c.sid.eq_ignore_ascii_case(sid))
+    }
+
+    /// What each open chat has out, for those with anything.
+    pub fn work(&self) -> impl Iterator<Item = (&str, &[Daemon])> {
+        self.chats
+            .iter()
+            .filter(|c| !c.work.is_empty())
+            .map(|c| (c.sid.as_str(), c.work.as_slice()))
+    }
+
     /// The open chats as [crate::unread::update_unread] takes them.
     pub fn entries(&self) -> Vec<Entry> {
         self.chats
@@ -224,8 +277,75 @@ impl CopilotState {
     }
 }
 
+/// One line of events.jsonl, for [Shells]. A shell call that ends with a
+/// `shellId` and no exit code goes on in the background; a later look at that
+/// shell, a `shell_completed` notice or a stop ends it, and so does the
+/// session's end. The same records [crate::actions_feed] reads.
+fn shell_line(st: &mut Shells, line: &[u8]) {
+    let has = |w: &[u8]| line.windows(w.len()).any(|x| x == w);
+    if !(has(b"\"tool.execution_") || has(b"\"shell_completed\"") || has(b"\"session.")) {
+        return;
+    }
+    let Ok(e) = serde_json::from_slice::<Value>(line) else {
+        return;
+    };
+    let data = &e["data"];
+    let call = data["toolCallId"].as_str().unwrap_or_default();
+    match e["type"].as_str().unwrap_or_default() {
+        "tool.execution_start" => match data["toolName"].as_str().unwrap_or_default() {
+            "powershell" | "bash" => {
+                if let Some(c) = data["arguments"]["command"].as_str() {
+                    let at = time_of(&e["timestamp"]).map(|t| t.timestamp_millis());
+                    st.calls.insert(call.to_string(), (c.to_string(), at));
+                }
+            }
+            "stop_powershell" | "stop_bash" => {
+                let id = &data["arguments"]["shellId"];
+                st.out.retain(|d| id != d.id.as_str());
+            }
+            _ => {}
+        },
+        "tool.execution_complete" => {
+            let started = st.calls.remove(call);
+            let Some(id) = data["result"]["structuredContent"]["shellId"].as_str() else {
+                return;
+            };
+            let said = data["result"]["content"].as_str().unwrap_or_default();
+            let closed = said
+                .rsplit_once("<shellId: ")
+                .is_some_and(|(_, c)| c.contains(" completed with exit code "));
+            if data["shellExecution"]["exitCode"].is_i64() || closed {
+                st.out.retain(|d| d.id != id);
+            } else if let Some((command, since)) = started {
+                st.out.retain(|d| d.id != id);
+                st.out.push(Daemon {
+                    id: id.to_string(),
+                    kind: "shell",
+                    since,
+                    name: Some(command),
+                });
+            }
+        }
+        "system.notification" if data["kind"]["type"] == "shell_completed" => {
+            let id = &data["kind"]["shellId"];
+            st.out.retain(|d| id != d.id.as_str());
+        }
+        "session.start" | "session.resume" | "session.shutdown" => *st = Shells::default(),
+        _ => {}
+    }
+}
+
+/// Whether a program of this name is one that keeps a chat open: the CLI, or
+/// VS Code, whose Copilot Chat has its chats in the same store.
+pub(crate) fn holds(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    ["copilot", "node", "code", "electron"]
+        .iter()
+        .any(|p| n.starts_with(p))
+}
+
 /// The pids of a folder's `inuse.<pid>.lock` files.
-fn locks(dir: &Path) -> Vec<u32> {
+pub(crate) fn locks(dir: &Path) -> Vec<u32> {
     let Ok(files) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -388,6 +508,7 @@ fn state_of(events: &[Value]) -> Tail {
     // stopped or gone idle: what the stopped turn still writes is no work
     let mut settled = false;
     let (mut busy, mut since, mut prompt) = (false, None, None);
+    let mut stopped = false;
     for e in events {
         let data = &e["data"];
         let s = |k: &str| data[k].as_str().unwrap_or_default();
@@ -401,12 +522,14 @@ fn state_of(events: &[Value]) -> Tail {
                 tools.clear();
                 called = false;
                 settled = false;
+                stopped = false;
                 busy = true;
                 prompt = data["content"].as_str().map(str::to_string);
             }
             "assistant.turn_start" => {
                 called = false;
                 settled = false;
+                stopped = false;
                 busy = true;
             }
             "assistant.message" => {
@@ -445,7 +568,8 @@ fn state_of(events: &[Value]) -> Tail {
             }
             // Esc writes `abort`; the CLI's own code takes these three alike,
             // as the scope settled
-            "abort" | "assistant.idle" | "session.idle" if !scoped(e) => {
+            kind @ ("abort" | "assistant.idle" | "session.idle") if !scoped(e) => {
+                stopped |= kind == "abort";
                 asks.clear();
                 tools.clear();
                 called = false;
@@ -460,6 +584,7 @@ fn state_of(events: &[Value]) -> Tail {
         status: if busy { "busy" } else { "idle" },
         since,
         prompt,
+        stopped,
         ..Tail::default()
     };
     let asked = asks.first().map(|a| (a.1.clone(), a.2));

@@ -31,7 +31,7 @@ const INDEX_FORMAT: &str = "1";
 /// boardscancli.rs' `FORMAT`
 const BOARD_FORMAT: &str = "1";
 /// chatactcli.rs' `FORMAT`
-pub const ACT_FORMAT: &str = "1";
+pub const ACT_FORMAT: &str = "2";
 
 /// What the plan of a `board`, a `list`, an `open` or a `delete` and its run
 /// both read:

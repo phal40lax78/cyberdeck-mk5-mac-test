@@ -601,6 +601,10 @@ fn usage_reads(ps: &Map<String, Value>, rust: &mut Map<String, Value>) {
     let mut took = false;
     if let (Some(Value::Array(p)), Some(Value::Array(r))) = (ps.get("usage"), rust.get_mut("usage"))
     {
+        // PowerShell counts no levels
+        for o in r.iter_mut().filter_map(Value::as_object_mut) {
+            o.remove("level");
+        }
         for (pe, re) in p.iter().zip(r.iter_mut()) {
             if pe.get("provider") == re.get("provider")
                 && file(pe)

@@ -424,13 +424,17 @@ pub use chatq_core::autoscan::state::AutoState;
 pub type Row = Map<String, Value>;
 
 /// One of `recent` / `recentMore`, as
-/// the Recent list's update builds it. `kind`,
-/// `provider` and `status` are always `recent`, `claude`, `recent`.
+/// the Recent list's update builds it. `kind` and `status` are always
+/// `recent`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RecentRow {
     /// `key`: `recent:<id>`
     pub key: String,
+    /// another AI than Claude, "" for Claude's ([crate::recent_ai])
+    pub provider: String,
+    /// that AI's transcript, "" for Claude's
+    pub path: String,
     /// `project`
     pub project: String,
     /// `title`

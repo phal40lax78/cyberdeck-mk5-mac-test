@@ -57,6 +57,8 @@ struct Live {
     id: i64,
     line: Option<pick::Line>,
     end: i64,
+    /// its words, for the speech
+    text: String,
 }
 
 /// The talk under way.
@@ -75,6 +77,8 @@ pub struct Lines {
     worn: Option<Worn>,
     live: Option<Live>,
     said_id: i64,
+    /// the last line this side ended
+    pub gone: i64,
     open: Option<Open>,
     /// the last `talk`'s `n`: a pick or a next for any other is stale
     n: u64,
@@ -101,6 +105,7 @@ impl Lines {
             worn: None,
             live: None,
             said_id: 0,
+            gone: 0,
             open: None,
             n: 0,
             snap_mood: mood_word(skin::Mood::Idle),
@@ -125,12 +130,24 @@ impl Lines {
         self.worn = Some(Worn::load(&self.data, id));
         let mut out: Vec<String> = self.close().into_iter().collect();
         if let Some(l) = self.live.take() {
+            self.gone = l.id;
             out.push(say_end_body(l.id));
             self.ended(&l, now);
         }
         // a scene's box is said again in the new skin
         self.shown = None;
         out
+    }
+
+    /// How the worn skin has its lines said aloud, if it does.
+    pub fn speech(&self) -> Option<&skin::Speech> {
+        self.worn.as_ref()?.skin.manifest.device_speech.as_ref()
+    }
+
+    /// The words of line `id` and when it is over, while it is on show.
+    pub fn words(&self, id: i64) -> Option<(&str, i64)> {
+        let l = self.live.as_ref().filter(|l| l.id == id)?;
+        Some((&l.text, l.end))
     }
 
     /// `l` gone from the device: the engine told, if the line was its own.
@@ -163,6 +180,7 @@ impl Lines {
             out.extend(self.close());
         }
         if let Some(l) = self.live.take_if(|l| want.is_some() || l.line.is_none()) {
+            self.gone = l.id;
             out.push(say_end_body(l.id));
             self.ended(&l, now);
         }
@@ -184,6 +202,7 @@ impl Lines {
                     id: self.said_id,
                     line: None,
                     end: now + SCENE_MS,
+                    text: sp.boxes().join(" "),
                 });
             }
         }
@@ -250,6 +269,7 @@ impl Lines {
         }
         let moved = |l: &mut Live| l.line.as_ref().is_some_and(|l| l.moved_on(&look));
         if let Some(l) = self.live.take_if(moved) {
+            self.gone = l.id;
             out.push(say_end_body(l.id));
             if let Some((key, _)) = l.line.as_ref().and_then(|l| l.chat.as_ref()) {
                 self.engine.moved_on(key);
@@ -263,6 +283,7 @@ impl Lines {
             && let Some(line) = self.engine.pump(&look, &words, live, &at)
         {
             if let Some(old) = self.live.take() {
+                self.gone = old.id;
                 out.push(say_end_body(old.id));
                 self.engine.ended(&at);
             }
@@ -286,6 +307,7 @@ impl Lines {
                     id: self.said_id,
                     line: Some(line),
                     end,
+                    text: sp.boxes().join(" "),
                 });
             }
         }
@@ -297,6 +319,7 @@ impl Lines {
     pub fn clock(&mut self, snap: &Value, now: i64) -> Vec<String> {
         let mut out = Vec::new();
         if let Some(l) = self.live.take_if(|l| now >= l.end) {
+            self.gone = l.id;
             out.push(say_end_body(l.id));
             self.ended(&l, now);
         }
@@ -343,6 +366,7 @@ impl Lines {
                 // the device has let its line go, with no `said`
                 let talk = Talk::open(&worn.dialog, now);
                 if let Some(l) = self.live.take() {
+                    self.gone = l.id;
                     self.ended(&l, now);
                 }
                 selflog::line("device: talk opened");

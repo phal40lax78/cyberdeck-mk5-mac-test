@@ -605,3 +605,69 @@ fn unread_gets_an_entry_a_pid() {
         (PID as i32, SID, "busy")
     );
 }
+
+#[test]
+fn an_abort_is_a_stop_by_hand_until_the_next_prompt() {
+    for (name, lines, want) in [
+        ("stop-abort", &[USER, TURN, ABORT][..], true),
+        (
+            "stop-idle-after",
+            &[USER, TURN, ABORT, IDLE, SESSION_IDLE],
+            true,
+        ),
+        ("stop-next", &[USER, TURN, ABORT, USER, TURN], false),
+        ("stop-none", &[USER, TURN, SAID, TURN_END, IDLE], false),
+    ] {
+        let store = Store::new(name);
+        store.chat(SID, PID, lines);
+        let mut st = CopilotState::default();
+        let s = seams(&[(PID, "copilot")], Rc::default());
+        read_at(&mut st, &store, &s, instant(NOW));
+        assert_eq!(st.stopped(SID), want, "{name}");
+    }
+}
+
+#[test]
+fn a_shell_sent_to_the_background_is_out_until_it_ends() {
+    let start = r#"{"type":"tool.execution_start","data":{"toolCallId":"c1","toolName":"powershell","arguments":{"command":"npm run dev","mode":"async"}},"timestamp":"2026-12-24T15:32:25.200Z"}"#;
+    let running = r#"{"type":"tool.execution_complete","data":{"toolCallId":"c1","success":true,"result":{"content":"<command started in background with shellId: 0>","structuredContent":{"shellId":"0"}}},"timestamp":"2026-12-24T15:32:25.300Z"}"#;
+    let ended = r#"{"type":"system.notification","data":{"content":"x","kind":{"type":"shell_completed","shellId":"0","exitCode":0}},"timestamp":"2026-12-24T15:32:40.000Z"}"#;
+    let store = Store::new("shells");
+    store.chat(SID, PID, &[USER, TURN, start, running, TURN_END, IDLE]);
+    let mut st = CopilotState::default();
+    let s = seams(&[(PID, "copilot")], Rc::default());
+    read_at(&mut st, &store, &s, instant(NOW));
+    let work: Vec<_> = st.work().collect();
+    assert_eq!(work.len(), 1);
+    assert_eq!(work[0].0, SID);
+    assert_eq!(work[0].1[0].kind, "shell");
+    assert_eq!(work[0].1[0].name.as_deref(), Some("npm run dev"));
+    assert_eq!(work[0].1[0].since, Some(ms("2026-12-24T15:32:25.200Z")));
+    // its end, read on from where the last read stopped
+    store.chat(
+        SID,
+        PID,
+        &[USER, TURN, start, running, TURN_END, IDLE, ended],
+    );
+    read_at(&mut st, &store, &s, instant(NOW) + TimeDelta::seconds(5));
+    assert_eq!(st.work().count(), 0);
+
+    // one begun before the CLI that holds the chat started died with another
+    let store = Store::new("shells-dead");
+    store.chat(SID, PID, &[USER, TURN, start, running, TURN_END, IDLE]);
+    let born = (ms("2026-12-24T15:35:00Z") as u64 + 11_644_473_600_000) * 10_000;
+    let s = Seams {
+        procs: Box::new(move || {
+            Some(vec![Proc {
+                pid: PID,
+                parent: 0,
+                name: "copilot".into(),
+                created: Some(born),
+            }])
+        }),
+        ..seams(&[], Rc::default())
+    };
+    let mut st = CopilotState::default();
+    read_at(&mut st, &store, &s, instant(NOW));
+    assert_eq!(st.work().count(), 0);
+}

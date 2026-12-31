@@ -1,14 +1,12 @@
-// The dev build's record of slow loop passes and of every touch, kept in memory:
-// what happens while nobody reads the serial port can be read afterwards, with
-// the `slow` command. Nothing of it is in the plain build.
+// A record of slow loop passes and of every touch, kept in memory: what happens while
+// nobody reads the serial port can be read afterwards, with the `slow` command. It is
+// made while USB debugging is on, from the end of the pass that finds it so.
 #pragma once
 
 #include <Arduino.h>
 
 namespace trace {
 
-#if CHATQ_DEV
-void begin();
 // Any task: a line of the record.
 void note(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 // Loop task: what ran since the mark before was `stage`.
@@ -26,12 +24,5 @@ struct Took {
   const char* what_;
   uint32_t at_;
 };
-#else
-inline void note(const char*, ...) {}
-inline void mark(const char*) {}
-struct Took {
-  explicit Took(const char*) {}
-};
-#endif
 
 }  // namespace trace

@@ -2346,6 +2346,8 @@ var ChatqBoard = (function () {
             if (r.q) chips.push({ text: r.q + ' queued', tone: 'queue' });
             return { title: r.t || '', proj: proj, sub: sub.join(DOT), prompt: '', age: ageText(r.age, nowMs), chips: chips, dot: '' };
         }
+        // the provider only where it is not Claude: an open row of another AI
+        if (r.p && r.p !== 'claude') sub.push(r.p);
         if (whereText(r.where)) sub.push(whereText(r.where));
         if (type === 'open' && r.state === 'waiting' && r.what) sub.push(r.what);
         // a reset with its time is the icon and the time; what else the PC
@@ -2402,7 +2404,8 @@ var ChatqBoard = (function () {
                 out.push({ act: 'stop', label: 'Stop #' + j.n, h: j.h, n: j.n });
             } else if (j.s === 'needs-input') {
                 out.push({ act: 'retry', label: 'Continue', h: j.h, n: j.n });
-                if ((j.p || 'claude') === 'claude') out.push({ act: 'allow', label: 'Allow edits & continue', h: j.h, n: j.n });
+                // a row's own jobs say no provider: the row does
+                if ((j.p || row.p || 'claude') === 'claude') out.push({ act: 'allow', label: 'Allow edits & continue', h: j.h, n: j.n });
                 out.push({ act: 'skip', label: 'Skip #' + j.n, h: j.h, n: j.n });
             } else if (j.s === 'failed') {
                 out.push({ act: 'retry', label: 'Retry #' + j.n, h: j.h, n: j.n });
@@ -2439,6 +2442,13 @@ var ChatqBoard = (function () {
         var also = queued ? '; ' + queued : '';
         if (ni) return '#' + ni.n + ' needs input - a message does not answer it; Continue or Allow does';
         if (run) return '#' + run.n + ' is running now - a message goes after it';
+        // another AI's open chat takes a message in its own window, so no tab
+        // of it closes
+        if (type === 'open' && row.p && row.p !== 'claude') {
+            if (row.state === 'waiting') return 'waits on you at the PC - a message goes once that is answered there' + also;
+            if (row.state === 'busy') return 'working now - a message goes into it' + also;
+            return q ? queued : 'a message goes next';
+        }
         // a print-mode run no job of chatq's is (someone's claude -p)
         if (type === 'open' && row.where === 'run') return 'a queued prompt is running in it - a message goes after it' + also;
         if (type === 'open' && row.state === 'waiting') return 'waits on you at the PC - a message goes once that is answered there' + also;
@@ -2464,7 +2474,7 @@ var ChatqBoard = (function () {
     // brought down to it. A chat whose own mode the PC read (known) - the
     // list's, and the board's open chats - says it, once capped. A queue
     // row whose chat the board has no row of (job: chatOfJob found none) -
-    // a Codex chat's always - says what the job itself runs in, its m:
+    // a chat not open at the PC - says what the job itself runs in, its m:
     // for Codex its sandbox, not a permission mode. The PC brings it down
     // to the cap as the view's Retry would (mc), so the chip never names
     // one the phone's own action will not run

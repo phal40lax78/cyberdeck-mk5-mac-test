@@ -182,6 +182,11 @@ fn made(skin: &Skin, source: &Source, q: f32) -> Result<Pack, String> {
     if let Some(clip) = swap_clip {
         manifest["swap"] = clip;
     }
+    // no CONV of its own: skin.json is in `src`, and a firmware that has no
+    // voice passes the key over
+    if let Some(voice) = &m.device_voice {
+        manifest["voice"] = voice.clone();
+    }
     Ok(Pack {
         id: m.id.clone(),
         src: src.clone(),
@@ -831,6 +836,7 @@ mod tests {
         // anchor [80, 79] of a 160x128 mascot at 3, in its crop from 60, 48, at 8:9
         assert_eq!(m["mouth"], json!([160, 168]));
         assert_eq!((&m["maxChars"], &m["q"]), (&json!(95), &json!(72)));
+        assert_eq!(m["voice"], json!({"kind": "wisp"}));
         assert_baseline_420(&frames[0]);
     }
 
@@ -873,6 +879,7 @@ mod tests {
         // none of its own: the built-in's box, and the default anchor's
         // mouth on a 320x213 picture 21 rows down
         assert_eq!(m["colours"]["box"], "#0B0B12");
+        assert!(m["voice"].is_null());
         assert_eq!(m["mouth"], json!([102, 162]));
         assert_baseline_420(&frames[0]);
 

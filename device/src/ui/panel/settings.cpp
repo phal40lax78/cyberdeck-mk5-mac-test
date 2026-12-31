@@ -6,9 +6,10 @@
 #include "../../link/mem.h"
 #include "../../link/seal.h"
 #include "../../m0/hw.h"
+#include "../../m0/ui.h"
 #include "../../skin/store.h"
-#include "../../sys/chime.h"
 #include "../../sys/nvs.h"
+#include "../../sys/sound.h"
 #include "../../sys/wifi.h"
 #include "panel.h"
 
@@ -24,9 +25,9 @@ enum class Row : uint8_t {
   Display, Bright, Rest, Face,
   Alerts, Chime, Mute,
   Connection, Carrier, Wifi, Forget,
-  System, Night, Anim, Restart, Off, Firmware, Pc, Free,
+  System, Night, Anim, Usb, Restart, Off, Firmware, Pc, Free,
 };
-constexpr int kRowMost = 19;
+constexpr int kRowMost = 20;
 enum class Kind : uint8_t { Head, Toggle, Pick, Slide, Go, Hold, Info };
 
 constexpr float kRowTop = 82, kListEnd = 427;  // the list is seen between these
@@ -80,6 +81,7 @@ Kind kindOf(Row r) {
     case Row::Connection:
     case Row::System: return Kind::Head;
     case Row::Anim:
+    case Row::Usb:
     case Row::Mute: return Kind::Toggle;
     case Row::Night:
     case Row::Rest:
@@ -121,6 +123,7 @@ const char* nameOf(Row r) {
     case Row::Wifi: return "Pair or add WiFi";
     case Row::Forget: return "Forget this PC";
     case Row::System: return "System";
+    case Row::Usb: return "USB debugging";
     case Row::Restart: return "Reboot";
     case Row::Off: return "Power off";
     case Row::Firmware: return "Firmware";
@@ -171,7 +174,10 @@ int indexOf(Row r) {
   return 0;
 }
 
-bool onOf(Row r) { return r == Row::Anim ? g.anim : g_mute.to >= 0 ? g_mute.to : g_cfg->mute; }
+bool onOf(Row r) {
+  if (r == Row::Usb) return ui::debugging();
+  return r == Row::Anim ? g.anim : g_mute.to >= 0 ? g_mute.to : g_cfg->mute;
+}
 
 // what a row says besides its name
 void valueOf(Row r, char* out, size_t cap) {
@@ -263,7 +269,7 @@ void step(Row r, int by) {
   if (to == was) return;
   store::saveNum(p.num, p.list[to].value);
   if (r == Row::Carrier) cqlink::tcp::carrier();
-  if (r == Row::Chime) chime::play(p.list[to].value);  // how loud that is
+  if (r == Row::Chime) sound::chime(p.list[to].value);  // how loud that is
 }
 
 // ---- how a row looks
@@ -503,6 +509,8 @@ bool settingsTap(float x, float y, const Hooks& hooks) {
       if (r == Row::Anim) {
         g.anim = !g.anim;
         store::saveAnim(g.anim);
+      } else if (r == Row::Usb) {
+        hooks.debug();
       } else {
         const bool to = !onOf(r);
         ask(g_mute, to);

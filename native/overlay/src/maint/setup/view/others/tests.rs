@@ -149,6 +149,69 @@ fn codex_plugins_say_their_state_and_a_projects_file_counts_once_trusted() {
 }
 
 #[test]
+fn codex_plugins_of_the_catalog_are_listed_with_no_entry_and_run_unless_one_says_no() {
+    let f = fx("codex-catalog");
+    let cache = f.env.codex.join("plugins/cache");
+    let vis = cache.join("far/vis");
+    put(&vis.join("1.1/.codex-plugin/plugin.json"), "{}");
+    put(&vis.join(".codex-remote-plugin-install.json"), "{}");
+    skill(&vis.join("1.1/skills"), "draw", "draw");
+    // a copy that Codex did not get from its catalog: only an entry runs it
+    put(&cache.join("m/old/1/.codex-plugin/plugin.json"), "{}");
+    let skills = |f: &Fx| {
+        brief(&f.here(Ai::Codex, "skills"))
+            .iter()
+            .any(|r| r.contains("vis:draw"))
+    };
+
+    let v = f.here(Ai::Codex, "plugins");
+    assert_eq!(brief(&v), ["vis@far|user|in effect+on"]);
+    assert_eq!(details(&v), ["enabled; installed 1.1"]);
+    assert_eq!(v["rows"][0]["note"], "from Codex's online catalog");
+    assert!(skills(&f));
+
+    f.codex("[plugins.\"vis@far\"]\nenabled = false\n");
+    let v = f.here(Ai::Codex, "plugins");
+    assert_eq!(brief(&v), ["vis@far|user|off+off"]);
+    assert_eq!(v["rows"][0]["note"], "from Codex's online catalog");
+    assert!(!skills(&f));
+
+    // what holds for each plugin with no entry of its own
+    f.codex("[plugins._default]\nenabled = false\n");
+    let v = f.here(Ai::Codex, "plugins");
+    assert_eq!(brief(&v)[1], "vis@far|user|off+off");
+    assert!(!skills(&f));
+}
+
+#[test]
+fn a_first_switch_does_not_move_a_plugins_row() {
+    let f = fx("codex-order");
+    let cache = f.env.codex.join("plugins/cache");
+    for p in ["far/art", "far/vis"] {
+        put(&cache.join(p).join("1/.codex-plugin/plugin.json"), "{}");
+        put(
+            &cache.join(p).join(".codex-remote-plugin-install.json"),
+            "{}",
+        );
+    }
+    let names = |f: &Fx| -> Vec<String> {
+        let v = f.here(Ai::Codex, "plugins");
+        let rows = v["rows"].as_array().unwrap();
+        rows.iter()
+            .map(|r| r["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let own = "[plugins.\"git@m\"]\nenabled = true\n[marketplaces.a]\nsource = \"o/r\"\n";
+    f.codex(own);
+    let before = names(&f);
+    assert_eq!(before, ["art@far", "git@m", "vis@far", "a"]);
+    f.codex(&format!("{own}[plugins.\"vis@far\"]\nenabled = false\n"));
+    assert_eq!(names(&f), before);
+    f.codex(&format!("{own}[plugins.\"art@far\"]\nenabled = true\n"));
+    assert_eq!(names(&f), before);
+}
+
+#[test]
 fn codex_skills_come_from_each_folder_and_the_last_entry_that_names_one_counts() {
     let f = fx("codex-skills");
     let agents = f.env.home.join(".agents").join("skills");
@@ -292,9 +355,9 @@ fn antigravity_plugins_and_skills_follow_config_json_and_exclude() {
     let v = f.here(Ai::Antigravity, "plugins");
     assert_eq!(
         brief(&v),
-        ["tool|user|in effect+on", "builtin|user|off+off"]
+        ["builtin|user|off+off", "tool|user|in effect+on"]
     );
-    assert_eq!(details(&v), ["enabled; installed 2.0", "disabled"]);
+    assert_eq!(details(&v), ["disabled", "enabled; installed 2.0"]);
     let v = f.here(Ai::Antigravity, "skills");
     assert_eq!(
         brief(&v),
@@ -390,12 +453,12 @@ fn copilot_plugins_merge_the_installed_list_with_each_settings_file() {
         brief(&v),
         [
             "a@m|project|off",
-            "c@m|project|in effect",
             "a@m|user|overridden by project+on",
             "b@m|user|off+off",
+            "c@m|project|in effect",
         ]
     );
-    assert_eq!(details(&v)[1], "enabled; not installed");
+    assert_eq!(details(&v)[3], "enabled; not installed");
 }
 
 #[test]
@@ -690,11 +753,11 @@ fn an_antigravity_plugins_details_have_its_agents_rules_and_named_hooks() {
         r#"{"plugins": {"builtin": {"enabled": true}}}"#,
     );
     let v = f.view(Ai::Antigravity, "plugins", None);
+    assert!(v["rows"][0].get("folder").is_none());
     assert!(same_file(
-        Path::new(v["rows"][0]["folder"].as_str().unwrap()),
+        Path::new(v["rows"][1]["folder"].as_str().unwrap()),
         &dir
     ));
-    assert!(v["rows"][1].get("folder").is_none());
 }
 
 #[test]

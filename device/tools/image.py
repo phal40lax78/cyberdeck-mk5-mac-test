@@ -4,8 +4,8 @@
 
 <firmware.bin> is what `pio run -e esp32s3-175c` (the Character firmware) or
 `-e esp32s3-175c-panel` (the Panel one) just built from this checkout: a plain
-build, never a -dev one, which could be tapped over the cable. The out folder is
-data/device-image by default, where tools/pack.ps1 looks. It gets
+build, never the -usb one, which can be tapped over the cable from the start. The
+out folder is data/device-image by default, where tools/pack.ps1 looks. It gets
 
     chatq-device.bin    the app, as an update sends it
     chatq-device.json   fw, ui, proto, size, sha256, and `tree`, the git tree
@@ -60,8 +60,8 @@ def main():
     said = text(image, DESC + 16, 32)
     if said != fw:
         sys.exit(f"image: it is firmware {said}, the source says {fw}: build it again")
-    if b" reboot shot boot" in image:  # the `help` line of main.cpp
-        sys.exit("image: this is the -dev build")
+    if b"USB debugging on from the start" in image:
+        sys.exit("image: this is the -usb build")
 
     uis = [u for u in ("character", "panel") if f"chatq-ui={u}\0".encode() in image]
     if len(uis) != 1:

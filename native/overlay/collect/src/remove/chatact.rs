@@ -1,9 +1,11 @@
-//! The phone board's archive and delete of one Claude chat, for
+//! The phone board's archive and delete of one chat, for
 //! `chatq-overlay --chat-act`, which chatqd starts. Every check comes before
 //! the first write, and any doubt keeps the chat and says why. The delete
-//! itself is the panel's [super::by_id], the chat's files into the Recycle
-//! Bin; where the bin cannot keep them the chat stays.
+//! itself is the panel's, [super::by_id] for a Claude chat and [super::other]
+//! for another AI's, the chat's files into the Recycle Bin; where the bin
+//! cannot keep them the chat stays.
 
+use super::take::{self, Ai};
 use super::{Cx, Gate, RemoveEnv, RemoveSeams, archive, by_id, job_paths, store::there};
 use crate::background::update_background;
 use crate::types::{Entry, Pass, TextEntry, TextState};
@@ -19,6 +21,7 @@ use std::sync::Arc;
 
 /// The act asked for: the chat as the phone's board showed it.
 pub struct Ask<'a> {
+    pub ai: Ai,
     pub archive: bool,
     pub sid: &'a str,
     pub cwd: &'a str,
@@ -76,12 +79,12 @@ pub fn run(
         since: ask.since,
         since_len: ask.since_len,
         path: &ask.transcript.to_string_lossy(),
-        provider: "claude",
+        provider: ask.ai.name(),
         session_id: ask.sid,
         ..Shown::default()
     };
     match moved_on(&paths, &shown, e.fl, e.zone, (seams.now)()) {
-        Some(m) if m.why.is_none() => {}
+        Some(m) if m.why.is_none() && !written_since(ask) => {}
         Some(_) => {
             return kept(
                 "that chat moved on at the PC - the list is out of date, refresh it".into(),
@@ -109,6 +112,9 @@ pub fn run(
         seams: &strict,
         procs: None,
     };
+    if ask.ai != Ai::Claude {
+        return other(ask, &mut cx);
+    }
     if !registry_reads(env) {
         return doubt(ask.archive, "the registry of open chats cannot be read");
     }
@@ -146,6 +152,52 @@ pub fn run(
             "a file of the overlay or of the chat would not do",
         ),
     }
+}
+
+/// A transcript [moved_on] does not read, one of Antigravity's or Copilot
+/// CLI's, was written to since the board was made.
+fn written_since(ask: &Ask) -> bool {
+    if matches!(ask.ai, Ai::Claude | Ai::Codex) {
+        return false;
+    }
+    let Ok(m) = std::fs::metadata(ask.transcript) else {
+        return true;
+    };
+    match (ask.since_len, ask.since) {
+        (Some(len), _) => i64::try_from(m.len()) != Ok(len),
+        (None, Some(at)) => m.modified().map_or(true, |t| Instant::from(t) > at),
+        (None, None) => false,
+    }
+}
+
+/// [run]'s act on a chat of another AI than Claude, whose checks are the
+/// shell's own.
+fn other(ask: &Ask, cx: &mut Cx) -> Outcome {
+    let real = |p: &Path| std::fs::canonicalize(p).ok();
+    // a Codex thread has a rollout for each start: any of them names it
+    let mine = ask.ai == Ai::Codex
+        && take::rollout_name(ask.transcript)
+            .is_some_and(|(t, r)| ieq(&t, ask.sid) || ieq(&r, ask.sid));
+    let found = take::locate(cx.env, ask.ai, ask.sid);
+    let same = found
+        .as_deref()
+        .and_then(real)
+        .is_some_and(|f| Some(f) == real(ask.transcript));
+    let Some(path) = found.filter(|_| mine || same) else {
+        return doubt(
+            ask.archive,
+            "the chat's transcript is not where its AI keeps it",
+        );
+    };
+    let title = crate::words::format_title(ask.title, 40);
+    let chat = take::Chat {
+        ai: ask.ai,
+        id: ask.sid,
+        path: &path,
+        title: &title,
+    };
+    let (ok, say, _) = super::other(cx, &chat, ask.cwd, ask.archive);
+    Outcome { ok, say, why: None }
 }
 
 /// Every entry of the registry there to be read: one that is not would be a

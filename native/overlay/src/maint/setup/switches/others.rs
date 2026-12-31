@@ -314,7 +314,8 @@ impl Plan<'_> {
         Ok((path, old, v))
     }
 
-    /// `<table>.<name>.enabled`
+    /// `<table>.<name>.enabled`. A plugin of Codex's online catalog runs
+    /// with no entry, so it gets one.
     fn codex(&self, table: &str) -> Result<Planned, String> {
         if table == "plugins" && own_plugin(self.name) {
             return Err(format!(
@@ -323,6 +324,16 @@ impl Plan<'_> {
             ));
         }
         let (path, old, mut v) = self.toml()?;
+        if table == "plugins"
+            && v.get(table).and_then(|t| t.get(self.name)).is_none()
+            && view::codex_catalog_plugins(self.env).contains(&self.name.to_string())
+        {
+            let on = view::codex_plugin_default(&v);
+            if !v[table].is_object() {
+                v[table] = json!({});
+            }
+            v[table][self.name] = json!({"enabled": on});
+        }
         let entry = v
             .get_mut(table)
             .and_then(|t| t.get_mut(self.name))
@@ -334,10 +345,14 @@ impl Plan<'_> {
         }
         entry["enabled"] = json!(self.on);
         let new = toml_edited(old.as_deref().unwrap_or(""), &v, |doc| {
+            let mut none = Table::new();
+            none.set_implicit(true);
             let entry = doc
-                .get_mut(table)?
+                .entry(table)
+                .or_insert(Item::Table(none))
                 .as_table_like_mut()?
-                .get_mut(self.name)?
+                .entry(self.name)
+                .or_insert(Item::Table(Table::new()))
                 .as_table_like_mut()?;
             set_enabled(entry, self.on);
             Some(())

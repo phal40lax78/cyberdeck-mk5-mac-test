@@ -444,6 +444,8 @@ pub fn folder_windows(data: &Path, cwd: &str, seams: &Seams, wall_now: NaiveDate
 
 /// What a console is started for.
 pub struct Launch<'a> {
+    /// whose chat it is, and so whose program runs it
+    pub cli: Cli,
     pub sid: &'a str,
     pub cwd: &'a str,
     pub title: &'a str,
@@ -453,8 +455,9 @@ pub struct Launch<'a> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Started {
-    /// the console's process, and where its claude came from
+    /// the console's process, and where its program came from
     Pid(u32, &'static str),
+    /// its program is not found
     NoClaude,
     Failed(String),
 }
@@ -481,38 +484,76 @@ pub fn pick_claude(env: &clifind::Env) -> Option<(String, &'static str)> {
     Some((p.path, p.from))
 }
 
+/// How each AI's own program is asked to go on with the chat `sid` in a
+/// terminal, by its help: `claude --resume`, `codex resume`, agy's
+/// `--conversation` and Copilot CLI's `--resume=`, whose value has to be in
+/// the same word.
+pub fn resume_args(cli: Cli, sid: &str) -> Vec<String> {
+    let args: &[&str] = match cli {
+        Cli::Claude => &["--resume", sid],
+        Cli::Codex => &["resume", sid],
+        Cli::Antigravity => &["--conversation", sid],
+        Cli::CopilotCli => return vec![format!("--resume={sid}")],
+    };
+    args.iter().map(|a| a.to_string()).collect()
+}
+
 /// The command line of the console's process. An `.exe` is started as it is;
 /// a shim through `cmd.exe /s /c`, whose quoting a `"` or a `%` in the path
 /// would break, so such a path is refused. `/v:off` keeps a `!` in the path
 /// literal.
-pub fn console_line(exe: &str, sid: &str, comspec: &str) -> Result<String, &'static str> {
+pub fn console_line(cli: Cli, exe: &str, sid: &str, comspec: &str) -> Result<String, &'static str> {
     if !sid.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
         return Err("session id");
     }
+    let args = resume_args(cli, sid);
     if exe.to_ascii_lowercase().ends_with(".exe") {
-        return Ok(crate::sys::spawn::command_line(
-            exe,
-            &["--resume".into(), sid.into()],
-        ));
+        return Ok(crate::sys::spawn::command_line(exe, &args));
     }
     if exe.contains(['"', '%']) {
         return Err("shim path");
     }
     Ok(format!(
-        "\"{comspec}\" /d /v:off /s /c \"\"{exe}\" --resume {sid}\""
+        "\"{comspec}\" /d /v:off /s /c \"\"{exe}\" {}\"",
+        args.join(" ")
     ))
+}
+
+/// What a `codex` out of a VS Code extension is told besides [resume_args].
+const NO_DAEMON: &str = "--no-daemon";
+
+/// Whether this program has to be told [NO_DAEMON]. Codex talks through a
+/// background server its installed package has and an extension's copy
+/// (`from` is `bundled`) has not: without the word that copy ends at once
+/// with "this CLI has no complete local package", and its console with it.
+/// One from before the word refuses it, so its `resume --help` is asked.
+pub fn needs_no_daemon(cli: Cli, from: &str, help: impl FnOnce() -> Option<String>) -> bool {
+    cli == Cli::Codex && from == "bundled" && help().is_some_and(|h| h.contains(NO_DAEMON))
+}
+
+/// `<codex> resume --help`, None if it does not come in 5 s.
+#[cfg(windows)]
+fn codex_resume_help(exe: &str) -> Option<String> {
+    use crate::usage_fetch::{Ctx, proc};
+    let ctx = Ctx {
+        deadline: std::time::Instant::now() + std::time::Duration::from_secs(5),
+        stop: Default::default(),
+    };
+    let c = proc::command(Path::new(exe), &["resume", "--help"]);
+    proc::run(c, &ctx).ok().map(|r| r.out)
 }
 
 /// The environment block of the console's claude, UTF-16, as a chatq run
 /// has it: `parent` without [runenv::ENV_DROP] (the Claude Code session this
 /// overlay may run inside, the API keys), `CLAUDE_CONFIG_DIR` set to the
 /// chat's home, sorted as .NET sorts it, each entry NUL-ended and a NUL
-/// after the last.
-pub fn env_block(parent: &[(String, String)], config_dir: &str) -> Vec<u16> {
-    let delta = if config_dir.is_empty() {
-        Vec::new()
-    } else {
-        runenv::probe_delta(Cli::Claude, Some(config_dir))
+/// after the last. Another AI's program keeps the home the overlay has, and
+/// agy loses the keys a run of it does.
+pub fn env_block(cli: Cli, parent: &[(String, String)], config_dir: &str) -> Vec<u16> {
+    let delta = match cli {
+        Cli::Claude if !config_dir.is_empty() => runenv::probe_delta(Cli::Claude, Some(config_dir)),
+        Cli::Antigravity => runenv::run_delta(cli, None, None, parent, runenv::System::Windows),
+        _ => Vec::new(),
     };
     // a console of Windows' own, whatever system a test runs on
     let sys = runenv::System::Windows;
@@ -529,9 +570,11 @@ pub fn env_block(parent: &[(String, String)], config_dir: &str) -> Vec<u16> {
     out
 }
 
-/// `claude --resume <id>` in a console window of its own, in the chat's folder.
+/// The chat's own program going on with it ([resume_args]) in a console
+/// window of its own, in the chat's folder. To the `front` for a click at
+/// this PC; minimized, on the taskbar, for the phone's open.
 #[cfg(windows)]
-pub fn console(l: &Launch<'_>) -> Started {
+pub fn console(l: &Launch<'_>, front: bool) -> Started {
     use crate::paths;
     let home = if l.config_dir.is_empty() {
         paths::claude_home()
@@ -539,12 +582,21 @@ pub fn console(l: &Launch<'_>) -> Started {
         PathBuf::from(l.config_dir)
     };
     let env = clifind::Env::process(&paths::user_home(), &home);
-    let Some((exe, from)) = pick_claude(&env) else {
+    let pick = if l.cli == Cli::Claude {
+        pick_claude(&env)
+    } else {
+        clifind::exe_pick(l.cli.name(), &env).map(|p| (p.path, p.from))
+    };
+    let Some((exe, from)) = pick else {
         return Started::NoClaude;
     };
     let comspec =
         std::env::var("ComSpec").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into());
-    let line = match console_line(&exe, l.sid, &comspec) {
+    let line = match console_line(l.cli, &exe, l.sid, &comspec) {
+        // the extension's copy is an .exe: no shim's quote to stay inside
+        Ok(line) if needs_no_daemon(l.cli, from, || codex_resume_help(&exe)) => {
+            format!("{line} {NO_DAEMON}")
+        }
         Ok(line) => line,
         Err(e) => return Started::Failed(e.into()),
     };
@@ -565,10 +617,12 @@ pub fn console(l: &Launch<'_>) -> Started {
     };
     match os::create(
         &line,
-        &env_block(&parent, l.config_dir),
+        &env_block(l.cli, &parent, l.config_dir),
         l.cwd,
-        &format!("Claude: {title}"),
+        &format!("{}: {title}", said(l.cli)),
+        front,
     ) {
+        Ok(pid) if !front => Started::Pid(pid, from),
         Ok(pid) => {
             // the launch comes about 10 s after the click, so the overlay may
             // no longer hold the foreground right; the console window is
@@ -580,8 +634,19 @@ pub fn console(l: &Launch<'_>) -> Started {
     }
 }
 
+/// The AI's name in the console's title.
+#[cfg(windows)]
+fn said(cli: Cli) -> &'static str {
+    match cli {
+        Cli::Claude => "Claude",
+        Cli::Codex => "Codex",
+        Cli::Antigravity => "Antigravity",
+        Cli::CopilotCli => "Copilot CLI",
+    }
+}
+
 #[cfg(not(windows))]
-pub fn console(_l: &Launch<'_>) -> Started {
+pub fn console(_l: &Launch<'_>, _front: bool) -> Started {
     Started::Failed("not on Windows".into())
 }
 
@@ -595,7 +660,7 @@ mod os {
         CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_CONSOLE, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
         PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, STARTF_USESHOWWINDOW, STARTUPINFOW,
     };
-    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use windows::Win32::UI::WindowsAndMessaging::{SW_SHOWMINNOACTIVE, SW_SHOWNORMAL};
     use windows::core::{HSTRING, PCWSTR, PWSTR};
 
     const ERROR_ACCESS_DENIED: i32 = 5;
@@ -604,11 +669,21 @@ mod os {
     /// allows no breakaway refuses the first try with access denied: it is
     /// made again inside the job, as chatqd's launch does - a kill-on-close
     /// job of the overlay's must not end the user's claude, but a console
-    /// that did not start is worse.
-    pub fn create(line: &str, env: &[u16], cwd: &str, title: &str) -> Result<u32, i32> {
+    /// that did not start is worse. One not for the `front` is minimized:
+    /// Windows Terminal, which takes a new console over, makes its window the
+    /// active one for SW_SHOWNOACTIVATE and SW_SHOWNA alike, and leaves a
+    /// minimized one to Windows' own console.
+    pub fn create(
+        line: &str,
+        env: &[u16],
+        cwd: &str,
+        title: &str,
+        front: bool,
+    ) -> Result<u32, i32> {
         let flags = CREATE_NEW_CONSOLE | CREATE_UNICODE_ENVIRONMENT;
-        match start(line, env, cwd, title, flags | CREATE_BREAKAWAY_FROM_JOB) {
-            Err(ERROR_ACCESS_DENIED) => start(line, env, cwd, title, flags),
+        let away = flags | CREATE_BREAKAWAY_FROM_JOB;
+        match start(line, env, cwd, title, front, away) {
+            Err(ERROR_ACCESS_DENIED) => start(line, env, cwd, title, front, flags),
             r => r,
         }
     }
@@ -618,18 +693,24 @@ mod os {
         env: &[u16],
         cwd: &str,
         title: &str,
+        front: bool,
         flags: PROCESS_CREATION_FLAGS,
     ) -> Result<u32, i32> {
         let mut line: Vec<u16> = line.encode_utf16().chain([0]).collect();
         let mut title: Vec<u16> = title.encode_utf16().chain([0]).collect();
         let cwd = HSTRING::from(cwd);
+        let show = if front {
+            SW_SHOWNORMAL
+        } else {
+            SW_SHOWMINNOACTIVE
+        };
         // No STARTF_USESTDHANDLES: claude takes its new console's own
         // handles, where std::process::Command would always hand it the
         // overlay's NUL ones.
         let si = STARTUPINFOW {
             cb: size_of::<STARTUPINFOW>() as u32,
             dwFlags: STARTF_USESHOWWINDOW,
-            wShowWindow: SW_SHOWNORMAL.0 as u16,
+            wShowWindow: show.0 as u16,
             lpTitle: PWSTR(title.as_mut_ptr()),
             ..Default::default()
         };
@@ -1108,32 +1189,95 @@ mod tests {
     #[test]
     fn the_console_line_quotes_an_exe_and_a_shim_and_refuses_what_it_cannot_quote() {
         assert_eq!(
-            console_line(r"C:\a b\claude.exe", SID, "cmd.exe").unwrap(),
+            console_line(Cli::Claude, r"C:\a b\claude.exe", SID, "cmd.exe").unwrap(),
             format!("\"C:\\a b\\claude.exe\" --resume {SID}")
         );
         assert_eq!(
-            console_line(r"C:\x\claude.CMD", SID, r"C:\Windows\System32\cmd.exe").unwrap(),
+            console_line(
+                Cli::Claude,
+                r"C:\x\claude.CMD",
+                SID,
+                r"C:\Windows\System32\cmd.exe"
+            )
+            .unwrap(),
             format!(
                 "\"C:\\Windows\\System32\\cmd.exe\" /d /v:off /s /c \"\"C:\\x\\claude.CMD\" --resume {SID}\""
             )
         );
         assert_eq!(
-            console_line(r"C:\x\a%b\claude.cmd", SID, "cmd"),
+            console_line(Cli::Claude, r"C:\x\a%b\claude.cmd", SID, "cmd"),
             Err("shim path")
         );
         assert_eq!(
-            console_line("C:\\x\\a\"b\\claude.cmd", SID, "cmd"),
+            console_line(Cli::Claude, "C:\\x\\a\"b\\claude.cmd", SID, "cmd"),
             Err("shim path")
         );
         // an id that is no id never reaches a command line
         assert_eq!(
-            console_line(r"C:\x\claude.exe", "a b", "cmd"),
+            console_line(Cli::Claude, r"C:\x\claude.exe", "a b", "cmd"),
             Err("session id")
         );
         assert_eq!(
-            console_line(r"C:\x\claude.exe", "a\n", "cmd"),
+            console_line(Cli::Claude, r"C:\x\claude.exe", "a\n", "cmd"),
             Err("session id")
         );
+    }
+
+    #[test]
+    fn each_ai_is_resumed_by_its_own_programs_arguments() {
+        let line = |cli, exe: &str| console_line(cli, exe, SID, "cmd").unwrap();
+        assert_eq!(
+            line(Cli::Codex, r"C:\x\codex.exe"),
+            format!("\"C:\\x\\codex.exe\" resume {SID}")
+        );
+        assert_eq!(
+            line(Cli::Antigravity, r"C:\x\agy.exe"),
+            format!("\"C:\\x\\agy.exe\" --conversation {SID}")
+        );
+        assert_eq!(
+            line(Cli::CopilotCli, r"C:\x\copilot.cmd"),
+            format!("\"cmd\" /d /v:off /s /c \"\"C:\\x\\copilot.cmd\" --resume={SID}\"")
+        );
+    }
+
+    #[test]
+    fn only_an_extensions_codex_that_knows_the_word_is_told_to_do_without_its_server() {
+        let new = || Some("      --no-daemon\n          Run without".to_string());
+        assert!(needs_no_daemon(Cli::Codex, "bundled", new));
+        assert!(!needs_no_daemon(Cli::Codex, "bundled", || Some(
+            "      --last".into()
+        )));
+        assert!(!needs_no_daemon(Cli::Codex, "bundled", || None));
+        // an installed one has its server, and nothing is asked of it
+        for (cli, from) in [
+            (Cli::Codex, "PATH"),
+            (Cli::Codex, "CHATQ_CODEX"),
+            (Cli::Claude, "bundled"),
+        ] {
+            assert!(!needs_no_daemon(cli, from, || panic!("asked")));
+        }
+    }
+
+    #[test]
+    fn another_ais_console_keeps_its_home_and_agy_loses_the_keys() {
+        let parent: Vec<(String, String)> = [
+            ("CODEX_HOME", "C:\\cx"),
+            ("COPILOT_HOME", "C:\\cp"),
+            ("GEMINI_API_KEY", "k"),
+        ]
+        .iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect();
+        let has = |cli, name: &str| {
+            let b = env_block(cli, &parent, r"C:\h\.claude");
+            let text = String::from_utf16(&b).unwrap();
+            assert!(!text.contains("CLAUDE_CONFIG_DIR"), "{text:?}");
+            text.split('\0').any(|e| e.starts_with(&format!("{name}=")))
+        };
+        assert!(has(Cli::Codex, "CODEX_HOME"));
+        assert!(has(Cli::CopilotCli, "COPILOT_HOME"));
+        assert!(has(Cli::Codex, "GEMINI_API_KEY"));
+        assert!(!has(Cli::Antigravity, "GEMINI_API_KEY"));
     }
 
     #[test]
@@ -1149,7 +1293,7 @@ mod tests {
         .iter()
         .map(|(a, b)| (a.to_string(), b.to_string()))
         .collect();
-        let b = env_block(&parent, r"C:\h\.claude");
+        let b = env_block(Cli::Claude, &parent, r"C:\h\.claude");
         assert_eq!(&b[b.len() - 2..], [0, 0]);
         let text = String::from_utf16(&b[..b.len() - 1]).unwrap();
         let entries: Vec<&str> = text.split('\0').filter(|e| !e.is_empty()).collect();
@@ -1158,22 +1302,23 @@ mod tests {
             ["CLAUDE_CONFIG_DIR=C:\\h\\.claude", "Path=C:\\bin"]
         );
         // no home given: the parent's stays
-        let b = env_block(&parent, "");
+        let b = env_block(Cli::Claude, &parent, "");
         let text = String::from_utf16(&b[..b.len() - 1]).unwrap();
         assert!(text.contains("CLAUDE_CONFIG_DIR=C:\\other\0"), "{text:?}");
         // nothing at all is still a block
-        assert_eq!(env_block(&[], ""), [0, 0]);
+        assert_eq!(env_block(Cli::Claude, &[], ""), [0, 0]);
     }
 
     #[cfg(not(windows))]
     #[test]
     fn off_windows_a_console_does_not_start() {
         let l = Launch {
+            cli: Cli::Claude,
             sid: SID,
             cwd: ".",
             title: "t",
             config_dir: "",
         };
-        assert_eq!(console(&l), Started::Failed("not on Windows".into()));
+        assert_eq!(console(&l, true), Started::Failed("not on Windows".into()));
     }
 }

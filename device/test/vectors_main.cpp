@@ -17,10 +17,12 @@
 #include "../src/skin/pack.h"
 #include "../src/sys/portal.h"
 #include "../src/sys/rounds.h"
+#include "../src/sys/voice.h"
 #include "../src/ui/pace.h"
 #include "vectors_answer.h"
 #include "vectors_link.h"
 #include "vectors_pack.h"
+#include "vectors_voice.h"
 
 using namespace cqlink;
 
@@ -481,6 +483,59 @@ const char* talkOutCase(const TalkOutCase& c) {
   char out[96];
   NEED(writeTalk(c.what, c.n, c.row, out, sizeof(out)));
   NEED(!strcmp(out, c.json));
+  return nullptr;
+}
+
+const char* speakCase(const SpeakCase& c) {
+  char out[96];
+  NEED(writeSpeak(c.id, out, sizeof(out)));
+  NEED(!strcmp(out, c.json));
+  return nullptr;
+}
+
+int16_t* g_pcm;
+
+const char* soundCase(const SoundCase& c) {
+  JsonDocument doc(psramAllocator());
+  NEED(isMsg(c.json, Msg::Sound, doc));
+  int64_t id = 0;
+  size_t n = 0;
+  NEED(readSound(doc.as<JsonObjectConst>(), id, g_pcm, n));
+  NEED(id == c.id && n == c.n && !memcmp(g_pcm, c.pcm, n * 2));
+  return nullptr;
+}
+
+const char* soundEndCase(const SoundEndCase& c) {
+  JsonDocument doc(psramAllocator());
+  NEED(isMsg(c.json, Msg::SoundEnd, doc));
+  int64_t id = 0;
+  NEED(readSoundEnd(doc.as<JsonObjectConst>(), id) && id == c.id);
+  return nullptr;
+}
+
+// the most one `sound` holds is taken, and nothing past it; nor half a sample,
+// none at all, or what is no b64url
+const char* soundCaps() {
+  JsonDocument doc(psramAllocator());
+  int64_t id = 0;
+  size_t n = 0;
+  auto read = [&](size_t chars, char fill) {
+    char* text = static_cast<char*>(psAlloc(chars + 1));
+    if (!text) return false;
+    memset(text, fill, chars);
+    text[chars] = 0;
+    doc.clear();
+    doc["t"] = "sound";
+    doc["id"] = 1;
+    doc["pcm"] = text;
+    psFree(text);
+    return readSound(doc.as<JsonObjectConst>(), id, g_pcm, n);
+  };
+  NEED(read((kSoundMax * 4 + 2) / 3, 'A') && n == kSoundMax / 2);
+  NEED(!read(((kSoundMax + 2) * 4 + 2) / 3, 'A'));
+  NEED(!read(0, 'A') && !read(2, 'A') && !read(4, 'A') && !read(3, '*'));
+  doc["pcm"] = 5;
+  NEED(!readSound(doc.as<JsonObjectConst>(), id, g_pcm, n));
   return nullptr;
 }
 
@@ -983,6 +1038,70 @@ const char* portalName() {
 
 // ---- the pace of a usage window (ui/pace.h), the cases of the PC's pace.rs
 
+// ---- the voice (vectors_voice.h)
+
+// a pack of no frames, with this manifest
+bool loadManifest(skin::Pack& p, const char* json) {
+  const size_t m = strlen(json);
+  memset(g_frame, 0, 16 + m + 32);
+  memcpy(g_frame, "CQSK\x01", 5);
+  g_frame[8] = m & 255, g_frame[9] = m >> 8;
+  memcpy(g_frame + 16, json, m);
+  Bytes b{g_frame, 16 + m + 32};
+  return p.load({&b, readBytes, static_cast<uint32_t>(b.n)});
+}
+
+const char* packVoice() {
+  skin::Pack p;
+  NEED(loadManifest(p, "{\"id\":\"a\"}") && !p.voice().on);
+  NEED(loadManifest(p, "{\"voice\":{\"kind\":\"song\",\"pitch\":400}}") && !p.voice().on);
+  NEED(loadManifest(p, "{\"voice\":{\"kind\":\"wisp\",\"pitch\":400,\"speed\":9,\"air\":\"x\",\"spark\":0}}"));
+  const voice::Shape v = p.voice(), usual;
+  NEED(v.on && v.pitch == 400 && v.speed == usual.speed && v.air == usual.air && v.spark == 0);
+  NEED(loadManifest(p, "{}") && !p.voice().on);
+  return nullptr;
+}
+
+voice::Score g_score;
+
+const char* voiceCase(const VoiceCase& c) {
+  voice::Shape shape;
+  shape.pitch = c.pitch, shape.speed = c.speed;
+  const bool asks = !strcmp(c.mood, "ask");
+  NEED(voice::score(g_score, shape, asks ? "ready" : c.mood, asks, c.text) == (*c.score != 0));
+  if (!*c.score) return nullptr;
+  size_t n = 0;
+  g_dump[0] = 0;
+  for (int i = 0; i < g_score.steps && n < kText; i++) {
+    const voice::Step& s = g_score.step[i];
+    n += snprintf(g_dump + n, kText - n, "S %.2f %d %d %d\n", s.hz, s.n, static_cast<int>(lroundf(s.loud * 100)), s.vowel);
+  }
+  for (int i = 0; i < g_score.notes && n < kText; i++) {
+    const voice::Note& h = g_score.note[i];
+    n += snprintf(g_dump + n, kText - n, "H %d %.2f %d\n", h.at, h.hz, h.hard);
+  }
+  NEED(!strcmp(g_dump, c.score));
+  return nullptr;
+}
+
+const char* voiceMade() {
+  const voice::Shape shape;
+  NEED(voice::score(g_score, shape, "ready", false, "Hello."));
+  float* room = static_cast<float*>(heap_caps_aligned_alloc(16, voice::roomOf(g_score) * sizeof(float), MALLOC_CAP_SPIRAM));
+  uint8_t* fast = static_cast<uint8_t*>(heap_caps_aligned_alloc(16, voice::kFast, MALLOC_CAP_8BIT));
+  std::atomic<bool> stop{false};
+  int n = 0, top = 0;
+  const int16_t* pcm = room && fast ? voice::make(g_score, shape, room, fast, stop, n) : nullptr;
+  for (int i = 0; pcm && i < n; i++) top = max(top, abs(pcm[i]));
+  stop = true;
+  int none = 0;
+  const bool stopped = room && fast && !voice::make(g_score, shape, room, fast, stop, none);
+  heap_caps_free(room);
+  heap_caps_free(fast);
+  NEED(pcm && n >= g_score.n && top > 3000 && stopped);
+  return nullptr;
+}
+
 const char* paceCases() {
   constexpr int64_t T = 1760000000000LL, H = 3600000, M = 60000, D = 24 * H;
   using pace::Level;
@@ -1046,8 +1165,9 @@ void runAll() {
   g_snap = static_cast<Snapshot*>(psAlloc(sizeof(Snapshot)));
   g_cards = static_cast<Cards*>(psAlloc(sizeof(Cards)));
   g_say = static_cast<Say*>(psAlloc(sizeof(Say)));
+  g_pcm = static_cast<int16_t*>(psAlloc(kSoundMax));
   g_talk = static_cast<Talk*>(psAlloc(sizeof(Talk)));
-  if (!g_frame || !g_out || !g_reader || !g_dump || !g_snap || !g_cards || !g_say || !g_talk) {
+  if (!g_frame || !g_out || !g_reader || !g_dump || !g_snap || !g_cards || !g_say || !g_pcm || !g_talk) {
     result("setup", "no PSRAM");
     return;
   }
@@ -1074,6 +1194,10 @@ void runAll() {
   run(kTalkEnd, "talk-end", talkEndCase);
   run(kSaid, "said", saidCase);
   run(kTalkOut, "talk out", talkOutCase);
+  run(kSpeak, "speak", speakCase);
+  run(kSound, "sound", soundCase);
+  run(kSoundEnd, "sound-end", soundEndCase);
+  result("sound: the most and malformed", soundCaps());
   result("talk: caps and malformed", talkCaps());
 
   result("end: unpaired closes after hello", unpaired());
@@ -1096,6 +1220,9 @@ void runAll() {
   result("rounds: the first drop's wait", roundFirstDrop());
   result("portal: a request", portalRequest());
   result("portal: a name", portalName());
+  result("voice: the pack's", packVoice());
+  for (const VoiceCase& c : kVoice) result(c.text, voiceCase(c));
+  result("voice: made, and stopped", voiceMade());
   result("pace: as the PC's", paceCases());
   result("pace: the yellow", paceRush());
 }

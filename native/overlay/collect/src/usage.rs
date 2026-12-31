@@ -54,6 +54,8 @@ pub struct UsageCache {
     /// against ([stamp_spent]) and what the next start takes back
     /// ([UsageCache::restore_spent])
     pub spent: CiMap<Value>,
+    /// each provider's level ([stamp_levels])
+    pub levels: CiMap<Level>,
 }
 
 impl UsageCache {
@@ -84,6 +86,114 @@ impl UsageCache {
                 let p = to_ps_string(prop(u, "provider"));
                 if !self.spent.contains_key(&p) {
                     self.spent.insert(p, u.clone());
+                }
+            }
+        }
+    }
+
+    /// At the start, the levels are taken back from the last snapshot too:
+    /// no answer tells how many windows a week has had. Codex's is dropped
+    /// only where it was asked under another home than `cx_home` (a
+    /// rollout's figure names none).
+    pub fn restore_levels(&mut self, snap: Option<&Value>, cx_home: &str) {
+        let usage = snap
+            .and_then(|s| prop(s, "header"))
+            .and_then(|h| prop(h, "usage"))
+            .and_then(Value::as_array);
+        for u in usage.into_iter().flatten() {
+            let p = to_ps_string(prop(u, "provider"));
+            let home = to_ps_string(prop(u, "home"));
+            let other =
+                ieq(&p, "Codex") && !home.is_empty() && folder_key(&home) != folder_key(cx_home);
+            let Some(l) = prop(u, "level").filter(|_| !p.is_empty() && !other) else {
+                continue;
+            };
+            if let Some(n) = num(l, "n").filter(|n| *n > 0) {
+                let (five, week) = (num(l, "five"), num(l, "week"));
+                self.levels.insert(p, Level { n, five, week });
+            }
+        }
+    }
+}
+
+/// A provider's level, the number in its gauge's badge: 1 at the week's
+/// reset and one more as each of its 5h windows ends. `five` and `week` are
+/// the resets of the windows running now, epoch ms.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Level {
+    pub n: i64,
+    pub five: Option<i64>,
+    pub week: Option<i64>,
+}
+
+const WEEK_MS: i64 = 7 * 24 * 3_600_000;
+
+/// The level of the entry `u` at `now`, `prev` the one before. Claude, Codex
+/// and any other with a 5h window go up as one ends, seen by its reset
+/// passing or by a later one in its place; only a window with use is one, as
+/// an idle one's reset moves on with every answer. Any other provider
+/// (Copilot, Antigravity) is taken to run 5h windows back to back, counted
+/// from the start of its week, a longer window cut into weeks from its
+/// reset; None with no reset known.
+pub fn level(prev: Option<Level>, u: &Value, now: i64) -> Option<Level> {
+    let empty = Vec::new();
+    let ws = prop(u, "windows")
+        .and_then(Value::as_array)
+        .unwrap_or(&empty);
+    let of = |label: &str| {
+        ws.iter()
+            .find(|w| ieq(&to_ps_string(prop(w, "label")), label))
+    };
+    let p = to_ps_string(prop(u, "provider"));
+    if of("5h").is_none() && !ieq(&p, "Claude") && !ieq(&p, "Codex") {
+        let reset = of("week")
+            .and_then(|w| num(w, "resetsAt"))
+            .or_else(|| ws.iter().find_map(|w| num(w, "resetsAt")))?;
+        return Some(Level {
+            n: (now - reset).rem_euclid(WEEK_MS) / SPENT_SPAN_MS + 1,
+            five: None,
+            week: None,
+        });
+    }
+    let running = |label: &str| {
+        of(label)
+            .filter(|w| prop(w, "percent").and_then(Value::as_f64).unwrap_or(0.0) > 0.0)
+            .and_then(|w| num(w, "resetsAt"))
+            .filter(|r| *r > now)
+    };
+    let over = |was: Option<i64>, is: Option<i64>| {
+        was.is_some_and(|w| w <= now || is.is_some_and(|i| i > w + SPENT_JITTER_MS))
+    };
+    let (five, week) = (running("5h"), running("week"));
+    let Some(l) = prev else {
+        return Some(Level { n: 1, five, week });
+    };
+    let (ended, turned) = (over(l.five, five), over(l.week, week));
+    Some(Level {
+        n: match (turned, ended) {
+            (true, _) => 1,
+            (_, true) => l.n + 1,
+            _ => l.n,
+        },
+        // one still running that this answer does not show is kept
+        five: five.or(l.five.filter(|_| !ended)),
+        week: week.or(l.week.filter(|_| !turned)),
+    })
+}
+
+/// The pass's entries given their `level`, `{n, five, week}` as [Level].
+pub fn stamp_levels(held: &mut CiMap<Level>, usage: &mut [Value], now: i64) {
+    for u in usage {
+        let p = to_ps_string(prop(u, "provider"));
+        match level(held.get(&p).copied(), u, now) {
+            Some(l) => {
+                u["level"] = json!({ "n": l.n, "five": l.five, "week": l.week });
+                held.insert(p, l);
+            }
+            // a live entry comes back with the last pass's
+            None => {
+                if let Some(o) = u.as_object_mut() {
+                    o.remove("level");
                 }
             }
         }
@@ -1099,5 +1209,94 @@ mod tests {
         stamp_spent(&mut c.spent, &mut u);
         assert_eq!(u[0]["spentAt"], json!(at + 60_000));
         assert_eq!(u[1]["spentAt"], json!(at - H));
+    }
+
+    /// Level 1 at the week's reset, one more as each used 5h window ends.
+    #[test]
+    fn a_level_is_the_5h_windows_ended_this_week() {
+        let week = NOW + 60 * H;
+        let u = |p: i64, five: i64, wk: i64| {
+            entry(NOW, &[("5h", p, Some(five)), ("week", 9, Some(wk))], None)
+        };
+        let l1 = level(None, &u(5, NOW + H, week), NOW).unwrap();
+        assert_eq!((l1.n, l1.five, l1.week), (1, Some(NOW + H), Some(week)));
+        // the same window, its reset rounded otherwise
+        let same = level(Some(l1), &u(6, NOW + H + 30_000, week), NOW + 1).unwrap();
+        assert_eq!(same.n, 1);
+        // its reset passed, with the old figure still there: once only
+        let l2 = level(Some(l1), &u(5, NOW + H, week), NOW + H).unwrap();
+        assert_eq!((l2.n, l2.five), (2, None));
+        assert_eq!(level(Some(l2), &u(5, NOW + H, week), NOW + H + 9), Some(l2));
+        // idle, its reset moving on with every answer: none ends
+        let idle = level(Some(l2), &u(0, NOW + 7 * H, week), NOW + 2 * H).unwrap();
+        assert_eq!(idle, l2);
+        // the next begins with no level, and a later one in its place ends it
+        let l3 = level(Some(idle), &u(1, NOW + 8 * H, week), NOW + 3 * H).unwrap();
+        assert_eq!((l3.n, l3.five), (2, Some(NOW + 8 * H)));
+        let l4 = level(Some(l3), &u(1, NOW + 12 * H, week), NOW + 7 * H).unwrap();
+        assert_eq!(l4.n, 3);
+        // an answer with no 5h keeps the one running
+        let none = entry(NOW, &[], None);
+        assert_eq!(level(Some(l4), &none, NOW + 7 * H), Some(l4));
+        // the week's reset: 1 again, the 5h running across it ending as usual
+        let w1 = level(Some(l4), &u(1, week + H, week), week).unwrap();
+        assert_eq!((w1.n, w1.five), (1, Some(week + H)));
+        assert_eq!(level(Some(w1), &none, week + H).unwrap().n, 2);
+        // the week reset early
+        let early = level(Some(l4), &u(1, NOW + 12 * H, week + 9 * H), NOW + 8 * H);
+        assert_eq!(early.unwrap().n, 1);
+    }
+
+    /// With no 5h window the level is the week's hours by five.
+    #[test]
+    fn a_provider_with_no_5h_levels_up_every_5_hours() {
+        let of = |label: &str, reset: Option<i64>, now: i64| {
+            let u = json!({ "provider": "Copilot", "at": NOW, "windows": [
+                { "label": label, "percent": 0, "resetsAt": reset }] });
+            level(None, &u, now).map(|l| l.n)
+        };
+        let reset = NOW + 7 * 24 * H;
+        assert_eq!(of("week", Some(reset), NOW), Some(1));
+        assert_eq!(of("week", Some(reset), NOW + 5 * H - 1), Some(1));
+        assert_eq!(of("week", Some(reset), NOW + 5 * H), Some(2));
+        assert_eq!(of("week", Some(reset), reset - 1), Some(34));
+        assert_eq!(of("week", Some(reset), reset), Some(1));
+        // a month is cut into weeks from its reset
+        assert_eq!(
+            of("premium", Some(reset + 14 * 24 * H), NOW + 6 * H),
+            Some(2)
+        );
+        assert_eq!(of("premium", None, NOW), None);
+    }
+
+    #[test]
+    fn levels_are_stamped_and_taken_back_at_the_start() {
+        let mut held = CiMap::new();
+        held.insert(
+            "Claude",
+            Level {
+                n: 7,
+                five: Some(NOW + H),
+                week: None,
+            },
+        );
+        let mut usage = vec![
+            entry(NOW, &[("5h", 5, Some(NOW + H))], None),
+            json!({ "provider": "Copilot", "windows": [], "level": { "n": 3 } }),
+            json!({ "provider": "Codex", "home": "C:/other", "level": { "n": 4 } }),
+        ];
+        stamp_levels(&mut held, &mut usage[..2], NOW);
+        assert_eq!(
+            usage[0]["level"],
+            json!({ "n": 7, "five": NOW + H, "week": null })
+        );
+        assert!(usage[1].get("level").is_none());
+        let mut c = UsageCache::default();
+        let snap = json!({ "header": { "usage": usage } });
+        c.restore_levels(Some(&snap), "C:/cx");
+        assert_eq!(c.levels.get("Claude"), held.get("Claude"));
+        assert!(!c.levels.contains_key("Codex"));
+        c.restore_levels(Some(&snap), "C:/other");
+        assert_eq!(c.levels.get("Codex").map(|l| l.n), Some(4));
     }
 }

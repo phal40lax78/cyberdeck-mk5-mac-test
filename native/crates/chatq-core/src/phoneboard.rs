@@ -14,6 +14,7 @@
 use crate::askhook::config::max_mode;
 use crate::askhook::leftovers::read_requests;
 use crate::askview;
+use crate::autoscan::Env;
 use crate::blockscan::{from_ms, ps_double, ps_int32, ps_int64};
 use crate::board::{self, Block, defer_why};
 use crate::config::read_config;
@@ -25,6 +26,7 @@ use crate::movedon::job_mark;
 use crate::paths::{Paths, folder_key, join};
 use crate::permit::network_path;
 use crate::phonejob::{limit_phone_mode, phone_sandbox_ok};
+use crate::phonelist::{capped_mode, own_mode};
 use crate::replystate::{Pick, ReplyState};
 use crate::reserve::Hold;
 use crate::runlaunch::codex_run_sandbox;
@@ -173,7 +175,11 @@ fn add_modes(snap: &mut Value, claude_home: &Path, fl: Flavour) {
                 continue;
             }
             *count += 1;
-            if *count > max || truthy(get(Some(r), "mode")) || ieq(&kind, "session") {
+            if *count > max
+                || truthy(get(Some(r), "mode"))
+                || ieq(&kind, "session")
+                || is_other_ai(&s("provider"))
+            {
                 continue;
             }
             let (mut path, cwd) = (s("path"), s("cwd"));
@@ -188,6 +194,40 @@ fn add_modes(snap: &mut Value, claude_home: &Path, fl: Flavour) {
             {
                 o.insert("mode".into(), mode.into());
             }
+        }
+    }
+}
+
+/// A chat of Codex, Antigravity or Copilot CLI: an AI other than Claude whose
+/// chats the board and its acts take.
+pub(crate) fn is_other_ai(provider: &str) -> bool {
+    ["codex", "antigravity", "copilotcli"]
+        .iter()
+        .any(|p| ieq(provider, p))
+}
+
+/// The refusal of an act on a chat of any other program.
+pub(crate) fn not_for_provider(act: &str) -> String {
+    format!("{act} is for Claude, Codex, Antigravity and Copilot CLI chats only")
+}
+
+/// The mode of each open and Recent chat of another AI: the snapshot has none
+/// for them.
+fn add_other_modes(snap: &mut Value, paths: &Paths, env: &Env) {
+    let lists = snap.as_object_mut().into_iter().flatten();
+    let rows = lists
+        .filter(|(name, _)| ieq(name, "rows") || ieq(name, "recent"))
+        .filter_map(|(_, list)| list.as_array_mut())
+        .flatten();
+    for r in rows {
+        let s = |n: &str| to_ps_string(get(Some(r), n));
+        let (kind, provider) = (s("kind"), s("provider"));
+        if !(ieq(&kind, "session") || ieq(&kind, "recent")) || !is_other_ai(&provider) {
+            continue;
+        }
+        let mode = own_mode(paths, env, &provider, &s("sessionId"), &s("path"));
+        if let (Some(mode), Some(o)) = (mode, r.as_object_mut()) {
+            o.insert("mode".into(), mode.into());
         }
     }
 }
@@ -380,14 +420,22 @@ impl Rows<'_, '_> {
         Ok(self.key(format!("job|{id}"), pick))
     }
 
-    fn chat_key(&mut self, sid: &str, cwd: &str, title: &str, path: Option<String>) -> String {
+    fn chat_key(
+        &mut self,
+        provider: &str,
+        sid: &str,
+        cwd: &str,
+        title: &str,
+        path: Option<String>,
+    ) -> String {
         let pick = Pick {
             kind: "chat".into(),
             session_id: Some(sid.into()),
-            provider: Some("claude".into()),
+            provider: Some(provider.into()),
             cwd: Some(cwd.into()),
             title: Some(title.into()),
-            home: Some(self.c.home.map(str::to_string)),
+            // the config dir is Claude's alone, as on the list
+            home: ieq(provider, "claude").then(|| self.c.home.map(str::to_string)),
             path: path.filter(|p| !p.is_empty()),
             ..Pick::default()
         };
@@ -433,14 +481,35 @@ impl Rows<'_, '_> {
         Ok(out)
     }
 
+    /// The handle of an open or a Recent chat, and its AI where that is not
+    /// Claude: such a chat keeps its own provider and transcript, as on the
+    /// list; Claude's is found by its folder.
+    fn row_key(
+        &mut self,
+        r: &Value,
+        sid: &str,
+        cwd: &str,
+        title: &str,
+    ) -> Result<(String, Option<String>), String> {
+        let fl = self.c.source.snap_fl(self.c.fl);
+        let provider = field(r, "provider", fl)?.to_ascii_lowercase();
+        if !is_other_ai(&provider) {
+            return Ok((self.chat_key("claude", sid, cwd, title, None), None));
+        }
+        let path = Some(field(r, "path", fl)?);
+        let h = self.chat_key(&provider, sid, cwd, title, path);
+        Ok((h, Some(provider)))
+    }
+
     /// `m`, `mc`, `known` for a row whose chat's mode was read, then `acts`.
     fn mode_and_acts(&self, r: &Value, row: &mut Value) -> Result<(), String> {
         let fl = self.c.source.snap_fl(self.c.fl);
         let m = field(r, "mode", fl)?;
+        let provider = field(r, "provider", fl)?;
         if !m.is_empty() {
-            let lim = limit_phone_mode(&m, self.c.cap, "");
-            row["m"] = lim.mode.into();
-            row["mc"] = lim.capped.into();
+            let (mode, capped) = capped_mode(&provider, Some(&m), self.c.cap);
+            row["m"] = mode.into();
+            row["mc"] = capped.into();
             row["known"] = true.into();
         }
         let sid = field(r, "sessionId", fl)?;
@@ -452,7 +521,33 @@ impl Rows<'_, '_> {
             .any(|j| ieq(&to_ps_string(get(Some(j), "sessionId")), &sid) && job_holds(j));
         let new = (matches!(self.c.source, Source::Overlay) && row_markable(r))
             .then(|| truthy(get(Some(r), "unread")));
-        row["acts"] = json!(chat_acts(new, &cwd, &place, &sid, held, &status));
+        let acts = if is_other_ai(&provider) {
+            // its program holds an open chat, so none is deleted; `codex
+            // archive` takes an idle open thread. A closed one, under Recent,
+            // is free
+            let mut acts: Vec<&str> = new
+                .map(|n| if n { "seen" } else { "unseen" })
+                .into_iter()
+                .collect();
+            let closed = ieq(&field(r, "kind", fl)?, "recent");
+            // the overlay's rule (its model::other_open_tip), but for a chat
+            // in a terminal, left off for Claude too
+            let shown = (closed && cfg!(windows)) || (!closed && ieq(&place, "vscode"));
+            if shown && !cwd.is_empty() && is_guid(&sid) {
+                acts.push("open");
+            }
+            let idle = ieq(&provider, "codex") && ieq(&field(r, "chat", fl)?, "idle");
+            if (closed || idle) && !held {
+                acts.push("archive");
+            }
+            if closed && !held {
+                acts.push("delete");
+            }
+            acts
+        } else {
+            chat_acts(new, &cwd, &place, &sid, held, &status)
+        };
+        row["acts"] = json!(acts);
         Ok(())
     }
 
@@ -583,7 +678,8 @@ pub fn convert(c: &Convert) -> Result<Board, String> {
             };
             let busy =
                 ieq(&cut_why, "overloaded") || (cut_why.is_empty() && detail.starts_with("529"));
-            let h = b.chat_key(&sid, &cwd, &raw_title, Some(field(r, "path", sfl)?));
+            let path = Some(field(r, "path", sfl)?);
+            let h = b.chat_key("claude", &sid, &cwd, &raw_title, path);
             let jobs = b.jobs_of(&sid)?;
             let mut row = json!({"h": h, "id8": first8(&sid), "t": title,
                 "f": field(r, "project", sfl)?, "g": g, "where": field(r, "where", sfl)?,
@@ -609,13 +705,6 @@ pub fn convert(c: &Convert) -> Result<Board, String> {
         if !ieq(&kind, "session") || !["waiting", "busy", "idle"].iter().any(|s| ieq(&chat, s)) {
             continue;
         }
-        let provider = field(r, "provider", sfl)?;
-        if ["codex", "antigravity", "copilotcli"]
-            .iter()
-            .any(|p| ieq(&provider, p))
-        {
-            continue;
-        }
         if open.len() >= 25 {
             more += 1;
             continue;
@@ -624,7 +713,7 @@ pub fn convert(c: &Convert) -> Result<Board, String> {
         if ask.is_some() {
             chat = "waiting".into();
         }
-        let h = b.chat_key(&sid, &cwd, &raw_title, None);
+        let (h, other) = b.row_key(r, &sid, &cwd, &raw_title)?;
         let what = match ask {
             Some(v) => ask_what(v),
             None if ieq(&chat, "waiting") => field(r, "detail", sfl)?,
@@ -644,6 +733,9 @@ pub fn convert(c: &Convert) -> Result<Board, String> {
         }
         if let Some(v) = ask {
             row["ask"] = v.clone();
+        }
+        if let Some(provider) = other {
+            row["p"] = provider.into();
         }
         b.mode_and_acts(r, &mut row)?;
         b.dir(&g, &cwd);
@@ -712,9 +804,12 @@ pub fn convert(c: &Convert) -> Result<Board, String> {
             continue;
         }
         let title = field(r, "title", sfl)?;
-        let h = b.chat_key(&sid, &field(r, "cwd", sfl)?, &title, None);
+        let (h, other) = b.row_key(r, &sid, &field(r, "cwd", sfl)?, &title)?;
         let mut row = json!({"h": h, "id8": first8(&sid), "t": format_title(&title, 60),
             "f": field(r, "project", sfl)?, "age": iso(get(Some(r), "since"), fl, zone)});
+        if let Some(provider) = other {
+            row["p"] = provider.into();
+        }
         b.mode_and_acts(r, &mut row)?;
         recent.push(row);
     }
@@ -948,6 +1043,12 @@ pub fn build(mut b: Build) -> Result<Board, String> {
         }
     }
     add_modes(&mut snap, b.claude_home, fl);
+    let env = Env {
+        fl,
+        zone,
+        claude_home: b.claude_home.to_path_buf(),
+    };
+    add_other_modes(&mut snap, b.paths, &env);
     let eta = board::eta(
         b.jobs, b.blocks, b.reserve, b.spare, b.slots, now, fl, zone, b.culture,
     );
@@ -1193,8 +1294,8 @@ pub fn mark(p: &Paths, act: &str, pick: &Pick, now: Instant, fl: Flavour) -> Res
         })
     };
     let provider = pick.provider.as_deref().unwrap_or_default();
-    if !provider.is_empty() && !ieq(provider, "claude") {
-        return no(format!("{act} is for Claude chats only"));
+    if !(provider.is_empty() || ieq(provider, "claude") || is_other_ai(provider)) {
+        return no(not_for_provider(act));
     }
     let Some(snap) = fresh_overlay(p, now, fl)? else {
         return no(
@@ -1295,17 +1396,94 @@ mod tests {
         assert_eq!(two["open"][0]["what"], "2 questions: Stability log, Reach");
     }
 
-    /// A job's tab of another provider is no open chat, and a VS Code task is
-    /// not on the board nor its folder offered for a new chat.
+    /// An open chat of another AI is a row with its provider, its handle
+    /// with that provider and its transcript; none can be deleted while open,
+    /// and only an idle Codex one archived. A Claude row says no provider.
     #[test]
-    fn another_providers_tab_and_a_task_row_are_left_off() {
-        for provider in ["codex", "antigravity"] {
-            let snap = json!({"rows": [row(B, provider, "idle"), row(A, "claude", "idle")]});
-            let body = convert_snap(&snap, &[]);
-            let open = body["open"].as_array().unwrap();
-            assert_eq!(open.len(), 1, "{provider}");
-            assert_eq!(open[0]["id8"], "aaaaaaaa");
+    fn another_ais_open_chat_is_a_row_with_its_provider() {
+        for (provider, status, acts) in [
+            ("codex", "idle", vec!["unseen", "open", "archive"]),
+            ("codex", "busy", vec!["open"]),
+            ("codex", "waiting", vec!["unseen", "open"]),
+            ("antigravity", "idle", vec!["unseen", "open"]),
+            ("copilotcli", "idle", vec!["unseen", "open"]),
+        ] {
+            let mut other = row(B, provider, status);
+            other["path"] = "C:/chats/b.jsonl".into();
+            other["mode"] = "default".into();
+            let snap = json!({"rows": [other, row(A, "claude", "idle")]});
+            let built = convert(&Convert {
+                snap: &snap,
+                source: Source::Overlay,
+                jobs: &[],
+                eta: &[],
+                now: Instant::UNIX_EPOCH,
+                home: Some("D:/claude"),
+                folders: &[],
+                asks: &[],
+                cap: "acceptEdits",
+                fl: Flavour::Desktop,
+                zone: Zone::Local,
+            })
+            .unwrap();
+            let open = &built.body["open"];
+            assert_eq!(open[0]["p"], provider, "{open}");
+            assert_eq!(open[0]["acts"], json!(acts), "{provider} {status}");
+            assert!(open[1].get("p").is_none(), "{open}");
+            let pick = |id: &str| {
+                let key = format!("chat|{id}");
+                let found = built.items.iter().find(|(k, _)| *k == key);
+                found.unwrap().1.clone()
+            };
+            let theirs = pick(B);
+            assert_eq!(theirs.provider.as_deref(), Some(provider));
+            assert_eq!(theirs.path.as_deref(), Some("C:/chats/b.jsonl"));
+            assert_eq!(theirs.home, None);
+            let claude = pick(A);
+            assert_eq!(claude.provider.as_deref(), Some("claude"));
+            assert_eq!(claude.path, None);
+            assert_eq!(claude.home, Some(Some("D:/claude".into())));
         }
+    }
+
+    /// One in a terminal, or with no folder, has no open.
+    #[test]
+    fn another_ais_chat_with_nothing_to_open_it_has_no_open() {
+        for (key, value) in [("where", "terminal"), ("where", ""), ("cwd", "")] {
+            let mut other = row(B, "antigravity", "idle");
+            other[key] = value.into();
+            let body = convert_snap(&json!({"rows": [other]}), &[]);
+            let acts = &body["open"][0]["acts"];
+            assert_eq!(*acts, json!(["unseen"]), "{key} {value:?}");
+        }
+    }
+
+    /// A closed one, under Recent, can be archived and deleted, and opened
+    /// where there is a console to open it in.
+    #[test]
+    fn another_ais_recent_chat_is_archived_and_deleted() {
+        for provider in ["codex", "antigravity", "copilotcli"] {
+            let mut closed = row(B, provider, "recent");
+            closed["kind"] = "recent".into();
+            closed["path"] = "C:/chats/b.jsonl".into();
+            let mut claude = row(A, "claude", "recent");
+            claude["kind"] = "recent".into();
+            let body = convert_snap(&json!({"rows": [], "recent": [closed, claude]}), &[]);
+            let recent = &body["recent"];
+            assert_eq!(recent[0]["p"], provider, "{recent}");
+            let mut want = vec!["archive", "delete"];
+            if cfg!(windows) {
+                want.insert(0, "open");
+            }
+            assert_eq!(recent[0]["acts"], json!(want), "{recent}");
+            assert!(recent[1].get("p").is_none(), "{recent}");
+        }
+    }
+
+    /// A VS Code task is not on the board, nor its folder offered for a new
+    /// chat.
+    #[test]
+    fn a_task_row_is_left_off() {
         let task = json!({"key": "t:7:1", "kind": "task", "status": "running",
             "project": "projOther", "title": "Package", "cwd": "C:/work"});
         let body = convert_snap(&json!({"rows": [row(A, "claude", "idle"), task]}), &[]);
@@ -1313,6 +1491,62 @@ mod tests {
         assert_eq!(body["cut"].as_array().unwrap().len(), 0);
         let folders = body["folders"].as_array().unwrap();
         assert_eq!(folders.len(), 1, "{folders:?}");
+    }
+
+    /// The mode of another AI's open row is read as the list reads it: a Codex
+    /// chat's sandbox from its rollout, the others' the default.
+    #[test]
+    fn another_ais_open_row_says_the_mode_the_list_says() {
+        let dir = scratch("other-modes");
+        let paths = Paths::new(&dir.to_string_lossy());
+        let rollout = dir.join("rollout.jsonl");
+        let lines = [
+            json!({"type": "session_meta", "payload": {"cwd": CWD}}),
+            json!({"type": "turn_context", "payload": {"cwd": CWD,
+                "sandbox_policy": {"type": "danger-full-access"}}}),
+        ];
+        fs::write(&rollout, format!("{}\n{}\n", lines[0], lines[1])).unwrap();
+        let mut codex = row(B, "codex", "idle");
+        codex["path"] = rollout.to_string_lossy().into_owned().into();
+        let mut snap =
+            json!({"rows": [codex, row(A, "antigravity", "idle"), row(A, "claude", "idle")]});
+        let env = Env {
+            fl: Flavour::Desktop,
+            zone: Zone::Local,
+            claude_home: dir.clone(),
+        };
+        add_other_modes(&mut snap, &paths, &env);
+        assert_eq!(snap["rows"][0]["mode"], "danger-full-access");
+        assert_eq!(snap["rows"][1]["mode"], "default");
+        assert!(snap["rows"][2].get("mode").is_none());
+        // capped at workspace-write, as on the list
+        let body = convert_snap(&snap, &[]);
+        assert_eq!(body["open"][0]["m"], "workspace-write");
+        assert_eq!(body["open"][0]["mc"], true);
+    }
+
+    /// Another AI's dot is marked as Claude's is: the overlay keeps both.
+    #[test]
+    fn another_ais_dot_is_marked_and_any_other_programs_refused() {
+        let dir = scratch("mark");
+        let p = Paths::new(&dir.to_string_lossy());
+        fs::create_dir_all(&p.data).unwrap();
+        let now = chrono::Utc::now();
+        let snap = json!({"schema": 1, "at": now.timestamp_millis(),
+            "rows": [row(B, "codex", "idle")]});
+        fs::write(p.overlay(), snap.to_string()).unwrap();
+        let pick = |provider: &str| Pick {
+            session_id: Some(B.into()),
+            provider: Some(provider.into()),
+            ..Pick::default()
+        };
+        for provider in ["codex", "antigravity", "copilotcli"] {
+            let got = mark(&p, "unseen", &pick(provider), now, Flavour::Desktop).unwrap();
+            assert_eq!(got.verb, Some(format!("unread s:{B}")), "{provider}");
+        }
+        let got = mark(&p, "seen", &pick("gemini"), now, Flavour::Desktop).unwrap();
+        assert_eq!(got.verb, None);
+        assert_eq!(got.say, not_for_provider("seen"));
     }
 
     /// 10 cut-off chats are read for their mode and an 11th is not; a row

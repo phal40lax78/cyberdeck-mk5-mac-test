@@ -2,7 +2,10 @@
 //! the outbox - which chats you run yourself waited on you 20 s
 //! (`needs input`) or went from busy to idle and stayed 5 s (`done`, `limited`
 //! where auto-continue queued a continue), while you are away, once per chat
-//! and event every 3 minutes - with its gates in [crate::phone].
+//! and event every 3 minutes - with its gates in [crate::phone]. The open
+//! Antigravity, Codex and Copilot CLI chats are watched alike, read off the
+//! rows their modules make; Codex writes nothing while it waits for an
+//! approval, so it has `done` alone.
 //!
 //! The alert itself - the stopped-by-hand and side-chat checks, its title
 //! and words, the send - is not made here: the host sends a
@@ -17,7 +20,7 @@
 //! that failed.
 
 use crate::paths::OverlayPaths;
-use crate::types::{AutoState, BgInfo, CiMap, Entry, Env, JobView, TextEntry};
+use crate::types::{AutoState, BgInfo, CiMap, Entry, Env, JobView, Row, TextEntry};
 use chatq_core::askhook::leftovers;
 use chatq_core::fsx::read_json;
 use chatq_core::jobs::{find_exact, get_jobs};
@@ -66,6 +69,8 @@ pub struct Candidate {
     /// the chat's registry entries, in the registry's order, as
     /// the live alert's text reads them: `{Cwd, Name, WaitingFor}`
     pub entries: Vec<serde_json::Value>,
+    /// whose chat, and its transcript; none for Claude's, whose step finds it
+    pub other: Option<(&'static str, String)>,
 }
 
 /// A candidate the step did not send - you stopped it, or it is a side
@@ -209,6 +214,9 @@ fn work_out(b: Option<&BgInfo>, now: NaiveDateTime, env: &Env) -> bool {
             .is_some_and(|s| now < env.zone.wall(s) + Duration::minutes(SHELL_WAIT_MINUTES))
 }
 
+/// The providers whose open chats come as rows.
+const OTHERS: [&str; 3] = ["codex", "antigravity", "copilotcli"];
+
 /// The turn ended on a question, or the usage limit or an overload ended it -
 /// its alert waits for no background work. Nor does a turn you stopped: the
 /// step tells that by its last message, which a /cost typed during the wait
@@ -221,6 +229,14 @@ fn needs_you(path: Option<&Path>, env: &Env) -> bool {
                 || crate::restarts::stopped_by_hand(&l)
                 || chatq_core::outcome::asks(&l.text, env.fl)
         })
+}
+
+/// Whether the turn another provider's chat ended needs you: stopped by hand,
+/// or ended on a question. None of their records says a limit ended it.
+fn other_needs_you(path: &str, stopped: bool, env: &Env) -> bool {
+    stopped
+        || crate::card::cli::last_answer(Path::new(path), env.fl, env.zone)
+            .is_some_and(|t| chatq_core::outcome::asks(&t, env.fl))
 }
 
 /// The chats with a permission request of their own that waits
@@ -241,12 +257,16 @@ fn chats_asking(dir: &Path, now: NaiveDateTime, env: &Env) -> CiMap<()> {
 }
 
 /// One pass at `now`, `mono` the config's 10 s clock, `idle`
-/// the seconds the PC has been idle: the candidates, by session id. What PowerShell
-/// logs goes to `logs`.
+/// the seconds the PC has been idle: the candidates, by session id. `others`
+/// are the other providers' open chats' rows, as their modules make them
+/// (before background work turns an idle one busy), `stopped` whether such a
+/// chat's last turn was stopped by hand. What PowerShell logs goes to `logs`.
 #[allow(clippy::too_many_arguments)]
 pub fn update(
     st: &mut State,
     live: &[Entry],
+    others: &[Row],
+    stopped: &dyn Fn(&str) -> bool,
     auto: &CiMap<AutoState>,
     bg: &CiMap<BgInfo>,
     texts: &CiMap<TextEntry>,
@@ -307,6 +327,30 @@ pub fn update(
                 mine.insert(sid.clone(), vec![entry]);
             }
         }
+    }
+    let mut theirs: CiMap<(&'static str, String)> = CiMap::new();
+    for r in others {
+        let f = |k: &str| to_ps_string(r.get(k));
+        let sid = f("sessionId");
+        let provider = f("provider");
+        let Some(&provider) = OTHERS.iter().find(|p| **p == provider) else {
+            continue;
+        };
+        if sid.is_empty() || states.get(&sid).is_some() {
+            continue;
+        }
+        let s = f("status");
+        let what = if s == "waiting" {
+            chatq_core::outcome::excerpt(&f("detail"), 60)
+        } else {
+            String::new()
+        };
+        mine.insert(
+            sid.clone(),
+            vec![serde_json::json!({ "Cwd": f("cwd"), "Name": f("title"), "WaitingFor": what })],
+        );
+        theirs.insert(sid.clone(), (provider, f("path")));
+        states.insert(sid, s);
     }
     let first = st.seen.is_none();
     // the gate came on again: a chat already waiting is armed and the
@@ -388,8 +432,10 @@ pub fn update(
             && work_out(bg.get(sid), now, env)
         {
             if m.holds.is_none() {
-                let path = texts.get(sid).and_then(|t| t.path.as_deref());
-                m.holds = Some(!needs_you(path, env));
+                m.holds = Some(!match theirs.get(sid) {
+                    Some((_, path)) => other_needs_you(path, stopped(sid), env),
+                    None => needs_you(texts.get(sid).and_then(|t| t.path.as_deref()), env),
+                });
                 if m.holds == Some(true) {
                     logs.push(format!(
                         "phone: no done alert for {sid} yet - its background work still runs"
@@ -457,6 +503,12 @@ pub fn update(
         {
             continue;
         }
+        // Claude's is told by the step, which reads its transcript
+        if ev == "done" && theirs.contains_key(sid) && stopped(sid) {
+            m.settled = true;
+            logs.push(format!("phone: no done alert for {sid} - you stopped it"));
+            continue;
+        }
         let w = seen_jobs.get_or_insert_with(|| {
             watched(jobs, &paths.core.state(), Path::new(&paths.core.queue), env)
         });
@@ -474,6 +526,7 @@ pub fn update(
             sid: sid.to_string(),
             job_id: job,
             entries: mine.get(sid).cloned().unwrap_or_default(),
+            other: theirs.get(sid).cloned(),
         });
     }
     out

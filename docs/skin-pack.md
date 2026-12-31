@@ -106,6 +106,7 @@ data/skins/<id>/
   moods/swap.json    its frames, fps, frame size, cols
   stills/tray.png    optional tray still, a square PNG; wins over `tray` in skin.json, below
   device.cqs         optional, the desk device's look; the PC never shows it (below)
+  sounds/<slot>.wav  optional, the pack's own sounds (below)
   moods/<mood>.webm  optional, the HTML prototype only; the overlay ignores it
   lines.json         the bank: the prototype's lines object as JSON
   moodmap.json       base mood per section + the phrase overrides moodFor applies
@@ -119,6 +120,18 @@ angry scared`. A pack may ship any subset; `idle` is required, and so is
 A mood id outside the set, anywhere in `skin.json` or `moodmap.json`, is
 skipped - that mood, fallback, tray or phrase is left out - and the load
 logs one line for all of them, `skin <id>: unknown moods skipped: <ids>`.
+
+### sounds/
+
+A WAV here plays in place of the overlay's own sound, or at a moment that has
+none, while the pack's character is on show; in Panel view, which shows
+Sparky, it does not. The user's own `data/sounds/<slot>.wav` goes before it.
+The file is named after its moment, such as `sounds/quest-new.wav`; the names
+are in [guide-overlay.md](guide-overlay.md), "Sounds". PCM, 16-bit, one or
+two channels, 5 seconds and 2 MB at most. How loud it plays is the slot's, not
+the file's. One that cannot be played is passed over with a line in the log,
+`sound <path>: <why>`, and an import notes it. Ship only sounds that are yours
+to share. An overlay that does not know the folder leaves it out at an import.
 
 ### skin.json
 
@@ -187,11 +200,26 @@ logs one line for all of them, `skin <id>: unknown moods skipped: <ids>`.
   tray's still is its crop`; it never stops the pack loading. With neither, the engine cuts
   frame 0 of `ready` (`idle` without one). The default skin writes both: `tray`, the star's core,
   and `stills/tray.png`, the shard, which is what its tray shows.
-- `device`: how the desk device shows the character, `{ "crop": [x, y, w, h] }`
-  in frame pixels, inside the frame: that part of every frame, the swap's too,
+- `device`: how the desk device has the character, `{ "crop": [x, y, w, h],
+  "voice": { ... } }`, either or both. `crop` is in frame pixels, inside the frame: that part of every frame, the swap's too,
   is what goes to the device, faded out at its edges. The device's picture is
   320x256, so a crop of that size is 1:1 and a smaller one is enlarged. Without
-  it the whole frame goes, shrunk to fit. An overlay older than this ignores it.
+  it the whole frame goes, shrunk to fit.
+  `voice` is a language of the character's own, no words: the device makes a
+  sound of a line's letters, long for a long line, in the line's mood, when the
+  user has turned Voice on there. That is the `kind` `wisp`; `speech` is below,
+  and a kind the overlay does not know is no voice. The rest is optional: `pitch` in
+  Hz (150 to 800; 350), `speed` (0.5 to 2; 1), and how loud each part is, 0 to
+  2: `glow` (1), `air` (0.55), `glass` (0.45), `spark` (0.12), `throat` (0.55).
+  A number out of its range stops the pack loading.
+  With `{ "kind": "speech", "voice": "am_echo", "filter": "metal" }` the lines are
+  spoken in words instead, by a program on the PC
+  ([native/speech](../native/speech/README.md), which has this one voice and this
+  one filter today), and only while the device is on WiFi. `voice` is required, `filter` is
+  not; both are 32 characters of `a-z`, `0-9` and `_` at most, or the pack does
+  not load. No release has that program yet. Without `voice` the device
+  has only its chime. An overlay older than the voice ignores it, and
+  does not load a pack whose `device` has no `crop`.
 - `fallback`: the face worn when a mood's atlas is missing or broken, as the
   prototype's `faceOf` (every missing face wears `ready`, or `idle` where
   the pack ships no `ready`). Must resolve to a shipped mood in one hop;
@@ -732,13 +760,14 @@ process, so a bad zip never reaches the long-running panel.
 **What a pack's .zip holds.** One pack, plain .zip, Stored or Deflate. The
 pack's root is the folder that holds `skin.json`, at any depth
 (`skin.json`, `my-pack/skin.json`, `a/b/skin.json`); a zip with two
-`skin.json` is refused. Only these 24 files are taken, and each is written
+`skin.json` is refused. Only these 49 files are taken, and each is written
 under its own name, whatever the zip calls it (the folder name in the zip is
 ignored; `skin.json`'s `id` names the pack): `skin.json`, `lines.json`,
 `moodmap.json`, `voice.md`, `LICENSE`, `NOTICE`, `stills/tray.png`, and
 `moods/<mood>.json` and `moods/<mood>.png` for the seven moods (idle, ready,
 pleased, sad, smug, angry, scared), and `moods/swap.json` and
-`moods/swap.png`, and `device.cqs`. Everything else is left out and listed
+`moods/swap.png`, `device.cqs`, and `sounds/<slot>.wav` for the 25 moments
+that can have a sound. Everything else is left out and listed
 afterwards (the first few names, then how many). `.git`, `__MACOSX`,
 `.DS_Store`, `Thumbs.db` and `desktop.ini` are skipped without a word.
 Backslashes in names, any case, and names in UTF-8, CP437 or CP949 are all
@@ -758,6 +787,7 @@ keeps for devices such as `con` or `lpt0`). Per file:
 | each `.png` | 8 MB (and the loader's own size limits) |
 | `device.cqs` | 6 MB |
 | `lines.json` | 4 MB |
+| each `sounds/<slot>.wav` | 2 MB |
 | `skin.json`, `moodmap.json`, `moods/<mood>.json`, `moods/swap.json` | 64 KB |
 | `voice.md`, `LICENSE`, `NOTICE` | 1 MB |
 
@@ -767,7 +797,7 @@ past that gets a note (`over 256 regexes; the rest skipped`, or the regex
 "does not compile") instead of the regex. The built-in map is 110 bytes. The
 loader's own rules are the rest: a pack that does not load is refused with
 the loader's words, and a pack that loads with notes (a broken `lines.json`,
-a bad regex) is imported and the notes go to the log.
+a bad regex, a sound that cannot be played) is imported and the notes go to the log.
 
 **Replacing.** An import replaces a pack whose `id` is already in
 `data/skins/` only on a Yes in the overlay (or the VS Code **Replace** button;
@@ -877,12 +907,16 @@ and the other pictures, and put the result in the pack.
  "maxChars":95,"mouth":[160,158],
  "moods":{"idle":{"first":0,"frames":24,"fps":15,"play":"loop"}},
  "fallback":{"smug":"ready","sad":"idle"},
- "swap":{"first":24,"frames":16,"fps":30}}
+ "swap":{"first":24,"frames":16,"fps":30},
+ "voice":{"kind":"wisp"}}
 ```
 
 - `swap`: the swap atlas, only where the pack has one that passed and
   decodes; its frames come after the moods'. It has no `play`: the device
   plays it once, forward, when the face changes. Without it the face cuts.
+- `voice`: the pack's `device.voice`, only where it is a `wisp`: `speech` is the
+  PC's to make. The firmware takes what it leaves out as section 2's
+  `device` says; one from before the voice passes the key over.
 - `moods`: only the moods whose atlas loaded, in the order idle, ready,
   pleased, sad, smug, angry, scared; their frames follow in the table in the
   same order. `play` is `loop` or `pingpong`. `fallback` is the pack's own.

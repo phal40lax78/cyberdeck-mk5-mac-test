@@ -35,9 +35,7 @@ struct Supply {
   bool in, charging;
 };
 Supply supply();
-#if CHATQ_DEV
 extern int fakeCable;  // 0 out, 1 in and charging, below 0 as it is
-#endif
 
 // CST9217: the vendor's reset, begin, sleep, reset, max coordinates and
 // mirror, then a task that reads it at each INT edge. Returns false if it is
@@ -66,10 +64,7 @@ void send(int slot, int x, int y, int w, int h, const uint16_t* px);
 int sent(bool wait);  // a slot whose block has gone, or -1
 extern void (*beforeCommand)();  // waits until all blocks have gone
 void sendOver();      // the vendor's class sends again
-#if CHATQ_DEV
-int busMhz();
-void busMhz(int mhz);  // 40 or 80, from the next restart
-#endif
+void busMhz(int mhz);  // 40 or 80, for the next start alone
 
 // BOOT (GPIO0) and PWR (GPIO3) levels, and the touch INT edge count.
 void buttonsReport();

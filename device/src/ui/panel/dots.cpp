@@ -342,15 +342,13 @@ uint32_t g_asked = UINT32_MAX;
 uint32_t g_shown = 0, g_sumUs = 0, g_worstUs = 0;
 
 void report() {
-#if CHATQ_DEV
   static uint32_t at = 0;
-  if (!g_shown || millis() - at < 60000) return;
+  if (!g_shown || millis() - at < 60000 || !ui::debugging()) return;
   at = millis();
   Serial.printf("dots: %.1f ms mean, %.1f worst; %lu frames shown; stack %lu free\n", g_sumUs / 1000.0f / g_shown,
                 g_worstUs / 1000.0f, static_cast<unsigned long>(g_shown),
                 static_cast<unsigned long>(uxTaskGetStackHighWaterMark(g_task)));
   g_shown = g_sumUs = g_worstUs = 0;
-#endif
 }
 
 }  // namespace

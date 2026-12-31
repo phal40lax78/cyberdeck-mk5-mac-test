@@ -195,6 +195,28 @@ fn answer(case: &Case, fl: Flavour, dir: &Path) -> Result<Value, String> {
     serde_json::from_str(&text).map_err(|e| e.to_string())
 }
 
+/// Differs on purpose: PowerShell left another AI's open chat off the board.
+/// Its rows, the ones with a provider, and their handles are taken out of the
+/// answer ([chatq_core::phoneboard] tests them).
+fn drop_other_ais(got: &mut Value) {
+    let mut gone = Vec::new();
+    for part in ["open", "recent"] {
+        let rows = got.get_mut("body").and_then(|b| b.get_mut(part));
+        if let Some(rows) = rows.and_then(Value::as_array_mut) {
+            rows.retain(|r| {
+                let other = r.get("p").is_some();
+                if other {
+                    gone.push(r["h"].as_str().unwrap_or_default().to_string());
+                }
+                !other
+            });
+        }
+    }
+    if let Some(picks) = got.get_mut("picks").and_then(Value::as_object_mut) {
+        picks.retain(|key, _| !gone.contains(key));
+    }
+}
+
 #[test]
 fn every_board_is_built_as_powershell_builds_it() {
     let cases = common::load("phone-board");
@@ -205,7 +227,8 @@ fn every_board_is_built_as_powershell_builds_it() {
     for (i, case) in cases.iter().enumerate() {
         for fl in case.flavours() {
             let dir = root.join(format!("{i:03}-{}", common::edition(fl)));
-            let got = answer(case, fl, &dir).unwrap_or_else(|e| json!({"error": e}));
+            let mut got = answer(case, fl, &dir).unwrap_or_else(|e| json!({"error": e}));
+            drop_other_ais(&mut got);
             let want = case.expect(fl);
             let body = common::same_ordered(&got["body"], get(Some(want), "body").unwrap());
             if body && common::same(&got["picks"], &want["picks"]) {

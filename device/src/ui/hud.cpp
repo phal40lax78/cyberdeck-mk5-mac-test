@@ -87,7 +87,6 @@ struct Waiting {
 Waiting g_line[kLineUp + 1];
 int g_lined = 0;
 
-#if CHATQ_DEV
 cqlink::Snapshot* g_demo = nullptr;
 cqlink::Cards* g_demoCards = nullptr;
 uint32_t g_demoSkin = 0;  // when a sample of one began to arrive
@@ -96,7 +95,6 @@ int g_demoAir = -1;  // no PC, and the WiFi in this state
 bool g_demoEv = false;
 bool g_demoFace = false;  // the clock face, whatever screens.cpp says
 uint32_t g_slowest = 0;  // from one tick to the next
-#endif
 
 glass::Draw drawOf(Page p) {
   switch (p) {
@@ -164,14 +162,12 @@ void tickPage() {
 bool grown() { return g.page == Page::Chats || g.page == Page::Usage; }
 
 bool nextEv(cqlink::Ev& ev) {
-#if CHATQ_DEV
   if (g_demoEv) {
     g_demoEv = false;
     strlcpy(ev.kind, "failed", sizeof(ev.kind));
     strlcpy(ev.title, "Archived from its card", sizeof(ev.title));
     return true;
   }
-#endif
   return cqlink::tcp::takeEv(ev);
 }
 
@@ -260,9 +256,7 @@ void openTalk() { openNow(Page::Talk); }
 void faceGone() {
   g_rest = false;
   g_chargeAt = 0;
-#if CHATQ_DEV
   g_demoFace = false;
-#endif
   g_down = false;
   g_touches = ui::touch().count;
   if (g.page == Page::Face) gone();
@@ -676,12 +670,10 @@ void touches() {
   }
   g_down = false;
   g.held = 0;
-#if CHATQ_DEV
   trace::note("gesture page %d open %.2f%s, from %.0f,%.0f by %.0f,%.0f in %lu ms: %s %d", static_cast<int>(g.page), g.open,
               bannerOn() ? " banner" : saying() ? " said" : lineOn() ? " line" : "", g_x0, g_y0, dx, dy,
               static_cast<unsigned long>(g.ms - g_downAt), g_drag != Drag::None ? "drag" : g_strayed ? "nothing" : "tap",
               static_cast<int>(g_drag));
-#endif
   const bool choice = choiceUp();  // a tap on its bubble is its own, held or not
   if (g_drag == Drag::None) {
     // on a page mostly gone when the finger came, it is for what is under it
@@ -802,14 +794,11 @@ void tick(const kit::Model& m, const cqlink::tcp::View& v, const char* foot) {
   if (!g_ready || !g_shown) return;
   g.m = m;
   g.v = &v;
-#if CHATQ_DEV
   g_slowest = max<uint32_t>(g_slowest, millis() - g.ms);
-#endif
   const uint32_t before = g.ms;
   g.ms = millis();
   // the share of what is left that is gone in this pass: a page's passes are long
   const float eased = 1 - powf(0.7f, min<uint32_t>(g.ms - before, 300) / 33.0f);
-#if CHATQ_DEV
   if (g_demo) {
     g.m.linked = true;
     g.m.snap = g_demo;
@@ -832,7 +821,6 @@ void tick(const kit::Model& m, const cqlink::tcp::View& v, const char* foot) {
       if (pct > 100) g_demoSkin = 0, g_demoLanded++;
     }
   }
-#endif
   if (g.m.seq != g_seq || g.m.linked != g_linked) {
     g_seq = g.m.seq;
     newSnap();
@@ -908,10 +896,8 @@ void tick(const kit::Model& m, const cqlink::tcp::View& v, const char* foot) {
   bannerTick();
   uint32_t landed = skin::store::generation();
   wlan::State air = wlan::state();
-#if CHATQ_DEV
   landed += g_demoLanded;
   if (g_demo && g_demoAir >= 0) air = static_cast<wlan::State>(g_demoAir);
-#endif
   transferTick(landed, air);
   if (taking()) sayStop();
   if (g.page == Page::Card || g.page == Page::Permit) ringTick();
@@ -928,9 +914,7 @@ int bright() { return g.bright; }
 void home() { close(); }
 
 void rest(bool on) {
-#if CHATQ_DEV
   if (g_demoFace) return;
-#endif
   if (!g_ready || !g_shown || on == g_rest) return;
   if (!on) return faceGone();
   g_rest = true;
@@ -1003,7 +987,6 @@ kit::AlertKind askKind() {
 bool busy() { return g.page != Page::Main || bannerOn() || g_down; }
 bool talking() { return g.page == Page::Talk && !g_down; }
 
-#if CHATQ_DEV
 int demoWhen = -1;
 bool demoing() { return g_demo != nullptr; }
 
@@ -1043,7 +1026,8 @@ void demo(int step) {
       const char* name;
       int five, week, resets;
       float gone;
-    } kUse[] = {{"claude", 62, 41, 110, 0.63f}, {"codex", 28, 77, 185, 0.38f}, {"copilot", 100, 55, 34, 0.89f}};
+      int level;
+    } kUse[] = {{"claude", 62, 41, 110, 0.63f, 23}, {"codex", 28, 77, 185, 0.38f, 7}, {"copilot", 100, 55, 34, 0.89f, 12}};
     for (const auto& u : kUse) {
       cqlink::Usage& o = s.usage[s.usageCount++];
       strlcpy(o.provider, u.name, sizeof(o.provider));
@@ -1055,6 +1039,7 @@ void demo(int step) {
       o.windows[0].reset = o.expReset = now + u.resets * 60000LL;
       o.windows[0].limited = u.five >= 100;
       o.expLen = u.resets * 60000LL / (1 - u.gone);
+      o.level = u.level;
       o.asof = now - 12 * 60000LL;
     }
     s.reloadCount = 1;
@@ -1092,6 +1077,7 @@ void demo(int step) {
       break;
     case 5:  // its reset is a moment off
       g_demo->usage[2].expReset = g.m.utcMs + 500;
+      g_demo->usage[2].level++;
       g_demo->usage[2].windows[0].pct -= 25;
       g_demo->usage[2].windows[0].limited = false;
       g_seq = 0;
@@ -1218,6 +1204,14 @@ void demo(int step) {
       g_seq = 0;
       break;
     }
+    case 39: {  // the next provider alone, for its name beside the small gauge
+      static const char* const kWho[] = {"codex", "antigravity", "copilot", "claude"};
+      static int at = 0;
+      g_demo->usageCount = 1;
+      strlcpy(g_demo->usage[0].provider, kWho[at++ % 4], sizeof(g_demo->usage[0].provider));
+      g_seq = 0;
+      break;
+    }
     case 40:  // a question in its chat's card: at rest, picked, held, sending
     case 41:
     case 42:
@@ -1261,6 +1255,5 @@ void demo(int step) {
                 static_cast<unsigned long>(c.drawUs / n), static_cast<unsigned long>(c.bendUs / n),
                 static_cast<unsigned long>(c.sendUs / n));
 }
-#endif
 
 }  // namespace hud

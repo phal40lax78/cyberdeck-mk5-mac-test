@@ -66,7 +66,7 @@ mod tasks;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Read as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -1087,6 +1087,18 @@ pub(crate) fn worn_skin(state: &Value, packs: &[skin::Pack]) -> String {
     } else {
         skin::DEFAULT.to_string()
     }
+}
+
+/// The folder of the pack on show by overlay-state.json, None for the
+/// built-in one: what the Settings window hears its sounds from.
+pub(crate) fn pack_on_show(data: &Path, state: &Value) -> Option<PathBuf> {
+    let st = read_place(state);
+    let id = worn(&st);
+    if PANEL_ONLY || id == skin::DEFAULT || !skin::valid_id(id) {
+        return None;
+    }
+    let dir = data.join("skins").join(id);
+    dir.is_dir().then_some(dir)
 }
 
 /// Whether overlay-state.json reads as disguised (read_place).

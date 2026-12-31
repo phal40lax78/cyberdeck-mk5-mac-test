@@ -121,6 +121,7 @@ Windows no wider than a chat's tile, about 150 units:
   list: an agent's is lit, glows and hops, and a command's is dimmer and stays put, four at most, with the `+` on their left.
   With **Animations** off nothing moves, and a command's dot is hollow instead.
   [The card](#the-overlay) names them. An agent that another agent waits for is not counted.
+  Antigravity's commands and sub-agents, Codex's sub-agents and Copilot CLI's shells have dots too.
 - **A dot for a turn you have not seen,** on Windows only. A chat
   that went from working or waiting to idle while you were elsewhere gets
   a dot - cyan in the dark look, blue in the light - on its tile's top
@@ -290,11 +291,14 @@ Windows no wider than a chat's tile, about 150 units:
 
   In Panel view a wheel turns in the tile until VS Code has done it. With
   no answer in 5 seconds the foot says so.
-- **Recent,** under all of those, faint: the newest Claude chats not open,
+- **Recent,** under all of those, faint: the newest Claude, Codex,
+  Antigravity and Copilot CLI chats not open,
   one line each - a dot and how long ago, the project and title on its
   card - five by default, and
-  more as [the panel is stretched](#the-overlay) past its open chats. Each
-  opens as a tab from its chip, as an open row does. A side transcript, an
+  more as [the panel is stretched](#the-overlay) past its open chats. A Claude
+  chat opens as a tab from its chip, as an open row does, and another AI's
+  [in a console window](#open-another-ais-chat). Copilot's chats in VS
+  Code and Gemini CLI's are not listed: nothing says which are open. A side transcript, an
   empty one, the empty session Claude Code's `/clear` starts (the chat from
   before the clear stays; the new session is listed once it has a real
   prompt), and a chat whose folder is gone are never listed - a folder
@@ -550,7 +554,7 @@ small windows of their own: the bar shows and hides with the panel - to the
 tray and back, out of a full screen's way and back - and the edges go when
 the pointer leaves.
 
-**Open a chat from its row.** On a Claude row the tile is the **open**,
+**Open a chat from its row.** The tile is the **open**,
 and on a Recent line its dot and age, but the panel lets clicks through,
 so they take none themselves. Move onto the row and rest the pointer
 there for a moment - 400 ms, or what `cyberdeck -ChipDelay` set - and the
@@ -624,6 +628,20 @@ stops once it is (the console's Open runs the same way). Clicked, it:
   that window forward the same way. A tab would load the chat part way
   through the run, a second writer beside it. The tray says `its live
   view opens in VS Code`.
+
+<a id="open-another-ais-chat"></a>**A Codex, Antigravity or Copilot CLI chat**
+opens in its own AI, by where it is as you click:
+- **in a terminal**: that terminal comes forward;
+- **in VS Code, Codex's**: its window comes forward and Codex's sidebar shows
+  the chat. Codex then keeps the chat, so a prompt queued for it goes in
+  through the sidebar;
+- **in VS Code, Antigravity's or Copilot's**: its window comes forward, and you
+  pick the chat in the sidebar. Neither has a link to one chat;
+- **in a VS Code window with more folders than the chat's**: nothing opens, for
+  the link could reach another window. The overlay says to go there yourself;
+- **closed**, under Recent (Windows): it goes on in a console window, in its
+  folder, by `codex resume`, `agy --conversation` or `copilot --resume`;
+- **a queued prompt running in it**: its live view, as for Claude.
 
 **On a cut-off row** the chip is the ring alone, and the card has the
 answers, as two replies at its foot, whatever [auto-continue](guide-queue.md#auto-continue)
@@ -904,7 +922,9 @@ Esc, or a swipe on another row. Let go short of the red and it springs
 back at once. A chat at work, waiting on you, open in a terminal, or with a
 queued prompt running swipes open too, but its bin is faint (locked),
 dragged or open: a click on it deletes nothing and says IN USE at the
-panel's foot for 5 seconds. Moving mostly up or
+panel's foot for 5 seconds. So does an open Codex, Antigravity or Copilot CLI
+chat, idle or not, and it says what has it open: close it there, and it is under
+**Recent**, where the bin takes it. Moving mostly up or
 down still drags the panel, and a press that does not move still opens
 the chat. The tile has no bin, so the panel is narrower by it.
 
@@ -997,8 +1017,9 @@ of a turn has no dot to put on, but a dot on show can always be taken off,
 also while the chat's background work runs), **Snooze**
 (1 hour, 4 hours, or until tomorrow, 08:00), **Open**, **Queue a task...**
 (only while a VS Code window has the chat's folder open), and **Archive**
-(`chatarchive` for a Claude chat not in use; a chat open in a VS Code
-window has its tab closed, as a delete does). What the row cannot take is
+(`chatarchive` for a chat not in use; a Claude chat open in a VS Code
+window has its tab closed, as a delete does; an idle Codex chat goes though it is
+open, and an open Antigravity or Copilot CLI one has to be closed first). What the row cannot take is
 greyed, and its tip says why. Snooze and Archive slide the row out over
 grey; Esc, a press outside or the dots again shut the menu and spring the
 row back.
@@ -1007,11 +1028,13 @@ row back.
 the HUD and the phone's board, and Recent fills its place, until it wakes:
 when its time is up, when it starts waiting on you, or when it goes from
 busy or waiting to idle. The list is `data/overlay-snooze.json`, so a
-restart keeps it. As it goes, Character view's speech box and Panel view's
-strip say it for 5 s as a mark and words: an hourglass, the title and the
-time it wakes (`Fix the build · 14:05`, the day too where it is not
-today). An archive and a delete show the same way, a box or a bin and the
-title; why one was not done stays in words. A title too long for the
+restart keeps it. As it goes, it is said for 5 s. Character view's speech box
+has the whole sentence (`snoozed 'Fix the build' until 14:05`), as the
+character speaks in words. Panel view's strip has a mark and words: an
+hourglass, the title and the time it wakes (`Fix the build · 14:05`), the
+day too in both where it is not today. An archive and a delete show the
+same way, in the strip a box or a bin and the title; why one was not done
+stays in words. A title too long for the
 strip is cut, never the time. Panel view's tooltip has the whole line. Alerts and pushes for the chat still go out. The tray
 menu's **Snoozed (n)** submenu lists them with when each wakes; a pick
 brings that chat back now.
@@ -1121,8 +1144,9 @@ have several each, as tabs at the top:
 
 Longer explanations are tooltips: rest on a setting's name or an icon. A
 page's main button (**Export...**, **Import**, **Apply...**, **Back up
-now**, or a phone page's **Save**) is at the bottom, at the right; a save
-that went through says `saved 14:05` there.
+now**, or the disk that is **Save** on the phone pages and AI setup) is at the
+bottom, at the right; a save on a phone page that went through says
+`saved 14:05` there.
 
 A pick on General or Skin applies at once. With no overlay running it is
 saved to `config.json` and takes effect when the overlay starts; wearing a
@@ -1140,30 +1164,31 @@ the panel's **Theme**.
 
 **Sounds.** The overlay plays a short sound when a card opens or closes, when
 you press a card's button or it refuses one, when a chat asks you something, when
-a queued prompt is sent, when the usage limit resets and when a quest is
-finished. After the first one the character asks once whether to keep them;
+a queued prompt is sent, when the usage limit resets, when you start a new
+chat with a "+" or delete one, and when a quest banner or FLATLINED comes up.
+After the first one the character asks once whether to keep them;
 leave it and they stay on. Later, turn them off with **Sounds** in the
 Settings window, or on a Mac with `"sounds": "off"` under `overlay` in
 `data/config.json`. While the overlay is hidden, or has stepped aside for a
 full screen app, it is silent.
 
 To use a sound of your own, put a WAV in `data/sounds/`, named `card-open`,
-`card-close`, `press`, `refused`, `ask`, `sent`, `reset` or `complete`, such
+`card-close`, `press`, `refused`, `ask`, `sent`, `reset`, `created` (a new
+chat), `deleted`, `quest-new`, `complete`, `quest-failed` or `flatlined`, such
 as `data/sounds/ask.wav`: 16-bit PCM, 5 seconds and 2 MB at most. It is used
-from the next time that sound plays, with no restart.
+from the next time that sound plays, with no restart. A skin pack may bring
+sounds of its own, heard while its character is on show; your file goes
+before the pack's.
 
-These moments are silent until you give them a file:
+These moments are silent until you, or the skin pack, give them a file:
 
 | File | Moment |
 |---|---|
 | `hover` | the pointer comes onto an item of the menu, or a reply under a card |
 | `menu-open`, `menu-close` | the menu opens or shuts |
 | `hold` | you press ARCHIVE or DELETE and begin to hold it |
-| `deleted` | you delete a chat or a VS Code task |
 | `loading` | you ask for the usage anew |
-| `created` | you start a new chat with a "+" |
 | `boot` | Character view comes up |
-| `quest-new`, `quest-failed`, `flatlined` | that banner appears |
 | `settings-open`, `settings-close` | the Settings window opens or closes |
 | `tick` | you change a tick in it |
 | `value-up`, `value-down` | you move a slider on its General page |
@@ -1267,8 +1292,9 @@ device say why.
 
 <a id="using-the-desk-device"></a>
 **Using the desk device.** The main screen has the character in the middle,
-the usage nearest its limit at 10 o'clock, the alerts from 12 and the
-chats down the right, each with its sign and its clock. With more than seven,
+the usage nearest its limit at 10 o'clock with its provider's name before it,
+the alerts from 12 and the chats down the right, each with its sign and its
+clock. With more than seven,
 drag the chats up or down.
 
 | To see | Do this |
@@ -1299,16 +1325,27 @@ question and an ask stay.
 - **Settings** is a list in groups, like the game's own; drag it for more. Tap
   the left or the right arrow of a choice for the one before or after, and hold
   an arrow of **Brightness** to run on. The rows that end something say
-  **hold**: keep a finger there until the row has filled.
+  **hold**: keep a finger there until the row has filled. In Panel view on and
+  off are switches, a tap on a choice goes to the next one, and a tap on a
+  slider moves it a step toward your finger.
   - **Display**: brightness; **Night dimming**, which dims the screen from the
     hour you choose until 7; **Screen off**, after a time of your own or as the
     PC says; **Always on**, a clock in the dark screen's place; animations; the skin, when there is more than one.
   - **Alerts**: **Chime**, two notes when something asks for you, off until you
-    choose how loud; mute for the phone alerts, where they are set up.
+    choose how loud. **Voice**, in Character view with a skin that has one, as
+    Sparky does: the character says its lines in a language of its own, the
+    **Urgent** ones or **All**; off until you choose. **Voice volume** is apart
+    from the chime's, and each step lets you hear it. When the character says
+    an alert, the chime stays quiet. Mute for the phone alerts, where they are
+    set up; it silences the chime and the voice too.
   - **Connection**: WiFi, Bluetooth or both; **Pair or add WiFi**, from the PC
     or from a phone; forgetting this PC.
-  - **System**: **Reboot**, **Power off**, and the firmware, the PC and the
-    free storage.
+  - **System**: **USB debugging**, **Reboot**, **Power off**, and the firmware,
+    the PC and the free storage. While **USB debugging** is on, any program on
+    the PC can see and tap this screen over the USB cable, a chat's permission
+    included, so turn it on only to test. It asks first, says **USB** at the
+    foot of the main screen, and is off again after a reboot. Pairing and other
+    questions of the device itself still need your finger.
 
   The battery and the WiFi's strength are at the top. On USB power the battery
   has a bolt through it: it is yellow while it charges and cyan when it does
@@ -1517,7 +1554,7 @@ tools. Cyberdeck never uploads the zip. Logins (`.credentials.json`,
 
 | | Goes along | Stays behind |
 |---|---|---|
-| Codex, `~/.codex` | `config.toml`, `AGENTS.md`, `AGENTS.override.md`, `hooks.json`, `rules`, `skills`, `agents` | the login, chats, the skills that come with Codex |
+| Codex, `~/.codex` | `config.toml`, `AGENTS.md`, `AGENTS.override.md`, `hooks.json`, `rules`, `skills`, `agents` | the login, chats, the skills that come with Codex, trusted folders and hooks |
 | Copilot, `~/.copilot` | `settings.json`, `mcp-config.json`, `lsp-config.json`, `copilot-instructions.md`, `instructions`, `agents`, `skills`, `hooks`, `extensions`; its plugins as a list | the login, chats, per-folder approvals; `providers.json`, which can hold API keys |
 | Copilot in VS Code | the user `mcp.json` and `prompts` folder | |
 | Antigravity, `~/.gemini` | `AGENTS.md`, `GEMINI.md`, `skills`; in `config`, rules, skills, agents, plugins, `hooks.json`, `mcp_config.json` and the lists beside them; in `antigravity-cli`, `settings.json`, `keybindings.json`, `themes`, `skills` | the login, chats, the app's own settings, trusted folders |
@@ -1532,7 +1569,8 @@ tools. Cyberdeck never uploads the zip. Logins (`.credentials.json`,
 - **Antigravity's plugins** go as files and arrive switched on. The to-do list
   names each one that was off.
 - **Codex's hooks** run only once you have trusted them: look at each with
-  `/hooks` in Codex after an import.
+  `/hooks` in Codex after an import. What the other PC trusted does not come
+  along, and what you trusted on this PC stays.
 - Cyberdeck's own hooks are not in the zip, and this PC's stay.
 
 Secrets are never copied. A value under a secret-looking name (`KEY`,
@@ -1644,8 +1682,8 @@ reload, as `chatrestore`'s do. A Codex chat goes back to the place it was
 taken from, never over a file there, and its row says *unverified: Codex may
 not list it*: whether Codex lists a session file put back by hand has not been
 checked on a real PC. The archive's own copies (`chatq\archive` in the mirror)
-are not restored by this button: the info mark on the page's *Archived chats*
-heading says how
+are not restored by this button: the info mark on the page's *Chats in the
+backup* heading says how
 (copy the chat's folder into `data\archive`, then `chatrestore`).
 
 `chatuninstall -All` refuses while `data\backups\history` holds a chat
@@ -1669,10 +1707,12 @@ judged), old `.pre-restore` copies left in Claude's and VS Code's folders, and
 the chat history backup when its daily pass is on and the last one is over two
 days old. The first two only report.
 
-**Apply...** takes the rows that do not stand and first shows a plan: each
-row's now and wanted, the files it would move, and whether Windows will ask
-for permission. **Apply** then writes exactly that plan; if this PC changed
-meanwhile it says so and plans again. Each item done then shows a tick and
+**Apply...** takes the rows that do not stand and first makes a plan: the page
+says how many rows it writes and whether Windows will ask for permission, the
+table has each row's now and wanted, and the tooltip of **Apply** the files it
+would move. **Apply** then writes exactly that plan, and the **X** beside it
+drops it; if this PC changed meanwhile it says so and plans again. When all of
+it went in, the page says *Applied.*; otherwise each item done shows a tick and
 its id, each failure its id and why. Before the first write the old values
 go into `data\backups\apply-<time>\backup.json`. They are recorded, not
 undone: **Undo import** does not put registry values, services or PlatformIO's
@@ -1713,8 +1753,8 @@ Codex, Antigravity and Copilot are set up with on this PC, and where each thing
 comes from. Looking writes nothing, and runs only `claude plugin list` and
 `claude plugin marketplace list`; the switches below change things only when
 you press **Save**. Four dropdowns are at its top: **AI**, **Show**, which
-picks one of seven sections, **Project** and **Token saver** (Claude Code's
-only). The sections, as Claude Code has them:
+picks one of seven sections, **Project** and, for Claude Code, whose it is,
+**Token saver**. The sections, as Claude Code has them:
 - **Plugins**: each plugin and marketplace, with its scope and whether it is
   in effect; its **Details** icon shows what `claude plugin details` says,
   until the **Back** arrow or Esc.
@@ -1731,10 +1771,12 @@ only). The sections, as Claude Code has them:
 **Project** picks one of the folders your AIs know, listed by folder name
 and path, or none, which shows your user settings and the managed policy
 only. Scopes rank managed, local,
-project, user. A value that more than one scope sets is shown on each row:
-the highest is in effect and says nothing more, the others say *overridden
-by* the scope; a rule in one scope's allow and another's deny says *deny
-wins*, and a thing that is off says *off*. Secrets are not
+project, user. A row says its scope unless that is your own, and its tooltip
+says what it is and the file it comes from. A value that more than one scope
+sets is shown on each row: the highest is in effect and says nothing more, the
+others say *overridden by* the scope; a rule in one scope's allow and another's
+deny says *deny wins*, and a thing that is off has an empty box or says *off*.
+Secrets are not
 shown: a key, token or password in a server, a hook command or a VS Code key
 shows as a mark. The managed policy is read from files under
 `C:\Program Files\ClaudeCode`; one that arrives through the registry or the
@@ -1745,7 +1787,7 @@ server is not shown yet.
 | | Codex | Antigravity | Copilot |
 |---|---|---|---|
 | Home | `~/.codex` | `~/.gemini` | `~/.copilot`, which Copilot CLI and Copilot's chats in VS Code share |
-| Plugins | `config.toml` | `config/plugins`, `config/config.json` | `config.json`, `settings.json` |
+| Plugins | `config.toml`; those of its online catalog, `plugins/cache` | `config/plugins`, `config/config.json` | `config.json`, `settings.json` |
 | Skills | `~/.agents/skills`, `skills`, the project's `.agents/skills` | `config/skills`, `~/.agents/skills`, `.agents/skills`; the CLI's own are marked *CLI only* | `skills`, `~/.agents/skills`, the project's `.github`, `.agents` and `.claude` skills |
 | Hooks | `hooks.json`, `config.toml` | `config/hooks.json`, `.agents/hooks.json` | `hooks/*.json`, `settings.json`, `.github/hooks`, the project's `.claude/settings.json` |
 | MCP servers | `config.toml` | `config/mcp_config.json`, `.agents/mcp_config.json` | `mcp-config.json`, `.mcp.json`, `.github/mcp.json` |
@@ -1759,12 +1801,15 @@ server is not shown yet.
 - A plugin's **Details** are read from its folder, on or off: its version and
   description, and the skills, agents, rules, commands, hooks and servers it
   brings. One that comes with Antigravity has no folder and no **Details**.
+- Codex installs some plugins of its online catalog by itself. Their tooltip
+  says *from Codex's online catalog*.
 - What an administrator has set is not listed for these three.
 
 **Switches on the Setup page (Windows).** For Claude Code, a **plugin**, an
 **MCP server** or a **hook** of your user scope has a tick on its row; ticked is on. Ticking shows
-what the switch would do and writes nothing; **Save** under the section head
-then does exactly that. The change is for **new chats; open ones after Reload
+writes nothing: the tooltip of **Save**, the disk at the bottom right, says what
+it would do, and a command it would run stands on the page. **Save** then does
+exactly that, and the **X** beside it drops it. The change is for **new chats; open ones after Reload
 Window**.
 - A **plugin** goes through `claude plugin disable` and `enable`; it stays
   installed.
@@ -1906,9 +1951,13 @@ the **EXP** line, lit cyan by the share of the 5 h window gone
 (`resets at 10:53`; the 5 h reset while one is ahead, else the week's
 only in the week's last 5 h, still on the 5 h scale, and no line - the
 5 h fully available - otherwise; with no 5 h window, Antigravity's, the
-week's reset on the week's scale). When that reset comes the badge levels up as the game's does: it punches, its
-letters give way to a rising white chevron, then it floods cyan with
-its letters dark, and after about 7 s fades back; a red bar with a cut corner,
+week's reset on the week's scale). The number in the badge is the
+provider's **level**: 1 at the week's reset, one more as each 5 h window
+you used ends, so 34 at most. Copilot and Antigravity have no 5 h window:
+theirs goes up every 5 hours of the week by itself. Only windows this PC saw
+are counted. When the level goes up the badge plays the game's level-up: it punches, its
+number gives way to a rising white chevron, then it floods cyan with
+its number dark, and after about 7 s fades back; a red bar with a cut corner,
 **health**, the 5 h window's share left (`5H 70%`), with a yellow piece over
 it, the game's adrenaline, while your pace would empty it before its reset -
 longer the further over you would land, a quarter of the bar at 125 %, up to
@@ -1925,7 +1974,9 @@ RESET** (auto-continue on), **ASK PER CHAT** (auto-continue asks) or
 after 60 s it closes by itself and the setting stays. The stamina line
 starts under the badge, a gold bolt at its left. While usage is asked the cards
 vanish and come back in, as the dialog options do. Red drawings stand
-at each card's left, as in the game. **The quests** are at the right, below the top: a
+at each card's left, as in the game. Under the bars stands whose gauge it
+is, as the game shows a voice call: a red phone and the provider's name
+(`CLAUDE`, `CODEX`), grey when the figures are stale. **The quests** are at the right, below the top: a
 yellow caps header with a crosshair per project (a chat's folder, else
 its project, else `OTHER`; the project with the most urgent chat
 first) and a row per chat under it - a badge and the title in up to two
@@ -2000,6 +2051,9 @@ which stays where it was; `Start of chat` at the end. Scrolled back, a
 rounded square button with a down chevron floats over the talk's lower
 right (in Character view a cyan one, edged red, two corners cut as the card's
 icon box); **click it** to go back to the newest.
+On the way from the row to its card the pointer may cross other rows: the
+card stays while the pointer is coming nearer to it. Stop on another row for
+about a third of a second, or move along the list, and that row has its turn.
 The card keeps your place: leave the row, or hover other chats, and that
 chat's card comes back where you left it, with the earlier messages you
 loaded and the runs of calls you opened, until the overlay restarts. If
@@ -2423,11 +2477,13 @@ cyberdeck -Recent 10            # ten chats not open under the rest; 0 for none
     host, as it does new ones by default. Inline and terminal chats, those
     begun with **Local** picked and older versions' have none: nothing says
     one is open. What they do is still in the pickup log.
-  - *A Codex, Antigravity or Copilot chat open in VS Code* has no open on
-    its row, unless a queued run's watch tab shows it. One in a terminal
-    brings its terminal forward.
-  - *The unread dot* is for them all; alerts, Recent and the cut-off rows
-    are Claude's alone.
+  - *Opening one* goes [to its own AI](#open-another-ais-chat), not to a tab
+    of its own, unless a queued run's watch tab shows it.
+  - *The unread dot* and Recent are for them all. The phone's alerts are too,
+    but for `needs input` of a Codex chat. The cut-off rows are Claude's alone.
+  - *Work in the background* is shown for Antigravity's commands and
+    sub-agents, Codex's sub-agents and Copilot CLI's shells. A command Codex
+    left running, and a sub-agent of Copilot CLI, are not.
 - **A full screen app or a presentation** hides it on Windows until it
   ends ([it steps aside](#the-overlay)); a game Windows does not report as
   full screen draws over it, as it does over anything.

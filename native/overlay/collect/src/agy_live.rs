@@ -10,9 +10,10 @@
 //! the prompt as the transcript's last line. It alone names the sub-agents
 //! too, which hold no lock of their own.
 
+use crate::daemons::Daemon;
 use crate::live_chats::{
     Dialect, Holders, Live, Open, Program, entries_of, first_line, lines, lock_ids, program,
-    session_row, time_of, top_of, widening,
+    read_on, session_row, time_of, top_of, widening,
 };
 use crate::tabs::due;
 use crate::types::{CiSet, Entry, Env, Pass, Row, Seams};
@@ -22,7 +23,7 @@ use chatq_core::time::{Flavour, Instant, Zone};
 use chatq_core::transcript::{Rec, agy_text};
 use chrono::NaiveDateTime;
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -46,6 +47,9 @@ pub struct AgyState {
     dbs: HashMap<PathBuf, Db>,
     /// by record, while the chat is open
     known: HashMap<PathBuf, Known>,
+    /// by record, the chat's and its sub-agents': how far it was read for
+    /// [Tasks]
+    tasks: HashMap<PathBuf, (u64, Tasks)>,
 }
 
 /// The length and time of the db and of its -wal.
@@ -64,6 +68,15 @@ struct Known {
     tail: Tail,
     /// the record's first time
     started: Option<Instant>,
+}
+
+/// The commands a record has sent to the background and not seen end.
+#[derive(Clone, Debug, Default)]
+struct Tasks {
+    /// the last response's calls still to be answered, in order: each one's
+    /// command, if it is one
+    asked: VecDeque<Option<String>>,
+    out: Vec<Daemon>,
 }
 
 /// What the end of a transcript says.
@@ -98,6 +111,8 @@ struct Chat {
     born: Option<Instant>,
     /// its last turn was stopped by hand
     stopped: bool,
+    /// its commands and sub-agents still out
+    work: Vec<Daemon>,
 }
 
 /// The 2 s read; `data` is where a database's scratch copy goes. With no
@@ -114,6 +129,7 @@ pub fn refresh(st: &mut AgyState, pass: &Pass, seams: &Seams, env: &Env, data: &
     st.chats.clear();
     let mut procs = None;
     let mut records = HashSet::new();
+    let mut scanned = HashSet::new();
     for (store, sidebar) in STORES {
         let home = env.user_home.join(".gemini").join(store);
         let presence = home.join("presence");
@@ -204,6 +220,7 @@ pub fn refresh(st: &mut AgyState, pass: &Pass, seams: &Seams, env: &Env, data: &
                 place: if sidebar { "vscode" } else { "terminal" },
                 born: born.or(k.started),
                 stopped: k.tail.stopped,
+                work: Vec::new(),
             });
         }
         // a chat whose parent is open goes under the topmost open one
@@ -215,6 +232,9 @@ pub fn refresh(st: &mut AgyState, pass: &Pass, seams: &Seams, env: &Env, data: &
             let sid = s.sid.to_ascii_lowercase();
             let top = top_of(&sid, &parents);
             if let Some(c) = own.iter_mut().find(|c| c.sid.eq_ignore_ascii_case(top)) {
+                if s.status != "idle" {
+                    c.work.push(agent(&s.sid, &s.path, &s.title));
+                }
                 c.others.push(s.path);
                 c.status = busier(c.status, s.status);
             }
@@ -242,22 +262,66 @@ pub fn refresh(st: &mut AgyState, pass: &Pass, seams: &Seams, env: &Env, data: &
                 _ => "idle",
             };
             c.status = busier(c.status, status);
+            if status != "idle" {
+                let title = if r.title.is_empty() {
+                    &r.preview
+                } else {
+                    &r.title
+                };
+                let record = path.as_deref().unwrap_or(Path::new(""));
+                c.work.push(agent(&r.id, record, title));
+            }
             c.others.extend(path);
         }
         for c in &mut own {
             c.others.sort_unstable();
+            for path in std::iter::once(&c.path).chain(&c.others) {
+                scanned.insert(path.clone());
+                let tasks = st.tasks.entry(path.clone()).or_default();
+                read_on(path, tasks, task_line);
+                // one begun before the program started died with the one that
+                // ran it; agy writes its times to the second
+                let born = c.born;
+                c.work.extend(
+                    (tasks.1.out.iter())
+                        .filter(|d| {
+                            born.zip(d.since)
+                                .is_none_or(|(b, at)| at + 1000 >= b.timestamp_millis())
+                        })
+                        .cloned(),
+                );
+            }
         }
         st.chats.append(&mut own);
     }
     st.known.retain(|p, _| records.contains(p));
+    st.tasks.retain(|p, _| scanned.contains(p));
 }
 
 impl AgyState {
+    /// Where the open chat `sid` is, `vscode` or `terminal`, and its
+    /// processes; None for one that is not open.
+    pub(crate) fn held(&self, sid: &str) -> Option<(&'static str, Vec<u32>)> {
+        let c = self
+            .chats
+            .iter()
+            .find(|c| c.sid.eq_ignore_ascii_case(sid))?;
+        Some((c.place, c.pids.clone()))
+    }
+
     /// Whether the last turn of the open chat `sid` was stopped by hand.
     pub fn stopped(&self, sid: &str) -> bool {
         self.chats
             .iter()
             .any(|c| c.stopped && c.sid.eq_ignore_ascii_case(sid))
+    }
+
+    /// What each open chat has out, for those with anything.
+    pub fn work(&self) -> impl Iterator<Item = (&str, &[Daemon])> {
+        self.chats
+            .iter()
+            .filter(|c| !c.work.is_empty())
+            .map(|c| (c.sid.as_str(), c.work.as_slice()))
     }
 
     /// The open chats as [crate::unread::update_unread] takes them.
@@ -308,6 +372,65 @@ impl AgyState {
                 session_row(&open, unread, age_now, env)
             })
             .collect()
+    }
+}
+
+/// A sub-agent at work, since its record's first line.
+fn agent(sid: &str, record: &Path, title: &str) -> Daemon {
+    Daemon {
+        id: sid.to_string(),
+        kind: "agent",
+        since: first_line(record)
+            .and_then(|l| time_of(&l["created_at"]))
+            .map(|t| t.timestamp_millis()),
+        name: (!title.is_empty()).then(|| title.to_string()),
+    }
+}
+
+/// One line of a transcript, for [Tasks]: a `RUNNING` answer with a `task id:`
+/// sends a command to the background, and that task's `SYSTEM_MESSAGE` with an
+/// exit code ends it, as [crate::actions_feed] reads them.
+fn task_line(st: &mut Tasks, line: &[u8]) {
+    let Ok(e) = serde_json::from_slice::<Value>(line) else {
+        return;
+    };
+    let said = e["content"].as_str().unwrap_or_default();
+    match (e["source"].as_str(), e["type"].as_str()) {
+        (_, Some("USER_INPUT")) => st.asked.clear(),
+        (_, Some("SYSTEM_MESSAGE")) => {
+            let task = said
+                .split_once("sender=")
+                .and_then(|s| s.1.split_whitespace().next());
+            if let Some(task) = task.filter(|_| said.contains("Command exited with code ")) {
+                st.out.retain(|d| d.id != task);
+            }
+        }
+        (Some("MODEL"), Some("PLANNER_RESPONSE")) => {
+            let calls = e["tool_calls"].as_array();
+            st.asked = (calls.into_iter().flatten())
+                .map(|c| {
+                    let line = c["args"]["CommandLine"].as_str()?;
+                    // the short record holds each value as JSON in a string
+                    Some(serde_json::from_str(line).unwrap_or_else(|_| line.to_string()))
+                })
+                .collect();
+        }
+        (Some("MODEL"), _) => {
+            let command = st.asked.pop_front().flatten();
+            let task = said
+                .split_once("task id: ")
+                .and_then(|s| s.1.split_whitespace().next());
+            if let Some(task) = task.filter(|_| e["status"] == "RUNNING") {
+                st.out.retain(|d| d.id != task);
+                st.out.push(Daemon {
+                    id: task.to_string(),
+                    kind: "shell",
+                    since: time_of(&e["created_at"]).map(|t| t.timestamp_millis()),
+                    name: command,
+                });
+            }
+        }
+        _ => {}
     }
 }
 

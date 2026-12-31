@@ -1,11 +1,6 @@
 # Changelog
 
-## 1.6.51 — cut-off chats go on from their own cards, and settings for every AI
-
-**A cut-off chat is continued from its own card**, no longer from the menu.
-The Settings window is in a better order, and its AI setup page and Export /
-Import cover Codex, Antigravity and Copilot, not Claude Code alone. Copilot
-chats of VS Code 1.109 and later are listed again.
+## 1.7.0 — every AI's chats are handled like Claude's, the overlay has sounds, and Settings says less
 
 ## 1.6.46 — A new GitHub home, cyberdeck-mk5
 

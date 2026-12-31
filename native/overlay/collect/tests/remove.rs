@@ -675,10 +675,9 @@ fn a_process_table_that_will_not_read_refuses_the_verb() {
     }
 }
 
-/// An Antigravity chat is kept here: chatrm deletes it through agy (1.6.8),
-/// which this verb does not (DEFERRED.md, "The overlay's delete chip:
-/// Claude chats only"). The verb finds no Claude transcript for its id and
-/// touches no file of the chat's store, even one the id would name.
+/// An Antigravity chat that is open is kept: agy has it, and is not asked to
+/// let it go. No file of the chat's store is touched, even one the id would
+/// name.
 #[test]
 fn an_antigravity_row_is_kept_and_its_store_untouched() {
     let fl = Flavour::Core;

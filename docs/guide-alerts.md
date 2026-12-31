@@ -569,7 +569,7 @@ screen reader give the words.
 - a search over the titles and folders, every word in any order, Hangul
   as typed;
 - **Older chats** under them, a tap away: the PC's 30 newest Claude,
-  Codex and Antigravity chats that the board does not show, each with the mode a message
+  Codex, Antigravity and Copilot CLI chats that the board does not show, each with the mode a message
   to it would run in - the cap with `(phone's limit)`, such as
   `acceptEdits (phone's limit)`, when a `reply.maxMode` set brings it down;
 - at the foot, **+ New chat**, whether the PC listens - the wifi mark alone
@@ -610,11 +610,15 @@ A Send, a new chat or a continue queued gets that push with no link.
 **Other chats** at the foot of an alert's page opens the board; **Board**
 goes back to it.
 
-A Claude chat's view also has buttons for the chat itself, under its name,
+A chat's view also has buttons for the chat itself, under its name,
 an icon each - a screen, a tick or an envelope, a box and a bin - and
 **Sure?** in words on one that is armed:
-- **Open on PC** opens it there, as a click on its row in the overlay does. A
-  chat in a terminal has no such button;
+- **Open on PC** opens it there, as a click on its row in the overlay does:
+  a Claude chat in a tab, another AI's
+  [in its own AI](guide-overlay.md#open-another-ais-chat). A console opened so
+  waits minimized on the taskbar, out of the way of whoever is at the PC. A
+  chat in a terminal
+  has no such button, and on a Mac nor has a closed one of another AI;
 - **Mark read** or **Mark unread** sets its dot at the PC. The overlay keeps
   the dots, so it must be running, and a chat in the middle of a turn has none
   to set;
@@ -632,8 +636,10 @@ board came and nothing it started still runs in the background; otherwise it
 keeps the chat and says why. An auto-continue queued for the chat goes with it.
 A job that needs input does not hold its chat: it stays in the queue, where
 **Skip** closes it. A request that reaches the PC more than 10 minutes late is dropped,
-and an hour takes 10 archives and deletes at most. Codex, Antigravity and
-Copilot chats have none of these buttons on the phone.
+and an hour takes 10 archives and deletes at most. A Codex, Antigravity or
+Copilot CLI chat has **Archive** and **Delete** once it is closed, under
+**Recent** or **Older chats**; Codex's has **Archive** while it is open and idle
+too.
 
 In the talk a code block is one line, `[code, 12 lines]`: a tap opens it, with
 a **Copy code** of its own. **Copy**, at the end of the answer, takes all of it.
@@ -1379,8 +1385,8 @@ says `This browser keeps only one pairing.`
 ## Chats you run yourself
 
 Prompts queued with `chatq` go through the watcher, which alerts on them. A
-chat you run straight in VS Code, or a terminal's `claude`, alerts the phone
-too, from [the overlay](guide-overlay.md#the-overlay),
+chat you run yourself, of Claude, Codex, Antigravity or Copilot CLI, in VS Code
+or in a terminal, alerts the phone too, from [the overlay](guide-overlay.md#the-overlay),
 which reads every open chat's state on each pass anyway:
 - `needs input` (priority 2) once a chat has waited on you for 20 seconds -
   a prompt answered at once never alerts - saying what it waits for, where
@@ -1396,6 +1402,12 @@ which reads every open chat's state on each pass anyway:
   about that job: `stopped by the usage limit · auto-continues 13:01`, with
   **Don't continue** on the page. An `-Events` list without `limited`
   drops the one with a continue queued and sends the other as a `done`.
+
+**Other AIs.** An Antigravity or a Copilot CLI chat sends both. A Codex chat
+sends `done` alone, for Codex writes nothing down while it waits for your
+approval. A limit is not told apart in their chats: a turn that ended on one
+reads as `done`. Copilot's chats in VS Code send alerts when VS Code runs them in
+its agent host, as it does new ones by default. Not yet tried on a real phone.
 
 Unless [`-PermitChats`](#in-a-chat-you-run-yourself) is off, a permission prompt
 of a Claude Code chat can be allowed or denied from the phone as well; its
@@ -1419,7 +1431,8 @@ workflow, an agent, a background command - is not done yet: its `done` goes
 once that work has ended and the chat has stayed idle, and `overlay.log` says
 `its background work still runs`. A command alone is waited for up to 20
 minutes from its start, since a dev server never ends; where several run, the
-oldest counts. A turn that ends on a question, or that a limit or an overload
+oldest counts. For the other AIs these are Antigravity's commands and
+sub-agents, Codex's sub-agents and Copilot CLI's shells. A turn that ends on a question, or that a limit or an overload
 cut off, alerts at once, and one you stopped still sends nothing.
 
 When an alert is held back because you are at the PC, `data/logs/overlay.log`

@@ -954,6 +954,17 @@ pub fn pass(
         ctx.feed.read(&live, pass, env);
     }
 
+    // 16c. the other providers' background work among Claude's: held against
+    // their `done` alerts, told on their rows and listed on their cards
+    let (mut bg, mut out) = (bg, out);
+    let work = (ctx.copilot.work())
+        .chain(ctx.codex.work())
+        .chain(ctx.agy.work());
+    for (sid, list) in work {
+        bg.insert(sid, crate::background::info_of(list));
+        out.insert(sid, list.to_vec());
+    }
+
     // 17. unread, Windows only
     if seams.is_windows {
         let mut live = wr.live.clone();
@@ -969,13 +980,14 @@ pub fn pass(
     // 17a. a turn you stopped is no news: its dot taken back
     if seams.is_windows {
         let texts = &ctx.text.text;
-        let (codex, agy) = (&ctx.codex, &ctx.agy);
+        let (codex, agy, copilot) = (&ctx.codex, &ctx.agy, &ctx.copilot);
         let by_hand = |sid: &str| {
             let path = texts.get(sid).and_then(|t| t.path.as_deref());
             path.and_then(|p| crate::cutoff::last_turn(p, env).ok().flatten())
                 .is_some_and(|l| crate::restarts::stopped_by_hand(&l))
                 || codex.stopped(sid)
                 || agy.stopped(sid)
+                || copilot.stopped(sid)
         };
         let at = pass.now.timestamp_millis();
         for sid in crate::stops::step(&mut ctx.stops, &ctx.unread.last_status, at, &by_hand) {
@@ -991,11 +1003,21 @@ pub fn pass(
         pass.now.timestamp_millis(),
     ));
 
+    // the other providers' open chats, for the alerts and then the rows
+    let at = (seams.clock)();
+    let mut open = ctx.copilot.rows(&ctx.unread.unread, at, env);
+    open.extend(ctx.codex.rows(&ctx.unread.unread, at, env));
+    open.extend(ctx.agy.rows(&ctx.unread.unread, at, env));
+
     // 18. the live alerts, Windows only: Get-Date, not the pass's $now
+    let (codex, agy, copilot) = (&ctx.codex, &ctx.agy, &ctx.copilot);
+    let stopped = |sid: &str| codex.stopped(sid) || agy.stopped(sid) || copilot.stopped(sid);
     let alerts = if seams.is_windows && ctx.alerts.want {
         crate::alerts::update(
             &mut ctx.alerts,
             &wr.live,
+            &open,
+            &stopped,
             states,
             &bg,
             &ctx.text.text,
@@ -1028,10 +1050,7 @@ pub fn pass(
     let mut rs = rows(&ri, (seams.clock)(), env);
     // 19a. the other providers' open chats among them, which rows(), whose
     // list is PowerShell's, does not make
-    let at = (seams.clock)();
-    let mut open = ctx.copilot.rows(&ctx.unread.unread, at, env);
-    open.extend(ctx.codex.rows(&ctx.unread.unread, at, env));
-    open.extend(ctx.agy.rows(&ctx.unread.unread, at, env));
+    crate::live_chats::background(&mut open, &bg, at, env);
     rs = crate::live_chats::placed(rs, open, at, env);
     // a snoozed chat is off the rows, so off the counts, the tray, the HUD
     // and the phone board; its job rows stay
@@ -1102,6 +1121,7 @@ pub fn pass(
         pool: true,
         whole: true,
     };
+    crate::recent_ai::part(&mut ctx.recent);
     set(
         &mut err,
         update_recent(
@@ -1114,6 +1134,16 @@ pub fn pass(
             env,
         )
         .map(|e| format!("recent: {e}")),
+    );
+    // ... and the other AIs' among them, the Rust host's own
+    crate::recent_ai::join(
+        &mut ctx.recent,
+        rcfg.count,
+        &skip,
+        &paths.data(),
+        pass,
+        seams,
+        env,
     );
     let now_ms = (seams.clock)().timestamp_millis();
     age_recent(&mut ctx.recent.recent, now_ms, env.zone);
@@ -1185,7 +1215,13 @@ pub fn pass(
     // 26. the header, then its notes
     let auto_continue = to_ps_string(cfg_field("autoContinue"));
     let mut header = Row::new();
-    header.insert("usage".into(), Value::Array(usage.usage));
+    let mut gauges = usage.usage;
+    crate::usage::stamp_levels(
+        &mut ctx.usage.levels,
+        &mut gauges,
+        pass.now.timestamp_millis(),
+    );
+    header.insert("usage".into(), Value::Array(gauges));
     header.insert("usageText".into(), usage.text.into());
     if let Some(t) = &ps.tokens {
         header.insert("tokens".into(), t.clone());

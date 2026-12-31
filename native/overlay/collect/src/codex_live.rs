@@ -9,6 +9,7 @@
 //! read off the rollout's turn marks. An approval it waits for writes
 //! nothing, so it reads busy.
 
+use crate::daemons::Daemon;
 use crate::index::{codex_names, codex_rollouts, read_codex_prompt};
 use crate::live_chats::{
     Dialect, Holders, Live, Open, Program, entries_of, first_line, lines, lock_ids, program,
@@ -96,6 +97,8 @@ struct Chat {
     path: PathBuf,
     /// its sub-agents' rollouts
     others: Vec<PathBuf>,
+    /// its sub-agents whose turn is under way
+    work: Vec<Daemon>,
     cwd: String,
     title: String,
     status: &'static str,
@@ -170,18 +173,9 @@ pub fn refresh(st: &mut CodexState, pass: &Pass, seams: &Seams, env: &Env) {
         if t.meta.sub {
             continue;
         }
-        let Ok(md) = std::fs::metadata(path) else {
+        let Some(mtime) = turn_of(t, path, env) else {
             continue;
         };
-        let (len, mtime) = (md.len(), md.modified().ok());
-        if t.turn.len != len || t.turn.mtime != mtime {
-            // a file that will not open keeps what it said
-            if let Some(mut turn) = read_turn(path, len, &t.turn, env.fl, env.zone) {
-                turn.len = len;
-                turn.mtime = mtime;
-                t.turn = turn;
-            }
-        }
         let name = names.then(|| st.names.get(&id.to_uppercase())).flatten();
         if name.is_none() && t.first.is_none() {
             t.first = first_prompt(path, env.fl, env.zone);
@@ -206,6 +200,7 @@ pub fn refresh(st: &mut CodexState, pass: &Pass, seams: &Seams, env: &Env) {
             sid: id.clone(),
             path: path.clone(),
             others: Vec::new(),
+            work: Vec::new(),
             cwd: t.meta.cwd.clone(),
             title,
             status: if busy { "busy" } else { "idle" },
@@ -228,12 +223,45 @@ pub fn refresh(st: &mut CodexState, pass: &Pass, seams: &Seams, env: &Env) {
             let top = top_of(id, &parents);
             if let Some(c) = st.chats.iter_mut().find(|c| c.sid == top) {
                 c.others.push(path.clone());
+                let t = st.threads.get_mut(id).expect("just looked at");
+                turn_of(t, path, env);
+                // one begun before the chat's program started is a dead one's
+                let dead = c
+                    .born
+                    .zip(t.turn.at)
+                    .is_some_and(|(b, at)| at < b.timestamp_millis());
+                if t.turn.open.is_some() && !dead {
+                    c.work.push(Daemon {
+                        id: id.clone(),
+                        kind: "agent",
+                        since: t.turn.at,
+                        name: None,
+                    });
+                }
             }
         }
     }
 }
 
 impl CodexState {
+    /// Where the open chat `sid` is, `vscode` or `terminal`, and its
+    /// processes; None for one that is not open.
+    pub(crate) fn held(&self, sid: &str) -> Option<(&'static str, Vec<u32>)> {
+        let c = self
+            .chats
+            .iter()
+            .find(|c| c.sid.eq_ignore_ascii_case(sid))?;
+        Some((c.place, c.pids.clone()))
+    }
+
+    /// What each open chat has out, for those with anything.
+    pub fn work(&self) -> impl Iterator<Item = (&str, &[Daemon])> {
+        self.chats
+            .iter()
+            .filter(|c| !c.exec && !c.work.is_empty())
+            .map(|c| (c.sid.as_str(), c.work.as_slice()))
+    }
+
     /// Whether the last turn of the open chat `sid` was stopped by hand.
     pub fn stopped(&self, sid: &str) -> bool {
         self.chats
@@ -306,6 +334,22 @@ impl CodexState {
             })
             .collect()
     }
+}
+
+/// Brings the thread's turn up to its rollout: the rollout's write time, None
+/// where there is no file to ask.
+fn turn_of(t: &mut Thread, path: &Path, env: &Env) -> Option<Option<SystemTime>> {
+    let md = std::fs::metadata(path).ok()?;
+    let (len, mtime) = (md.len(), md.modified().ok());
+    if t.turn.len != len || t.turn.mtime != mtime {
+        // a file that will not open keeps what it said
+        if let Some(mut turn) = read_turn(path, len, &t.turn, env.fl, env.zone) {
+            turn.len = len;
+            turn.mtime = mtime;
+            t.turn = turn;
+        }
+    }
+    Some(mtime)
 }
 
 /// The rollouts of the ids not yet known: one walk of `sessions` for all of

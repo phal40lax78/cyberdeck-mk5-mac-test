@@ -211,6 +211,106 @@ pub fn files(provider: Provider, homes: &Homes) -> Vec<(PathBuf, u64)> {
         .collect()
 }
 
+/// The newest chats of some AIs, for the overlay's Recent
+/// ([crate::recent_ai]).
+pub(crate) struct Newest<'a> {
+    pub ais: &'a [Provider],
+    pub homes: &'a Homes,
+    /// the data folder, for a scratch copy of agy's db
+    pub data: &'a Path,
+    pub env: &'a Env,
+}
+
+impl Newest<'_> {
+    /// `each` gets a chat's row and its last write in epoch ms, newest first
+    /// and each chat once, until it says no more; none that `skip` has the
+    /// id of is read. `read` keeps what the transcripts said from one call to
+    /// the next: one is read again only when it moved. A Codex thread
+    /// another one spawned is hidden.
+    pub fn each(
+        &self,
+        read: &mut Vec<IndexRow>,
+        skip: &dyn Fn(&str) -> bool,
+        each: &mut dyn FnMut(&IndexRow, i64) -> bool,
+    ) {
+        let fl = self.env.fl;
+        let (gemini, codex_home) = (full(&self.homes.gemini), full(&self.homes.codex));
+        let mut found: Vec<(Provider, Found)> = Vec::new();
+        for &ai in self.ais {
+            let files = match ai {
+                Provider::Antigravity => antigravity::discover(&gemini),
+                Provider::Claude => claude::discover(&full(&self.homes.claude)),
+                Provider::Codex => codex::discover(&codex_home),
+                Provider::Copilot => copilot::discover(&full(&self.homes.code_user)),
+                Provider::CopilotCli => copilotcli::discover(&full(&self.homes.copilot)),
+                Provider::Gemini => gemini::discover(&gemini),
+            };
+            found.extend(files.into_iter().map(|f| (ai, f)));
+        }
+        found.sort_by_key(|(_, f)| std::cmp::Reverse(f.ticks));
+        let was = std::mem::take(read);
+        let old = plan::Old::new(&was);
+        let mut sums = antigravity::Sums::new(self.data, &gemini);
+        let mut names: Option<codex::Names> = None;
+        let mut had = std::collections::HashSet::new();
+        for (ai, f) in &found {
+            // a thread's id, whichever of its starts the file is of
+            let thread = (*ai == Provider::Codex)
+                .then(|| crate::remove::take::rollout_name(&f.path))
+                .flatten();
+            let id = match ai {
+                Provider::Codex => thread.as_ref().map(|(t, _)| t.clone()),
+                Provider::Antigravity => name_of(f.path.ancestors().nth(3)),
+                Provider::CopilotCli => name_of(f.path.parent()),
+                _ => None,
+            };
+            let other = thread.as_ref().is_some_and(|(_, r)| skip(r));
+            if other
+                || id
+                    .as_deref()
+                    .is_some_and(|i| skip(i) || had.contains(&i.to_lowercase()))
+            {
+                continue;
+            }
+            let row = if let Some(hit) = old.reuse(f, &gemini, &mut sums, fl) {
+                hit.clone()
+            } else {
+                let rec = match ai {
+                    Provider::Antigravity => antigravity::describe(f, self.env, &mut sums),
+                    Provider::Claude => claude::describe(f, self.env),
+                    Provider::Codex => {
+                        let names =
+                            names.get_or_insert_with(|| codex::thread_names(&codex_home, fl));
+                        codex::describe(f, self.env, names)
+                    }
+                    Provider::Copilot => copilot::describe(f, self.env),
+                    Provider::CopilotCli => copilotcli::describe(f, self.env),
+                    Provider::Gemini => {
+                        gemini::describe(f, self.env, &gemini::project_roots(&gemini, fl))
+                    }
+                };
+                let Some(mut rec) = rec else { continue };
+                if let Some((t, _)) = thread {
+                    rec.id = t;
+                    rec.hidden |= crate::remove::take::spawned(&f.path);
+                }
+                row_of(ai.name(), f, rec, self.env.zone)
+            };
+            read.push(row.clone());
+            if had.insert(row.id.to_lowercase())
+                && !skip(&row.id)
+                && !each(&row, f.mtime.timestamp_millis())
+            {
+                break;
+            }
+        }
+    }
+}
+
+fn name_of(p: Option<&Path>) -> Option<String> {
+    Some(p?.file_name()?.to_string_lossy().into_owned())
+}
+
 /// `When` of `row`'s chat as its file now says, None where the file is as the
 /// index has it, is gone or says nothing. `data` is as [sync]'s.
 pub fn moved(

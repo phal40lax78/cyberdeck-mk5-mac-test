@@ -8,7 +8,7 @@
 //! (`claude --resume`, Windows only): the open waits for that answer, and
 //! says 22 or 23. `CHATQ_CHIP_CONSOLE` replaces the console ([console_seam]).
 //! A chat a terminal holds has that terminal shown ([terminal::show]): 28.
-//! Another provider's chat in a terminal has that alone.
+//! Another AI's closed chat goes on in a console too, by its own program.
 
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -33,24 +33,28 @@ pub fn start(i: ChipIn) -> Receiver<Step> {
         return rx;
     }
     let mut s = ChipSeams::real(Arc::new(window_exact), i.data.join("logs"));
-    s.console = console_seam();
+    s.console = console_seam(true);
     // the window in front at the click, which is now
     let front = open::foreground();
     s.terminal = Some(Arc::new(move |pids: &[i32]| terminal::show(pids, front)));
     start_with(i, s, show)
 }
 
-/// The console an unlisted chat no window took is started in: `CHATQ_CHIP_CONSOLE`
+/// The console an unlisted chat no window took, or another AI's closed one, is
+/// started in, to the `front` or minimized: `CHATQ_CHIP_CONSOLE`
 /// unset is the real one (Windows only; elsewhere the open says what it said
 /// before), `off` (any case) none, any other value a file a fake appends its
-/// launches to - `--resume <id> in <folder>` - and starts nothing, so a live
-/// rig sees the launch and opens no window. Read at each click.
-fn console_seam() -> Option<Console> {
+/// launches to - `--resume <id> in <folder>`, or the AI's own arguments - and
+/// starts nothing, so a live rig sees the launch and opens no window. Read at
+/// each click.
+pub(crate) fn console_seam(front: bool) -> Option<Console> {
     match std::env::var("CHATQ_CHIP_CONSOLE") {
-        Err(_) => cfg!(windows).then(|| Arc::new(resume::console) as Console),
+        Err(_) => cfg!(windows)
+            .then(|| Arc::new(move |l: &Launch<'_>| resume::console(l, front)) as Console),
         Ok(v) if v.trim().eq_ignore_ascii_case("off") => None,
         Ok(file) => Some(Arc::new(move |l: &Launch<'_>| {
-            let line = format!("--resume {} in {}\n", l.sid, l.cwd);
+            let args = resume::resume_args(l.cli, l.sid).join(" ");
+            let line = format!("{args} in {}\n", l.cwd);
             let _ = chatq_core::fsx::append(Path::new(&file), &line);
             Started::Pid(0, "seam")
         })),
@@ -126,6 +130,7 @@ pub(crate) fn window_exact(cwd: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chatq_core::provider::Cli;
     use chatq_overlay_collect::code::{CodeOutcome, CodeRun};
     use std::time::Duration;
 
@@ -146,6 +151,7 @@ mod tests {
         std::fs::create_dir_all(d.join("cwd")).unwrap();
         std::fs::write(p.join(format!("{SID}.jsonl")), "{\"type\":\"user\"}\n").unwrap();
         ChipIn {
+            provider: String::new(),
             sid: SID.into(),
             cwd: d.join("cwd").to_string_lossy().into_owned(),
             title: "a chat".into(),
@@ -166,6 +172,8 @@ mod tests {
             lookup: None,
             window_exact: Arc::new(|_| true),
             code: Arc::new(code),
+            codex: Arc::new(|_| panic!("a Codex link")),
+            held: None,
             now: Arc::new(chrono::Utc::now),
             console: None,
             terminal: None,
@@ -276,27 +284,32 @@ mod tests {
         let _ = std::fs::remove_file(&file);
         // SAFETY: the one test that sets it; read at once, below
         unsafe { std::env::set_var("CHATQ_CHIP_CONSOLE", " OFF ") };
-        let off = console_seam();
+        let off = console_seam(true);
         unsafe { std::env::set_var("CHATQ_CHIP_CONSOLE", &file) };
-        let fake = console_seam();
+        let fake = console_seam(true);
         unsafe { std::env::remove_var("CHATQ_CHIP_CONSOLE") };
         assert!(off.is_none());
         let run = fake.expect("a fake console");
         let l = Launch {
+            cli: Cli::Claude,
             sid: SID,
             cwd: r"C:\work",
             title: "t",
             config_dir: "",
         };
         assert_eq!(run(&l), Started::Pid(0, "seam"));
-        assert_eq!(run(&l), Started::Pid(0, "seam"));
+        let codex = Launch {
+            cli: Cli::Codex,
+            ..l
+        };
+        assert_eq!(run(&codex), Started::Pid(0, "seam"));
         let text = std::fs::read_to_string(&file).unwrap();
         assert_eq!(
             text.replace("\r\n", "\n"),
-            format!("--resume {SID} in C:\\work\n").repeat(2)
+            format!("--resume {SID} in C:\\work\nresume {SID} in C:\\work\n")
         );
         // unset: the real one where Windows is, none elsewhere
-        assert_eq!(console_seam().is_some(), cfg!(windows));
+        assert_eq!(console_seam(true).is_some(), cfg!(windows));
     }
 
     #[test]

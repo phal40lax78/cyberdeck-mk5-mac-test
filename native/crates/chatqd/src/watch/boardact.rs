@@ -92,6 +92,8 @@ pub enum Acting {
 /// What the disk is asked where the exe says nothing.
 pub struct Gone {
     pub archive: bool,
+    /// the chat's AI, which names its folder under data/archive
+    pub provider: String,
     pub sid: String,
     pub title: String,
     pub transcript: PathBuf,
@@ -341,9 +343,9 @@ impl Poller {
 
 impl Poller {
     /// `open`, judged now: the two refusals of the job itself, then this PC's,
-    /// with the reason: not Windows, the release's exe is not there, or the
-    /// chat's registry or the process table cannot be read (the chip would
-    /// then have nothing to judge by).
+    /// with the reason: not Windows, the release's exe is not there, or a
+    /// Claude chat's registry or the process table cannot be read (the chip
+    /// would then have nothing to judge by).
     fn plan_open(&mut self, ctx: &Ctx, act: &str, payload: &Value, now: Instant) -> Option<Plan> {
         let (st, _, mut env) = self.planning(ctx)?;
         let h = to_ps_string(get(Some(payload), "h"));
@@ -363,8 +365,9 @@ impl Poller {
         let Some(exe) = panelexe::exe(&ctx.p) else {
             return decline("the overlay's exe is not there");
         };
+        let claude = chat.provider == "claude";
         let sessions = registry_dir(&chat.home, Path::new(""));
-        if read_registry(&sessions, &mut RegistryCache::default(), ctx.fl).is_err() {
+        if claude && read_registry(&sessions, &mut RegistryCache::default(), ctx.fl).is_err() {
             return decline("the chat's registry cannot be read");
         }
         if ctx.seams.alive.is_none() && procs::table().is_none() {
@@ -372,6 +375,7 @@ impl Poller {
         }
         let OpenChat {
             sid,
+            provider,
             cwd,
             title,
             home,
@@ -379,7 +383,7 @@ impl Poller {
         } = *chat;
         let root = std::path::absolute(&ctx.p.root)
             .map_or_else(|_| ctx.p.root.clone(), |r| r.to_string_lossy().into_owned());
-        let args = [
+        let mut args = [
             "--open-chat",
             "--root",
             &root,
@@ -396,6 +400,9 @@ impl Poller {
         ]
         .map(String::from)
         .to_vec();
+        if !claude {
+            args.extend(["--provider".into(), provider]);
+        }
         Some(Plan::Open(Box::new(Opening::Run { exe, args, sid })))
     }
 
@@ -434,6 +441,7 @@ impl Poller {
         };
         let OpenChat {
             sid,
+            provider,
             cwd,
             title,
             home,
@@ -446,6 +454,8 @@ impl Poller {
             "--chat-act",
             "--format",
             panelexe::ACT_FORMAT,
+            "--provider",
+            &provider,
             "--act",
             if archive { "archive" } else { "delete" },
             "--data",
@@ -471,6 +481,7 @@ impl Poller {
         }
         let act = Gone {
             archive,
+            provider,
             sid,
             title,
             transcript: PathBuf::from(transcript),
@@ -666,7 +677,7 @@ impl Phone<'_, '_> {
         }
         let manifest = Path::new(&self.live.ctx.p.data)
             .join("archive")
-            .join("claude")
+            .join(&act.provider)
             .join(&act.sid)
             .join("manifest.json");
         if act.archive && !manifest.is_file() {

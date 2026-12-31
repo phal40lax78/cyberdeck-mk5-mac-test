@@ -119,6 +119,8 @@ pub struct RecentState {
     pub reads: u64,
     /// listings made so far
     pub lists: u64,
+    /// the other AIs' chats, which the build here has none of
+    pub others: crate::recent_ai::Others,
 }
 
 // ---------------------------------------------------------------- listing
@@ -764,16 +766,23 @@ pub fn row_of(i: &Item, fl: Flavour) -> Result<RecentRow, String> {
             Some(a) if a != 0 => a,
             _ => i.mtime_ms,
         },
+        ..RecentRow::default()
     })
 }
 
 /// A row as the snapshot writes it, its keys in order.
 pub fn row_value(r: &RecentRow) -> Value {
-    serde_json::json!({
-        "key": r.key, "kind": "recent", "provider": "claude", "status": "recent",
+    let claude = r.provider.is_empty();
+    let mut v = serde_json::json!({
+        "key": r.key, "kind": "recent",
+        "provider": if claude { "claude" } else { &r.provider }, "status": "recent",
         "project": r.project, "title": r.title, "sessionId": r.session_id, "cwd": r.cwd,
         "stateText": r.state_text, "since": r.since,
-    })
+    });
+    if !claude {
+        v["path"] = r.path.clone().into();
+    }
+    v
 }
 
 /// `Split-Path ($cwd.TrimEnd('\', '/')) -Leaf`, as the FileSystem provider

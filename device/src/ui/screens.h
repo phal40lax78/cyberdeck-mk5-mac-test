@@ -14,6 +14,11 @@ void init();
 // Once a loop: pick what is on show and fill it.
 void tick();
 
+// Whether a command over the cable may show or touch the screen now: only while USB
+// debugging is on, and never over Pair, whose code it could read, nor over a question
+// that a finger is to answer (spec 7.2).
+bool cableMay();
+
 // BOOT on a lit screen: one step back.
 void boot();
 

@@ -389,7 +389,8 @@ slint::slint! {
                                     Button {
                                         primary: true;
                                         label: "Save";
-                                        tip: "Ctrl+S";
+                                        icon: Icons.save;
+                                        tip: "Save (Ctrl+S)";
                                         enabled: PhoneUi.save-on;
                                         clicked => { PhoneUi.press("Save"); }
                                     }
@@ -407,6 +408,7 @@ slint::slint! {
                                         Button {
                                             primary: i == root.mains.length - 1;
                                             label: m.text;
+                                            icon: m.icon == "" ? "" : Icons.named(m.icon);
                                             tip: m.tip;
                                             enabled: m.enabled;
                                             clicked => { root.press(m.id); }
@@ -793,7 +795,7 @@ mod tests {
         let mut paths = vec![icons.get_refresh()];
         for name in [
             "bin", "close", "edit", "export", "folder", "get", "info", "open", "pair", "plus",
-            "search", "send", "undo", "arrow", "box", "cut", "done", "shield", "run",
+            "search", "send", "undo", "arrow", "box", "cut", "done", "shield", "run", "save",
         ] {
             let path = icons.invoke_named(name.into());
             assert!(!paths.contains(&path), "{name}");
@@ -1858,7 +1860,7 @@ mod tests {
     #[test]
     fn golden_settings_setup_sections_dark() {
         let mut st = state_on("golden-setup", PageId::Setup);
-        st.status = "Reading the setup...".into();
+        st.status = "Looking...".into();
         golden("golden_settings_setup_sections_dark", true, &st);
     }
 
@@ -2074,12 +2076,21 @@ mod tests {
         };
         let mut off = row("lint@market", "disabled", "user", "off");
         off["switch"] = json!({"kind": "plugin", "name": "lint@market", "on": false});
+        let mut catalog = row(
+            "mail@catalog",
+            "enabled; installed 0.3.1",
+            "user",
+            "in effect",
+        );
+        catalog["note"] = json!("from Codex's online catalog");
+        catalog["switch"] = json!({"kind": "plugin", "name": "mail@catalog", "on": true});
         st.on_event(&Event {
             tag: Tag::SetupView,
             line: json!({"outcome": "view", "ai": "claude", "section": "plugins", "project": null,
             "header": [], "notes": [], "rows": [
                 row("chatq-ask@chatq", "enabled; installed 1.2.0", "user", "in effect"),
                 off,
+                catalog,
                 row("a@market", "enabled", "user", "overridden by local"),
                 row("PreToolUse", "guard.py", "user", "silenced by policy"),
                 row("Bash(rm)", "", "managed", "deny wins"),
@@ -2099,7 +2110,7 @@ mod tests {
     }
 
     /// Another AI's section: Codex picked in the first dropdown, a tick on a
-    /// server its config can turn off, none on one a project brings.
+    /// server its config can turn off, one of them picked: Save and its X.
     #[test]
     fn golden_settings_setup_codex_light() {
         use crate::maint::work::{Event, Tag};
@@ -2120,6 +2131,12 @@ mod tests {
                 row("docs", "http; https://example.com/mcp", true),
                 row("browser", "stdio; npx browser-mcp", false),
             ]}),
+        });
+        st.tick("su-sw:1", true);
+        st.on_event(&Event {
+            tag: Tag::SwitchPlan,
+            line: json!({"outcome": "plan", "planId": "p", "writes": 1, "say": "",
+                   "rows": [{"action": "edit", "target": config, "what": "enabled"}]}),
         });
         golden("golden_settings_setup_codex_light", false, &st);
     }

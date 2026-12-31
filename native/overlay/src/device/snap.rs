@@ -91,8 +91,9 @@ fn items<'a>(v: &'a Value, k: &str) -> Vec<&'a Value> {
 /// has one (it reads the row's `auto` block), then `read` or `unread`, then
 /// `snooze`, `open`, `archive` and `delete`. read/unread and archive are the
 /// row menu's rules (trayicon::row_menu): a chat whose dot can be marked
-/// (model::row_markable), and a Claude chat that may be deleted; snooze is a row that is no job and has a
-/// chat to snooze.
+/// (model::row_markable), and one that can be archived now
+/// (model::row_archivable); snooze is a row that is no job and has a chat to
+/// snooze.
 pub fn acts(row: &Value) -> Vec<&'static str> {
     let mut out = Vec::new();
     for a in model::chip_actions(row) {
@@ -115,7 +116,7 @@ pub fn acts(row: &Value) -> Vec<&'static str> {
     if model::row_openable(row) {
         out.push("open");
     }
-    if chat && deletable && model::eq(&model::s(row, "provider"), "claude") {
+    if model::row_archivable(row) {
         out.push("archive");
     }
     if deletable {
@@ -188,7 +189,7 @@ fn usage(file: &Value, now: i64) -> Vec<Value> {
                     })
                 })
                 .collect();
-            json!({
+            let mut out = json!({
                 "p": cut(&model::s(u, "provider").to_ascii_lowercase(), WORD),
                 "old": model::t(u, "stale"),
                 "asof": ms(u, "at"),
@@ -196,7 +197,11 @@ fn usage(file: &Value, now: i64) -> Vec<Value> {
                     .map(|(reset, len)| json!({ "reset": reset, "len": len })),
                 "back": back,
                 "w": w,
-            })
+            });
+            if let Some(n) = card::level(u) {
+                out["lv"] = json!(n);
+            }
+            out
         })
         .collect()
 }
@@ -551,13 +556,29 @@ mod tests {
         let auto =
             json!({"kind":"session","status":"cutoff","sessionId":"s1","auto":{"state":"armed"}});
         assert_eq!(row(auto), ["dont", "unread", "snooze", "delete"]);
-        // another provider's chat opens only where a terminal runs it
+        // another provider's chat opens where a terminal runs it, or VS Code
         let mut other = json!({"kind":"session","status":"idle","unread":false,
             "provider":"codex","cwd":"C:/x","where":"terminal","pids":[4321],
             "sessionId":"4f0c2a11-0000-4000-8000-000000000000"});
-        assert_eq!(row(other.clone()), ["unread", "snooze", "open"]);
+        assert_eq!(row(other.clone()), ["unread", "snooze", "open", "archive"]);
         other["where"] = json!("vscode");
-        assert_eq!(row(other), ["unread", "snooze"]);
+        assert_eq!(row(other.clone()), ["unread", "snooze", "open", "archive"]);
+        // and is deleted once closed, under Recent
+        other["provider"] = json!("antigravity");
+        assert_eq!(row(other.clone()), ["unread", "snooze", "open"]);
+        // where Windows has a console to open it in
+        let console = |acts: &[&'static str]| -> Vec<&'static str> {
+            let mut acts = acts.to_vec();
+            acts.retain(|a| cfg!(windows) || *a != "open");
+            acts
+        };
+        other["kind"] = json!("recent");
+        assert_eq!(
+            row(other.clone()),
+            console(&["snooze", "open", "archive", "delete"])
+        );
+        other["kind"] = json!("job");
+        assert_eq!(row(other), console(&["open", "delete"]));
     }
 
     fn realistic(n: usize, key: usize) -> Value {

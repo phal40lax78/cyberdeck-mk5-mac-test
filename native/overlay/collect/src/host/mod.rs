@@ -606,7 +606,7 @@ fn live<S: PanelSpawn>(
         match op {
             act::NativeOp::Remove => act::remove_native(
                 job,
-                &removing,
+                &removing.clone().beside(&looking),
                 &crate::remove::RemoveSeams::real(),
                 &mut |l| hl().line(&l),
             ),
@@ -685,6 +685,7 @@ fn live<S: PanelSpawn>(
     // usage was last spent
     let last = fsx::read_json(&paths.overlay(), fl);
     ctx.usage.restore_spent(last.as_ref(), &asks.cx_home);
+    ctx.usage.restore_levels(last.as_ref(), &asks.cx_home);
     if asks.net.is_some() || asks.svc.is_some() {
         let now_ms = chrono::Utc::now().timestamp_millis();
         if asks.net.is_some() {

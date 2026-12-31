@@ -115,6 +115,41 @@ fn codex_edits_one_word_of_its_config_and_keeps_every_other_byte() {
 }
 
 #[test]
+fn a_codex_plugin_of_the_catalog_gets_an_entry_when_it_is_switched() {
+    let env = pc("codex-account");
+    let path = env.codex.join("config.toml");
+    let vis = env.codex.join("plugins/cache/far/vis");
+    put(&vis.join("1.1/.codex-plugin/plugin.json"), "{}");
+    put(&vis.join(".codex-remote-plugin-install.json"), "{}");
+    let id = "vis@far";
+    for text in [
+        "",
+        "# mine\r\nmodel = \"x\"\r\n\r\n[plugins.\"a@m\"]\r\nenabled = true\r\n",
+    ] {
+        put(&path, text);
+        // on with no entry: nothing to do
+        assert_eq!(ok(&env, "codex:plugin", id, true)["changed"], false);
+        ok(&env, "codex:plugin", id, false);
+        let now = read(&path);
+        assert!(now.starts_with(text), "{now}");
+        let entry = "[plugins.\"vis@far\"]\nenabled = false\n";
+        assert!(now.replace("\r\n", "\n").ends_with(entry), "{now}");
+        ok(&env, "codex:plugin", id, true);
+        assert_eq!(
+            read(&path),
+            now.replace("enabled = false", "enabled = true")
+        );
+    }
+    // no config.toml yet
+    fs::remove_file(&path).unwrap();
+    ok(&env, "codex:plugin", id, false);
+    assert!(read(&path).contains("enabled = false"));
+    // a plugin that is neither named nor the account's
+    let cli = Cli::default();
+    refused(&go(&env, &cli, "codex:plugin", "gone@far", false), "not in");
+}
+
+#[test]
 fn a_codex_skill_goes_off_by_its_path_and_on_again() {
     let env = pc("codex-skill");
     let config = env.codex.join("config.toml");

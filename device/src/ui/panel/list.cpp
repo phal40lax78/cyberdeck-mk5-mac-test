@@ -636,6 +636,7 @@ void mainSnap() {
 }
 
 void mainTick() {
+  usbTick();
   swipeEase();
   showsSync();
   // before anything is marked: what is marked before a slide would be drawn where it was
@@ -665,6 +666,7 @@ void mainTick() {
 }
 
 void drawMain(lv_layer_t* l) {
+  usbDraw(l);
   if (g_shows == Shows::Away) return away(l);
   if (g_shows == Shows::Linking) return linking(l);
   if (g_shows == Shows::Arriving) return arriving(l);

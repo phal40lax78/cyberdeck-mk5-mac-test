@@ -113,7 +113,7 @@ no project. `-AllProjects` widens it. Ids skip scoping: a whole id is one chat.
 Searches and Tab read `data/chat-index.csv`. `chatfind`, `chatindex` and
 `chatrm` bring it up to date first, reading again only the chats whose file
 changed. `chatq-cli` reads all of them, VS Code Copilot's and Antigravity's
-included. A VS Code Copilot session saved as `.jsonl` is not listed.
+included.
 
 ## Gemini CLI chats
 
@@ -128,9 +128,10 @@ count: a subagent's, a half-written one and the older `.json` sessions are
 left out, as is a project folder named by a hash, which has no path to
 show (it is listed with `-AllProjects`, under the group `gemini`).
 
-It is read-only so far. `chatrm` deletes the file with its subagents' files,
-logs and tool outputs, its index row and its lines in `logs.json`, and leaves
-checkpoints and `shell_history`. `chatarchive` keeps the chat and says so;
+`chatrm` deletes the file with its subagents' files, logs and tool outputs,
+its index row and its lines in `logs.json`, and leaves checkpoints and
+`shell_history`. `chatarchive` puts the same files away and `chatrestore`
+brings them back ([Archive and restore](../README.md#archive-and-restore)).
 `chatq` cannot queue a prompt into one, and the overlay does not show it.
 Gemini CLI holds no lock on a chat, so one written to in the last minute is
 kept: delete it once its turn ends.
@@ -139,8 +140,9 @@ kept: delete it once its turn ends.
 
 The chats of Antigravity's CLI, `agy` (`~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`),
 and of its VS Code sidebar (below) are found by `chatfind`, listed by `chatproviders` and `chatdigest`, with
-`-Provider antigravity` to narrow any of them. `chatrm` deletes one, and
-`chatarchive` keeps one (an Antigravity chat is never archived). Its files
+`-Provider antigravity` to narrow any of them. `chatrm` deletes one,
+`chatarchive` puts one away and `chatrestore` brings it back; agy's own list
+may still name it while it is away. To delete it, its files
 (the `brain\<id>` folder, `conversations\<id>.*` and
 `annotations\<id>.pbtxt`) go to the bin first. Then agy, or the sidebar's hub,
 is asked to drop its own entry (`agy conversations clean --yes <id>`); that
@@ -257,10 +259,8 @@ first. While the hub runs, `chatrm` then asks it to drop its entry
 can, the chat is deleted all the same and the sidebar may still list it. A
 chat open in the sidebar holds its lock, so it is kept as any open chat is.
 
-**Not yet:** the overlay's delete chip for an Antigravity chat; and
-Antigravity in `chatqlist`'s, the phone's and the alerts' usage line (the
-overlay's gauge and the block only). The phone lists no Antigravity chat to
-open; a queued Antigravity job shows in its queue.
+**Not yet:** Antigravity in `chatqlist`'s, the phone's and the alerts' usage
+line (the overlay's gauge and the block only).
 
 ## Copilot CLI chats
 
@@ -269,16 +269,22 @@ or under `COPILOT_HOME`) are found by `chatfind` and listed by `chatproviders`
 and `chatdigest`, with `-Provider copilotcli` to narrow any of them;
 `-Provider copilot` is VS Code's Copilot Chat, another store. A chat's title
 is the name Copilot gave it, else its first prompt, and its folder the one in
-the chat's `workspace.yaml`. Cyberdeck writes nothing in that store, so `chatrm`
-and `chatarchive` keep such a chat and say `delete it in Copilot CLI with
-/session delete`.
+the chat's `workspace.yaml`.
+
+**Deleting one.** `chatrm` puts the chat's whole folder in the
+[Recycle Bin](#deleting-a-chat), and `chatarchive` moves it away until
+`chatrestore`. A chat that a `copilot`, or VS Code, has open is kept: close it
+there first. Copilot also copies what is said into a search database of its own,
+`~/.copilot/session-store.db`, which Cyberdeck does not touch: words of a deleted
+chat can stay in it, and Copilot's own list may still name the chat. Copilot
+CLI's `/session delete` is its own way.
 
 **On the overlay** (Windows) a chat open in the CLI is a row of its own: working,
 waiting for you with what it asks, or idle. Its card shows the talk, a click
 shows its terminal, and the message box queues a prompt into it. A chat you
-closed leaves the list. A Copilot chat VS Code runs in its agent host is kept
-in the same store and is a row too, with no terminal to show; delete it in VS
-Code.
+closed goes to **Recent**, where it can be deleted or archived. A Copilot chat
+VS Code runs in its agent host is kept in the same store and is a row too, with
+no terminal to show.
 
 **Queueing into one.** `chatq <title|id> -Prompt <text>` runs `copilot
 --resume=<id>` in the chat's folder with the prompt on its input:

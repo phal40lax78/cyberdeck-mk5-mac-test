@@ -1,4 +1,6 @@
-"""Saves the device's screen as a PNG over the USB cable (dev build only).
+"""Saves the device's screen as a PNG over the USB cable.
+
+It needs USB debugging on in the device's Settings.
 
 Usage: python shot.py <port> <out.png> [command ...]
 Each command ("boot", "tap 233 300") is sent first, with a moment to settle.
@@ -34,6 +36,8 @@ def read_rows(port):
                 size = int(m[1]), int(m[2])
             elif text == "shot: end":
                 return rows, size
+            elif text.startswith("refused: "):
+                sys.exit(text)
             elif size and (m := re.fullmatch(r"#(\d+) ([A-Za-z0-9+/=]+)", text)):
                 try:
                     row = base64.b64decode(m[2], validate=True)
@@ -78,7 +82,7 @@ def main():
         send(port, "shot")
         rows, size = read_rows(port)
     if not size:
-        sys.exit("no shot came: is the dev build (esp32s3-175c-dev) on the device?")
+        sys.exit("no shot came: is the firmware on the device older than USB debugging?")
     if len(rows) != size[1]:
         sys.exit(f"{size[1] - len(rows)} of {size[1]} rows were lost, try again")
     with open(sys.argv[2], "wb") as f:

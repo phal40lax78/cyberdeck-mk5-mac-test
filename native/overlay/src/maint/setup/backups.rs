@@ -8,7 +8,8 @@
 // changed since.
 //
 // Undo (`undo`) puts each `replace` and `merge` copy back and moves each
-// `new` file into `data/backups/undo-<stamp>/`, never deleting one; a file
+// `new` file into `data/backups/undo-<stamp>/`, never deleting one (a folder
+// Import made goes once it is empty); a file
 // changed since the import has its current copy kept there too. Installs
 // and registry values are listed as not undone (DEFERRED.md "Undo import:
 // registry values"). Undo refuses while VS Code or `claude` runs, as Import
@@ -177,6 +178,8 @@ pub struct Backup {
     source: String,
     home: PathBuf,
     files: Vec<Rec>,
+    /// the folders Import made, each after the one it is in
+    dirs: Vec<PathBuf>,
     pub installs: Vec<String>,
     /// registry values as they were before Apply wrote them (spec 5.4)
     registry: Vec<Value>,
@@ -210,6 +213,7 @@ impl Backup {
             source: source.to_string(),
             home: env.home.clone(),
             files: Vec::new(),
+            dirs: Vec::new(),
             installs: Vec::new(),
             registry: Vec::new(),
             others: Vec::new(),
@@ -223,6 +227,19 @@ impl Backup {
         let rel = copy_rel(&self.home, target);
         copy_keeping_time(target, &self.dir.join(&rel))?;
         Ok(rel)
+    }
+
+    /// `dir` made with the folders it is in, and the ones that were not there
+    /// noted: Undo takes away those that are empty then.
+    pub fn make_dirs(&mut self, dir: &Path) -> io::Result<()> {
+        let new: Vec<PathBuf> = dir
+            .ancestors()
+            .take_while(|d| !d.exists())
+            .map(Path::to_path_buf)
+            .collect();
+        fs::create_dir_all(dir)?;
+        self.dirs.extend(new.into_iter().rev());
+        Ok(())
     }
 
     /// `target` was written; `copy` is what [Backup::keep] returned for it.
@@ -290,6 +307,10 @@ impl Backup {
         });
         if !self.others.is_empty() {
             doc["others"] = json!(self.others);
+        }
+        if !self.dirs.is_empty() {
+            let dirs = self.dirs.iter().map(|d| d.to_string_lossy());
+            doc["dirs"] = dirs.collect();
         }
         let text = serde_json::to_string_pretty(&doc).map_err(io::Error::other)? + "\n";
         chatq_core::fsx::save_text(&self.dir.join("backup.json"), &text)
@@ -560,6 +581,14 @@ fn run_undo(env: &Env, stamp: &Stamp, found: &Found, name: &str, sink: &mut dyn 
         }
         sink.emit(out::step("files", i as u64 + 1, found.rows.len() as u64));
     }
+    // the deepest first; one with something in it stays (remove_dir refuses),
+    // and so does a link that has taken a folder's place
+    for d in found.doc["dirs"].as_array().into_iter().flatten().rev() {
+        let d = Path::new(d.as_str().unwrap_or_default());
+        if fs::symlink_metadata(d).is_ok_and(|m| m.is_dir()) {
+            let _ = fs::remove_dir(d);
+        }
+    }
     // marked undone only when every file went back: a second try would find
     // the rest
     if failed.is_empty() {
@@ -740,6 +769,34 @@ mod tests {
             fs::read_to_string(aside.join("files/home/old.txt")).unwrap(),
             "edited after the import"
         );
+    }
+
+    #[test]
+    fn undo_takes_away_the_empty_folders_the_import_made_and_no_other() {
+        let d = scratch("backups", "undo-dirs");
+        let home = d.join("home");
+        fs::create_dir_all(home.join("here")).unwrap();
+        let env = Env::under(&home, &d.join("root"));
+        let st = stamp("2026-12-11T10:15:00Z", 1_796_984_100);
+        let mut b = Backup::begin(&env, &st, "E:\\x.zip").unwrap();
+        for file in ["a/b/new.txt", "a/c/new.txt", "d/e/new.txt", "here/new.txt"] {
+            let t = home.join(file);
+            b.make_dirs(t.parent().unwrap()).unwrap();
+            fs::write(&t, "theirs").unwrap();
+            b.record(&t, Was::New, None);
+        }
+        b.write().unwrap();
+        // the user's own, since the import
+        fs::write(home.join("d/mine.txt"), "mine").unwrap();
+        let st = stamp("2026-12-12T08:00:00Z", 1_797_062_400);
+        let mut c = Collect::default();
+        undo(&env, &Table(vec![]), &st, None, Mode::Plan, &mut c);
+        let id = c.outcome().unwrap()["planId"].as_str().unwrap().to_string();
+        let mut c = Collect::default();
+        undo(&env, &Table(vec![]), &st, None, Mode::Run(&id), &mut c);
+        assert_eq!(c.outcome().unwrap()["outcome"], "undone");
+        assert!(!home.join("a").exists() && !home.join("d/e").exists());
+        assert!(home.join("d/mine.txt").exists() && home.join("here").exists());
     }
 
     #[test]

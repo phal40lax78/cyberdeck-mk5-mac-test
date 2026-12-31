@@ -276,7 +276,7 @@ fn write_row(
         ));
     }
     if let Some(dir) = row.target.parent() {
-        fs::create_dir_all(dir)?;
+        backup.make_dirs(dir)?;
     }
     let existing = row.target.exists();
     let copy = if existing {
@@ -314,6 +314,9 @@ fn write_row(
                     was = Was::Merge;
                 }
             }
+        } else if row.rel == carry::CODEX_CONFIG {
+            // the trust in it is not this PC's
+            merged = carry::merge(&row.rel, b"", &src.read(row.src)?);
         }
         match merged {
             Some(text) => fs::write(&row.target, text)?,
@@ -2430,8 +2433,12 @@ mod tests {
             put(&p.new.home, rel, text);
         }
         let before = tree(&p.new.home);
+        // not here before, so gone again after the undo
+        let rules = p.new.home.join(".codex/rules");
+        assert!(!rules.exists());
         let r = go(&p.new, &nothing(), &p.zip, &[]);
         assert_eq!(r.outcome["outcome"], "imported", "{}", r.outcome);
+        assert!(rules.is_dir());
         assert!(r.outcome["notes"].to_string().contains("copilot was not"));
         let action = |end: &str| {
             r.plan["files"]
@@ -2478,6 +2485,7 @@ mod tests {
         let id = undo(Mode::Plan)["planId"].as_str().unwrap().to_string();
         assert_eq!(undo(Mode::Run(&id))["outcome"], "undone");
         assert_eq!(tree(&p.new.home), before);
+        assert!(!rules.exists());
     }
 
     #[test]

@@ -99,6 +99,7 @@ impl App {
         selflog::line(&format!("open: {sid8}"));
         // a Codex chat's watch row opens its job's watch tab
         let steps = open_native::start(ChipIn {
+            provider: s(row, "provider"),
             sid: sid.clone(),
             cwd: cwd.clone(),
             title,
@@ -143,6 +144,7 @@ impl App {
         open::grant(&open::code_pids());
         selflog::line("open: new native");
         let steps = open_native::start_new(ChipIn {
+            provider: String::new(),
             sid: String::new(),
             cwd: cwd.to_string(),
             title: String::new(),

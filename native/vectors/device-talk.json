@@ -1,5 +1,5 @@
 {
-  "about": "The desk device's lines and question menu (docs/desk-device-spec.md 6.4, 9.5, 9.6), bodies both sides share: the PC's say, say-end, talk and talk-end with what a reader of each should get, and the device's said and talk. Each body is JSON text. In talkOut, a key left out of the case is left out of the body.",
+  "about": "The desk device's lines and question menu (docs/desk-device-spec.md 6.4, 9.5, 9.6), bodies both sides share: the PC's say, say-end, sound, sound-end, talk and talk-end with what a reader of each should get, and the device's said, speak and talk. pcm is samples, 16 bits, little-endian in the body. Each body is JSON text. In talkOut, a key left out of the case is left out of the body.",
   "say": [
     {
       "body": "{\"t\":\"say\",\"id\":7,\"mood\":\"pleased\",\"name\":\"OVERLAY\",\"pri\":\"P2\",\"holdMs\":5000,\"endMs\":9340,\"boxes\":[\"web-app is done.\",\"Nice.\"]}",
@@ -45,6 +45,16 @@
   "said": [
     {"id": 7, "how": "done", "body": "{\"t\":\"said\",\"id\":7,\"how\":\"done\"}"},
     {"id": 8, "how": "dismissed", "body": "{\"t\":\"said\",\"id\":8,\"how\":\"dismissed\"}"}
+  ],
+  "speak": [
+    {"id": 7, "body": "{\"t\":\"speak\",\"id\":7}"}
+  ],
+  "sound": [
+    {"id": 7, "pcm": [0, 1, -1, 32767, -32768], "body": "{\"t\":\"sound\",\"id\":7,\"pcm\":\"AAABAP___38AgA\"}"},
+    {"id": 8, "pcm": [258], "body": "{\"t\":\"sound\",\"id\":8,\"pcm\":\"AgE\"}"}
+  ],
+  "soundEnd": [
+    {"id": 7, "body": "{\"t\":\"sound-end\",\"id\":7}"}
   ],
   "talkOut": [
     {"do": "open", "body": "{\"t\":\"talk\",\"do\":\"open\"}"},

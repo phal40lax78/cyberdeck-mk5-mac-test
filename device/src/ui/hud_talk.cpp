@@ -2,6 +2,9 @@
 // words of its own here: it draws the box it was last sent.
 #include "../link/mem.h"
 #include "../m0/ui.h"
+#include "../skin/player.h"
+#include "../sys/nvs.h"
+#include "../sys/sound.h"
 #include "hud_in.h"
 
 namespace hud {
@@ -35,6 +38,49 @@ uint32_t boxMs(const char* s) {
   uint32_t n = 0;
   for (; *s; s++) n += (*s & 0xC0) != 0x80;
   return 18 * n + min<uint32_t>(1200 + 40 * n, 4000);
+}
+
+// ---- the voice
+
+uint32_t g_spokeAt = 0;
+
+bool urgent() { return !strcmp(g_line->pri, "P1"); }
+
+// The whole line at once, though its boxes turn one by one.
+void speak() {
+  const int which = store::num(store::Num::Voice);
+  if (g.v->mute || which == store::kSilent || (which == store::kUrgent && !urgent())) return;
+  const voice::Shape shape = skin::player::voice();
+  if (!shape.on) {
+    // The PC says it, and the sound comes a little later: no spokeAt(), so the
+    // chime does not wait for it.
+    if (g.v->speech && !demoing()) {
+      sound::speechAsked(g_line->id, store::num(store::Num::VoiceVolume));
+      cqlink::tcp::speak(g_line->id);
+    }
+    return;
+  }
+  char* text = static_cast<char*>(cqlink::psAlloc(sizeof(g_line->box)));
+  if (!text) return;
+  size_t n = 0;
+  for (int i = 0; i < g_line->boxCount; i++) {
+    n += snprintf(text + n, sizeof(g_line->box) - n, i ? " %s" : "%s", g_line->box[i]);
+  }
+  // an urgent line asks for something, but for bad news, which goes down
+  const bool asks = urgent() && strcmp(g_line->mood, "sad");
+  if (sound::say(shape, g_line->mood, asks, text, store::num(store::Num::VoiceVolume), store::num(store::Num::Chime)) &&
+      strcmp(g_line->pri, "P3") && strcmp(g_line->pri, "P4")) {
+    g_spokeAt = max<uint32_t>(g.ms, 1);
+  }
+  cqlink::psFree(text);
+}
+
+// the screen turned off and Mute are silence too
+void quieten() {
+  static bool was = false;
+  const bool now = ui::dark() || g.v->mute;
+  if (now && !was) sound::hush();
+  was = now;
 }
 
 void drop() {
@@ -76,18 +122,12 @@ void layMenu() {
 
 // a demo's samples send nothing
 void tell(const char* what, int64_t n = -1, int row = -1) {
-#if CHATQ_DEV
   if (demoing()) return;
-#endif
   cqlink::tcp::talk(what, n, row);
 }
 
 bool sample() {
-#if CHATQ_DEV
   return demoing();
-#else
-  return false;
-#endif
 }
 
 void forgetAsk() {
@@ -107,6 +147,11 @@ bool talkBegin() {
   return g_line && g_lineBox && g_menu && g_menuBox;
 }
 
+bool speaks() {
+  return !g.v->mute && store::num(store::Num::Voice) != store::kSilent && skin::player::voice().on;
+}
+uint32_t spokeAt() { return g_spokeAt; }
+
 bool lineOn() { return g_state == Line::Shown; }
 bool lineComes() { return g_state != Line::None; }
 
@@ -117,6 +162,7 @@ void drawLine(lv_layer_t* l) {
 void lineStop(const char* how) {
   if (g_state == Line::None) return;
   if (!sample()) cqlink::tcp::said(g_line->id, how);
+  if (!strcmp(how, "dismissed")) sound::hush();
   drop();
 }
 
@@ -134,6 +180,7 @@ void talkCover() {
 }
 
 void talkTick() {
+  quieten();
   if (!sample() && g.v->says != g_says) {
     g_says = g.v->says;
     drop();  // the PC has ended the one before
@@ -159,12 +206,15 @@ void talkTick() {
     if (ui::dark()) {
       if (age >= static_cast<int32_t>(kDarkKeepMs)) lineStop("done");
     } else if (g.page != Page::Main || bannerOn() || taking()) {
+      // the card it is about may stand there already: said, though not shown
+      if (urgent() && !taking()) speak();
       lineStop("done");
     } else {
       sayStop();
       g_state = Line::Shown;
       g_box = 0;
       boxTurn(true);
+      speak();
     }
   } else if (ui::dark() || taking()) {
     lineStop("done");
@@ -252,7 +302,6 @@ void menuScroll(float dy) { boxPull(*g_menuBox, g_held - dy); }
 
 void drawTalk(lv_layer_t* l) { boxDraw(l, *g_menuBox); }
 
-#if CHATQ_DEV
 bool talkDemo(int step) {
   if (step == 15) {
     memset(g_line, 0, sizeof(*g_line));
@@ -299,6 +348,5 @@ bool talkDemo(int step) {
   layMenu();
   return true;
 }
-#endif
 
 }  // namespace hud

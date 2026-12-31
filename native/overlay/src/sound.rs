@@ -1,9 +1,10 @@
 // The overlay's sounds (docs/sound-spec.md): a short WAV at a few moments,
-// each a slot. Eight have a built-in file (../sounds, made by
-// tools/make_sounds.py) that the user's own data/sounds/<slot>.wav replaces;
-// the others play only with a file of the user's. Here: which sound may
-// play (ranks and rate limits), the WAVs read and checked, and their
-// loudness. Playing is the system's: sound/win.rs, mac/sound.rs.
+// each a slot. It is the user's own data/sounds/<slot>.wav, else the one the
+// pack worn brings (its sounds/<slot>.wav), else the built-in one (../sounds,
+// made by tools/make_sounds.py), which 13 slots have; the others are silent
+// without a file. Here: which sound may play (ranks and rate limits), the
+// WAVs read and checked, and their loudness. Playing is the system's:
+// sound/win.rs, mac/sound.rs.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -15,8 +16,8 @@ use crate::selflog;
 #[cfg_attr(not(windows), path = "mac/sound.rs")]
 mod sys;
 
-/// The user's own file: its size and its length at most.
-const MAX_BYTES: u64 = 2 * 1024 * 1024;
+/// The user's own file or a pack's: its size and its length at most.
+pub const MAX_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_SECONDS: usize = 5;
 
 /// The file a unit test's sounds are named in (Player::new).
@@ -33,7 +34,7 @@ pub enum Slot {
     Sent,
     Reset,
     Complete,
-    // the optional ones, silent without the user's own file
+    // these have a built-in file only where Slot::built_in says so
     Hover,
     Tick,
     Hold,
@@ -124,6 +125,11 @@ impl Slot {
             Slot::Sent => include_bytes!("../sounds/sent.wav"),
             Slot::Reset => include_bytes!("../sounds/reset.wav"),
             Slot::Complete => include_bytes!("../sounds/complete.wav"),
+            Slot::QuestNew => include_bytes!("../sounds/quest-new.wav"),
+            Slot::QuestFailed => include_bytes!("../sounds/quest-failed.wav"),
+            Slot::Flatlined => include_bytes!("../sounds/flatlined.wav"),
+            Slot::Created => include_bytes!("../sounds/created.wav"),
+            Slot::Deleted => include_bytes!("../sounds/deleted.wav"),
             _ => return None,
         })
     }
@@ -309,10 +315,23 @@ impl Pcm {
     }
 }
 
-/// What tells one state of the user's file from another.
-type Stamp = (u64, Option<SystemTime>);
+/// Why a WAV would be passed over, None for a good one: an import says it of
+/// a pack's (packzip.rs).
+pub fn fault(wav: &[u8]) -> Option<String> {
+    Pcm::parse(wav).err()
+}
 
-/// The user's own file, or why it is passed over.
+/// What tells one state of a file from another; None: it is not there.
+type Stamp = Option<(u64, Option<SystemTime>)>;
+
+fn stamp(path: &Path) -> Stamp {
+    std::fs::metadata(path)
+        .ok()
+        .filter(|m| m.is_file())
+        .map(|m| (m.len(), m.modified().ok()))
+}
+
+/// The user's own file or a pack's, or why it is passed over.
 fn read_own(path: &Path) -> Result<Pcm, String> {
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let mut bytes = Vec::new();
@@ -328,9 +347,9 @@ fn read_own(path: &Path) -> Result<Pcm, String> {
 
 /// A slot's sound as last read.
 struct Loaded {
-    /// the user's file it was read from; None: there was none
-    own: Option<Stamp>,
-    /// None: an optional slot without a good file
+    /// the user's file and the pack's, as they were then
+    files: [Stamp; 2],
+    /// None: no good file, and none built in
     pcm: Option<Pcm>,
 }
 
@@ -346,6 +365,8 @@ enum Out {
 pub struct Player {
     /// the user's own files: <data folder>/sounds
     dir: PathBuf,
+    /// the worn pack's: <its folder>/sounds
+    pack: Option<PathBuf>,
     out: Out,
     on: bool,
     /// 5 to 100, %
@@ -373,6 +394,7 @@ impl Player {
     fn with(data: &Path, out: Out) -> Player {
         Player {
             dir: data.join("sounds"),
+            pack: None,
             out,
             on: true,
             volume: 50,
@@ -385,6 +407,16 @@ impl Player {
     pub fn set(&mut self, sounds: &str, volume: i32) {
         self.on = sounds != "off";
         self.volume = volume.clamp(5, 100);
+    }
+
+    /// The pack worn, by its folder; None for the built-in one. Its sounds
+    /// play where the user has no file.
+    pub fn wear(&mut self, pack: Option<&Path>) {
+        let pack = pack.map(|p| p.join("sounds"));
+        if self.pack != pack {
+            self.pack = pack;
+            self.loaded = Default::default();
+        }
     }
 
     /// The slot's sound, unless sounds are off, a higher one plays, it
@@ -428,18 +460,21 @@ impl Player {
         }
     }
 
-    /// The slot's sound: the user's file, read again once it has changed,
-    /// or the built-in one, if it has one.
+    /// The slot's sound: the user's file, else the pack's, each read again
+    /// once it has changed, else the built-in one, if it has one.
     fn load(&mut self, slot: Slot) -> Option<&Pcm> {
-        let path = self.dir.join(format!("{}.wav", slot.name()));
-        let own = std::fs::metadata(&path)
-            .ok()
-            .filter(|m| m.is_file())
-            .map(|m| (m.len(), m.modified().ok()));
+        let name = format!("{}.wav", slot.name());
+        let paths = [Some(&self.dir), self.pack.as_ref()].map(|d| d.map(|d| d.join(&name)));
+        let files = paths.each_ref().map(|p| p.as_deref().and_then(stamp));
         let kept = &mut self.loaded[slot as usize];
-        if kept.as_ref().is_none_or(|l| l.own != own) {
-            let read = own.and_then(|_| {
-                read_own(&path)
+        if kept.as_ref().is_none_or(|l| l.files != files) {
+            let mut there = paths
+                .iter()
+                .flatten()
+                .zip(files)
+                .filter(|(_, f)| f.is_some());
+            let read = there.find_map(|(path, _)| {
+                read_own(path)
                     .map_err(|e| selflog::line(&format!("sound {}: {e}", path.display())))
                     .ok()
             });
@@ -447,7 +482,7 @@ impl Player {
                 let wav = slot.built_in()?;
                 Some(Pcm::parse(wav).expect("a built-in sound is a good WAV"))
             });
-            *kept = Some(Loaded { own, pcm });
+            *kept = Some(Loaded { files, pcm });
         }
         kept.as_ref().and_then(|l| l.pcm.as_ref())
     }
@@ -492,8 +527,8 @@ mod tests {
         (p, dir.join("sounds"), names)
     }
 
-    /// The eight are there, as the spec sizes them: mono, 16-bit, under
-    /// 300 KB together, the ones under the pointer the shortest.
+    /// The 13 are there, as the spec sizes them: mono, 16-bit, under
+    /// 500 KB together, the ones under the pointer the shortest.
     #[test]
     fn the_built_in_sounds_are_good_and_small() {
         let mut bytes = 0;
@@ -501,7 +536,7 @@ mod tests {
             assert_eq!(slot as usize, i);
         }
         let ours = || Slot::ALL.into_iter().filter(|s| s.built_in().is_some());
-        assert_eq!(ours().count(), 8);
+        assert_eq!(ours().count(), 13);
         for slot in ours() {
             let wav = slot.built_in().unwrap();
             let p = Pcm::parse(wav).unwrap_or_else(|e| panic!("{}: {e}", slot.name()));
@@ -509,7 +544,7 @@ mod tests {
             assert!(p.length() < Duration::from_secs(1), "{}", slot.name());
             bytes += wav.len();
         }
-        assert!(bytes < 300 * 1024, "{bytes}");
+        assert!(bytes < 500 * 1024, "{bytes}");
         let length = |s: Slot| Pcm::parse(s.built_in().unwrap()).unwrap().length();
         for quiet in [Slot::Press, Slot::CardOpen] {
             for other in ours() {
@@ -653,23 +688,59 @@ mod tests {
         assert_eq!(p.load(Slot::Ask).unwrap().channels, 1);
     }
 
-    /// An optional slot plays its file and nothing without a good one, and
-    /// then holds no other sound back.
+    /// The user's file goes before the worn pack's, and that before the
+    /// built-in one; a bad one gives way to the next. Another pack's, or none
+    /// once it is off.
+    #[test]
+    fn a_pack_brings_its_own_sounds() {
+        let (mut p, own, _) = player("pack");
+        let packs = own.parent().unwrap().join("skins");
+        let wav = |n| pcm(1, 8000, n, 32767);
+        for (pack, n) in [("a", 10), ("b", 20)] {
+            let dir = packs.join(pack).join("sounds");
+            std::fs::create_dir_all(&dir).unwrap();
+            for name in ["press", "hover"] {
+                std::fs::write(dir.join(format!("{name}.wav")), wav(n).wav(1.0)).unwrap();
+            }
+        }
+        let built_in = Pcm::parse(Slot::Press.built_in().unwrap()).unwrap();
+        assert_eq!(p.load(Slot::Press), Some(&built_in));
+        p.wear(Some(&packs.join("a")));
+        assert_eq!(p.load(Slot::Press), Some(&wav(10)));
+        assert_eq!(p.load(Slot::Hover), Some(&wav(10)));
+        assert!(p.load(Slot::Ask).is_some() && p.load(Slot::Tick).is_none());
+        p.wear(Some(&packs.join("b")));
+        assert_eq!(p.load(Slot::Press), Some(&wav(20)));
+
+        let file = own.join("press.wav");
+        std::fs::write(&file, wav(30).wav(1.0)).unwrap();
+        assert_eq!(p.load(Slot::Press), Some(&wav(30)));
+        std::fs::write(&file, b"no sound").unwrap();
+        assert_eq!(p.load(Slot::Press), Some(&wav(20)), "the pack's again");
+        std::fs::write(packs.join("b/sounds/press.wav"), b"nor this").unwrap();
+        assert_eq!(p.load(Slot::Press), Some(&built_in));
+
+        p.wear(None);
+        assert_eq!(p.load(Slot::Hover), None);
+    }
+
+    /// A slot with none built in plays its file and nothing without a good
+    /// one, and then holds no other sound back.
     #[test]
     fn an_optional_slot_plays_only_your_file() {
         let (mut p, dir, names) = player("optional");
         let t = Instant::now();
-        let file = dir.join("flatlined.wav");
-        assert!(!p.play_at(Slot::Flatlined, t));
+        let file = dir.join("boot.wav");
+        assert!(!p.play_at(Slot::Boot, t));
         std::fs::write(&file, b"no sound").unwrap();
-        assert!(!p.play_at(Slot::Flatlined, t));
+        assert!(!p.play_at(Slot::Boot, t));
         assert!(p.play_at(Slot::Press, t), "nothing was played before it");
         std::fs::write(&file, pcm(1, 8000, 80, 9).wav(1.0)).unwrap();
-        assert!(p.play_at(Slot::Flatlined, t));
+        assert!(p.play_at(Slot::Boot, t));
         std::fs::remove_file(&file).unwrap();
-        assert!(!p.play_at(Slot::Flatlined, t + Duration::from_secs(9)));
+        assert!(!p.play_at(Slot::Boot, t + Duration::from_secs(9)));
         let heard = std::fs::read_to_string(&names).unwrap();
-        assert_eq!(heard, "press\nflatlined\n");
+        assert_eq!(heard, "press\nboot\n");
     }
 
     #[test]

@@ -35,6 +35,18 @@ pub struct Launch {
 /// itself; code.cmd goes through cmd.exe, whose quotes have no escape for `%`
 /// or `"`, so a path holding either (or a line break) is refused.
 pub fn code_launch(code: &str, folder: &str, windows: bool, comspec: &str) -> Option<Launch> {
+    launch_with(code, "-n", folder, windows, comspec)
+}
+
+/// [code_launch] of any one flag and its value: `-n` and a folder, or
+/// `--open-url` and a link.
+fn launch_with(
+    code: &str,
+    flag: &str,
+    folder: &str,
+    windows: bool,
+    comspec: &str,
+) -> Option<Launch> {
     if code.is_empty() || folder.is_empty() {
         return None;
     }
@@ -47,7 +59,7 @@ pub fn code_launch(code: &str, folder: &str, windows: bool, comspec: &str) -> Op
     {
         return Some(Launch {
             exe: code.to_string(),
-            args: arg_line(&["-n".to_string(), folder.to_string()]),
+            args: arg_line(&[flag.to_string(), folder.to_string()]),
         });
     }
     if code
@@ -70,7 +82,7 @@ pub fn code_launch(code: &str, folder: &str, windows: bool, comspec: &str) -> Op
     };
     Some(Launch {
         exe: shell.to_string(),
-        args: format!("/d /s /v:off /c \"\"{code}\" -n \"{folder}\"\""),
+        args: format!("/d /s /v:off /c \"\"{code}\" {flag} \"{folder}\"\""),
     })
 }
 
@@ -249,7 +261,38 @@ pub fn open_window(folder: &str, log_dir: &Path) -> CodeRun {
     open_with(folder, log_dir, &where_now(), WAIT)
 }
 
+/// `code --open-url <link>` of the Codex thread `id`, which Codex's extension
+/// opens in its sidebar, with its history and no turn spent. The window used
+/// last takes the link.
+pub fn open_codex(id: &str, log_dir: &Path) -> CodeRun {
+    let w = where_now();
+    let link = codex_link(&find_code(&w).unwrap_or_default(), id);
+    run_with("--open-url", &link, log_dir, &w, WAIT)
+}
+
+/// The link of the Codex thread `id`, in the scheme of the VS Code that
+/// `code` starts: Insiders has its own.
+fn codex_link(code: &str, id: &str) -> String {
+    let name = Path::new(code).file_name().unwrap_or_default();
+    let scheme = if name.to_string_lossy().to_lowercase().contains("insiders") {
+        "vscode-insiders"
+    } else {
+        "vscode"
+    };
+    format!("{scheme}://openai.chatgpt/local/{id}")
+}
+
 fn open_with(folder: &str, log_dir: &Path, w: &Where, wait: std::time::Duration) -> CodeRun {
+    run_with("-n", folder, log_dir, w, wait)
+}
+
+fn run_with(
+    flag: &str,
+    folder: &str,
+    log_dir: &Path,
+    w: &Where,
+    wait: std::time::Duration,
+) -> CodeRun {
     let fail = |outcome, why: String| {
         let _ = chatq_core::log::add_log_line(
             log_dir,
@@ -269,13 +312,13 @@ fn open_with(folder: &str, log_dir: &Path, w: &Where, wait: std::time::Duration)
         );
     };
     let comspec = std::env::var("ComSpec").unwrap_or_default();
-    let Some(l) = code_launch(&code, folder, cfg!(windows), &comspec) else {
+    let Some(l) = launch_with(&code, flag, folder, cfg!(windows), &comspec) else {
         return fail(
             CodeOutcome::CodeFailed,
             format!("cannot hand {folder} to {code}"),
         );
     };
-    let mut child = match start(&l, folder) {
+    let mut child = match start(&l, flag, folder) {
         Ok(c) => c,
         Err(e) => return fail(CodeOutcome::CodeFailed, format!("code: {e} - {code}")),
     };
@@ -315,7 +358,7 @@ fn open_with(folder: &str, log_dir: &Path, w: &Where, wait: std::time::Duration)
 /// The child: no window, no standard handles, and none of VS Code's own
 /// variables (which would speak for a process that is not theirs). Off
 /// Windows `code` is started itself, which keeps the build whole.
-fn start(l: &Launch, folder: &str) -> std::io::Result<std::process::Child> {
+fn start(l: &Launch, flag: &str, folder: &str) -> std::io::Result<std::process::Child> {
     use std::process::{Command, Stdio};
     let mut c = Command::new(&l.exe);
     #[cfg(windows)]
@@ -325,9 +368,9 @@ fn start(l: &Launch, folder: &str) -> std::io::Result<std::process::Child> {
         c.raw_arg(&l.args).creation_flags(0x0800_0000);
     }
     #[cfg(not(windows))]
-    c.args(["-n", folder]);
+    c.args([flag, folder]);
     #[cfg(windows)]
-    let _ = folder;
+    let _ = (flag, folder);
     c.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -380,6 +423,22 @@ mod tests {
             ]
         );
         assert!(exes_of(&[], image).is_empty());
+    }
+
+    #[test]
+    fn a_codex_threads_link_is_handed_over_as_one_url() {
+        let id = "aaaaaaaa-0000-4000-8000-000000000001";
+        let link = codex_link(r"C:\VS Code\bin\code.cmd", id);
+        assert_eq!(link, format!("vscode://openai.chatgpt/local/{id}"));
+        let l = launch_with(r"C:\VS Code\bin\code.cmd", "--open-url", &link, true, "").unwrap();
+        assert_eq!(l.exe, "cmd.exe");
+        assert_eq!(
+            l.args,
+            format!("/d /s /v:off /c \"\"C:\\VS Code\\bin\\code.cmd\" --open-url \"{link}\"\"")
+        );
+        // Insiders answers its own scheme
+        let bin = Path::new("bin").join("code-insiders.cmd");
+        assert!(codex_link(&bin.to_string_lossy(), id).starts_with("vscode-insiders://"));
     }
 
     /// A scratch folder beside the test binary, under the target dir

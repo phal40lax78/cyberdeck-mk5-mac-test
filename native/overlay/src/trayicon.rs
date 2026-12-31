@@ -385,10 +385,15 @@ pub fn row_menu(row: &Value) -> Vec<Item> {
     let open = item(
         "row-open",
         "Open",
-        if model::row_terminal_pids(row).is_empty() {
-            "Open the chat in VS Code"
-        } else {
+        if !model::row_terminal_pids(row).is_empty() {
             model::TERMINAL_OPEN_TIP
+        } else if let (Some(tip), "") = (
+            model::other_open_tip(row),
+            model::row_watch_job(row).as_str(),
+        ) {
+            tip
+        } else {
+            "Open the chat in VS Code"
         },
         &format!("open {key}"),
     );
@@ -411,23 +416,18 @@ pub fn row_menu(row: &Value) -> Vec<Item> {
         &format!("archive {key}"),
     );
     items.push(if job {
-        off(archive, "A job is not archived - only a Claude chat")
-    } else if model::eq(&model::s(row, "provider"), "copilotcli") {
-        off(archive, model::copilot_delete_tip(row))
-    } else if !model::eq(&model::s(row, "provider"), "claude") {
-        off(archive, "Only a Claude chat is archived")
+        off(archive, "A job is not archived - only a chat")
     } else if !has_sid {
-        off(
-            archive,
-            "Only a Claude chat is archived - this one has no session",
-        )
-    } else if !model::row_deletable(row) {
+        off(archive, "Only a chat is archived - this one has no session")
+    } else if model::row_archivable(row) {
+        archive
+    } else if let Some(first) = model::close_first(row) {
+        off(archive, &first)
+    } else {
         off(
             archive,
             "In use - not archived while it works, waits on you or runs in a terminal",
         )
-    } else {
-        archive
     });
     items
 }
@@ -1516,12 +1516,18 @@ mod tests {
             "cwd": "C:/w", "unread": true })
     }
 
-    /// Another provider's chat: opened where a terminal runs it, and not
-    /// where VS Code has it with no watch tab.
+    /// Another provider's chat: opened where it is, unless nothing says
+    /// where that is.
     #[test]
-    fn the_row_menu_opens_another_providers_chat_only_in_a_terminal() {
+    fn the_row_menu_opens_another_providers_chat_where_it_is() {
         let mut row = chat("s:7", "idle");
         row["provider"] = json!("codex");
+        let open = &row_menu(&row)[2];
+        assert_eq!(
+            (open.grayed, open.tip.as_str()),
+            (false, model::CODEX_OPEN_TIP)
+        );
+        row["cwd"] = json!("");
         let open = &row_menu(&row)[2];
         assert_eq!(
             (open.grayed, open.tip.as_str()),
@@ -1537,7 +1543,10 @@ mod tests {
         row["provider"] = json!("copilotcli");
         row["where"] = json!("vscode");
         row["pids"] = json!([]);
-        assert_eq!(row_menu(&row)[4].tip, model::VSCODE_DELETE_TIP);
+        assert_eq!(
+            row_menu(&row)[4].tip,
+            "VS Code has the chat open. Close it, and then it is under Recent."
+        );
     }
 
     /// The items in their order, each verb carrying the row's key: Mark
@@ -1671,20 +1680,35 @@ mod tests {
                 [false, false, true, false],
             ),
             (
-                "not claude",
+                // Codex archives a chat it has open; the others do not
+                "codex",
                 with(&|r| r["provider"] = json!("codex")),
-                [false, false, true, true],
+                [false, false, false, false],
+            ),
+            (
+                "antigravity",
+                with(&|r| r["provider"] = json!("antigravity")),
+                [false, false, false, true],
+            ),
+            (
+                // it goes on in a console, which is Windows' own
+                "copilot, closed",
+                with(&|r| {
+                    r["provider"] = json!("copilotcli");
+                    r["kind"] = json!("recent");
+                }),
+                [true, false, !cfg!(windows), false],
             ),
             (
                 // a Codex chat's ended job: Open brings its watch tab
-                // forward, and nothing of it is archived
+                // forward
                 "codex watch tab",
                 with(&|r| {
                     r["provider"] = json!("codex");
                     r["watchJob"] = json!("wd1");
                     r["tab"] = json!(true);
                 }),
-                [false, false, false, true],
+                [false, false, false, false],
             ),
         ];
         for (what, row, grey) in cases {
@@ -1710,7 +1734,7 @@ mod tests {
         // chat without one
         let job = row_menu(&with(&|r| r["kind"] = json!("job")));
         assert_eq!(job[1].tip, "A job is not snoozed - only a chat");
-        assert_eq!(job[4].tip, "A job is not archived - only a Claude chat");
+        assert_eq!(job[4].tip, "A job is not archived - only a chat");
         let bare = row_menu(&with(&|r| r["sessionId"] = json!("")));
         assert!(
             bare[1].tip.ends_with("this one has no session"),
@@ -1722,8 +1746,6 @@ mod tests {
             "{}",
             bare[4].tip
         );
-        let other = row_menu(&with(&|r| r["provider"] = json!("codex")));
-        assert_eq!(other[4].tip, "Only a Claude chat is archived");
     }
 
     /// The Snoozed submenu is absent with none snoozed; with some it holds

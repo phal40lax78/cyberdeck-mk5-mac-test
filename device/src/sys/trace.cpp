@@ -1,12 +1,11 @@
 #include "trace.h"
 
-#if CHATQ_DEV
-
 #include <esp_freertos_hooks.h>
 #include <esp_task_wdt.h>
 #include <stdarg.h>
 
 #include "../link/mem.h"
+#include "../m0/ui.h"
 
 namespace trace {
 
@@ -18,6 +17,7 @@ constexpr uint32_t kSlowUs = 45000;
 constexpr uint32_t kTellUs = 3000;  // a stage shorter than this is not named
 constexpr int kStages = 24;
 
+bool g_on = false;  // begun; ends with USB debugging
 char (*g_lines)[kLine] = nullptr;
 uint32_t g_head = 0;
 portMUX_TYPE g_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -51,17 +51,25 @@ void IRAM_ATTR onTick() {
   }
 }
 
-}  // namespace
-
 void begin() {
-  g_lines = static_cast<char(*)[kLine]>(cqlink::psAlloc(kLines * kLine));
+  if (!g_lines) g_lines = static_cast<char(*)[kLine]>(cqlink::psAlloc(kLines * kLine));
+  if (!g_lines) return;
   g_loop = xTaskGetCurrentTaskHandle();
   for (int core = 0; core < 2; core++) esp_register_freertos_tick_hook_for_cpu(onTick, core);
+  g_stages = 0;
   g_at = g_began = micros();
+  g_on = true;
 }
 
+void end() {
+  for (int core = 0; core < 2; core++) esp_deregister_freertos_tick_hook_for_cpu(onTick, core);
+  g_on = false;
+}
+
+}  // namespace
+
 void note(const char* fmt, ...) {
-  if (!g_lines) return;
+  if (!g_on) return;
   char text[kLine];
   const int n = snprintf(text, sizeof(text), "%lu ", static_cast<unsigned long>(millis()));
   va_list args;
@@ -75,6 +83,7 @@ void note(const char* fmt, ...) {
 }
 
 void mark(const char* stage) {
+  if (!g_on) return;
   const uint32_t now = micros(), us = now - g_at;
   g_at = now;
   for (int i = 0; i < g_stages; i++) {
@@ -86,6 +95,8 @@ void mark(const char* stage) {
 }
 
 void pass() {
+  if (ui::debugging() != g_on) return g_on ? end() : begin();
+  if (!g_on) return;
   const uint32_t all = micros() - g_began;
   g_passes++;
   if (all >= kSlowUs) {
@@ -127,5 +138,3 @@ void print() {
 }
 
 }  // namespace trace
-
-#endif

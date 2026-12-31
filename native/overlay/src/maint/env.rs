@@ -25,7 +25,8 @@ pub struct Env {
     pub extensions: PathBuf,
     /// `CODEX_HOME`, else `<home>\.codex`
     pub codex: PathBuf,
-    /// `<GEMINI_CLI_HOME>\.gemini`, else `<home>\.gemini`: Antigravity's
+    /// `<home>\.gemini`: Antigravity's, which does not follow Gemini CLI's
+    /// `GEMINI_CLI_HOME` (docs/antigravity-spec.md "Home")
     pub gemini: PathBuf,
     /// `COPILOT_HOME`, else `<home>\.copilot`
     pub copilot: PathBuf,
@@ -61,10 +62,7 @@ impl Env {
             codex: var("CODEX_HOME")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| home.join(".codex")),
-            gemini: var("GEMINI_CLI_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| home.clone())
-                .join(".gemini"),
+            gemini: home.join(".gemini"),
             copilot: var("COPILOT_HOME")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| home.join(".copilot")),
@@ -299,7 +297,7 @@ mod tests {
     }
 
     #[test]
-    fn env_follows_the_two_override_variables_and_ignores_empty_ones() {
+    fn env_follows_the_override_variables_and_ignores_empty_ones() {
         let e = Env::from_vars(
             &vars(&[
                 ("USERPROFILE", r"C:\Users\me"),
@@ -314,7 +312,8 @@ mod tests {
         .unwrap();
         assert_eq!(e.claude, PathBuf::from(r"E:\cc"));
         assert_eq!(e.codex, PathBuf::from(r"E:\cx"));
-        assert_eq!(e.gemini, PathBuf::from(r"E:\g\.gemini"));
+        // Antigravity does not follow it
+        assert_eq!(e.gemini, PathBuf::from(r"C:\Users\me\.gemini"));
         assert_eq!(e.copilot, PathBuf::from(r"E:\cp"));
         assert_eq!(e.vscode_user, PathBuf::from(r"E:\Roam\Code\User"));
         // the extensions folder is under the home whatever else is set

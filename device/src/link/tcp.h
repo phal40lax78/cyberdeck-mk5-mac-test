@@ -27,6 +27,8 @@ struct View {
   int32_t tz;                       // minutes east
   uint32_t forgets;                 // `bye` `forgotten` heard
   int32_t rest;                     // minutes, from `cfg`; 10 before one, 0 is never
+  bool mute;                        // the PC's alerts are muted, from the last `cfg`
+  bool speech;                      // the PC can say this skin's lines, from this session's `cfg`
   char skin[33];                    // the pack to wear, from the last `cfg`, "" before one
   bool hasLook;                     // a `cfg` of any session has brought the PC's theme
   Look look;
@@ -68,6 +70,9 @@ bool menu(Talk& out);
 // Queue a `said` or a `talk`; they go in the order queued. False with no
 // session or a full queue. `what` is a literal; `n` and `row` below 0 are left out.
 bool said(int64_t id, const char* how);
+// The same for a `speak`: the PC is to say the line it has on. What it makes
+// goes to sound::speech().
+bool speak(int64_t id);
 bool talk(const char* what, int64_t n = -1, int row = -1);
 // Queue a sealed answer (spec 8.5). Its `n`, or 0 with no session or one still
 // waiting to go. One not sent when the session ends is dropped.
@@ -84,7 +89,7 @@ bool act(const char* verb, const char* key, const char* arg);
 void changed();
 // The choice of WiFi, Bluetooth or both was saved (store::Num::Carrier): go by it.
 void carrier();
-// The dev build's `wifi 0`: as with no network set, until `wifi 1` or a restart.
+// `wifi 0` over the cable: as with no network set, until `wifi 1` or a restart.
 void noWifi(bool on);
 // A new WiFi from a phone (sys/hotspot.h): while on, there is no link. Off, the
 // settings are read again.

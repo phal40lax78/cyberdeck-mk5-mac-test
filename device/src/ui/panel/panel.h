@@ -37,9 +37,7 @@ void wear(const cqlink::Look& look);       // the PC's: all of the glass is draw
 void wearSaved();                          // the last one, or the dark theme
 uint32_t blend(uint32_t a, uint32_t b, float k);  // from a to b
 int lightness(uint32_t rgb);               // 0 to 255
-#if CHATQ_DEV
 void sampleLook(int which);                // 1 dark, 2 light, 3 high contrast; 0 the PC's again
-#endif
 
 // ---- shapes.cpp: on a flat layer, clipped to l->_clip_area like pen.h's
 // A box with round corners, filled; and its outline, `w` wide about the edge given, dashed when `dash` is not 0.

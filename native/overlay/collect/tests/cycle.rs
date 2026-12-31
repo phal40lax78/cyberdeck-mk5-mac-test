@@ -836,7 +836,26 @@ fn usage_reads_the_cache_and_takes_powershells_live_figure() {
     let mut ctx = Ctx::default();
     let s = run(&mut ctx, &fx, &ps).snap;
     let h = &s["header"];
-    assert_eq!(h["usage"], ps["header"]["usage"], "{}", h["usage"]);
+    // the level is this collector's own: PowerShell has none
+    let mut usage = h["usage"].clone();
+    let levels: Vec<Value> = usage
+        .as_array_mut()
+        .expect("usage")
+        .iter_mut()
+        .map(|u| u["level"].take())
+        .collect();
+    assert_eq!(
+        levels,
+        [
+            json!({ "n": 1, "five": 1_792_476_000_000_i64, "week": 1_792_800_000_000_i64 }),
+            json!({ "n": 1, "five": null, "week": null }),
+        ]
+    );
+    let mut theirs = ps["header"]["usage"].clone();
+    for u in theirs.as_array_mut().expect("usage") {
+        u["level"] = Value::Null;
+    }
+    assert_eq!(usage, theirs);
     assert_eq!(h["usageText"], ps["header"]["usageText"]);
     assert_eq!(h["error"], Value::Null);
     let got: Vec<String> = diff(&ps, &s, MASKS)
@@ -853,7 +872,7 @@ fn usage_reads_the_cache_and_takes_powershells_live_figure() {
     let s = run(&mut Ctx::default(), &fx, &off).snap;
     assert_eq!(s["header"]["usage"][0]["why"], Value::Null);
     assert_eq!(s["header"]["usage"][0]["status"], "cached 11:53");
-    assert_eq!(s["header"]["usage"][1], ps["header"]["usage"][1]);
+    assert_eq!(s["header"]["usage"][1], h["usage"][1]);
 
     // a held Keychain goes through where it is held, else no key at all
     assert_eq!(h.get("keychainHeld"), None);

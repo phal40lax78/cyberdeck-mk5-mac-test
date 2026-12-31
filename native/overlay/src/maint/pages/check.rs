@@ -20,11 +20,10 @@ use serde_json::Value;
 use super::{Effect, Event, Job, Kind, Row, Tag, Tone, list, n, plural, s};
 use crate::maint::setup::privacy;
 
-/// The line under the heading.
-pub const LINE: &str = "What Chat Manager keeps as you chose it on this PC, as it is now. Apply writes the rows that differ; a tick only changes what you chose, never the PC.";
-/// The head of a plan, which the window brings on view when it comes.
-const PLAN: &str = "chk-plan";
-/// What an Apply did, and the line over the table.
+/// The tooltip of the line over the table.
+pub const LINE: &str =
+    "Apply writes the rows that differ. A tick only changes what you chose, never the PC.";
+/// What an Apply did, and the line over the table, which says a plan's count.
 const DONE: &str = "chk-done";
 const SAYS: &str = "chk-says";
 /// What the plan says of UAC.
@@ -152,7 +151,7 @@ impl Check {
         self.error = None;
         self.planning = true;
         self.asking = Some(ids.clone());
-        *status = "Looking at what Apply would do...".into();
+        *status = "Looking...".into();
         vec![Effect::Job(Job::ApplyPlan(ids))]
     }
 
@@ -238,9 +237,7 @@ impl Check {
 
     /// The row that says what the last plan or Apply came to.
     pub fn look(&self) -> Option<&'static str> {
-        if self.plan.is_some() {
-            Some(PLAN)
-        } else if self.error.is_some() {
+        if self.plan.is_some() || self.error.is_some() {
             Some(SAYS)
         } else {
             self.result.as_ref().map(|_| DONE)
@@ -253,17 +250,25 @@ impl Check {
     pub fn rows(&self, writing: bool, chosen: &BTreeSet<String>) -> Vec<Row> {
         let again = !writing && !self.checking;
         let todo = self.applicable();
-        let mut r = vec![Row::dim(LINE).with_act("chk-again", "refresh", "Check again", again)];
-        let says = match (&self.error, self.checked) {
-            (Some(e), _) => Row::text(e).tone(Tone::Error),
-            (None, false) => Row::dim("Looking..."),
-            (None, true) => match todo.len() {
-                0 => Row::text("Everything checked is as you chose it.").tone(Tone::Ok),
-                1 => Row::text("1 row differs from what you chose.").tone(Tone::Warn),
-                k => Row::text(&format!("{k} rows differ from what you chose.")).tone(Tone::Warn),
+        let says = match (&self.error, &self.plan, self.checked) {
+            (Some(e), _, _) => Row::text(e).tone(Tone::Error),
+            (None, Some(p), _) => match n(&p.plan, "writes") as usize {
+                0 => Row::text("Nothing to write.").tone(Tone::Warn),
+                k => Row::text(&format!("{} to write.", plural(k, "row", "rows"))).tone(Tone::Ok),
+            },
+            (None, None, false) => Row::dim("Looking..."),
+            (None, None, true) => match todo.len() {
+                0 => Row::text("All as you chose.").tone(Tone::Ok),
+                1 => Row::text("1 row differs.").tone(Tone::Warn),
+                k => Row::text(&format!("{k} rows differ.")).tone(Tone::Warn),
             },
         };
-        r.push(says.id(SAYS));
+        let says = says.id(SAYS).tip(LINE);
+        let mut r = vec![says.with_act("chk-again", "refresh", "Check again", again)];
+        // said before the click that asks for it
+        if (self.plan.as_ref()).is_some_and(|p| p.plan["asksWindows"].as_bool() == Some(true)) {
+            r.push(Row::text(UAC_LINE).tone(Tone::Warn));
+        }
         r.push(Row::gap());
         r.push(Row {
             value: "Now".into(),
@@ -286,14 +291,11 @@ impl Check {
         }
         // the footer's button: Apply plans, then runs the plan that is shown
         match &self.plan {
-            Some(p) => r.extend(plan_rows(p, writing)),
+            Some(p) => r.push(run_row(p, writing)),
             None => {
                 let on = !todo.is_empty() && !writing && !self.planning;
                 r.push(Row::writer("chk-apply", "Apply...", on).main());
             }
-        }
-        if self.planning && self.plan.is_none() {
-            r.push(Row::dim("Looking..."));
         }
         if let Some(done) = &self.result {
             r.extend(result_rows(done));
@@ -322,62 +324,44 @@ fn cells(id: &str, words: &str, read: Option<&Value>, on: bool) -> Row {
     }
 }
 
-/// The plan of an Apply: what each row would do, UAC when it is asked, and
-/// the button that runs this plan.
-fn plan_rows(p: &ApplyPlan, writing: bool) -> Vec<Row> {
-    let writes = n(&p.plan, "writes") as usize;
-    let mut r = vec![Row::gap(), Row::head("What Apply would do").id(PLAN)];
+/// The button that runs the plan shown. The table says what changes, now and
+/// wanted; its tooltip, the old copies that are moved away.
+fn run_row(p: &ApplyPlan, writing: bool) -> Row {
+    let mut tip = Vec::new();
     for i in list(&p.plan, "rows") {
-        let does = match s(i, "action") {
-            "write" => "write",
-            _ => "nothing to do",
-        };
-        let mut row = Row::text(&format!("{}  {does}", s(i, "text"))).detail(&format!(
-            "now: {}  wanted: {}",
-            s(i, "now"),
-            s(i, "wanted")
-        ));
-        if does != "write" {
-            row = row.tone(Tone::Dim);
-        }
-        r.push(row);
         let files = list(i, "files").len();
         if files > 0 {
-            r.push(Row::dim(&format!(
-                "{} moved into data\\backups, nothing is deleted.",
+            tip.push(format!(
+                "{}: {} moved into data\\backups, nothing is deleted.",
+                s(i, "text"),
                 plural(files, "old copy", "old copies")
-            )));
+            ));
         }
     }
-    if p.plan["asksWindows"].as_bool().unwrap_or(false) {
-        r.push(Row::text(UAC_LINE).tone(Tone::Warn));
-    }
-    r.push(
-        Row::text(&format!("{} to write.", plural(writes, "row", "rows"))).tone(if writes > 0 {
-            Tone::Ok
-        } else {
-            Tone::Warn
-        }),
-    );
-    r.push(
-        Row::writer("chk-run", "Apply", writes > 0 && !writing)
-            .main()
-            .with_act("chk-cancel", "close", "Cancel", true),
-    );
-    r
+    Row::writer("chk-run", "Apply", n(&p.plan, "writes") > 0 && !writing)
+        .main()
+        .tip(&tip.join("\n"))
+        .with_act("chk-cancel", "close", "Cancel", true)
 }
 
 fn result_rows(done: &Value) -> Vec<Row> {
-    let outcome = s(done, "outcome");
-    let mut r = vec![
-        Row::gap(),
-        Row::head(match outcome {
-            "applied" => "Applied",
-            "partly" => "Applied, partly",
-            _ => "Not applied",
-        })
-        .id(DONE),
-    ];
+    let backup = s(done, "backup");
+    let kept = if backup.is_empty() {
+        String::new()
+    } else {
+        format!("The old values are kept in {backup}.")
+    };
+    let head = match s(done, "outcome") {
+        // the table, read again, shows each
+        "applied" if list(done, "failed").is_empty() => {
+            let said = Row::text("Applied.").tone(Tone::Ok);
+            return vec![Row::gap(), said.tip(&kept).id(DONE)];
+        }
+        "applied" => "Applied",
+        "partly" => "Applied, partly",
+        _ => "Not applied",
+    };
+    let mut r = vec![Row::gap(), Row::head(head).tip(&kept).id(DONE)];
     for i in list(done, "items") {
         let id = s(i, "id");
         if i["ok"].as_bool().unwrap_or(false) {
@@ -391,10 +375,6 @@ fn result_rows(done: &Value) -> Vec<Row> {
         if s(f, "id") == "backup.json" {
             r.push(Row::text(&format!("{}: {}", s(f, "id"), s(f, "why"))).tone(Tone::Error));
         }
-    }
-    let backup = s(done, "backup");
-    if !backup.is_empty() {
-        r.push(Row::dim(&format!("The old values are kept in {backup}.")));
     }
     r
 }

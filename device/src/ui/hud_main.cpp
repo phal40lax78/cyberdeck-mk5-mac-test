@@ -58,6 +58,7 @@ struct Meter {
   uint32_t rushAt;       // 0: it stands
   int64_t to;          // epoch ms, 0: no reset ahead
   uint32_t levelAt;
+  int level;
 };
 Meter g_meter[cqlink::kProviders] = {};
 
@@ -202,7 +203,10 @@ void pip(lv_layer_t* l, float r1, float r0, float d, float w, uint32_t rgb, uint
   pen::poly(l, dot, 4, kTile, o / 2);
 }
 
-// ---- the badge of the large gauge, with the level up that a reset is
+// ---- a gauge's badge, with the level up that a reset is
+
+// the small gauge's against the large one's, and how far along the rim it reaches
+constexpr float kBadgeSmall = 0.75f, kBadgeDeg = 11;
 
 // The badge `t` ms into its level up, bars::level_at number for number: its scale, how
 // strong its letters, its chevron and the flood are, and how far the chevron has risen.
@@ -250,20 +254,21 @@ uint32_t between(uint32_t a, uint32_t b, float k) {
   return out;
 }
 
-void badge(lv_layer_t* l, float r, float deg, const char* letters, uint32_t levelAt, uint8_t o, pen::Pt at) {
+// `z` its size, 1 the large gauge's
+void badge(lv_layer_t* l, float r, float deg, float z, const char* letters, uint32_t levelAt, uint8_t o, pen::Pt at) {
   const pen::Pt c = pen::at(r, deg, at);
   const float sn = sinf(deg * kD), cs = cosf(deg * kD);
   const Level v = levelNow(levelAt ? g.ms - levelAt : kLevelMs);
   auto turn = [&](float x, float y) -> pen::Pt {
-    x *= v.scale * 1.1f, y *= v.scale * 1.6f;  // the bend leaves 0.7 of what lies across the rim
+    x *= v.scale * z * 1.1f, y *= v.scale * z * 1.6f;  // the bend leaves 0.7 of what lies across the rim
     return {c.x + x * cs - y * sn, c.y + x * sn + y * cs};
   };
   const pen::Pt box[5] = {turn(-20, -20), turn(20, -20), turn(20, 20), turn(-10, 20), turn(-20, 10)};
   pen::poly(l, box, 5, kTile, o);
-  pen::loop(l, box, 5, 2.4f, kRam, o);
+  pen::loop(l, box, 5, 2.4f * z, kRam, o);
   if (v.flood > 0) {
     pen::poly(l, box, 5, pen::kCyan, o * v.flood);
-    pen::loop(l, box, 5, 2.4f, pen::kCyan, o * v.flood);
+    pen::loop(l, box, 5, 2.4f * z, pen::kCyan, o * v.flood);
   }
   if (v.up > 0) {  // 0.42 of the badge wide, 0.26 high, 0.15 thick
     const float my = (1 - v.rise) * 12;
@@ -273,7 +278,7 @@ void badge(lv_layer_t* l, float r, float deg, const char* letters, uint32_t leve
     pen::poly(l, a, 4, rgb, o * v.up);
     pen::poly(l, b, 4, rgb, o * v.up);
   }
-  pen::around(l, letters, &font_big, r - 10, deg, between(kRam, kTile, v.flood), Al::Mid, o * v.letters, at);
+  pen::around(l, letters, z > 0.9f ? &font_big : &font_l, r - 10 * z, deg, between(kRam, kTile, v.flood), Al::Mid, o * v.letters, at);
 }
 
 // the red mark beyond the badge, as bars::decor in native/overlay/src/bars.rs has
@@ -359,6 +364,20 @@ void gauge(lv_layer_t* l, int p, float turn, float k, uint8_t o, bool next = fal
     }
   }
   auto midOf = [&](int i) { return i && !each ? (r[4] + r[5]) / 2 : (r[2] + r[3]) / 2 - i * pitch; };
+  // the level; the provider's letters from a PC that sends none
+  char name[24], mark[4];
+  providerName(u, name, sizeof(name));
+  const bool codex = !strcmp(u.provider, "codex"), copilot = !strcmp(u.provider, "copilot");
+  const bool agy = !strcmp(u.provider, "antigravity");
+  if (u.level) snprintf(mark, sizeof(mark), "%d", u.level);
+  else snprintf(mark, sizeof(mark), "%c%c", name[0], codex ? 'X' : copilot ? 'P' : agy ? 'G' : name[1]);
+  const float mid = (r[2] + r[5]) / 2, z = pen::mix(kBadgeSmall, 1, k);
+  if (next && turn < 0) {  // the one after has its end here, not its badge
+    const pen::Pt c = pen::at(mid, ue + 7);
+    pen::text(l, mark, &font_l, c.x, c.y + 7.5f, kRam, Al::Mid, o);
+    return;
+  }
+  badge(l, mid, us - 25 * z / mid / kD, z, mark, w.levelAt, o, at);
   char text[24];
   if (k < 0.5f) {  // what is left, in per cent, past the end of each and level with it
     for (int i = 0; i < 3; i++) {
@@ -369,18 +388,6 @@ void gauge(lv_layer_t* l, int p, float turn, float k, uint8_t o, bool next = fal
     return;
   }
 
-  char name[24];
-  providerName(u, name, sizeof(name));
-  const bool codex = !strcmp(u.provider, "codex"), copilot = !strcmp(u.provider, "copilot");
-  const bool agy = !strcmp(u.provider, "antigravity");
-  const char two[3] = {name[0], codex ? 'X' : copilot ? 'P' : agy ? 'G' : name[1], 0};
-  const float mid = (r[2] + r[5]) / 2;
-  if (next && turn < 0) {  // the one after has its end here, not its badge
-    const pen::Pt c = pen::at(mid, ue + 7);
-    pen::text(l, two, &font_l, c.x, c.y + 7.5f, kRam, Al::Mid, o);
-    return;
-  }
-  if (large) badge(l, mid, us - 25 / mid / kD, two, w.levelAt, o, at);
   if (large && !next) aim(l, mid - 5, us - 66 / mid / kD, o, at);
 
   if (next) return;
@@ -636,8 +643,75 @@ void saidDraw(lv_layer_t* l) {
 constexpr float kLogFoot = 368;
 const lv_area_t kLogArea = {62, 312, 330, 378};
 
-// it gives way to what else stands along the foot
-bool logSeen() { return logOn() && !g_sayFrom && !lineOn() && !bannerOn() && !transferOn() && !*linkLost(); }
+// the log and the call give way to what else stands along the foot
+bool footFree() { return !g_sayFrom && !lineOn() && !bannerOn() && !transferOn() && !*linkLost(); }
+bool logSeen() { return logOn() && footFree(); }
+
+// ---- whose the small gauge is
+
+// As the game shows a voice call under the health bar: the red digits, the phone, the
+// name, its voice.
+// It stands before the gauge's badge and reads along the rim toward it.
+constexpr float kCallRad = 186;  // the name's feet
+const lv_area_t kCallArea = {16, 270, 225, 446};
+
+// it stands where the log's lines begin
+bool callSeen() { return snap().usageCount && !logOn() && footFree(); }
+
+// two bent lines about (x, y), one `step` past the other, open toward `to`
+template <typename On>
+void waves(lv_layer_t* l, On on, float x, float y, float to, float r, float step, float w, uint32_t rgb, uint8_t o) {
+  for (int i = 0; i < 2; i++, r += step) {
+    auto p = [&](int k) { return on(x + r * sinf((to + k * 24) * kD), y - r * cosf((to + k * 24) * kD)); };
+    for (int k = -2; k < 2; k++) pen::line(l, p(k), p(k + 1), w, rgb, o);
+  }
+}
+
+void call(lv_layer_t* l, uint8_t o = 255) {
+  if (!o || !callSeen() || !pen::touches(l, kCallArea)) return;
+  const cqlink::Usage& u = snap().usage[usageOrder(0)];
+  const uint32_t ink = u.old ? pen::kFaint : pen::kCyan, red = u.old ? pen::kFaint : kHp;
+  constexpr float kPx = 1 / kCallRad / kD;  // a pixel along the rim, in degrees
+  auto frame = [](float deg) {
+    const pen::Pt c = pen::at(kCallRad + 6, deg);
+    const float sn = sinf(deg * kD), cs = cosf(deg * kD);
+    return [=](float x, float y) -> pen::Pt {
+      y *= 1.6f;  // the bend leaves 0.65 of what lies across the rim there
+      return {c.x + x * cs - y * sn, c.y + x * sn + y * cs};
+    };
+  };
+  auto box = [&](auto on, float x0, float y0, float x1, float y1, uint32_t rgb) {
+    const pen::Pt p[4] = {on(x0, y0), on(x1, y0), on(x1, y1), on(x0, y1)};
+    pen::poly(l, p, 4, rgb, o);
+  };
+
+  float deg = kUs - kBadgeDeg - 3 - 10 * kPx;
+  const auto voice = frame(deg);
+  box(voice, -1, -1, 1, 1, ink);
+  waves(l, voice, 0, 0, 90, 4.2f, 3.6f, 1.6f, ink, o);
+
+  char name[24];
+  providerName(u, name, sizeof(name));
+  deg -= 4 * kPx;
+  pen::around(l, name, &font_s, kCallRad, deg, ink, Al::Right, o);
+
+  deg -= (pen::width(&font_s, name) + 15) * kPx;
+  const auto phone = frame(deg);
+  const pen::Pt body[4] = {phone(-5, -9.5f), phone(5, -9.5f), phone(5, 9.5f), phone(-5, 9.5f)};
+  pen::loop(l, body, 4, 1.6f, red, o);
+  box(phone, -5, 1.5f, 5, 9.5f, red);  // under the screen, with the keys cut out
+  for (int i = 0; i < 9; i++) {
+    const float x = (i % 3 - 1) * 2.8f, y = 3.5f + i / 3 * 2.2f;
+    box(phone, x - 0.8f, y - 0.5f, x + 0.8f, y + 0.5f, kTile);
+  }
+  waves(l, phone, 4, -9.5f, 45, 3.6f, 3, 1.3f, red, o);
+
+  // CALL_MICRO in the PC's native/overlay/src/hud.rs; over the phone there, before it here
+  static const char* const kMicro[] = {"4646191", "4150185", "0001364", "3361213"};
+  for (int i = 0; i < 4; i++) {
+    pen::around(l, kMicro[i], &font_nums, kCallRad + 14 - i * 7.5f, deg - 10 * kPx, red, Al::Right, o);
+  }
+}
 
 // ---- with no PC
 
@@ -661,10 +735,10 @@ void away(lv_layer_t* l) {
 
 // ---- what is on show, so that only a change is drawn
 
-const lv_area_t kGaugeArea = {0, 20, 182, 290};
+const lv_area_t kGaugeArea = {0, 20, 182, 340};  // its badge grown, too
 const lv_area_t kChatsArea = {230, 0, 465, 465};
 
-uint32_t g_drawn[cqlink::kRows], g_gauge, g_alerts, g_link;
+uint32_t g_drawn[cqlink::kRows], g_gauge, g_call, g_alerts, g_link;
 float g_rolled = -99;
 bool g_open = false;
 
@@ -677,6 +751,8 @@ uint32_t barsLook(const cqlink::Usage& u, const Meter& w) {
   return h;
 }
 
+bool levelling(const Meter& w) { return w.levelAt && g.ms - w.levelAt < kLevelMs; }
+
 uint32_t gaugeLook() {
   uint32_t h = snap().usageCount;
   if (!h) return 0;
@@ -685,7 +761,8 @@ uint32_t gaugeLook() {
   h = mixIn(mixIn(mixIn(h, p), pctOf(u, 0)), pctOf(u, 1) + u.windowCount * 256);
   h = mixIn(h, barsLook(u, g_meter[p]));
   h = mixIn(h, static_cast<uint32_t>(expShare(u) * 200));
-  return mixIn(h, falling(u, g_meter[p]) ? g.ms / 33 : 0);
+  h = mixIn(h, u.level);
+  return mixIn(h, falling(u, g_meter[p]) || levelling(g_meter[p]) ? g.ms / 33 : 0);
 }
 
 }  // namespace
@@ -820,6 +897,10 @@ static void levels() {
       logLine(windowVerb(u), name);
     }
     w.to = to;
+    // with no 5h window the line counts to the week's end, and the level goes up by itself
+    const bool five = !strcmp(u.provider, "claude") || !strcmp(u.provider, "codex") || (!quotas(u) && partOf(u, 0));
+    if (!five && w.level && u.level > w.level && g.anim) w.levelAt = max<uint32_t>(g.ms, 1);
+    w.level = u.level;
     // its yellow goes on from what is on the screen, a change still playing too (bars::rushes)
     const float rush = rushOf(u);
     if (rush == w.rush) continue;
@@ -854,6 +935,7 @@ void mainSnap() {
     w.rush = w.rushFrom = rushOf(u);  // a gauge coming in plays none
     strlcpy(w.provider, u.provider, sizeof(w.provider));
     memcpy(w.pct, pct, sizeof(pct));
+    w.level = u.level;
     w.to = u.expReset > g.m.utcMs ? u.expReset : 0;
     for (const Meter& o : was) {
       if (!*o.provider || strcmp(o.provider, u.provider)) continue;
@@ -871,6 +953,7 @@ void mainSnap() {
 }
 
 void mainTick() {
+  usbTick();
   const bool open = g.page == Page::Titles;
   if (open != g_open) {
     g_open = open;
@@ -928,6 +1011,16 @@ void mainTick() {
     g_gauge = h;
     glass::dirty(glass::Base, kGaugeArea);
   }
+  h = 0;
+  if (callSeen()) {
+    const cqlink::Usage& u = snap().usage[usageOrder(0)];
+    h = mixIn(kit::idOf(u.provider), 1 + u.old);
+  }
+  if (h != g_call) {
+    g_call = h;
+    glass::dirty(glass::Base, kCallArea);
+    if (g.page == Page::Chats) glass::dirty(glass::Over, kCallArea);
+  }
   kit::Alert all[kit::kAlertMost];
   h = kit::alerts(snap(), cards(), all);
   for (int i = static_cast<int>(h) - 1; i >= 0; i--) h = mixIn(h, all[i].id);
@@ -983,7 +1076,9 @@ void mainTick() {
 }
 
 void drawMain(lv_layer_t* l) {
+  usbDraw(l);
   if (snap().usageCount && pen::touches(l, kGaugeArea)) gauge(l, usageOrder(0), 0, false, 255);
+  call(l);
   boxes(l);
   if (!bannerOn() && !transferOn()) tracker(l);
   away(l);
@@ -1001,6 +1096,7 @@ void drawTitles(lv_layer_t* l) {
 
 void drawChats(lv_layer_t* l) {
   if (snap().usageCount && pen::touches(l, kGaugeArea)) gauge(l, usageOrder(0), 0, 0, 255);
+  call(l);
   boxes(l);
   tracker(l);
 }
@@ -1010,6 +1106,7 @@ void drawChats(lv_layer_t* l) {
 void drawUsage(lv_layer_t* l) {
   tracker(l);
   const float k = g.open;
+  if (k < 0.5f) call(l, 255 * (1 - 2 * k));  // the grown one has its badge there
   if (g.usage < 0.01f) boxes(l, pen::mix(kPast, 27, k));  // the grown gauge's numbers reach further
   if (!snap().usageCount) pen::text(l, "NO USAGE YET", &font_m, 60, 180, pen::kFaint);
   const lv_area_t whole = l->_clip_area;
@@ -1039,7 +1136,7 @@ void usageTick() {
     h = mixIn(mixIn(mixIn(mixIn(h, pctOf(u, 0)), pctOf(u, 1)), u.old), barsLook(u, w));
     h = mixIn(h, static_cast<uint32_t>(expShare(u) * 200));
     h = mixIn(h, falling(u, w) ? g.ms / 33 : 0);
-    h = mixIn(h, w.levelAt && g.ms - w.levelAt < kLevelMs ? g.ms / 33 : 0);
+    h = mixIn(mixIn(h, u.level), levelling(w) ? g.ms / 33 : 0);
   }
   h = mixIn(h, static_cast<uint32_t>(g.m.utcMs / 60000));
   h = mixIn(h, static_cast<uint32_t>(lroundf(g.usage * 1000)));

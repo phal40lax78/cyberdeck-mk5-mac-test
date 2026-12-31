@@ -190,7 +190,7 @@ impl History {
             })),
             "hist-backup" if !writing => {
                 self.note = None;
-                *status = "Backing up your chats...".into();
+                *status = "Backing up...".into();
                 job(Job::BackupRun)
             }
             "hist-open" => {
@@ -248,7 +248,7 @@ impl History {
         self.error = None;
         self.planning = true;
         self.asking = Some(opts.clone());
-        *status = "Looking at what the restore would do...".into();
+        *status = "Looking...".into();
         vec![Effect::Job(Job::RestorePlan(opts))]
     }
 
@@ -432,22 +432,16 @@ impl History {
         }
 
         r.push(Row::gap());
-        // the how-to is behind the heading's mark, its first sentence shown
+        // where the chats this list has not are, behind the heading's mark
         r.push(
-            Row::head("Archived chats")
+            Row::head("Chats in the backup")
                 .icon("info")
                 .icon_tip(ARCHIVED_LINE),
         );
-        let first = ARCHIVED_LINE.split_inclusive(". ").next();
-        r.push(Row::dim(first.unwrap_or(ARCHIVED_LINE).trim_end()));
-        r.push(Row::gap());
-        r.push(Row::head("Chats in the backup"));
         match (&self.list_error, self.listed) {
             (Some(e), _) => r.push(Row::text(e).tone(Tone::Error)),
             (None, false) => r.push(Row::dim("Looking...")),
-            (None, true) if self.chats.is_empty() => {
-                r.push(Row::dim("None yet: Back up now makes the first pass."))
-            }
+            (None, true) if self.chats.is_empty() => r.push(Row::dim("None yet.")),
             _ => {}
         }
         for c in self.chats.iter().take(CAP) {
@@ -459,10 +453,7 @@ impl History {
             r.push(row);
         }
         if self.chats.len() > CAP {
-            r.push(Row::dim(&format!(
-                "and {} more; Restore all takes every chat.",
-                self.chats.len() - CAP
-            )));
+            r.push(Row::dim(&format!("and {} more", self.chats.len() - CAP)));
         }
         if !self.chats.is_empty() {
             r.push(Row::button(
@@ -470,9 +461,6 @@ impl History {
                 "Restore all...",
                 !writing && !self.planning,
             ));
-        }
-        if self.planning && self.plan.is_none() {
-            r.push(Row::dim("Looking..."));
         }
         if let Some(p) = &self.plan {
             r.extend(plan_rows(p, writing));
@@ -489,27 +477,25 @@ impl History {
             return vec![Row::dim("No pass yet.")];
         };
         let when = when_words(s(l, "at"));
-        let mut r = Vec::new();
-        match s(l, "outcome") {
+        let mut last = match s(l, "outcome") {
             "partly" => {
-                r.push(Row::text(&format!("Last pass: {when}, partly backed up.")).tone(Tone::Warn))
+                Row::text(&format!("Last pass: {when}, partly backed up.")).tone(Tone::Warn)
             }
-            _ => r.push(
-                Row::text(&format!(
-                    "Last pass: {when}, {} copied ({}).",
-                    plural(n(l, "copied") as usize, "file", "files"),
-                    size_words(n(l, "bytes"))
-                ))
-                .tone(Tone::Ok),
-            ),
-        }
+            _ => Row::text(&format!(
+                "Last pass: {when}, {} copied ({}).",
+                plural(n(l, "copied") as usize, "file", "files"),
+                size_words(n(l, "bytes"))
+            ))
+            .tone(Tone::Ok),
+        };
         let to = s(l, "dir");
         if !to.is_empty() && segments(to) != segments(&self.dir) {
-            r.push(Row::dim(&format!(
+            // a pass to another folder: the colour warns, the tooltip says it
+            last = last.tone(Tone::Warn).tip(&format!(
                 "That pass went to {to}; the next one fills this folder whole."
-            )));
+            ));
         }
-        r
+        vec![last]
     }
 }
 

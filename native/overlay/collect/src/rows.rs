@@ -81,6 +81,26 @@ fn some_text(s: &Option<String>) -> Option<&str> {
     s.as_deref().filter(|t| !t.is_empty())
 }
 
+/// An idle row with background work out reads as working: the words for it,
+/// the counts, and since when. True where it did.
+pub(crate) fn background_on(r: &mut Row, bg: &BgInfo) -> bool {
+    if !ieq(&text(r.get("status")), "idle") || bg.count <= 0 {
+        return false;
+    }
+    r.insert("status".into(), "busy".into());
+    r.insert("chat".into(), "busy".into());
+    r.insert("rank".into(), 1.into());
+    r.insert("detail".into(), background_words(bg).into());
+    if let Some(bs) = bg.since.filter(|&b| b != 0) {
+        r.insert("since".into(), bs.into());
+    }
+    r.insert(
+        "background".into(),
+        json!({ "count": bg.count, "workflows": bg.workflows, "agents": bg.agents, "shells": bg.shells }),
+    );
+    true
+}
+
 /// The rows. `age_now` is the instant the stateText ages are told from: the
 /// wall clock as they are made, not the pass's `now`.
 pub fn rows(i: &RowsIn, age_now: Instant, env: &Env) -> Vec<Row> {
@@ -280,23 +300,9 @@ pub fn rows(i: &RowsIn, age_now: Instant, env: &Env) -> Vec<Row> {
     // background work out on an idle chat
     for &ix in by_sid.values() {
         let r = &mut rows[ix];
-        let Some(bg) = i.background.get(&text(r.get("sessionId"))) else {
-            continue;
-        };
-        if !ieq(&text(r.get("status")), "idle") || bg.count <= 0 {
-            continue;
+        if let Some(bg) = i.background.get(&text(r.get("sessionId"))) {
+            background_on(r, bg);
         }
-        r.insert("status".into(), "busy".into());
-        r.insert("chat".into(), "busy".into());
-        r.insert("rank".into(), 1.into());
-        r.insert("detail".into(), background_words(bg).into());
-        if let Some(bs) = bg.since.filter(|&b| b != 0) {
-            r.insert("since".into(), bs.into());
-        }
-        r.insert(
-            "background".into(),
-            json!({ "count": bg.count, "workflows": bg.workflows, "agents": bg.agents, "shells": bg.shells }),
-        );
     }
 
     // which chats a job takes, and which auto-continue rides on

@@ -5,6 +5,8 @@
 
 #include <lvgl.h>
 
+#include "../sys/voice.h"
+
 namespace skin {
 namespace player {
 
@@ -18,6 +20,8 @@ void wear(const char* id);
 // Once a loop while the image's screen is on show. True: a pack is worn and its
 // character is drawn. False: nothing to show, the caller draws the plain face.
 bool tick(const char* mood);
+// The worn pack's; not `on` with none worn too.
+voice::Shape voice();
 
 }  // namespace player
 }  // namespace skin

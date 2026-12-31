@@ -1,6 +1,7 @@
 //! The panel's delete and archive, done by the host itself: the `delete` and
 //! `archive` verbs, with the chat's removal, its archive, its leftovers and
-//! the tabs to close under them. The answer, `{done, say, request}`, is
+//! the tabs to close under them. A Claude chat's are here ([by_id]); another
+//! AI's are the shell's ([other]). The answer, `{done, say, request}`, is
 //! [Acted]: the host says it again as it does a step's ([crate::host::act]).
 //!
 //! This deletes files, so every path it removes or moves is held to the
@@ -50,6 +51,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant as Mono};
 use store::{Reload, there};
+use take::Ai;
 
 /// Where a delete or an archive reads and writes: the Claude home and the
 /// data folder's files, as the PowerShell names them.
@@ -79,6 +81,8 @@ pub struct RemoveEnv {
     pub close_wait: Duration,
     /// how often it looks
     pub close_poll: Duration,
+    /// the other AIs' folders and programs: none until [RemoveEnv::beside]
+    pub places: take::Places,
 }
 
 impl RemoveEnv {
@@ -106,7 +110,18 @@ impl RemoveEnv {
             close_ack_dir: data.join("close-ack"),
             close_wait: Duration::from_secs(4),
             close_poll: Duration::from_millis(250),
+            places: take::Places::default(),
         }
+    }
+
+    /// With the other AIs' homes as `env` has them, and their programs looked
+    /// for now.
+    pub fn beside(mut self, env: &Env) -> RemoveEnv {
+        self.env.codex_home = env.codex_home.clone();
+        self.env.copilot_home = env.copilot_home.clone();
+        self.env.user_home = env.user_home.clone();
+        self.places = take::Places::of(env);
+        self
     }
 }
 
@@ -284,9 +299,9 @@ fn print_live(mine: &[&Entry]) -> bool {
 
 /// Whether the panel may delete a row: not a session at
 /// work or waiting on you, nor one a terminal or a queued prompt holds, nor
-/// a chat of another provider (chatrm deletes a Claude chat's files only,
-/// as the panel's row_deletable turns it away); a row with no provider is
-/// the oracle's and is not turned away.
+/// an open chat of another AI, whose program has it open wherever it runs
+/// and cannot be asked to let it go; a row with no provider is the oracle's
+/// and is not turned away.
 pub fn deletable(row: Option<&Value>) -> bool {
     let f = |k: &str| text(get(row, k));
     // a VS Code task is no chat: its own Delete is another verb
@@ -300,6 +315,14 @@ pub fn deletable(row: Option<&Value>) -> bool {
     (provider.is_empty() || ieq(&provider, "claude"))
         && !(ieq(&status, "busy") || ieq(&status, "waiting"))
         && !(ieq(&wh, "terminal") || ieq(&wh, "run"))
+}
+
+/// Whether the panel may archive a row: what it may delete, and an idle
+/// Codex chat, which Codex archives while it has it open.
+pub fn archivable(row: Option<&Value>) -> bool {
+    let f = |k: &str| text(get(row, k));
+    let idle = !(ieq(&f("status"), "busy") || ieq(&f("status"), "waiting"));
+    deletable(row) || (ieq(&f("kind"), "session") && ieq(&f("provider"), "codex") && idle)
 }
 
 /// A said event: the delete's answer, its `id` and
@@ -399,44 +422,85 @@ pub fn answer(
             false,
         );
     }
-    if !deletable(row) {
+    let provider = text(get(row, "provider"));
+    let ai = if provider.is_empty() {
+        Ai::Claude
+    } else if let Some(ai) = Ai::parse(&provider) {
+        ai
+    } else {
         return acted(
             false,
             false,
-            &format!(
-                "{none} - not while the chat works or waits on you, or while a terminal or a queued prompt has it open."
-            ),
+            &format!("{none} - that is a chat of an AI this version does not know."),
             false,
         );
+    };
+    if !(if archive {
+        archivable(row)
+    } else {
+        deletable(row)
+    }) {
+        let why = match holder(row) {
+            Some(by) => format!("{none} - {}", close_first(by)),
+            None => format!(
+                "{none} - not while the chat works or waits on you, or while a terminal or a queued prompt has it open."
+            ),
+        };
+        return acted(false, false, &why, false);
     }
     let mut cx = Cx {
         env,
         seams,
         procs: None,
     };
-    if !archive
-        && ieq(&text(get(row, "kind")), "job")
-        && find_transcript_in(cx.home(), &text(get(row, "cwd")), &sid, env.env.fl).is_none()
-    {
+    let (cwd, title) = (text(get(row, "cwd")), text(get(row, "title")));
+    let find = || {
+        if ai == Ai::Claude {
+            find_transcript_in(&env.env.claude_home, &cwd, &sid, env.env.fl)
+        } else {
+            take::locate(env, ai, &sid)
+        }
+    };
+    if !archive && ieq(&text(get(row, "kind")), "job") && find().is_none() {
         // a job row whose chat is gone: its bin removes the job, not the chat
         // again (the delete that went through left it behind)
-        if let Some(say) = remove_parked_job(&cx, key, &text(get(row, "title"))) {
+        if let Some(say) = remove_parked_job(&cx, key, &title) {
             log(format!("delete: job {key} removed"));
             return acted(true, false, &say, false);
         }
     }
-    let live = cx.live()?;
-    // a queued or running prompt keeps its chat
-    let jobs = job_paths(env).map(|paths| chatact::Jobs::new(env, seams, paths, &sid, archive));
-    let (done, say, warn) = by_id(
-        &mut cx,
-        &sid,
-        &text(get(row, "cwd")),
-        &text(get(row, "title")),
-        &live,
-        archive,
-        jobs.as_ref().map(|j| j as &dyn Gate),
-    )?;
+    let (done, say, warn) = if ai == Ai::Claude {
+        let live = cx.live()?;
+        // a queued or running prompt keeps its chat
+        let jobs = job_paths(env).map(|paths| chatact::Jobs::new(env, seams, paths, &sid, archive));
+        by_id(
+            &mut cx,
+            &sid,
+            &cwd,
+            &title,
+            &live,
+            archive,
+            jobs.as_ref().map(|j| j as &dyn Gate),
+        )?
+    } else {
+        let title = format_title(&title, 40);
+        match find() {
+            Some(path) => {
+                let chat = take::Chat {
+                    ai,
+                    id: &sid,
+                    path: &path,
+                    title: &title,
+                };
+                other(&mut cx, &chat, &cwd, archive)
+            }
+            None => (
+                false,
+                format!("\"{title}\" is not on disk any more."),
+                false,
+            ),
+        }
+    };
     if done && !archive {
         drop_parked_jobs(&cx, &sid);
     }
@@ -450,6 +514,91 @@ pub fn answer(
     // a delete is said on the panel alone, no Windows balloon; an archive
     // keeps its balloon
     acted(done, warn, &say, archive)
+}
+
+/// What has the open chat of a row open, so that it is not deleted there.
+/// None for a Claude chat, which the panel can delete open.
+pub fn holder(row: Option<&Value>) -> Option<&'static str> {
+    let f = |k: &str| text(get(row, k));
+    let ai = Ai::parse(&f("provider")).filter(|ai| *ai != Ai::Claude)?;
+    let pids = get(row, "pids").and_then(Value::as_array);
+    if truthy(get(row, "tab")) && pids.is_none_or(Vec::is_empty) {
+        return Some("a watch tab");
+    }
+    Some(match ai {
+        Ai::Codex => "Codex",
+        Ai::Antigravity => "Antigravity",
+        Ai::CopilotCli if ieq(&f("where"), "vscode") => "VS Code",
+        Ai::CopilotCli => "Copilot CLI",
+        Ai::Gemini => "Gemini CLI",
+        Ai::Copilot | Ai::Claude => "VS Code",
+    })
+}
+
+/// What to do about a chat that `by` ([holder]) has open.
+pub fn close_first(by: &str) -> String {
+    format!("{by} has the chat open. Close it, and then it is under Recent.")
+}
+
+/// The delete or the archive of a chat of another AI than Claude, by the
+/// shell's own ([shell]), a queued prompt keeping it as it does there: done,
+/// what to say, and whether that is a warning.
+fn other(cx: &mut Cx, chat: &take::Chat, cwd: &str, archive: bool) -> (bool, String, bool) {
+    let group = cwd.trim_end_matches(['\\', '/']);
+    let group = group.rsplit(['\\', '/']).next().unwrap_or(group);
+    let done = if archive {
+        shell::archive(cx.env, cx.seams, chat, group, false)
+    } else {
+        shell::delete(cx.env, cx.seams, chat, false, true)
+    };
+    if !done.taken.gone {
+        return (false, done.taken.why.unwrap_or_default(), false);
+    }
+    // no list of VS Code's shows an Antigravity chat
+    if chat.ai != Ai::Antigravity {
+        ask_reload(cx, archive, cwd, chat.title, false, Vec::new());
+    }
+    let did = if archive { "Archived" } else { "Deleted" };
+    let part = if done.taken.partly { " in part" } else { "" };
+    let mut say = format!("{did} \"{}\"{part}.", chat.title);
+    for n in &done.taken.notes {
+        say.push_str(&format!(" Left behind: {n}."));
+    }
+    (true, say, done.taken.partly || !done.taken.notes.is_empty())
+}
+
+/// The request to reload the window, whose list of chats is cached, while VS
+/// Code runs.
+fn ask_reload(
+    cx: &mut Cx,
+    archive: bool,
+    cwd: &str,
+    title: &str,
+    busy: bool,
+    close_tabs: Vec<Value>,
+) {
+    let code = cx
+        .procs()
+        .is_some_and(|l| l.iter().any(|p| p.name.eq_ignore_ascii_case("Code")));
+    if !code {
+        return;
+    }
+    let r = Reload {
+        kind: if archive { "archived" } else { "deleted" },
+        cwd,
+        title,
+        busy,
+        close_tabs,
+    };
+    let e = &cx.env;
+    store::write_reload(
+        &e.reload_path,
+        &e.signal_lock,
+        &r,
+        cx.now(),
+        e.env.zone,
+        e.env.fl,
+    );
 }
 
 /// The jobs folder's [chatq_core::paths::Paths]: the data folder is the
@@ -624,7 +773,7 @@ fn go(
         left = ask_when_none(cx, &tabs, &id, &rec_title, true)?;
         match save_archive(cx, &file, &id, &rec_title, &group, live, !tabs.is_empty()) {
             archive::Saved::Yes => {}
-            archive::Saved::No => {
+            archive::Saved::No | archive::Saved::Part => {
                 release();
                 return kept(format!(
                     "{t} could not be archived - another process holds it, or it is archived already."
@@ -654,32 +803,12 @@ fn go(
             }
         }
     }
-    let code = cx
-        .procs()
-        .is_some_and(|l| l.iter().any(|p| p.name.eq_ignore_ascii_case("Code")));
-    if code {
-        // The live list has no cwd of its own, so the PowerShell compares
-        // each entry's '' with the row's folder: busy is true only for a
-        // row with none, while another chat works
-        let key = cwd.trim_end_matches(['\\', '/']);
-        let busy = key.is_empty() && live.iter().any(|e| !ieq(&e.session_id, sid) && works(e));
-        let r = Reload {
-            kind: if archive { "archived" } else { "deleted" },
-            cwd,
-            title: &rec_title,
-            busy,
-            close_tabs: tabs,
-        };
-        let e = &cx.env;
-        store::write_reload(
-            &e.reload_path,
-            &e.signal_lock,
-            &r,
-            cx.now(),
-            e.env.zone,
-            e.env.fl,
-        );
-    }
+    // The live list has no cwd of its own, so the PowerShell compares
+    // each entry's '' with the row's folder: busy is true only for a
+    // row with none, while another chat works
+    let key = cwd.trim_end_matches(['\\', '/']);
+    let busy = key.is_empty() && live.iter().any(|e| !ieq(&e.session_id, sid) && works(e));
+    ask_reload(cx, archive, cwd, &rec_title, busy, tabs);
     let did = if archive { "Archived" } else { "Deleted" };
     let mut say = if left.is_empty() {
         format!("{did} {t}.")

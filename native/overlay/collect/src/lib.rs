@@ -54,6 +54,7 @@ pub mod rows;
 pub mod words;
 
 pub mod recent;
+pub mod recent_ai;
 
 pub mod actions;
 pub mod actions_feed;
@@ -97,6 +98,7 @@ pub mod watch;
 pub mod chip;
 pub mod code;
 pub mod judge;
+pub mod openother;
 pub mod request;
 pub mod resume;
 pub mod unlisted;

@@ -55,13 +55,15 @@ fn words(own: Option<&Value>) -> (String, [String; 2]) {
 }
 
 impl App {
-    /// The slot's sound (sound::Player::play). None while the overlay is
+    /// The slot's sound (sound::Player::play), the worn pack's where it has
+    /// one. None while the overlay is
     /// hidden or the question is up, and it is not made up for later. The
     /// first one heard has the question asked.
     pub(super) fn sound(&mut self, slot: Slot) {
         if !self.shown || self.sounds_until(ui::epoch_ms()).is_some() {
             return;
         }
+        self.sounds.wear(self.anim.skin().dir.as_deref());
         if self.sounds.play(slot) && self.keep == Keep::Quiet {
             self.keep = Keep::Due;
         }

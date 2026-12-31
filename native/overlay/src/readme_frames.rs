@@ -410,7 +410,6 @@ fn character() -> Picture {
         label: String::new(),
         status: false,
         text: "Round once at the total, or keep the line rounding?".into(),
-        mark: None,
         warn: false,
         picker: Some(&picker),
         timer: None,

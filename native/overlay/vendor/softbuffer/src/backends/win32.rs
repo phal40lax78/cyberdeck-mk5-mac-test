@@ -306,6 +306,15 @@ impl<D: HasDisplayHandle, W: HasWindowHandle> BufferInterface for BufferImpl<'_,
     }
 
     fn age(&self) -> u8 {
+        // chatq patch: a part of the window Windows wants painted (a new
+        // region uncovered it, say) does not hold the last picture, so the
+        // buffer's age says nothing of it: 0 has the caller paint all. A
+        // redraw winit asks for (RDW_INTERNALPAINT) leaves no such part.
+        let uncovered =
+            unsafe { Gdi::GetUpdateRect(self.0.window.0, ptr::null_mut(), 0) } != 0;
+        if uncovered {
+            return 0;
+        }
         match self.0.buffer.as_ref() {
             Some(buffer) if buffer.presented => 1,
             _ => 0,

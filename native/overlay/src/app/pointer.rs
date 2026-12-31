@@ -718,6 +718,11 @@ impl App {
     /// anew, which makes room for the row or takes it back. Nothing while a
     /// drag or the menu holds the pointer.
     pub(super) fn quest_new_check(&mut self, at: Option<(i32, i32)>) {
+        // on its way to the card the pointer only crosses the list: a row
+        // coming or going would move it under the pointer
+        if at.is_some_and(|at| self.chip.aims(self.card_rect(), at, self.ms()).is_some()) {
+            return;
+        }
         let on = at.filter(|_| {
             self.hud_shown && self.visible[QUESTS] && self.drag.is_none() && self.popup.is_none()
         });
@@ -958,6 +963,11 @@ impl App {
         self.entries_where(|_| true)
     }
 
+    /// The card's window while it shows.
+    fn card_rect(&self) -> Option<Rect> {
+        self.visible[CARD].then(|| self.win_rect(CARD))
+    }
+
     /// The rows under `at` alone, in the same order: what the chip's
     /// check looks for, without copying every row's data each poll.
     fn entries_at(&self, at: (i32, i32)) -> Vec<chip::Entry> {
@@ -1122,6 +1132,7 @@ impl App {
             on_chip,
             part,
             on_card,
+            card: self.card_rect(),
             blocked: self.swipe_open.is_some()
                 || self.pull_open.is_some()
                 || self.pull_end.is_some()
@@ -2803,9 +2814,9 @@ impl App {
     fn in_use_said(&self, key: &str) -> SaidSlot {
         let row = self.row_of(key);
         let title = model::format_title(&row.map(|r| model::s(r, "title")).unwrap_or_default(), 40);
-        // another provider's chat is refused for what it is, not for use
-        // (model::row_deletable): chatrm deletes a Claude chat's files only
-        let provider = row.map(|r| model::s(r, "provider")).unwrap_or_default();
+        // another provider's open chat is refused for what has it open, idle
+        // or not (model::row_deletable)
+        let first = row.and_then(model::close_first);
         let (text, word) = if row.is_some_and(|r| model::t(r, "stopping")) {
             (format!("'{title}' is being stopped already"), "STOPPING")
         } else if row.is_some_and(model::row_task) {
@@ -2814,27 +2825,14 @@ impl App {
                 format!("'{title}': its VS Code window has not answered yet"),
                 "WAIT",
             )
-        } else if provider.is_empty() || eq(&provider, "claude") {
+        } else if let Some(first) = first {
+            (format!("'{title}': {first}"), "IN USE")
+        } else {
             (
                 format!(
                     "'{title}' is in use - not deleted while it works, waits on you or runs in a terminal"
                 ),
                 "IN USE",
-            )
-        } else if eq(&provider, "copilotcli") && row.is_some_and(model::copilot_in_vscode) {
-            (
-                format!("'{title}': delete it in VS Code, where it is open"),
-                "IN VS CODE",
-            )
-        } else if eq(&provider, "copilotcli") {
-            (
-                format!("'{title}': delete it in Copilot CLI with /session delete"),
-                "IN CLI",
-            )
-        } else {
-            (
-                format!("'{title}' is not a Claude chat - only a Claude chat is deleted here"),
-                "CLAUDE ONLY",
             )
         };
         SaidSlot {
@@ -2884,7 +2882,7 @@ impl App {
             "task-clear" => self.task_ask(&key, "clear"),
             "task-read" => self.task_ask(&key, "read"),
             "task-queue" => self.task_queue(&key),
-            "row-archive" if self.row_refused(&key) => {
+            "row-archive" if !self.row_of(&key).is_some_and(model::row_archivable) => {
                 selflog::line("ui: archive refused: in use or gone");
             }
             _ => self.send_away(&key, verb),
@@ -5461,7 +5459,7 @@ mod tests {
         a.drive_line("bin-click");
         assert!(sent(&a).is_empty() && a.swipe_open.is_some());
         assert!(a.said.as_ref().is_some_and(|x| x.said.kind == "inuse"));
-        // an idle Codex chat's: refused for what it is, not as in use
+        // an idle Codex chat's names what has it open
         let mut a = swipe_app("swipe-locked-codex");
         Rc::make_mut(&mut a.snap)["rows"][1] = row(ROWS[1], "idle", "vscode");
         Rc::make_mut(&mut a.snap)["rows"][1]["provider"] = serde_json::json!("codex");
@@ -5469,15 +5467,15 @@ mod tests {
         open_row(&mut a, ROWS[1], far);
         a.drive_line("bin-click");
         assert!(sent(&a).is_empty() && has_row(&a, ROWS[1]));
-        let said = &a.said.as_ref().expect("CLAUDE ONLY said").said;
+        let said = &a.said.as_ref().expect("IN USE said").said;
         assert_eq!(
             (said.word.as_str(), said.text.as_str()),
             (
-                "CLAUDE ONLY",
-                "'Codex job' is not a Claude chat - only a Claude chat is deleted here"
+                "IN USE",
+                "'Codex job': Codex has the chat open. Close it, and then it is under Recent."
             )
         );
-        // a VS Code Copilot chat's says where it is deleted
+        // a VS Code Copilot chat's too
         let mut a = swipe_app("swipe-locked-copilot");
         Rc::make_mut(&mut a.snap)["rows"][1] = row(ROWS[1], "idle", "vscode");
         Rc::make_mut(&mut a.snap)["rows"][1]["provider"] = serde_json::json!("copilotcli");
@@ -5485,12 +5483,12 @@ mod tests {
         open_row(&mut a, ROWS[1], far);
         a.drive_line("bin-click");
         assert!(sent(&a).is_empty() && has_row(&a, ROWS[1]));
-        let said = &a.said.as_ref().expect("IN VS CODE said").said;
+        let said = &a.said.as_ref().expect("IN USE said").said;
         assert_eq!(
             (said.word.as_str(), said.text.as_str()),
             (
-                "IN VS CODE",
-                "'Copilot job': delete it in VS Code, where it is open"
+                "IN USE",
+                "'Copilot job': VS Code has the chat open. Close it, and then it is under Recent."
             )
         );
         // a deletable one says nothing of the kind
@@ -6623,6 +6621,7 @@ mod tests {
             on_chip: false,
             part: "",
             on_card: false,
+            card: None,
             blocked: false,
             collapsed: false,
             delay: 400.0,
@@ -6980,6 +6979,7 @@ mod tests {
             on_chip: false,
             part: "",
             on_card: false,
+            card: None,
             blocked: false,
             collapsed: false,
             delay: 400.0,
@@ -7554,7 +7554,7 @@ mod tests {
         assert_eq!(sent(&a), if read_ok { vec![want] } else { vec![] });
         assert_eq!(heard(&mut a), [if read_ok { "press" } else { "refused" }]);
         hold_key(&mut a, "key:delete");
-        assert_eq!(heard(&mut a), ["press", "complete"]);
+        assert_eq!(heard(&mut a), ["press", "deleted", "complete"]);
         assert!(sent(&a).contains(&format!("delete {}", ROWS[0])));
         assert!(
             a.banner
@@ -7963,6 +7963,7 @@ mod tests {
             on_chip: false,
             part: "",
             on_card: false,
+            card: None,
             blocked: false,
             collapsed: false,
             delay: 400.0,

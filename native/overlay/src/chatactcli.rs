@@ -1,12 +1,14 @@
-// `--chat-act`: the phone board's archive and delete of one Claude chat, for
+// `--chat-act`: the phone board's archive and delete of one chat, for
 // chatqd, which cannot link the collector. No window; the answer goes to
 // `--out`:
 //
-//   --chat-act --format 1 --act delete|archive --data DIR --sid S --cwd C
+//   --chat-act --format 2 --provider claude|codex|antigravity|copilotcli
+//              --act delete|archive --data DIR --sid S --cwd C
 //              --title T --home H --transcript P [--at MS] [--len N]
 //              --out FILE
 //
-// `--format 1` comes first and the rest in any order. A flag's value is the
+// `--format 2` comes first and the rest in any order. `--home` is the Claude
+// home, whichever AI's the chat is. A flag's value is the
 // next argument whatever it looks like: a chat's title may start with "--".
 // The work and its checks are [remove::chatact] in the collector. The file
 // is `{"ok","say","why"}`: `say` for the phone, `why` a fixed reason for
@@ -20,10 +22,12 @@ use std::sync::Arc;
 
 use chatq_core::time::{Flavour, Instant, Zone};
 use chatq_overlay_collect::remove::chatact::{self, Ask};
+use chatq_overlay_collect::remove::take::Ai;
 use chatq_overlay_collect::remove::{RemoveEnv, RemoveSeams, binok, recycle};
+use chatq_overlay_collect::types::Env;
 use serde_json::json;
 
-const FORMAT: &str = "1";
+const FORMAT: &str = "2";
 const KEPT: i32 = 1;
 const OTHER_FORMAT: i32 = 3;
 const USAGE: i32 = 64;
@@ -35,6 +39,7 @@ pub fn wants(argv: &[OsString]) -> bool {
 
 #[derive(Debug)]
 struct Args {
+    ai: Ai,
     archive: bool,
     data: PathBuf,
     sid: String,
@@ -61,9 +66,11 @@ fn parse(argv: &[OsString]) -> Result<Args, i32> {
     }
     let (mut act, mut data, mut sid, mut cwd, mut title) = (None, None, None, None, None);
     let (mut home, mut transcript, mut at, mut len, mut out) = (None, None, None, None, None);
+    let mut provider = None;
     let mut it = rest.iter();
     while let Some(flag) = it.next() {
         let slot = match flag.to_str() {
+            Some("--provider") => &mut provider,
             Some("--act") => &mut act,
             Some("--data") => &mut data,
             Some("--sid") => &mut sid,
@@ -93,6 +100,7 @@ fn parse(argv: &[OsString]) -> Result<Args, i32> {
         "delete" => false,
         _ => return Err(USAGE),
     };
+    let ai = Ai::parse(&word(provider)?).ok_or(USAGE)?;
     let sid = word(sid)?;
     // it names files and folders
     if sid.is_empty()
@@ -107,6 +115,7 @@ fn parse(argv: &[OsString]) -> Result<Args, i32> {
         None => None,
     };
     Ok(Args {
+        ai,
         archive,
         data: path(data)?,
         sid,
@@ -120,9 +129,11 @@ fn parse(argv: &[OsString]) -> Result<Args, i32> {
     })
 }
 
-/// The run over `seams` and `bin`: the exit code.
+/// The run over `seams` and `bin`, the other AIs' homes `machine`'s: the exit
+/// code.
 fn run(
     argv: &[OsString],
+    machine: &Env,
     seams: &RemoveSeams,
     bin: Arc<dyn Fn(&Path) -> bool + Send + Sync>,
 ) -> i32 {
@@ -130,8 +141,12 @@ fn run(
         Ok(a) => a,
         Err(code) => return code,
     };
-    let env = RemoveEnv::new(&a.data, a.home, Flavour::Desktop, Zone::Local);
+    let mut env = RemoveEnv::new(&a.data, a.home, Flavour::Desktop, Zone::Local);
+    if a.ai != Ai::Claude {
+        env = env.beside(machine);
+    }
     let ask = Ask {
+        ai: a.ai,
         archive: a.archive,
         sid: &a.sid,
         cwd: &a.cwd,
@@ -154,7 +169,8 @@ pub fn main(argv: &[OsString]) -> i32 {
         bin: Arc::new(recycle::remove_kept),
         ..RemoveSeams::real()
     };
-    run(argv, &seams, Arc::new(binok::takes))
+    let machine = Env::real(Flavour::Desktop);
+    run(argv, &machine, &seams, Arc::new(binok::takes))
 }
 
 #[cfg(test)]

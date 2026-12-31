@@ -48,7 +48,10 @@ const EXPORT_ERROR: &str = "export-error";
 const IMPORT_DONE: &str = "import-done";
 const IMPORT_REFUSED: &str = "import-refused";
 /// The Export part's line above its button (spec 3.4.2).
-pub const ZIP_LINE: &str = "The zip holds your memory and, if ticked, your chats: whatever passed through their tools, secrets included. It is yours to carry; Chat Manager never uploads it.";
+pub const ZIP_LINE: &str = "The zip can hold secrets: your memory and, if ticked, your chats.";
+/// Its tooltip.
+pub const ZIP_TIP: &str =
+    "Whatever passed through a chat's tools is in it. Chat Manager never uploads it.";
 /// The Import part's trust line (spec 3.4.2).
 pub const TRUST_LINE: &str =
     "Import only a zip you made: its hooks, scripts, plugins and MCP servers run as you.";
@@ -808,7 +811,7 @@ impl State {
     fn replan_export(&mut self) -> Vec<Effect> {
         // a write that runs has the line, and this waits behind it
         if !self.writing {
-            self.status = "Looking at what the export would hold...".into();
+            self.status = "Looking...".into();
         }
         let opts = self.export_options(self.setup_dir.join(&self.name));
         vec![Effect::Job(Job::ExportPlan(opts))]
@@ -860,7 +863,7 @@ impl State {
         };
         self.import.planning = true;
         self.import.dirty = false;
-        self.status = "Reading the setup...".into();
+        self.status = "Reading...".into();
         vec![Effect::Job(Job::ImportPlan(opts))]
     }
 
@@ -938,7 +941,7 @@ impl State {
                     return Vec::new();
                 }
                 let (id, plan_id) = (u.id.clone(), s(&u.plan, "planId").to_string());
-                self.status = "Undoing the import...".into();
+                self.status = "Undoing...".into();
                 vec![self.job(Job::UndoRun { id, plan_id })]
             }
             "undo-cancel" => {
@@ -962,7 +965,7 @@ impl State {
     fn plan_undo(&mut self, name: String) -> Vec<Effect> {
         self.import.undo = None;
         self.import.undo_planning = true;
-        self.status = "Looking at what the undo would do...".into();
+        self.status = "Looking...".into();
         vec![Effect::Job(Job::UndoPlan(name))]
     }
 
@@ -1002,6 +1005,9 @@ impl State {
         }
         // a switch of Setup view: its plan only, never while a write runs
         if let Some(fx) = self.setup.tick(id, on, self.writing) {
+            if !fx.is_empty() {
+                self.status = "Looking...".into();
+            }
             return self.marked(fx);
         }
         if let Some(item) = check::Check::tick_item(id) {
@@ -1363,7 +1369,7 @@ impl State {
             r.push(Row::text(err).tone(Tone::Error).id(EXPORT_ERROR));
         }
         r.push(Row::gap());
-        r.push(Row::text(ZIP_LINE).tone(Tone::Warn));
+        r.push(Row::text(ZIP_LINE).tone(Tone::Warn).tip(ZIP_TIP));
         r.push(
             Row::writer(
                 "export-save",
@@ -1374,23 +1380,21 @@ impl State {
         );
         if let Some(done) = &e.result {
             let saved = format!("Saved {}", s(done, "zip"));
-            r.push(Row::text(&saved).tone(Tone::Ok).id(EXPORT_DONE));
-            r.push(Row::text(&format!(
+            let size = format!(
                 "{} files, {}",
                 n(done, "files"),
                 size_words(n(done, "bytes"))
-            )));
-            r.push(Row::text(&format!("SHA-256: {}", s(done, "sha256"))));
-            r.push(Row::dim(
-                "Compare it with the one Import shows on the other PC.",
-            ));
-            let out = list(done, "leftOut").len();
-            if out > 0 {
-                r.push(Row::dim(&format!(
-                    "{} left out of the zip.",
-                    plural(out, "file or folder was", "files and folders were")
-                )));
-            }
+            );
+            r.push(
+                Row::text(&saved)
+                    .tone(Tone::Ok)
+                    .id(EXPORT_DONE)
+                    .detail(&size),
+            );
+            r.push(
+                Row::text(&format!("SHA-256: {}", s(done, "sha256")))
+                    .tip("Compare it with the one Import shows on the other PC."),
+            );
         }
         r
     }
@@ -1398,28 +1402,24 @@ impl State {
     fn import_rows(&self) -> Vec<Row> {
         let i = &self.import;
         let mut r = vec![
-            Row::button("choose-zip", "Choose .zip...", !self.writing).with_act(
-                "choose-dir",
-                "folder",
-                "Choose folder...: a setup that is already extracted",
-                !self.writing,
-            ),
+            Row::button("choose-zip", "Choose .zip...", !self.writing)
+                .tip("The .zip you made on the other PC")
+                .with_act(
+                    "choose-dir",
+                    "folder",
+                    "Choose folder...: a setup that is already extracted",
+                    !self.writing,
+                ),
             Row::text(TRUST_LINE).tone(Tone::Warn),
         ];
         if let Some(e) = &i.map_error {
             r.push(Row::text(e).tone(Tone::Error));
         }
-        match &i.src {
-            Some(src) => r.push(Row::text(&format!("Source: {}", src.display()))),
-            None => r.push(Row::dim(
-                "Choose the .zip you made on the other PC, or the folder it was extracted to.",
-            )),
+        if let Some(src) = &i.src {
+            r.push(Row::text(&format!("Source: {}", src.display())));
         }
         if let Some(e) = &i.refused {
             r.push(Row::text(e).tone(Tone::Error).id(IMPORT_REFUSED));
-        }
-        if i.planning && i.plan.is_none() {
-            r.push(Row::dim("Reading the setup..."));
         }
         if let Some(p) = &i.plan {
             r.extend(self.plan_rows(p));
@@ -1433,11 +1433,9 @@ impl State {
         if let Some(u) = &i.undo {
             r.extend(self.undo_rows(u));
         }
-        r.push(Row::gap());
         let open = self.open.contains(EARLIER);
-        if i.earlier.is_empty() {
-            r.push(Row::dim("No earlier imports."));
-        } else {
+        if !i.earlier.is_empty() {
+            r.push(Row::gap());
             r.push(Row::fold(EARLIER, "Earlier imports", i.earlier.len(), open));
         }
         for e in i.earlier.iter().filter(|_| open) {
@@ -1456,9 +1454,9 @@ impl State {
     fn plan_rows(&self, p: &Value) -> Vec<Row> {
         let i = &self.import;
         let mut r = Vec::new();
-        match p.get("sha256").and_then(Value::as_str) {
-            Some(h) => r.push(Row::text(&format!("SHA-256: {h}"))),
-            None => r.push(Row::dim("A folder: it has no checksum.")),
+        // an extracted folder has none
+        if let Some(h) = p.get("sha256").and_then(Value::as_str) {
+            r.push(Row::text(&format!("SHA-256: {h}")));
         }
         let (words, ready) = state_line(list(p, "blockers"), "import");
         r.push(
@@ -1586,10 +1584,11 @@ impl State {
             r.push(Row::gap());
         }
         if !installs.choices.is_empty() {
-            r.push(installs.tip("Each one ticked is installed by the command beside it."));
-            if !s(p, "installersAsk").is_empty() {
-                r.push(Row::dim(s(p, "installersAsk")));
-            }
+            let tip = [
+                "Each one ticked is installed by the command beside it.",
+                s(p, "installersAsk"),
+            ];
+            r.push(installs.tip(tip.join("\n").trim_end()));
         }
         if !items.choices.is_empty() {
             r.push(items);
@@ -2135,7 +2134,7 @@ mod tests {
         assert!(all.contains("Source: "), "{all}");
         assert!(all.contains("Ready."), "{all}");
         // a folder has no checksum to compare
-        assert!(all.contains("A folder: it has no checksum."), "{all}");
+        assert!(!all.contains("SHA-256"), "{all}");
         // a tick per file group, each ticked, with its files counted
         let skills = row(&rows, "pick:claude/skills");
         assert!(skills.on && skills.text.contains("1 file"), "{skills:?}");
@@ -2236,26 +2235,19 @@ mod tests {
     }
 
     #[test]
-    fn the_import_page_says_above_the_tools_that_some_installers_ask_windows() {
+    fn the_import_pages_tools_say_in_their_tooltip_that_some_installers_ask_windows() {
         let (mut p, src) = real_plan("installers-ask", vec![]);
         p["installs"] = json!([{"id": "w:Git.Git", "kind": "winget", "what": "Git.Git",
             "command": "winget install -e --id Git.Git", "state": "unchecked", "pick": true}]);
         let (mut st, _) = state("installers-ask-state", &args(Page::Import, src.to_str()));
         st.start();
         st.on_event(&event(Tag::ImportPlan, p.clone()));
-        assert!(!has_text(
-            &st.rows(),
-            crate::maint::setup::plan::INSTALLERS_ASK
-        ));
-        p["installersAsk"] = json!(crate::maint::setup::plan::INSTALLERS_ASK);
+        let ask = crate::maint::setup::plan::INSTALLERS_ASK;
+        assert!(!row(&st.rows(), "installs").tip.contains(ask));
+        p["installersAsk"] = json!(ask);
         st.on_event(&event(Tag::ImportPlan, p));
         let rows = st.rows();
-        let at = |t: &str| rows.iter().position(|r| r.text == t).unwrap();
-        // the line is right under the checklist of the tools
-        assert_eq!(
-            rows.iter().position(|r| r.id == "installs").unwrap() + 1,
-            at(crate::maint::setup::plan::INSTALLERS_ASK)
-        );
+        assert!(row(&rows, "installs").tip.contains(ask));
         assert!(choice(&rows, "pick:w:Git.Git").unwrap().on);
     }
 
@@ -2328,7 +2320,7 @@ mod tests {
         assert!(st.press(REPLACED).is_empty());
         assert_eq!(replaces(&st), 0);
         // nothing imported here yet: a line and nothing to open
-        assert!(has_text(&st.rows(), "No earlier imports."));
+        assert!(!st.rows().iter().any(|r| r.text == "Earlier imports"));
         assert!(st.rows().iter().all(|r| r.id != EARLIER));
     }
 
@@ -2957,7 +2949,7 @@ mod tests {
         let rows = st.rows();
         let shown = rows.iter().filter(|r| r.text.starts_with("chat ")).count();
         assert_eq!(shown, history::CAP);
-        assert!(has_text(&rows, "and 5 more; Restore all takes every chat."));
+        assert!(has_text(&rows, "and 5 more"));
         match jobs(&st.press("restore-all")).as_slice() {
             [Job::RestorePlan(o)] => assert!(o.all && o.ids.is_empty()),
             other => panic!("{other:?}"),
@@ -3122,7 +3114,14 @@ mod tests {
         assert!(matches!(jobs(&fx).as_slice(), [Job::HistoryList]));
         assert!(st.history.chats.is_empty());
         // and the last pass, which went elsewhere, says so
-        assert!(has_text(&st.rows(), "That pass went to E:\\Backups\\chats"));
+        let rows = st.rows();
+        let last = rows.iter().find(|r| r.text.starts_with("Last pass:"));
+        let last = last.unwrap();
+        assert_eq!(last.tone, Tone::Warn);
+        assert!(
+            last.tip.starts_with(r"That pass went to E:\Backups\chats"),
+            "{last:?}"
+        );
         // the default folder is one press away, and a tick of the same
         // folder does not read the list again
         match jobs(&st.press("hist-default")).as_slice() {
@@ -3143,22 +3142,25 @@ mod tests {
 
     #[test]
     fn the_history_page_says_how_an_archived_chat_comes_back() {
-        // the list holds no archived chat; a row says where those are and
-        // how to bring one back (spec 6.5), and Open folder opens both
+        // the list holds no archived chat; its heading's mark says where those
+        // are and how to bring one back (spec 6.5), and Open folder opens both
         let (mut st, d) = state("hist-archived", &args(Page::History, None));
         st.history.sync_roots = Vec::new();
         let rows = st.rows();
-        // the whole how-to behind the heading's mark, its first sentence shown
-        let head = rows.iter().find(|r| r.text == "Archived chats").unwrap();
+        let head = rows.iter().find(|r| r.text == "Chats in the backup");
+        let head = head.unwrap();
         assert_eq!(
             (head.kind, head.icon, head.icon_tip),
             (Kind::Head, "info", history::ARCHIVED_LINE)
         );
-        for words in ["copy its folder into data\\archive", "chatrestore"] {
+        for words in [
+            "copy its folder into data\\archive",
+            "chatrestore",
+            "chatq\\archive folder, not in this list.",
+        ] {
             assert!(head.icon_tip.contains(words), "{words}");
             assert!(!has_text(&rows, words), "{words}");
         }
-        assert!(has_text(&rows, "chatq\\archive folder, not in this list."));
         // no data/archive yet: only the mirror is opened
         assert_eq!(st.press("hist-open").len(), 1);
         fs::create_dir_all(d.join("archive")).unwrap();
@@ -3286,11 +3288,12 @@ mod tests {
              "wanted": "the watcher puts it in place", "apply": false},
         ])));
         let rows = st.rows();
-        // the line of the page has the icon that reads again
-        assert_eq!(rows[0].text, check::LINE);
+        // the line over the table has the icon that reads again, and what the
+        // page does is its tooltip
+        assert_eq!(rows[0].tip, check::LINE);
         assert!(rows[0].acts[0].id == "chk-again" && rows[0].acts[0].enabled);
         // one row differs and Apply writes it; chatq-ask has no Apply
-        assert!(has_text(&rows, "1 row differs from what you chose."));
+        assert!(has_text(&rows, "1 row differs."));
         let apply = pick(&rows, "chk-apply").unwrap();
         assert!(apply.enabled && apply.write && apply.main, "{apply:?}");
         // the table: its head, a row for each item, then the others
@@ -3366,7 +3369,7 @@ mod tests {
         st.start();
         st.on_event(&checked(json!([privacy_row("location", "as chosen")])));
         let rows = st.rows();
-        assert!(has_text(&rows, "Everything checked is as you chose it."));
+        assert!(has_text(&rows, "All as you chose."));
         assert!(!pick(&rows, "chk-apply").unwrap().enabled);
         // a row that differs but has no Apply does not turn it on
         st.on_event(&checked(json!([{"id": "your-hooks", "text": "Your hooks",
@@ -3432,17 +3435,16 @@ mod tests {
         assert!(!st.writing);
         assert!(matches!(jobs(&fx).as_slice(), [Job::CheckRun]));
         let rows = st.rows();
-        assert!(has_text(&rows, "Applied"));
-        // a done item is its id after the done mark
-        let done = rows.iter().find(|r| r.text == "advertising-id").unwrap();
+        // all done is one line, where the old values are its tooltip
+        let done = rows.iter().find(|r| r.text == "Applied.").unwrap();
         assert_eq!(
-            (done.icon, done.icon_tip, done.tone),
-            ("done", "done", Tone::Ok)
+            (done.tip.as_str(), done.tone),
+            (
+                r"The old values are kept in C:\t\data\backups\apply-1.",
+                Tone::Ok
+            )
         );
-        assert!(has_text(
-            &rows,
-            r"The old values are kept in C:\t\data\backups\apply-1."
-        ));
+        assert!(!rows.iter().any(|r| r.text == "advertising-id"));
         assert!(pick(&rows, "chk-run").is_none(), "the plan is spent");
     }
 
@@ -3881,9 +3883,12 @@ mod tests {
         st.on_event(&viewed_of("codex", "skills", one("codexs")));
         let rows = st.rows();
         assert!(rows_have(&rows, "codexs"));
-        assert_eq!(row(&rows, "su-proj").shown(), setup::NO_PROJECT_OTHERS);
-        // the token saver stays, and says whose it is
-        assert!(row(&rows, "su-saver").text.contains("Claude Code only"));
+        assert_eq!(
+            row(&rows, "su-proj").choices[0].tip,
+            setup::NO_PROJECT_TIP_OTHERS
+        );
+        // the token saver is Claude Code's, so only that page has it
+        assert!(pick(&rows, "su-saver").is_none());
         let tip = |st: &State, label: &str| {
             let rows = st.rows();
             let head = rows
@@ -3937,36 +3942,40 @@ mod tests {
                    ]}),
         ));
         let rows = st.rows();
-        let t = texts(&rows);
-        assert!(
-            t.iter().any(|x| x.starts_with("No project is picked")),
-            "{t:?}"
-        );
+        // what is not listed is the heading's tooltip
+        let head = rows.iter().find(|r| r.kind == Kind::Head).unwrap();
+        assert!(head.tip.contains("No project is picked"), "{head:?}");
+        assert!(!has_text(&rows, "No project is picked"));
         assert!(has_text(&rows, "a.json is not JSON"));
-        let first = rows
-            .iter()
-            .find(|r| r.text == "a@m  -  enabled; installed 1.0")
-            .unwrap();
-        // in effect says nothing: the scope alone
-        assert_eq!((first.detail.as_str(), first.tone), ("local", Tone::Normal));
-        let over = rows.iter().find(|r| r.text == "a@m  -  disabled").unwrap();
+        let mut plugin = rows.iter().filter(|r| r.text == "a@m");
+        let (first, over) = (plugin.next().unwrap(), plugin.next().unwrap());
+        // in effect says nothing: the version and the scope alone, and the
+        // file it comes from is the tooltip
+        assert_eq!(
+            (first.detail.as_str(), first.tone, first.tip.as_str()),
+            (
+                "1.0, local",
+                Tone::Normal,
+                r"C:\p\.claude\settings.local.json"
+            )
+        );
+        // the user's own scope is not said
         assert_eq!(
             (over.detail.as_str(), over.tone),
-            ("user, overridden by local", Tone::Dim)
+            ("off, overridden by local", Tone::Dim)
         );
-        assert!(has_text(&rows, r"C:\p\.claude\settings.local.json"));
         // deny wins is a warning; a row with no folder says its note alone
         let deny = rows.iter().find(|r| r.text == "Bash(ls)").unwrap();
         assert_eq!(
             (deny.detail.as_str(), deny.tone),
             ("managed, deny wins", Tone::Warn)
         );
-        assert!(rows.iter().all(|r| r.sign.is_none() && r.icon.is_empty()));
         assert!(
             rows.iter()
-                .any(|r| r.kind == Kind::Text && r.text == "also in deny")
+                .filter(|r| r.id != "su-sw-run")
+                .all(|r| r.sign.is_none() && r.icon.is_empty())
         );
-        assert!(has_text(&rows, "4 rows"));
+        assert_eq!(deny.tip, "also in deny");
         // Details only on the plugin in effect, not the overridden one nor the
         // marketplace, and on its own row
         let details: Vec<_> = rows
@@ -3976,13 +3985,17 @@ mod tests {
             .collect();
         assert_eq!(details.len(), 1);
         let (on, icon) = details[0];
-        assert_eq!(on, "a@m  -  enabled; installed 1.0");
+        assert_eq!(on, "a@m");
         assert_eq!(
             (icon.id.as_str(), icon.icon, icon.tip.as_str()),
             ("su-details:a@m", "info", "Details")
         );
-        // nothing here is a write but the token saver's dropdown on top
-        assert!(rows.iter().filter(|r| r.id != "su-saver").all(|r| !r.write));
+        // nothing here is a write but the token saver's dropdown and Save
+        assert!(
+            rows.iter()
+                .filter(|r| r.id != "su-saver" && r.id != "su-sw-run")
+                .all(|r| !r.write)
+        );
     }
 
     #[test]
@@ -3990,7 +4003,7 @@ mod tests {
         let mut st = setup_state("setup-empty");
         st.start();
         st.on_event(&viewed("plugins", None, json!([])));
-        assert!(has_text(&st.rows(), "Nothing here."));
+        assert!(has_text(&st.rows(), "None."));
         let fx = st.press("su-again");
         assert_eq!(asked(&fx), [("plugins".to_string(), None)]);
         assert!(
@@ -4099,18 +4112,14 @@ mod tests {
             Tag::Saver,
             json!({"outcome": "saver", "mode": "deny", "plugin": "installed", "say": "x"}),
         ));
-        assert!(!st.writing && st.status.is_empty());
+        assert!(!st.writing);
         let rows = st.rows();
         assert_eq!(savers(&rows)[2], ("su-saver:deny".to_string(), true));
-        let said = rows
-            .iter()
-            .find(|r| r.text.starts_with("Token saver: Deny"))
-            .expect("the answer is said");
+        // the dropdown shows the mode; the status line says when chats have it
         assert_eq!(
-            said.text,
-            "Token saver: Deny. New chats have it; chats open now after Reload Window."
+            st.status,
+            "New chats have it; chats open now after Reload Window."
         );
-        assert_eq!(said.tone, Tone::Ok);
         // a refusal that keeps the choice (the plugin step failed) shows it so,
         // in the error tone; one that names no mode leaves the pick as it was
         st.on_event(&event(
@@ -4216,7 +4225,7 @@ mod tests {
                 .map(|c| (c.text.as_str(), c.tip.as_str()))
                 .collect::<Vec<_>>(),
             [
-                (setup::NO_PROJECT, ""),
+                (setup::NO_PROJECT, setup::NO_PROJECT_TIP),
                 (r"app  C:\work\app", r"C:\work\app"),
                 (r"x  D:\x", r"D:\x"),
             ]
@@ -4264,7 +4273,7 @@ mod tests {
         assert!(st.press("su-details:b@m").is_empty());
         let fx = st.press("su-details:a@m");
         assert!(matches!(jobs(&fx).as_slice(), [Job::SetupDetails(n, None)] if n == "a@m"));
-        assert!(st.status.contains("details"));
+        assert_eq!(st.status, "Looking...");
         st.on_event(&event(
             Tag::SetupDetails,
             json!({"outcome": "details", "name": "a@m", "text": "a\n\nTokens: 120\n"}),
@@ -4279,10 +4288,10 @@ mod tests {
                 .filter(|t| !t.is_empty())
                 .cloned()
                 .collect::<Vec<_>>(),
-            ["Back", "Details: a@m", "a", "Tokens: 120"]
+            ["Back", "a@m", "a", "Tokens: 120", "Save"]
         );
         assert!(st.press("su-back").is_empty());
-        assert!(has_text(&st.rows(), "a@m  -  enabled"));
+        assert!(rows_have(&st.rows(), "a@m"));
         // claude says no: the page says so under the rows
         st.press("su-details:a@m");
         st.on_event(&event(
@@ -4398,7 +4407,7 @@ mod tests {
             json!({"outcome": "opened", "how": "code", "file": md}),
         ));
         assert!(fx.is_empty());
-        assert_eq!(st.status, "Opened in VS Code.");
+        assert!(st.status.is_empty(), "VS Code shows it itself");
         // no code: the window opens it itself
         st.press(&format!("su-open:{md}"));
         let fx = st.on_event(&event(
@@ -4480,15 +4489,13 @@ mod tests {
                 ("su-sw:1", false, true, true)
             ]
         );
-        assert_eq!(
-            row(&rows, "su-sw:0").detail,
-            "user",
-            "the scope at its right"
-        );
+        // the user's own scope is not said, nor "off" beside an empty box
+        assert_eq!(row(&rows, "su-sw:0").detail, "");
+        assert_eq!(row(&rows, "su-sw:1").detail, "");
         // the project's plugin has no tick: a plain row
         assert!(
             rows.iter()
-                .any(|r| r.kind == Kind::Text && r.text == "c@m  -  enabled")
+                .any(|r| r.kind == Kind::Text && r.text == "c@m" && r.detail == "project")
         );
         // the words of what a switch reaches are the section head's tip
         assert!(switch_line(&rows));
@@ -4523,25 +4530,26 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert!(!st.writing, "a plan writes nothing");
-        assert!(has_text(&st.rows(), "Switch a@m off"));
-        assert!(has_text(
-            &st.rows(),
-            "Looking at what the switch would do..."
-        ));
-        // the plan comes: what it does, the words for chats, its button
+        assert_eq!(switching(&st), Some(("a@m", false)));
+        assert_eq!(st.status, "Looking...");
+        let save = |st: &State| row(&st.rows(), "su-sw-run").clone();
+        assert!(!save(&st).enabled, "not before its plan");
+        // the plan comes: Save's tooltip says what it does and when chats have
+        // it, and a command it runs is on the page
         st.on_event(&plan_of("plugin", "a@m", false, 1));
         let rows = st.rows();
-        assert!(has_text(
-            &rows,
-            "runs: claude plugin disable a@m --scope user"
-        ));
-        assert!(has_text(
-            &rows,
-            "New chats have it; chats open now after Reload Window."
-        ));
+        let command = "claude plugin disable a@m --scope user";
+        let shown = rows.iter().find(|r| r.text == command).unwrap();
+        assert_eq!((shown.icon, shown.icon_tip), ("run", "Save runs this"));
         let run = row(&rows, "su-sw-run");
-        assert_eq!(run.text, "Save");
-        assert!(run.enabled && run.write);
+        assert_eq!((run.text.as_str(), run.icon), ("Save", "save"));
+        assert_eq!(
+            run.tip,
+            format!(
+                "Save\nruns: {command}\nNew chats have it; chats open now after Reload Window."
+            )
+        );
+        assert!(run.enabled && run.write && run.main, "in the footer");
         assert!(act(&rows, "su-sw-cancel").unwrap().enabled);
         // the button runs the plan it was shown, and the window writes meanwhile
         let fx = st.press("su-sw-run");
@@ -4559,7 +4567,7 @@ mod tests {
         assert!(st.tick("su-sw:1", true).is_empty());
         assert!(!act(&st.rows(), "su-sw-cancel").unwrap().enabled);
         st.press("su-sw-cancel");
-        assert!(has_text(&st.rows(), "Switch a@m off"));
+        assert_eq!(switching(&st), Some(("a@m", false)));
         // the answer: said, written down as done, the view asked for again
         let fx = st.on_event(&event(
             Tag::SwitchRun,
@@ -4569,31 +4577,21 @@ mod tests {
         ));
         assert!(!st.writing);
         assert_eq!(asked(&fx), [("plugins".to_string(), None)]);
-        let rows = st.rows();
-        let said = rows
-            .iter()
-            .find(|r| r.text.starts_with("a@m is switched off."))
-            .expect("the answer is said");
-        assert_eq!(
-            (said.text.as_str(), said.tone),
-            (
-                "a@m is switched off. New chats have it; chats open now after Reload Window.",
-                Tone::Ok
-            )
-        );
-        assert!(rows.iter().all(|r| r.id != "su-sw-run"), "the plan is gone");
-        // the words stay until the page is asked for again
+        let say = "New chats have it; chats open now after Reload Window.";
+        assert_eq!(st.status, say);
+        assert_eq!((switching(&st), save(&st).enabled), (None, false));
+        // the words stay when the view read again has come, which the box shows
         st.on_event(&viewed(
             "plugins",
             None,
             json!([swrow("a@m", "in effect", "plugin", false)]),
         ));
-        assert!(has_text(
-            &st.rows(),
-            "a@m is switched off. New chats have it; chats open now after Reload Window."
-        ));
+        assert_eq!(st.status, say);
+        assert!(!row(&st.rows(), "su-sw:0").on);
+        // and go with the next reading
         st.press("su-again");
-        assert!(!rows_have(&st.rows(), "a@m is switched off."));
+        st.on_event(&viewed("plugins", None, json!([])));
+        assert!(st.status.is_empty());
     }
 
     #[test]
@@ -4617,7 +4615,7 @@ mod tests {
         st.on_event(&plan_of("plugin", "a@m", false, 1));
         let fx = st.tick("su-sw:1", true);
         assert!(matches!(jobs(&fx).as_slice(), [Job::SwitchPlan(p)] if p.name == "b@m" && p.on));
-        assert!(has_text(&st.rows(), "Switch b@m on"));
+        assert_eq!(switching(&st), Some(("b@m", true)));
         // nothing to write: the button is off, and a press runs nothing
         st.on_event(&plan_of("plugin", "b@m", true, 0));
         assert!(!row(&st.rows(), "su-sw-run").enabled);
@@ -4625,7 +4623,7 @@ mod tests {
         assert!(!st.writing);
         // Cancel clears the plan
         st.press("su-sw-cancel");
-        assert!(st.rows().iter().all(|r| r.id != "su-sw-run"));
+        assert!(!row(&st.rows(), "su-sw-run").enabled);
         assert!(act(&st.rows(), "su-sw-cancel").is_none());
         // a press with no plan asks nothing
         assert!(st.press("su-sw-run").is_empty());
@@ -4643,12 +4641,13 @@ mod tests {
         // ticked back: nothing is asked, the plan is gone
         assert!(st.tick("su-sw:0", true).is_empty());
         assert!(on(&st, "su-sw:0"));
-        assert!(!has_text(&st.rows(), "Switch a@m off"));
+        assert_eq!(switching(&st), None);
         // back before the plan came: its late answer is not shown
         st.tick("su-sw:0", false);
         assert!(st.tick("su-sw:0", true).is_empty());
         st.on_event(&plan_of("plugin", "a@m", false, 1));
-        assert!(on(&st, "su-sw:0") && st.rows().iter().all(|r| r.id != "su-sw-run"));
+        assert!(on(&st, "su-sw:0") && !on(&st, "su-sw-run"));
+        assert!(!row(&st.rows(), "su-sw-run").enabled);
         // another row's tick, and Cancel, put the box back
         st.tick("su-sw:0", false);
         st.on_event(&plan_of("plugin", "a@m", false, 1));
@@ -4673,8 +4672,7 @@ mod tests {
         st.tick("su-sw:0", false);
         st.pick("setup:hooks");
         st.on_event(&plan_of("plugin", "a@m", false, 1));
-        assert!(st.rows().iter().all(|r| r.id != "su-sw-run"));
-        assert!(!has_text(&st.rows(), "Switch a@m off"));
+        assert_eq!(switching(&st), None);
         // the next tick is its own: the first plan's answer is not taken for it
         let mut st = switch_state("switch-late-tick");
         st.tick("su-sw:0", false);
@@ -4690,21 +4688,21 @@ mod tests {
         st.tick("su-sw:1", true);
         // the first answer arrives first, and is not the second's
         st.on_event(&plan_of("plugin", "a@m", false, 1));
-        assert!(st.rows().iter().all(|r| r.id != "su-sw-run"));
+        assert!(!row(&st.rows(), "su-sw-run").enabled);
         st.on_event(&plan_of("plugin", "b@m", true, 1));
-        assert!(has_text(&st.rows(), "Switch b@m on"));
-        assert_eq!(row(&st.rows(), "su-sw-run").text, "Save");
+        assert_eq!(switching(&st), Some(("b@m", true)));
+        assert!(row(&st.rows(), "su-sw-run").enabled);
         // a section change while a switch runs leaves the plan and still takes the answer
         st.press("su-sw-run");
         st.pick("setup:skills");
-        assert!(has_text(&st.rows(), "Switch b@m on"));
+        assert_eq!(switching(&st), Some(("b@m", true)));
         let fx = st.on_event(&event(
             Tag::SwitchRun,
             json!({"outcome": "switched", "changed": true, "say": "S."}),
         ));
         assert!(!st.writing);
         assert_eq!(asked(&fx).len(), 1);
-        assert!(has_text(&st.rows(), "b@m is switched on. S."));
+        assert_eq!(st.status, "S.");
     }
 
     #[test]
@@ -4721,7 +4719,7 @@ mod tests {
             rows.iter()
                 .any(|r| r.text == "claude was not found on PATH" && r.tone == Tone::Error)
         );
-        assert!(rows.iter().all(|r| r.id != "su-sw-run"));
+        assert!(!row(&rows, "su-sw-run").enabled);
         // the run says the setup changed: the plan is made again, and shown anew
         st.tick("su-sw:0", false);
         st.on_event(&plan_of("plugin", "a@m", false, 1));
@@ -4737,7 +4735,7 @@ mod tests {
             rows.iter()
                 .any(|r| r.text.starts_with("the setup changed") && r.tone == Tone::Error)
         );
-        assert!(has_text(&rows, "Looking at what the switch would do..."));
+        assert!(!row(&rows, "su-sw-run").enabled, "its new plan first");
         st.on_event(&plan_of("plugin", "a@m", false, 1));
         assert!(row(&st.rows(), "su-sw-run").enabled);
         // claude failed: said, and the view is read again to show what is
@@ -4766,7 +4764,7 @@ mod tests {
             Tag::SwitchRun,
             json!({"outcome": "switched", "changed": false, "say": "a@m is disabled already."}),
         ));
-        assert!(has_text(&st.rows(), "a@m is disabled already."));
+        assert_eq!(st.status, "a@m is disabled already.");
     }
 
     #[test]
@@ -4789,7 +4787,7 @@ mod tests {
             ),
             other => panic!("{other:?}"),
         }
-        assert!(has_text(&st.rows(), "Switch Stop on"));
+        assert_eq!(switching(&st), Some(("key:0011223344556677", true)));
         assert!(switch_line(&st.rows()));
     }
 
@@ -4815,14 +4813,45 @@ mod tests {
         for state in states {
             let r = rows.iter().find(|r| r.text == state).unwrap();
             let said = match state {
-                "in effect" => "user".to_string(),
-                _ => format!("user, {state}"),
+                "in effect" => "",
+                _ => state,
             };
-            assert_eq!(
-                (r.detail.as_str(), r.icon, &r.sign),
-                (said.as_str(), "", &None)
-            );
+            assert_eq!((r.detail.as_str(), r.icon, &r.sign), (said, "", &None));
         }
+    }
+
+    /// A plugin of Codex's online catalog and a counted part of a plugin's
+    /// details: what the page says with a tooltip.
+    #[test]
+    fn a_catalog_plugin_and_a_details_line_have_their_words_as_tooltip() {
+        let mut st = setup_state("setup-catalog");
+        st.start();
+        st.press("su-ai:codex");
+        let mut p = swrow("mail@m", "in effect", "plugin", true);
+        p["note"] = json!("from the catalog");
+        p["folder"] = json!(r"C:\c\mail");
+        st.on_event(&viewed_of("codex", "plugins", json!([p])));
+        let rows = st.rows();
+        let mail = row(&rows, "su-sw:0");
+        assert!(mail.sign.is_none());
+        assert_eq!(mail.tip.matches("from the catalog").count(), 1);
+        st.press(r"su-details:C:\c\mail");
+        st.on_event(&event(
+            Tag::SetupDetails,
+            json!({"outcome": "details", "name": "mail@m",
+                   "text": "Reads mail.\n\nSkills (1)\n  triage: sorts the inbox\n"}),
+        ));
+        let rows = st.rows();
+        let part = rows.iter().find(|r| r.text == "Skills (1)").unwrap();
+        assert_eq!(part.kind, Kind::Head);
+        let skill = rows.iter().find(|r| r.text == "triage").unwrap();
+        assert_eq!(skill.tip, "sorts the inbox");
+    }
+
+    /// The switch picked and not saved: its name and what was picked.
+    fn switching(st: &State) -> Option<(&str, bool)> {
+        let w = st.setup.switching.as_ref()?;
+        Some((w.pick.name.as_str(), w.pick.on))
     }
 
     fn switch_line(rows: &[Row]) -> bool {

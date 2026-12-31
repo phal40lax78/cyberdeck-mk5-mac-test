@@ -541,6 +541,7 @@ impl Shell {
         let cfg = prefs::read_cfg(&self.data);
         let (sounds, volume) = self.prefs.borrow().sounds(&cfg);
         let mut p = self.player.borrow_mut();
+        p.wear(prefs::pack_on_show(&self.data).as_deref());
         p.set(sounds, volume);
         p.play(slot);
     }
@@ -635,6 +636,7 @@ impl Shell {
                 }
                 prefs::Effect::Play(volume) => {
                     let mut p = self.player.borrow_mut();
+                    p.wear(prefs::pack_on_show(&self.data).as_deref());
                     p.set("on", volume);
                     // the one that is to be noticed
                     p.play(Slot::Ask);
@@ -2340,14 +2342,15 @@ mod tests {
         let mains = |page: &str| -> Vec<String> {
             shell.page_pick(page);
             assert!(shell.lines.iter().all(|l| {
-                !["export-save", "chk-apply", "hist-backup"].contains(&l.id.as_str())
+                !["export-save", "chk-apply", "hist-backup", "su-sw-run"].contains(&l.id.as_str())
             }));
             shell.mains.iter().map(|l| l.id.to_string()).collect()
         };
         assert_eq!(mains("export"), ["export-save"]);
         assert_eq!(mains("check"), ["chk-apply"]);
         assert_eq!(mains("history"), ["hist-backup"]);
-        for page in ["setup", "general", "device", "phone:alerts"] {
+        assert_eq!(mains("setup"), ["su-sw-run"]);
+        for page in ["general", "device", "phone:alerts"] {
             assert!(mains(page).is_empty(), "{page}");
         }
     }
@@ -2367,8 +2370,8 @@ mod tests {
         shell.press("chk-apply");
         let plan = json!({"outcome": "plan", "planId": "p1", "writes": 1, "rows": []});
         answer(&shell, Tag::ApplyPlan, plan);
-        assert_eq!(held(), "chk-plan");
-        assert!(shell.lines.iter().any(|l| l.id == "chk-plan"));
+        assert_eq!(held(), "chk-says");
+        assert!(shell.lines.iter().any(|l| l.id == "chk-says"));
         shell.tick("chk:location", true);
         assert_eq!(held(), "");
         // one that comes while another tab is read moves nothing there, and is

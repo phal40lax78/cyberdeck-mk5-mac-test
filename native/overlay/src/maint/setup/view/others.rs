@@ -32,7 +32,7 @@ const NOT_TRUSTED: &str = "not trusted";
 
 /// What a page with no project says; one line, with what is never read.
 const NO_PROJECT: &str = "No project is picked: only the user scope is shown.";
-const NO_ADMIN: &str = "What an administrator has set is not listed.";
+pub const NO_ADMIN: &str = "What an administrator has set is not listed.";
 
 /// One section of `opts.ai`, which is not Claude Code.
 pub(super) fn section(env: &Env, opts: &Opts, f: &mut Found) {
@@ -449,6 +449,31 @@ fn codex_plugin_dir(env: &Env, id: &str) -> Option<(PathBuf, String)> {
         })
 }
 
+/// The plugins Codex has from its online catalog, by id: it leaves this file by
+/// each one's versions, and runs them with no entry in `config.toml`. Some it
+/// installs itself (`INSTALLED_BY_DEFAULT` in `codex plugin list --json`).
+pub fn codex_catalog_plugins(env: &Env) -> Vec<String> {
+    const NOTE: &str = ".codex-remote-plugin-install.json";
+    listed(&env.codex.join("plugins").join("cache"), Path::is_dir)
+        .iter()
+        .flat_map(|market| {
+            listed(market, |p| p.join(NOTE).is_file())
+                .into_iter()
+                .map(move |p| format!("{}@{}", file_name(&p), file_name(market)))
+        })
+        .filter(|id| codex_plugin_dir(env, id).is_some())
+        .collect()
+}
+
+const FROM_CATALOG: &str = "from Codex's online catalog";
+
+/// Whether a plugin that `config.toml` does not name is on.
+pub fn codex_plugin_default(doc: &Value) -> bool {
+    doc.get("plugins")
+        .and_then(|p| p.get("_default"))
+        .is_none_or(is_on)
+}
+
 /// The plugins that are on, with their folders.
 fn codex_enabled(env: &Env, layers: &[Layer]) -> Vec<(String, PathBuf)> {
     let mut seen: HashMap<&str, bool> = HashMap::new();
@@ -463,11 +488,22 @@ fn codex_enabled(env: &Env, layers: &[Layer]) -> Vec<(String, PathBuf)> {
             }
         }
     }
+    let user = layers.iter().find(|l| l.scope == Scope::User);
+    if user.is_none_or(|l| codex_plugin_default(&l.doc)) {
+        for id in codex_catalog_plugins(env) {
+            if !seen.contains_key(id.as_str())
+                && let Some((dir, _)) = codex_plugin_dir(env, &id)
+            {
+                out.push((id, dir));
+            }
+        }
+    }
     out
 }
 
 fn codex_plugins(env: &Env, opts: &Opts, f: &mut Found) {
     let layers = codex_layers(env, opts, &mut f.notes);
+    let catalog = codex_catalog_plugins(env);
     let mut top = HashMap::new();
     for l in &layers {
         for (id, v) in members(&l.doc, "plugins") {
@@ -478,7 +514,12 @@ fn codex_plugins(env: &Env, opts: &Opts, f: &mut Found) {
                 detail.push_str(&format!("; installed {version}"));
             }
             let state = or_off(layered(&mut top, id, l), on);
-            let mut r = row(id, &detail, l.scope.word(), &l.path, &state, "");
+            let note = if catalog.contains(id) {
+                FROM_CATALOG
+            } else {
+                ""
+            };
+            let mut r = row(id, &detail, l.scope.word(), &l.path, &state, note);
             r.folder = copy.map(|(dir, _)| dir);
             if l.scope == Scope::User && id != "_default" && !switches::own_plugin(id) {
                 r = r.switchable("codex:plugin", id, on);
@@ -496,6 +537,33 @@ fn codex_plugins(env: &Env, opts: &Opts, f: &mut Found) {
                 "",
             ));
         }
+    }
+    let user = layers.iter().find(|l| l.scope == Scope::User);
+    let on = user.is_none_or(|l| codex_plugin_default(&l.doc));
+    for id in catalog {
+        if user.is_some_and(|l| members(&l.doc, "plugins").any(|(n, _)| *n == id)) {
+            continue;
+        }
+        let Some((dir, version)) = codex_plugin_dir(env, &id) else {
+            continue;
+        };
+        let state = match top.get(&id) {
+            Some(t) => format!("overridden by {}", t.word()),
+            None => or_off(IN_EFFECT.to_string(), on),
+        };
+        let mut r = row(
+            &id,
+            &format!(
+                "{}; installed {version}",
+                if on { "enabled" } else { "disabled" }
+            ),
+            Scope::User.word(),
+            &dir.join(".codex-plugin").join("plugin.json"),
+            &state,
+            FROM_CATALOG,
+        );
+        r.folder = Some(dir);
+        f.rows.push(r.switchable("codex:plugin", &id, on));
     }
 }
 

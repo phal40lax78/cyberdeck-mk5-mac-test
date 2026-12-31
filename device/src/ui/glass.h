@@ -63,12 +63,10 @@ void flatOf(int x, int y, float& fx, float& fy);
 // Where a point of the flat layer lands on the glass.
 void toGlass(float x, float y, float& ox, float& oy);
 
-#if CHATQ_DEV
-void shot();  // for tools/shot.py, as ui::shot
+void shot();  // printed for tools/shot.py: one base64 line of RGB565 per row
 struct Cost {
   uint32_t drawUs, bendUs, sendUs, frames, worstMs;
 };
 Cost cost();  // since the last call
-#endif
 
 }  // namespace glass

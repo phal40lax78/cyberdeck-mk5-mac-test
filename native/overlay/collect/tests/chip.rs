@@ -255,6 +255,8 @@ fn seams(inp: &Value, calls: &Arc<Mutex<Vec<String>>>) -> ChipSeams {
         lookup: Some(Arc::new(lookup)),
         window_exact: Arc::new(move |_| exact),
         code: Arc::new(code),
+        codex: Arc::new(|_| panic!("a Codex link")),
+        held: None,
         now: Arc::new(pinned),
         // the vectors are PowerShell's: it has no console to start
         console: None,
@@ -273,6 +275,7 @@ fn run(case: &Case, i: usize, rep: &mut Report) {
     make(inp, &dir, &cwd);
     let calls = Arc::new(Mutex::new(Vec::new()));
     let i_n = ChipIn {
+        provider: String::new(),
         sid: s(&inp["sid"]).to_string(),
         cwd,
         title: s(&inp["title"]).to_string(),

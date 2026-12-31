@@ -35,6 +35,7 @@ use crate::jobstore::{
 use crate::json::{get, ieq, to_ps_string, truthy};
 use crate::movedon::{Moved, Shown, Why, moved_on, ms_of};
 use crate::paths::Paths;
+use crate::phoneboard::{is_other_ai, not_for_provider};
 use crate::replyacts::{
     Requeue, SKIP_FROM, SKIP_WHY, answered_say, gone_say, job_label, live_job, live_refused_say,
     moved_say, requeue_check, skip_check, skip_result, stop_check, stop_done_say, typed_say,
@@ -1041,9 +1042,11 @@ pub fn plan_send(
 #[derive(Debug, PartialEq)]
 pub struct OpenChat {
     pub sid: String,
+    /// claude, codex, antigravity or copilotcli
+    pub provider: String,
     pub cwd: String,
     pub title: String,
-    /// the config dir: the pick's `home`, else `$script:ChatClaudeHome`
+    /// Claude's config dir: the pick's `home`, else `$script:ChatClaudeHome`
     pub home: String,
     /// the chat's transcript, as the index or its description has it
     pub transcript: String,
@@ -1057,17 +1060,23 @@ pub enum OpenPlan {
     Chat(Box<OpenChat>),
 }
 
-/// The board's `open` up to the open itself: `act` as the phone sent it, the
-/// handle's record `pick`.
+/// The board's `open` up to the open itself, and its `archive` and `delete`
+/// up to the exe's run: `act` as the phone sent it, the handle's record
+/// `pick`. Which way a chat opens is the exe's to find.
 /// `env.claude_home` is the home of a pick that names none.
 pub fn plan_open(p: &Paths, act: &str, pick: &Pick, env: &Env) -> OpenPlan {
     let held = |v: &Option<String>| v.clone().unwrap_or_default();
     let provider = held(&pick.provider);
-    if !provider.is_empty() && !ieq(&provider, "claude") {
-        return OpenPlan::Refused(format!("{act} is for Claude chats only"));
+    let provider = if provider.is_empty() {
+        "claude".to_string()
+    } else {
+        provider.to_ascii_lowercase()
+    };
+    if provider != "claude" && !is_other_ai(&provider) {
+        return OpenPlan::Refused(not_for_provider(act));
     }
     let (sid, path, cwd) = (held(&pick.session_id), held(&pick.path), held(&pick.cwd));
-    let row = row_by_id(p, env, &sid, "claude", &path, &cwd);
+    let row = row_by_id(p, env, &sid, &provider, &path, &cwd);
     // the index may still have a row whose file is gone
     let Some(row) = row.filter(|r| !r.path.is_empty() && Path::new(&r.path).exists()) else {
         return OpenPlan::Refused("that chat is gone".into());
@@ -1075,6 +1084,7 @@ pub fn plan_open(p: &Paths, act: &str, pick: &Pick, env: &Env) -> OpenPlan {
     let home = pick.home.clone().flatten().filter(|h| !h.is_empty());
     OpenPlan::Chat(Box::new(OpenChat {
         sid,
+        provider,
         cwd,
         title: held(&pick.title),
         home: home.unwrap_or_else(|| env.claude_home.to_string_lossy().into_owned()),
@@ -1597,7 +1607,53 @@ impl ReplyPlan {
 mod tests {
     use super::*;
     use crate::fsx::{FOLDER_WAIT, folder_there};
+    use crate::live::signals::guid;
     use std::fs;
+
+    /// `open`, `archive` and `delete` take all four AIs' chats, the transcript
+    /// the provider's own.
+    #[test]
+    fn an_open_an_archive_and_a_delete_take_all_four_ais() {
+        let root = std::env::temp_dir().join(format!("phonejob-{}", guid()));
+        let p = Paths::new(root.to_str().unwrap());
+        fs::create_dir_all(&p.data).unwrap();
+        let chat = root.join("chat.jsonl");
+        fs::write(&chat, "{}\n").unwrap();
+        let path = chat.to_string_lossy().into_owned();
+        let env = Env {
+            fl: Flavour::Desktop,
+            zone: Zone::Local,
+            claude_home: root.join("claude"),
+        };
+        let pick = |provider: &str| Pick {
+            session_id: Some("s-1".into()),
+            provider: Some(provider.into()),
+            ..Pick::default()
+        };
+        for provider in ["codex", "antigravity", "copilotcli"] {
+            let text = format!("Provider,Path,Size,Mtime,Id\r\n{provider},{path},1,1,s-1\r\n");
+            fs::write(Path::new(&p.data).join("chat-index.csv"), text).unwrap();
+            for act in ["open", "archive", "delete"] {
+                let OpenPlan::Chat(got) = plan_open(&p, act, &pick(provider), &env) else {
+                    panic!("{provider} {act} refused");
+                };
+                assert_eq!(got.provider, provider);
+                assert_eq!(got.transcript, path);
+                assert_eq!(got.home, env.claude_home.to_string_lossy());
+            }
+        }
+        for provider in ["gemini", "copilot"] {
+            for act in ["open", "delete"] {
+                let say =
+                    format!("{act} is for Claude, Codex, Antigravity and Copilot CLI chats only");
+                assert_eq!(
+                    plan_open(&p, act, &pick(provider), &env),
+                    OpenPlan::Refused(say)
+                );
+            }
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn a_folder_is_whole_from_a_drive_a_share_or_the_root() {

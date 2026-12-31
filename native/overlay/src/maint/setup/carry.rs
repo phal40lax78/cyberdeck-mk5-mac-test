@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use regex::Regex;
 use serde_json::{Map, Value, json};
+use toml_edit::{DocumentMut, Item, Table};
 
 use super::view::others as view;
 use super::{jsonc, plugins, secrets, switches};
@@ -27,7 +28,8 @@ use crate::maint::run::Cmd;
 
 /// The files and folders carried, by their name in the zip. Each is a pick row.
 const ITEMS: [&str; 36] = [
-    // its config.toml, the one TOML file with keys in it, is export.rs's
+    // its config.toml, the one TOML file with keys in it, is export.rs's;
+    // [CODEX_CONFIG] is what is taken out of it here
     "home/.codex/AGENTS.md",
     "home/.codex/AGENTS.override.md",
     "home/.codex/hooks.json",
@@ -80,11 +82,15 @@ const SERVERS: [(&str, &str); 3] = [
 ];
 /// The folders the CLI may read and write unasked: this PC's own answer.
 const TRUSTED: &str = "trustedWorkspaces";
+/// Codex's settings. The hooks and folders the user has trusted are in them
+/// ([CODEX_TRUST]), and a trusted hook runs unasked: this PC's own answer too.
+pub const CODEX_CONFIG: &str = "home/.codex/config.toml";
+const CODEX_TRUST: [(&str, Option<&str>); 2] = [("hooks", Some("state")), ("projects", None)];
 /// The list Import installs Copilot's plugins from.
 pub const COPILOT_PLUGINS: &str = "copilot-plugins.json";
 
 /// Where a `home/...` file is on this PC: the AI's own folder, which a
-/// variable (`CODEX_HOME`, `COPILOT_HOME`, `GEMINI_CLI_HOME`) may have moved.
+/// variable (`CODEX_HOME`, `COPILOT_HOME`) may have moved.
 pub fn target(env: &Env, name: &str) -> Option<PathBuf> {
     let parts: Vec<&str> = name.strip_prefix("home/")?.split('/').collect();
     let (mut at, rest) = match parts[0] {
@@ -402,11 +408,95 @@ pub fn copilot_wanted(env: &Env, list: &Value) -> Vec<Wanted> {
     out
 }
 
+// ---- what Codex was told to trust ----------------------------------------------
+
+/// Codex's settings without their trust, each part taken out named in `whats`.
+/// None when there is none in them, or they are not TOML.
+pub fn untrusted(text: &str, whats: &mut Vec<String>) -> Option<String> {
+    let (bom, mut doc) = toml(text)?;
+    let had = take_trust(&mut doc);
+    for ((key, sub), _) in CODEX_TRUST.iter().zip(&had).filter(|(_, i)| i.is_some()) {
+        whats.push(sub.map_or(key.to_string(), |s| format!("{key}.{s}")));
+    }
+    had.iter()
+        .any(Option::is_some)
+        .then(|| toml_text(bom, &doc, text))
+}
+
+/// The zip's settings with the trust of `here` in the place of their own, which
+/// a zip made before [untrusted] still has.
+fn own_trust(here: &str, zip: &str) -> Option<String> {
+    let (bom, mut doc) = toml(zip)?;
+    let was = take_trust(&mut doc);
+    let mine = toml(here)
+        .map(|(_, mut d)| take_trust(&mut d))
+        .unwrap_or_default();
+    if was.iter().chain(&mine).all(Option::is_none) {
+        return None;
+    }
+    for ((key, sub), item) in CODEX_TRUST.into_iter().zip(mine) {
+        let Some(item) = item else { continue };
+        match sub {
+            None => {
+                doc.insert(key, item);
+            }
+            Some(sub) => {
+                let mut empty = Table::new();
+                empty.set_implicit(true);
+                doc.entry(key)
+                    .or_insert(Item::Table(empty))
+                    .as_table_like_mut()?
+                    .insert(sub, item);
+            }
+        }
+    }
+    Some(toml_text(bom, &doc, zip))
+}
+
+fn toml(text: &str) -> Option<(&'static str, DocumentMut)> {
+    let (bom, body) = match text.strip_prefix('\u{feff}') {
+        Some(t) => ("\u{feff}", t),
+        None => ("", text),
+    };
+    Some((bom, body.parse().ok()?))
+}
+
+/// The document's text, with the line ends of the text it was read from.
+fn toml_text(bom: &str, doc: &DocumentMut, was: &str) -> String {
+    let mut t = doc.to_string();
+    if was.contains("\r\n") {
+        t = t.replace("\r\n", "\n").replace('\n', "\r\n");
+    }
+    format!("{bom}{t}")
+}
+
+/// Each of [CODEX_TRUST] taken out, and a table left with nothing.
+fn take_trust(doc: &mut DocumentMut) -> [Option<Item>; 2] {
+    CODEX_TRUST.map(|(key, sub)| {
+        let Some(sub) = sub else {
+            return doc.remove(key);
+        };
+        let table = doc.get_mut(key)?.as_table_like_mut()?;
+        let item = table.remove(sub);
+        if item.is_some() && table.is_empty() {
+            doc.remove(key);
+        }
+        item
+    })
+}
+
 // ---- meeting the file that is here -------------------------------------------
 
 /// Whether Import merges this file into the one here instead of replacing it.
 pub fn merges(name: &str) -> bool {
-    [CODEX_HOOKS, COPILOT_SETTINGS, AGY_SETTINGS, AGY_HOOKS].contains(&name)
+    [
+        CODEX_CONFIG,
+        CODEX_HOOKS,
+        COPILOT_SETTINGS,
+        AGY_SETTINGS,
+        AGY_HOOKS,
+    ]
+    .contains(&name)
         || SERVERS.iter().any(|(n, _)| *n == name)
 }
 
@@ -420,7 +510,12 @@ fn object(bytes: &[u8]) -> Option<Map<String, Value>> {
 /// The text of a [merges] file: a server that is here stays as it is, its keys
 /// with it, and the zip's others are added; a settings or hooks file is the
 /// zip's with this PC's own part kept. None: the zip's file goes in as it is.
+/// `here` is empty for a [CODEX_CONFIG] that is new on this PC.
 pub fn merge(name: &str, here: &[u8], zip: &[u8]) -> Option<String> {
+    if name == CODEX_CONFIG {
+        let here = std::str::from_utf8(here).unwrap_or("");
+        return own_trust(here, std::str::from_utf8(zip).ok()?);
+    }
     let (here, zip) = (object(here)?, object(zip)?);
     let out = if let Some((_, key)) = SERVERS.iter().find(|(n, _)| *n == name) {
         add_servers(here, zip, key)
@@ -517,6 +612,50 @@ pub fn hooks(name: &str, bytes: &[u8]) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const TRUSTING: &str = "# mine\r\nmodel = \"m\"\r\n\r\n[projects.'c:\\w']\r\ntrust_level = \"trusted\"\r\n\r\n[mcp_servers.x]\r\ncommand = \"x\"\r\n\r\n[hooks.state]\r\n\r\n[hooks.state.'c:\\h:stop:0:0']\r\ntrusted_hash = \"sha256:zip\"\r\n";
+
+    #[test]
+    fn codexs_trust_is_taken_out_of_its_settings_and_the_rest_stays() {
+        let mut whats = Vec::new();
+        assert_eq!(
+            untrusted(TRUSTING, &mut whats).unwrap(),
+            "# mine\r\nmodel = \"m\"\r\n\r\n[mcp_servers.x]\r\ncommand = \"x\"\r\n"
+        );
+        assert_eq!(whats, ["hooks.state", "projects"]);
+        // a hook written in the settings is no trust
+        let hook = "[[hooks.Stop]]\nmatcher = \"a\"\n";
+        assert_eq!(untrusted(hook, &mut whats), None);
+        assert_eq!(untrusted("not toml", &mut whats), None);
+        assert_eq!(whats.len(), 2);
+    }
+
+    #[test]
+    fn a_setup_never_brings_codexs_trust_and_this_pcs_stays() {
+        let read = |t: &str| view::toml_value(t).unwrap();
+        // new here: none
+        let new = merge(CODEX_CONFIG, b"", TRUSTING.as_bytes()).unwrap();
+        assert_eq!(
+            read(&new),
+            json!({"model": "m", "mcp_servers": {"x": {"command": "x"}}})
+        );
+        // here already: its own
+        let here = "model = \"old\"\n[projects.'d:\\w']\ntrust_level = \"trusted\"\n[hooks.state.'d:\\h:stop:0:0']\ntrusted_hash = \"sha256:here\"\n";
+        let want = json!({
+            "model": "m", "mcp_servers": {"x": {"command": "x"}},
+            "projects": {"d:\\w": {"trust_level": "trusted"}},
+            "hooks": {"state": {"d:\\h:stop:0:0": {"trusted_hash": "sha256:here"}}}
+        });
+        let both = merge(CODEX_CONFIG, here.as_bytes(), TRUSTING.as_bytes()).unwrap();
+        assert_eq!(read(&both), want);
+        // beside a hook the zip's settings have
+        let hooked = "[[hooks.Stop]]\nmatcher = \"a\"\n";
+        let both = read(&merge(CODEX_CONFIG, here.as_bytes(), hooked.as_bytes()).unwrap());
+        assert_eq!(both["hooks"]["Stop"], json!([{"matcher": "a"}]));
+        assert_eq!(both["hooks"]["state"], want["hooks"]["state"]);
+        // no trust on either side: the zip's file as it is
+        assert_eq!(merge(CODEX_CONFIG, b"a = 1\n", b"a = 2\n"), None);
+    }
 
     fn stripped(name: &str, v: Value) -> (Value, Vec<String>) {
         let mut whats = Vec::new();

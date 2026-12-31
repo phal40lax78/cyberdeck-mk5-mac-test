@@ -6,7 +6,6 @@
 #include <esp_task_wdt.h>
 #include <lvgl.h>
 #include <math.h>
-#include <mbedtls/base64.h>
 #include <string.h>
 
 #include "board_175c.h"
@@ -68,8 +67,10 @@ float g_maxDist = 0;
 bool g_dark = false;
 bool g_wakeTouch = false;
 
-#if CHATQ_DEV
-uint16_t* g_shot = nullptr;  // set while ui::shot collects a frame
+#ifndef CHATQ_USB_DEBUG
+#define CHATQ_USB_DEBUG 0  // 1: esp32s3-175c-usb (platformio.ini)
+#endif
+bool g_debug = CHATQ_USB_DEBUG;
 constexpr uint32_t kTapMs = 120;
 constexpr uint32_t kPressMs = 1500;
 constexpr uint32_t kDragMs = 300;
@@ -83,7 +84,6 @@ struct Finger {
   bool begun;           // the clock starts at the first read, so that one is at (x1, y1)
 };
 Finger g_finger{};
-#endif
 
 void flushCb(lv_display_t* d, const lv_area_t* a, uint8_t* px) {
   const int32_t w = lv_area_get_width(a);
@@ -93,13 +93,6 @@ void flushCb(lv_display_t* d, const lv_area_t* a, uint8_t* px) {
   // for each candidate strip height, so strips come out even too. This count
   // is the check that it holds on the device: it should read 0.
   if ((a->x1 & 1) || (a->y1 & 1) || (w & 1) || (h & 1)) g_flush.odd++;
-
-#if CHATQ_DEV
-  if (g_shot) {
-    const uint16_t* row = reinterpret_cast<const uint16_t*>(px);
-    for (int32_t y = a->y1; y <= a->y2; y++, row += w) memcpy(g_shot + y * kW + a->x1, row, w * 2);
-  }
-#endif
 
   if (g_dark) {  // a sleeping panel is not written; waking redraws it all
     lv_display_flush_ready(d);
@@ -137,7 +130,6 @@ void touchCb(lv_indev_t*, lv_indev_data_t* data) {
   int16_t x = 0, y = 0;
   uint32_t at = 0;
   bool down = hw::touchRead(x, y, at);
-#if CHATQ_DEV
   if (!down && g_finger.ms) {
     const uint32_t now = millis();
     if (!g_finger.begun) {
@@ -155,7 +147,6 @@ void touchCb(lv_indev_t*, lv_indev_data_t* data) {
       g_finger.ms = 0;
     }
   }
-#endif
   if (down) {
     g_tx = x;
     g_ty = y;
@@ -604,32 +595,10 @@ void runJpeg() {
   lv_refr_now(g_disp);
 }
 
-#if CHATQ_DEV
+void debug(bool on) { g_debug = on; }
+bool debugging() { return g_debug; }
 
-void shot() {
-  // tagged rows, not one binary block: another task may print in between
-  static char line[(kW * 2 + 2) / 3 * 4 + 1];
-  uint16_t* frame = static_cast<uint16_t*>(heap_caps_calloc(kW * kH, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-  if (!frame) {
-    Serial.println("shot: no PSRAM for the frame");
-    return;
-  }
-  g_shot = frame;
-  lv_obj_invalidate(lv_screen_active());
-  lv_refr_now(g_disp);
-  g_shot = nullptr;
-  Serial.printf("shot: %d %d\n", kW, kH);
-  for (int y = 0; y < kH; y++) {
-    size_t n = 0;
-    mbedtls_base64_encode(reinterpret_cast<unsigned char*>(line), sizeof(line), &n,
-                          reinterpret_cast<const unsigned char*>(frame + y * kW), kW * 2);
-    Serial.printf("#%d ", y);
-    Serial.println(line);
-    esp_task_wdt_reset();
-  }
-  Serial.println("shot: end");
-  heap_caps_free(frame);
-}
+void lift() { g_finger.ms = 0; }
 
 void tap(int16_t x, int16_t y) { g_finger = {x, y, x, y, 0, kTapMs, 0, false}; }
 
@@ -638,7 +607,6 @@ void hold(int16_t x, int16_t y) { g_finger = {x, y, x, y, 0, kPressMs, 0, false}
 void drag(int16_t x1, int16_t y1, int16_t x2, int16_t y2) {
   g_finger = {x1, y1, x2, y2, kDragMs, kDragMs + kDragStillMs, 0, false};
 }
-#endif
 
 void tick() {
   if (!g_disp) {  // LVGL never came up

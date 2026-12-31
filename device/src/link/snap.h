@@ -18,7 +18,7 @@ ArduinoJson::Allocator* psramAllocator();
 bool parseBody(const uint8_t* body, size_t n, JsonDocument& doc);
 
 // an unknown `t` is ignored
-enum class Msg : uint8_t { Unknown, Snap, Time, Cfg, Ack, File, FileEnd, Rm, Card, Ev, Cards, Say, SayEnd, Talk, TalkEnd, CrashOk };
+enum class Msg : uint8_t { Unknown, Snap, Time, Cfg, Ack, File, FileEnd, Rm, Card, Ev, Cards, Say, SayEnd, Sound, SoundEnd, Talk, TalkEnd, CrashOk };
 Msg msgType(JsonObjectConst msg);
 
 constexpr int kRows = 128;  // the PC sends what a frame holds, which is about as many
@@ -82,6 +82,7 @@ struct Usage {
   int64_t asof;      // when the figures were read, 0 when not known
   int64_t expReset;  // the EXP line's end; 0: no line to light
   int64_t expLen;    // ms, the whole line; above 0 whenever expReset is
+  int level;         // the badge's number, 0 from a PC that sends none
   int back;          // of `windows`, the one whose reset is said; -1: none, or not sent
   int windowCount;
   UsageWindow windows[kWindows];
@@ -179,6 +180,7 @@ struct Cfg {
   SkinName skins[kSkins];
   bool hasMute;  // false: the mute row is not drawn
   bool mute;
+  bool speech;  // the PC can say this skin's lines
   bool hasLook;  // false: a PC that sends none, and what is worn stays
   Look look;
 };
@@ -299,6 +301,8 @@ constexpr size_t kBoxChars = 240;  // and the menu's words
 constexpr size_t kNameChars = 24;
 constexpr size_t kRowChars = 60;
 
+constexpr size_t kSoundMax = 4096;  // the most bytes of speech in one `sound`
+
 // about 12 KB: psAlloc it
 struct Say {
   int64_t id;
@@ -355,6 +359,10 @@ bool readCards(JsonObjectConst msg, Cards& out);
 bool readSay(JsonObjectConst msg, Say& out);
 bool readSayEnd(JsonObjectConst msg, int64_t& id);
 bool readTalk(JsonObjectConst msg, Talk& out);
+// `out` has room for kSoundMax, and `n` samples are written. False: no integer
+// `id`, or `pcm` is not that many whole samples at most as b64url, or none.
+bool readSound(JsonObjectConst msg, int64_t& id, int16_t* out, size_t& n);
+bool readSoundEnd(JsonObjectConst msg, int64_t& id);
 // false: no integer `n`, no `name`, a `size` that is no count of bytes, or a
 // `sha256` that is not 64 hex digits
 bool readOffer(JsonObjectConst msg, Offer& out);
@@ -420,6 +428,7 @@ size_t writeAns(const Ans& a, char* out, size_t cap);
 size_t writeSaid(int64_t id, const char* how, char* out, size_t cap);
 // `n` and `row` below 0 are left out
 size_t writeTalk(const char* what, int64_t n, int row, char* out, size_t cap);
+size_t writeSpeak(int64_t id, char* out, size_t cap);
 size_t writePong(char* out, size_t cap);
 size_t writeFileGo(int64_t n, char* out, size_t cap);
 size_t writeFileOk(int64_t n, const char* why, char* out, size_t cap);  // "": stored

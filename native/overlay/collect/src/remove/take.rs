@@ -1,8 +1,8 @@
 //! One chat of any AI, deleted: what it is kept for, its files into the
 //! Recycle Bin or the Trash and nowhere else, then its entries out of the
 //! files all chats share ([history]). The panel's and the phone's delete
-//! reach the Claude half through [super::remove_session]; chatrm and
-//! chatclean come in here ([delete]).
+//! reach the Claude half through [super::remove_session]; theirs of the
+//! other AIs, chatrm and chatclean come in here ([delete]).
 //!
 //! What differs between the AIs is what each one forces: see [delete]'s arms.
 
@@ -53,8 +53,8 @@ impl Ai {
     }
 }
 
-/// The folders [RemoveEnv] has no word of. A chat is only ever taken from
-/// under its own AI's.
+/// The folders and the programs [crate::types::Env] has no word of. A chat
+/// is only ever taken from under its own AI's.
 #[derive(Clone, Debug, Default)]
 pub struct Places {
     /// the `.gemini` folder: Gemini CLI's chats and Antigravity's stores
@@ -63,6 +63,37 @@ pub struct Places {
     pub code_user: PathBuf,
     /// agy, where one is installed
     pub agy: Option<PathBuf>,
+    /// codex, where one is installed
+    pub codex: Option<PathBuf>,
+}
+
+impl Places {
+    /// Beside the homes of `env`, the programs looked for now: none where
+    /// `env` has another home than this user's.
+    pub fn of(env: &crate::types::Env) -> Places {
+        let real = env.user_home == crate::paths::user_home();
+        let find = chatq_core::clifind::Env::process(&env.user_home, &env.claude_home);
+        let exe =
+            |name: &str| chatq_core::clifind::exe_pick(name, &find).map(|p| PathBuf::from(p.path));
+        let (gemini, code_user) = Places::folders(env);
+        Places {
+            gemini,
+            code_user,
+            agy: real.then(|| exe("antigravity")).flatten(),
+            codex: real.then(|| exe("codex")).flatten(),
+        }
+    }
+
+    /// The `.gemini` folder and VS Code's: this user's where `env` has this
+    /// user's home, else those under the home it has, so that a test's never
+    /// reaches the real ones.
+    pub fn folders(env: &crate::types::Env) -> (PathBuf, PathBuf) {
+        if env.user_home == crate::paths::user_home() {
+            return (crate::paths::gemini_home(), crate::paths::code_user());
+        }
+        let home = &env.user_home;
+        (home.join(".gemini"), home.join("Code").join("User"))
+    }
 }
 
 pub struct Chat<'a> {
@@ -102,10 +133,10 @@ pub(super) const CODEX_WAIT: Duration = Duration::from_secs(60);
 pub(super) fn delete(
     env: &RemoveEnv,
     seams: &RemoveSeams,
-    places: &Places,
     chat: &Chat,
     gate: Option<&dyn Gate>,
 ) -> Taken {
+    let places = &env.places;
     let mut cx = Cx {
         env,
         seams,
@@ -123,8 +154,7 @@ pub(super) fn delete(
         Ai::Gemini => gemini(&cx, places, chat, &t),
         Ai::Antigravity => antigravity(&cx, places, chat, &t),
         Ai::Copilot => copilot(&cx, places, chat, &t),
-        // nothing under Copilot CLI's home is ever written by us
-        Ai::CopilotCli => kept("delete it in Copilot CLI with /session delete"),
+        Ai::CopilotCli => copilot_cli(&mut cx, chat, &t),
     };
     if let Some(g) = gate {
         if done.gone {
@@ -134,6 +164,116 @@ pub(super) fn delete(
         }
     }
     done
+}
+
+/// Where the transcript of the chat `id` is now, looked for in its AI's own
+/// folders: a row's word for it, or a phone's, is never taken. None for a
+/// Claude chat, which [crate::text::find_transcript_in] finds, for a chat
+/// that is gone, and for an id that could name a folder above its own.
+pub fn locate(env: &RemoveEnv, ai: Ai, id: &str) -> Option<PathBuf> {
+    let homes = crate::index::Homes {
+        claude: env.env.claude_home.clone(),
+        codex: env.env.codex_home.clone(),
+        gemini: env.places.gemini.clone(),
+        copilot: env.env.copilot_home.clone(),
+        code_user: env.places.code_user.clone(),
+    };
+    locate_in(&homes, ai, id)
+}
+
+/// [locate] in these homes.
+pub(crate) fn locate_in(homes: &crate::index::Homes, ai: Ai, id: &str) -> Option<PathBuf> {
+    use crate::index::{Provider, files};
+    if !leftovers::id_shaped(id) {
+        return None;
+    }
+    let provider = match ai {
+        Ai::Claude => return None,
+        Ai::Copilot => Provider::Copilot,
+        Ai::Codex => Provider::Codex,
+        Ai::Gemini => Provider::Gemini,
+        Ai::Antigravity => Provider::Antigravity,
+        Ai::CopilotCli => Provider::CopilotCli,
+    };
+    let name = |p: Option<&Path>| {
+        p.and_then(Path::file_name)
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    let is = |p: &Path| match ai {
+        Ai::Codex => rollout_name(p).is_some_and(|(t, r)| ieq(&t, id) || ieq(&r, id)),
+        // brain/<id>/.system_generated/logs/transcript.jsonl
+        Ai::Antigravity => ieq(&name(p.ancestors().nth(3)), id),
+        // session-state/<id>/events.jsonl
+        Ai::CopilotCli => ieq(&name(p.parent()), id),
+        // its name has the id's first 8 characters alone
+        Ai::Gemini => {
+            let head = id.get(..8).unwrap_or(id).to_lowercase();
+            name(Some(p)).to_lowercase().contains(&head)
+                && gemini_id(p).is_some_and(|i| ieq(&i, id))
+        }
+        _ => p.file_stem().is_some_and(|s| ieq(&s.to_string_lossy(), id)),
+    };
+    // a Codex thread and a resumed Gemini session have a file for each start,
+    // named by its time: the last one is where the chat is
+    files(provider, homes)
+        .into_iter()
+        .map(|(p, _)| p)
+        .filter(|p| is(p))
+        .max_by_key(|p| name(Some(p)))
+}
+
+/// What a delete and an archive both take of a chat its AI keeps in files of
+/// its own: Gemini CLI's, Antigravity's and Copilot CLI's.
+pub(super) struct Bundle {
+    /// the folder all of it is under
+    pub root: PathBuf,
+    /// in the order they go, so that one held open keeps the chat whole
+    pub files: Vec<PathBuf>,
+}
+
+/// [Bundle] of a chat nothing has open, for its archive; Err why it is kept.
+pub(super) fn bundle(cx: &mut Cx, chat: &Chat, t: &str) -> Result<Bundle, String> {
+    const DO: &str = "archive";
+    let why = |no: Taken| no.why.unwrap_or_default();
+    match chat.ai {
+        Ai::Gemini => {
+            let root = cx.env.places.gemini.join("tmp");
+            if let Some(no) = placed(chat.path, &root, t).or_else(|| gemini_busy(cx, chat, t, DO)) {
+                return Err(why(no));
+            }
+            let files = gemini_parts(chat).0;
+            Ok(Bundle { root, files })
+        }
+        Ai::Antigravity => {
+            let Some(store) = agy_store(&cx.env.places, chat) else {
+                return Err(format!(
+                    "{t} is not in a folder agy keeps its chats in - kept."
+                ));
+            };
+            if let Some(no) =
+                agy_open_in(&store, chat, t, DO).or_else(|| placed(chat.path, &store, t))
+            {
+                return Err(why(no));
+            }
+            let Some(mut files) = agy_files(&store, chat.id) else {
+                return Err(format!("cannot read agy's conversations - {t} is kept."));
+            };
+            files.push(store.join("brain").join(chat.id));
+            Ok(Bundle { root: store, files })
+        }
+        Ai::CopilotCli => {
+            let root = cx.env.env.copilot_home.join("session-state");
+            let dir = copilot_cli_dir(cx, &root, chat, t, DO).map_err(why)?;
+            Ok(Bundle {
+                root,
+                files: vec![dir],
+            })
+        }
+        Ai::Claude | Ai::Codex | Ai::Copilot => {
+            Err(format!("{t} is not archived as files - kept."))
+        }
+    }
 }
 
 /// Why something the bin was asked for is still there.
@@ -193,9 +333,9 @@ fn first(cx: &Cx, file: &Path, root: &Path, t: &str) -> Option<Taken> {
     None
 }
 
-/// The checks every arm starts with: the file is there, under `root` with no
-/// link between, and the bin takes it and `more`.
-fn fit(cx: &Cx, file: &Path, root: &Path, more: &[PathBuf], t: &str) -> Option<Taken> {
+/// The file is there, under `root` with no link between; else why the chat
+/// is kept.
+fn placed(file: &Path, root: &Path, t: &str) -> Option<Taken> {
     if !there(file) {
         return Some(kept(format!("{t} is not on disk any more.")));
     }
@@ -203,6 +343,15 @@ fn fit(cx: &Cx, file: &Path, root: &Path, more: &[PathBuf], t: &str) -> Option<T
         return Some(kept(format!(
             "{t} is not inside the folder its AI keeps chats in, or is reached through a link - kept."
         )));
+    }
+    None
+}
+
+/// The checks every arm starts with: [placed], and the bin takes the file and
+/// `more`.
+fn fit(cx: &Cx, file: &Path, root: &Path, more: &[PathBuf], t: &str) -> Option<Taken> {
+    if let Some(no) = placed(file, root, t) {
+        return Some(no);
     }
     let takes = &cx.seams.takes;
     if !takes(file) || !more.iter().all(|p| !there(p) || takes(p)) {
@@ -339,7 +488,7 @@ struct Rollout {
 
 /// `rollout-<19 of time>-<thread>[_<rollout>].jsonl[.zst]`
 /// (openai/codex, rollout_file_name.rs).
-pub(super) fn rollout_name(path: &Path) -> Option<(String, String)> {
+pub(crate) fn rollout_name(path: &Path) -> Option<(String, String)> {
     let name = path.file_name()?.to_str()?;
     let core = name.strip_suffix(".zst").unwrap_or(name);
     let core = core.strip_prefix("rollout-")?.strip_suffix(".jsonl")?;
@@ -415,6 +564,12 @@ fn meta(path: &Path) -> Option<Meta> {
         attached,
         parent,
     })
+}
+
+/// Whether another thread made the one of this rollout: an agent's, or a side
+/// chat.
+pub(crate) fn spawned(path: &Path) -> bool {
+    meta(path).is_some_and(|m| !m.parent.is_empty() || !m.attached.is_empty())
 }
 
 struct Tree {
@@ -637,59 +792,48 @@ fn gemini_id(path: &Path) -> Option<String> {
     get(Some(&v), "sessionId")?.as_str().map(str::to_string)
 }
 
-/// What Gemini CLI's own delete takes (sessionOperations.ts), and the
-/// session's entries of the project's `logs.json`, which it leaves.
-fn gemini(cx: &Cx, places: &Places, chat: &Chat, t: &str) -> Taken {
-    let root = places.gemini.join("tmp");
-    if let Some(no) = fit(cx, chat.path, &root, &[], t) {
-        return no;
-    }
+/// Gemini CLI holds no file and no lock: a turn being written is all that
+/// can be told of an open session.
+fn gemini_busy(cx: &Cx, chat: &Chat, t: &str, verb: &str) -> Option<Taken> {
+    just_written(cx, chat.path).then(|| {
+        kept(format!(
+            "{t} was written to in the last minute - {verb} it once Gemini is done with it."
+        ))
+    })
+}
+
+/// The chat's file, then what only it uses, as Gemini CLI's own delete takes
+/// them (sessionOperations.ts); and its session id, None where another file
+/// has the same one or it names none.
+fn gemini_parts(chat: &Chat) -> (Vec<PathBuf>, Option<String>) {
+    let mut out = vec![chat.path.to_path_buf()];
     let chats = chat.path.parent();
     let Some((chats, project)) = chats.zip(chats.and_then(Path::parent)) else {
-        return kept(format!("{t} is not in a Gemini CLI project folder - kept."));
+        return (out, None);
     };
-    // Gemini CLI holds no file and no lock: a turn being written is all that
-    // can be told of an open session
-    if just_written(cx, chat.path) {
-        return kept(format!(
-            "{t} was written to in the last minute - delete it once Gemini is done with it."
-        ));
-    }
     let id = gemini_id(chat.path).unwrap_or_default();
-    if let Some(no) = first(cx, chat.path, &root, t) {
-        return no;
-    }
-    let mut notes = Vec::new();
-    let done = |notes| Taken {
-        gone: true,
-        notes,
-        ..Taken::default()
-    };
     // a session id that could name one of the project's own folders names none
-    let reserved = ["chats", "logs", "tool-outputs"]
-        .iter()
-        .any(|r| ieq(r, &id));
-    if !leftovers::id_shaped(&id) || reserved {
-        return done(notes);
+    let reserved = |id: &str| ["chats", "logs", "tool-outputs"].iter().any(|r| ieq(r, id));
+    if !leftovers::id_shaped(&id) || reserved(&id) {
+        return (out, None);
     }
     // a resumed session has more than one file: what they share stays with
     // the last of them
     let twin = std::fs::read_dir(chats).is_ok_and(|l| {
-        l.flatten()
-            .any(|f| f.path().is_file() && gemini_id(&f.path()).is_some_and(|o| ieq(&o, &id)))
+        l.flatten().any(|f| {
+            f.path() != chat.path
+                && f.path().is_file()
+                && gemini_id(&f.path()).is_some_and(|o| ieq(&o, &id))
+        })
     });
     if twin {
-        return done(notes);
+        return (out, None);
     }
-    let artifacts = |id: &str, notes: &mut Vec<String>| {
+    let mut artifacts = |id: &str| {
         let session = format!("session-{id}");
-        for p in [
-            project.join("logs").join(format!("{session}.jsonl")),
-            project.join("tool-outputs").join(&session),
-            project.join(id),
-        ] {
-            put(cx, &p, &root, notes);
-        }
+        out.push(project.join("logs").join(format!("{session}.jsonl")));
+        out.push(project.join("tool-outputs").join(&session));
+        out.push(project.join(id));
     };
     // its subagents, theirs first
     let subs = chats.join(&id);
@@ -697,26 +841,50 @@ fn gemini(cx: &Cx, places: &Places, chat: &Chat, t: &str) -> Taken {
         for f in list.flatten() {
             if let Some(agent) = f.path().file_stem().and_then(|s| s.to_str())
                 && leftovers::id_shaped(agent)
-                && !["chats", "logs", "tool-outputs"]
-                    .iter()
-                    .any(|r| ieq(r, agent))
+                && !reserved(agent)
             {
-                artifacts(agent, &mut notes);
+                artifacts(agent);
             }
         }
     }
-    put(cx, &subs, &root, &mut notes);
-    artifacts(&id, &mut notes);
-    forget(
-        cx,
-        &project.join("logs.json"),
-        &Lock::None,
-        Shape::Array(None),
-        "sessionId",
-        &id,
-        &mut notes,
-    );
-    done(notes)
+    artifacts(&id);
+    out.push(subs);
+    out.retain(|p| there(p));
+    (out, Some(id))
+}
+
+/// [gemini_parts], and the session's entries of the project's `logs.json`,
+/// which Gemini CLI's own delete leaves.
+fn gemini(cx: &Cx, places: &Places, chat: &Chat, t: &str) -> Taken {
+    let root = places.gemini.join("tmp");
+    let no = fit(cx, chat.path, &root, &[], t).or_else(|| gemini_busy(cx, chat, t, "delete"));
+    if let Some(no) = no {
+        return no;
+    }
+    let (files, id) = gemini_parts(chat);
+    if let Some(no) = first(cx, chat.path, &root, t) {
+        return no;
+    }
+    let mut notes = Vec::new();
+    for p in files.iter().filter(|p| *p != chat.path) {
+        put(cx, p, &root, &mut notes);
+    }
+    if let Some((id, project)) = id.zip(chat.path.ancestors().nth(2)) {
+        forget(
+            cx,
+            &project.join("logs.json"),
+            &Lock::None,
+            Shape::Array(None),
+            "sessionId",
+            &id,
+            &mut notes,
+        );
+    }
+    Taken {
+        gone: true,
+        notes,
+        ..Taken::default()
+    }
 }
 
 // ---------------------------------------------------------------- VS Code
@@ -778,6 +946,85 @@ fn copilot(cx: &Cx, places: &Places, chat: &Chat, t: &str) -> Taken {
     }
 }
 
+// ---------------------------------------------------------------- Copilot CLI
+
+/// The chat's folder, where no copilot has it open; else why it is kept.
+fn copilot_cli_dir(
+    cx: &mut Cx,
+    root: &Path,
+    chat: &Chat,
+    t: &str,
+    verb: &str,
+) -> Result<PathBuf, Taken> {
+    let dir = root.join(chat.id);
+    if !leftovers::id_shaped(chat.id) || chat.path != dir.join("events.jsonl") {
+        return Err(kept(format!(
+            "{t} is not in a folder Copilot CLI keeps its chats in - nothing {verb}d."
+        )));
+    }
+    if let Some(no) = placed(chat.path, root, t) {
+        return Err(no);
+    }
+    let locks = crate::copilot_cli::locks(&dir);
+    if !locks.is_empty() {
+        let Some(procs) = cx.procs() else {
+            return Err(kept(format!(
+                "could not tell whether Copilot CLI has {t} open - nothing {verb}d."
+            )));
+        };
+        // a killed one leaves its lock behind
+        if procs
+            .iter()
+            .any(|p| locks.contains(&p.pid) && crate::copilot_cli::holds(&p.name))
+        {
+            return Err(kept(format!(
+                "{t} is open in Copilot CLI - close it there first."
+            )));
+        }
+    }
+    if just_written(cx, chat.path) {
+        return Err(kept(format!(
+            "{t} was written to in the last minute - {verb} it once Copilot CLI is done with it."
+        )));
+    }
+    Ok(dir)
+}
+
+/// The session's whole folder, in one move. Copilot CLI has no command that
+/// deletes one from outside, and its search index is its own: what that
+/// still holds is said.
+fn copilot_cli(cx: &mut Cx, chat: &Chat, t: &str) -> Taken {
+    let home = cx.env.env.copilot_home.clone();
+    let root = home.join("session-state");
+    let dir = match copilot_cli_dir(cx, &root, chat, t, "delete") {
+        Ok(dir) => dir,
+        Err(no) => return no,
+    };
+    if !(cx.seams.takes)(&dir) {
+        return kept(no_bin(t));
+    }
+    let e = &cx.env;
+    let line = store::add_tombstone(&e.tomb_path, chat.path, cx.now(), e.env.zone);
+    cx.step("tombstone");
+    let said = (cx.seams.bin)(&dir, &[&root]);
+    if said.is_err() && there(&dir) {
+        store::drop_tombstone(&e.tomb_path, &line);
+        return kept(match said {
+            Err(err) if err.kind() == io::ErrorKind::Unsupported => no_bin(t),
+            _ => format!("{t} is held open by another process - nothing deleted."),
+        });
+    }
+    cx.step("binned");
+    store::drop_index_row(&e.index_path, chat.path);
+    let notes = there(&home.join("session-store.db"))
+        .then(|| "its text is still in Copilot CLI's search index (session-store.db)".to_string());
+    Taken {
+        gone: true,
+        notes: notes.into_iter().collect(),
+        ..Taken::default()
+    }
+}
+
 // ---------------------------------------------------------------- Antigravity
 
 /// `agy` has it open: the presence lock is held without sharing
@@ -807,10 +1054,9 @@ fn agy_open(lock: &Path) -> Option<bool> {
     }
 }
 
-/// The strict shape, the presence lock, then the chat's database and folder
-/// into the bin, and only then agy (or the sidebar's hub) is asked to drop
-/// its own entry: its delete removes the database for good.
-fn antigravity(cx: &Cx, places: &Places, chat: &Chat, t: &str) -> Taken {
+/// The store of agy's the chat is in, by the strict shape of its path. None
+/// where it is in neither.
+fn agy_store(places: &Places, chat: &Chat) -> Option<PathBuf> {
     let guid = chat.id.len() == 36
         && chat.id.bytes().enumerate().all(|(i, b)| match i {
             8 | 13 | 18 | 23 => b == b'-',
@@ -833,33 +1079,27 @@ fn antigravity(cx: &Cx, places: &Places, chat: &Chat, t: &str) -> Taken {
         };
         parts(&want) == parts(chat.path)
     });
-    let shape = format!("{t} is not in a folder agy keeps its chats in - nothing deleted.");
-    let Some(store) = found.filter(|_| guid) else {
-        return kept(shape);
-    };
-    let home = places.gemini.join(store);
-    let brain = home.join("brain").join(chat.id);
-    let conversations = home.join("conversations");
-    if !conversations.is_dir() {
-        return kept(shape);
-    }
-    let lock = home.join("presence").join(format!("{}.lock", chat.id));
-    let open = || match agy_open(&lock) {
+    let store = places.gemini.join(found.filter(|_| guid)?);
+    store.join("conversations").is_dir().then_some(store)
+}
+
+/// Why the chat is kept while agy has it open, or that cannot be told.
+fn agy_open_in(store: &Path, chat: &Chat, t: &str, verb: &str) -> Option<Taken> {
+    let lock = store.join("presence").join(format!("{}.lock", chat.id));
+    match agy_open(&lock) {
         Some(false) => None,
         Some(true) => Some(kept(format!("{t} is open in agy - close it there first."))),
         None => Some(kept(format!(
-            "could not tell whether agy has {t} open - nothing deleted."
+            "could not tell whether agy has {t} open - nothing {verb}d."
         ))),
-    };
-    if let Some(no) = open() {
-        return no;
     }
-    // everything agy names by the chat's id, the database first: one held
-    // open keeps the chat whole
-    let Ok(list) = std::fs::read_dir(&conversations) else {
-        return kept(format!("cannot read agy's conversations - {t} is kept."));
-    };
-    let mine = format!("{}.", chat.id.to_lowercase());
+}
+
+/// Everything agy names by the chat's id but its folder, the database first:
+/// one held open keeps the chat whole. None where the store does not read.
+fn agy_files(store: &Path, id: &str) -> Option<Vec<PathBuf>> {
+    let list = std::fs::read_dir(store.join("conversations")).ok()?;
+    let mine = format!("{}.", id.to_lowercase());
     let mut files: Vec<PathBuf> = list
         .flatten()
         .filter(|f| {
@@ -871,10 +1111,30 @@ fn antigravity(cx: &Cx, places: &Places, chat: &Chat, t: &str) -> Taken {
         .map(|f| f.path())
         .collect();
     files.sort_by_key(|p| (p.extension().is_none_or(|x| x != "db"), p.clone()));
-    let note = home.join("annotations").join(format!("{}.pbtxt", chat.id));
+    let note = store.join("annotations").join(format!("{id}.pbtxt"));
     if there(&note) {
         files.push(note);
     }
+    Some(files)
+}
+
+/// The strict shape, the presence lock, then the chat's database and folder
+/// into the bin, and only then agy (or the sidebar's hub) is asked to drop
+/// its own entry: its delete removes the database for good.
+fn antigravity(cx: &Cx, places: &Places, chat: &Chat, t: &str) -> Taken {
+    let Some(home) = agy_store(places, chat) else {
+        return kept(format!(
+            "{t} is not in a folder agy keeps its chats in - nothing deleted."
+        ));
+    };
+    let brain = home.join("brain").join(chat.id);
+    let open = || agy_open_in(&home, chat, t, "delete");
+    if let Some(no) = open() {
+        return no;
+    }
+    let Some(files) = agy_files(&home, chat.id) else {
+        return kept(format!("cannot read agy's conversations - {t} is kept."));
+    };
     let mut all = files.clone();
     all.push(brain.clone());
     if let Some(no) = fit(cx, chat.path, &home, &all, t) {
@@ -920,7 +1180,8 @@ fn antigravity(cx: &Cx, places: &Places, chat: &Chat, t: &str) -> Taken {
     }
     cx.step("binned");
     store::drop_index_row(&e.index_path, chat.path);
-    let notes = agy_forget(places, &home, store == "antigravity", chat.id)
+    let sidebar = home.ends_with("antigravity");
+    let notes = agy_forget(places, &home, sidebar, chat.id)
         .into_iter()
         .collect();
     Taken {

@@ -136,11 +136,6 @@ const LINE_WRAP: f64 = 785.0 * SAY_K;
 const LINE_GAP: f64 = 13.0 * SAY_K;
 const PAD: [f64; 4] = [13.0 * SAY_K, 30.0 * SAY_K, 19.0 * SAY_K, 17.0 * SAY_K];
 const FEATHER: f64 = 9.0 * SAY_K;
-// a mark in the words' place: its square, how far over the first baseline
-// its top stands, and the space after it
-const SAY_MARK: f64 = 22.0 * SAY_K;
-const SAY_MARK_RISE: f64 = 20.0 * SAY_K;
-const SAY_MARK_GAP: f64 = 12.0 * SAY_K;
 /// The name's appear, a step each 30th of a second: its x offset, its
 /// strength, its bloom; the last its rest. The words are typed meanwhile
 /// (`typed_at`). The x offsets are game px (times `SAY_K` in the box,
@@ -652,7 +647,7 @@ fn note_tone(c: &Colours, n: &Value) -> (u32, u32) {
 }
 
 /// The hover card's head (card_head): a gauge's has its label back, as
-/// before the bars (0.12.6), its provider left to the badge.
+/// before the bars (0.12.6), its provider left to the call line.
 pub(crate) fn hover_head(
     c: &Colours,
     row: &Value,
@@ -695,8 +690,12 @@ pub(crate) fn card_head(
             }
             Head {
                 tone,
-                glyph: Glyph::Letters(model::gauge_letter(&s(row, "provider")).to_uppercase()),
-                // no title: the provider is the glyph's letters alone
+                // its level; the provider's letters where the file has none
+                glyph: Glyph::Letters(card::level(u).map_or_else(
+                    || model::gauge_letter(&s(row, "provider")).to_uppercase(),
+                    |n| n.to_string(),
+                )),
+                // no title: the provider's name is under the bars
                 label: String::new(),
                 // the card draws its own gauges (card::ram)
                 bar: None,
@@ -898,10 +897,12 @@ pub const GAUGE_MARGIN: f64 = 4.0;
 /// How far in from the work area's left the gauge window stands, units: the
 /// game's badge left (69) less the card's padding (12) and the red
 /// drawings' column left of the badge (bars::DECOR_W).
-pub const GAUGE_X: f64 = 69.0 - 12.0 - crate::bars::DECOR_W;
+pub const GAUGE_X: f64 = 69.0 - GAUGE_PAD_X - crate::bars::DECOR_W;
 /// How far down from the work area's top the gauge's topmost line (the grey
 /// line, the badge's top) stands, units: the game's 40 on the bent screen.
 pub const GAUGE_TOP: f64 = 40.0;
+/// the card's side padding (card::PAD_X), left of the red drawings' column
+const GAUGE_PAD_X: f64 = 12.0;
 /// the card's top padding (card::PAD_TOP), above that line in the window
 const GAUGE_PAD_TOP: f64 = 9.0;
 
@@ -1052,8 +1053,11 @@ pub fn gauges(inp: &GaugesIn, m: &dyn Measure) -> Gauges {
             p.y += dy;
             out.prims.push(p);
         }
+        let mut d = Draw::new(inp.opacity);
+        call(&mut d, inp.c, ci.look, dev(y + c.height, inp.scale), u, m);
+        out.prims.extend(d.prims);
         let key = s(&row, "key");
-        let rect = [0.0, y, w, c.height];
+        let rect = [0.0, y, w, c.height + CALL_H];
         out.prims.push(scene::hit(
             &key,
             rect[0],
@@ -1072,7 +1076,7 @@ pub fn gauges(inp: &GaugesIn, m: &dyn Measure) -> Gauges {
             tip: String::new(),
         });
         out.region.push(rect);
-        y += c.height;
+        y += rect[3];
     }
     // the status boxes, to the right of the bars (at the window's left with
     // no bars); each is an item, as a gauge's card is, for its hover card
@@ -1108,6 +1112,150 @@ pub fn gauges(inp: &GaugesIn, m: &dyn Measure) -> Gauges {
     }
     out.h = out.h.max(y);
     out
+}
+
+// ---- whose gauge it is -----------------------------------------------
+
+/// The line under a gauge's card ([call]), units of the game's 1080p.
+const CALL_H: f64 = 58.0;
+const CALL_NAME: Font = Font::new(24.0).weight(600).tracking(0.6).face(SAY_FACE);
+const CALL_HEAD: &str = "CONNECTION STATUS: ACTIVE VOICE CALL";
+const CALL_MICRO: [&str; 4] = ["4646191", "4150185", "0001364", "3361213"];
+
+/// A bent line about `c`, from `from` to `to` degrees clockwise of up.
+fn call_wave(c: (f64, f64), r: f64, from: f64, to: f64) -> (Vec<(f64, f64)>, bool) {
+    let at = |i: i32| {
+        let a = (from + (to - from) * f64::from(i) / 10.0).to_radians();
+        (c.0 + r * a.sin(), c.1 - r * a.cos())
+    };
+    ((0..=10).map(at).collect(), false)
+}
+
+/// Whose gauge the card over `y` is, as the game shows a voice call under
+/// the health bar: the red phone and its micro text in the red drawings'
+/// column, the provider's name from the badge's left with a faint caption
+/// over it, and its voice after it. Faint when the figures are stale.
+fn call(d: &mut Draw, c: &Colours, look: &Look, y: f64, u: &Value, m: &dyn Measure) {
+    let stale = model::t(u, "stale");
+    let (ink, red) = if stale {
+        (look.argb("faint"), look.argb("faint"))
+    } else {
+        (c.text, alpha(look.argb("health"), 0.8))
+    };
+    let f = face(m);
+    let col = GAUGE_PAD_X;
+    for (i, line) in CALL_MICRO.iter().enumerate() {
+        let ly = y - 5.0 + i as f64 * 5.2;
+        let font = Font::new(4.6).face(f);
+        let red = alpha(red, 0.75);
+        d.add(scene::text(
+            col + 4.0,
+            ly,
+            26.0,
+            5.2,
+            line,
+            red,
+            font,
+            false,
+            1,
+            0,
+        ));
+    }
+    // the phone, 14 by 31: its screen and its keys wound the other way round,
+    // so they are holes in it
+    let (px, py) = (col + 5.0, y + 24.0);
+    let hole = |x: f64, y: f64, w: f64, h: f64| {
+        let (x, y) = (px + x, py + y);
+        (vec![(x, y), (x, y + h), (x + w, y + h), (x + w, y)], true)
+    };
+    let mut phone = vec![
+        (
+            vec![
+                (px, py),
+                (px + 14.0, py),
+                (px + 14.0, py + 31.0),
+                (px, py + 31.0),
+            ],
+            true,
+        ),
+        hole(1.6, 1.6, 10.8, 15.4),
+    ];
+    for i in 0..12 {
+        let (kx, ky) = (f64::from(i % 3), f64::from(i / 3));
+        phone.push(hole(2.2 + kx * 3.6, 19.4 + ky * 2.7, 2.4, 1.5));
+    }
+    d.add_opt(scene::path(
+        &Shape::from_figures(&phone),
+        red,
+        0,
+        0.0,
+        false,
+        false,
+    ));
+    let top = (px + 11.0, py + 1.0);
+    let signal = [
+        call_wave(top, 5.0, -40.0, 95.0),
+        call_wave(top, 8.5, -40.0, 95.0),
+    ];
+    d.add_opt(scene::path(
+        &Shape::from_figures(&signal),
+        0,
+        red,
+        1.3,
+        true,
+        true,
+    ));
+
+    let x = col + crate::bars::DECOR_W;
+    let head = Font::new(8.5).tracking(1.0).face(f);
+    d.add(scene::text(
+        x,
+        y + 1.0,
+        260.0,
+        11.0,
+        CALL_HEAD,
+        alpha(red, 0.5),
+        head,
+        false,
+        1,
+        0,
+    ));
+    let name = s(u, "provider").to_uppercase();
+    let (w, h) = m.size(&name, CALL_NAME, None, 0);
+    let mid = y + 27.0;
+    shadowed(
+        d,
+        x,
+        mid - h / 2.0,
+        w + 2.0,
+        h,
+        &name,
+        ink,
+        0xFF06_040A,
+        CALL_NAME,
+        1.0,
+    );
+    let voice = (x + w + 8.0, mid);
+    d.add_opt(scene::path(
+        &Shape::circle(voice.0, voice.1, 1.3),
+        ink,
+        0,
+        0.0,
+        false,
+        false,
+    ));
+    let waves = [
+        call_wave(voice, 4.8, 45.0, 135.0),
+        call_wave(voice, 8.6, 45.0, 135.0),
+    ];
+    d.add_opt(scene::path(
+        &Shape::from_figures(&waves),
+        0,
+        ink,
+        1.7,
+        true,
+        true,
+    ));
 }
 
 // ---- the status boxes ------------------------------------------------
@@ -2277,8 +2425,6 @@ pub struct SayIn<'a> {
     pub label: String,
     pub status: bool,
     pub text: String,
-    /// a mark before `text`, standing for the words it left out
-    pub mark: Option<&'static str>,
     /// a P1's line: the red tone
     pub warn: bool,
     pub picker: Option<&'a Picker>,
@@ -2306,15 +2452,6 @@ fn label_gap(label: &str) -> f64 {
     if label.is_empty() { 0.0 } else { LINE_GAP }
 }
 
-/// The room a mark takes before the words, its own width and the gap.
-fn mark_room(mark: Option<&str>) -> f64 {
-    if mark.is_some() {
-        SAY_MARK + SAY_MARK_GAP
-    } else {
-        0.0
-    }
-}
-
 /// The box laid out: the turn wrapped at the text's column, its lines
 /// hung under the text's start, not the name's, and the plate round them.
 /// No name (a scene's, App::scene_content) is no label and no gap.
@@ -2327,14 +2464,13 @@ pub fn say_laid(inp: &SayIn, m: &dyn Measure) -> SayLaid {
         format!("{}:", inp.label)
     };
     let label_w = m.size(&label, LINE_FONT, None, 0).0.ceil();
-    let room = mark_room(inp.mark);
-    let lines = speech::wrap(&inp.text, LINE_WRAP - room, LINE_FONT, m);
+    let lines = speech::wrap(&inp.text, LINE_WRAP, LINE_FONT, m);
     let text_w = lines
         .iter()
         .map(|l| m.size(l, LINE_FONT, None, 0).0)
         .fold(0.0, f64::max);
     let [pl, pt, pr, pb] = PAD;
-    let box_w = (pl + label_w + label_gap(&label) + room + text_w + pr).ceil();
+    let box_w = (pl + label_w + label_gap(&label) + text_w + pr).ceil();
     let n = lines.len().max(1) as f64;
     let box_h = pt + (n - 1.0) * LINE_PITCH + pb;
     let rows = inp.picker.map_or(Vec::new(), |p| {
@@ -2834,16 +2970,7 @@ pub fn say(inp: &SayIn, laid: &SayLaid, m: &dyn Measure) -> Say {
         LINE_FONT,
         na,
     );
-    let mut tx = pl + laid.label_w + label_gap(&laid.label);
-    if let Some(name) = inp.mark {
-        let top = pt - SAY_MARK_RISE;
-        for (dx, col) in [(SAY_K.max(0.5), c.shadow), (0.0, c.words)] {
-            if let Some(p) = scene::canon(name, tx + dx, top + dx, SAY_MARK, col) {
-                d.add(p);
-            }
-        }
-        tx += mark_room(inp.mark);
-    }
+    let tx = pl + laid.label_w + label_gap(&laid.label);
     // laid out whole from its first letter: no word moves as it is typed
     let total = laid.lines.iter().map(|t| t.chars().count()).sum();
     let mut left = typed_at(inp.motion.line, total);
@@ -3180,7 +3307,6 @@ mod tests {
             label: "Mira".into(),
             status: false,
             text: text.into(),
-            mark: None,
             warn: false,
             picker: None,
             timer: None,
@@ -5431,23 +5557,6 @@ mod tests {
         golden_say("hud-say-right", |i| i.warn = true);
     }
 
-    /// A snooze, an archive and a delete as the box says them: the solid
-    /// mark, then what is left of the words.
-    #[test]
-    fn golden_hud_say_marks() {
-        for (kind, text) in [
-            ("snooze", "snoozed 'Cast the blade' until tomorrow 08:00"),
-            ("archive", "Archived \"Cast the blade\"."),
-            ("delete", "Deleted \"Cast the blade\"."),
-        ] {
-            let (mark, words) = crate::brief::said_mark(kind, "dim", text).unwrap();
-            golden_say(&format!("hud-say-{kind}"), |i| {
-                i.mark = Some(mark);
-                i.text = words.clone();
-            });
-        }
-    }
-
     /// A scene's box (App::scene_content): no name, so no label and no gap
     /// (label_gap), two sentences and three replies, the first primary, no
     /// asking chat and no timer.
@@ -5644,10 +5753,10 @@ mod tests {
 
     fn gauge_usage() -> Value {
         json!([
-            { "provider": "codex", "status": "1m ago", "windows": [
+            { "provider": "codex", "status": "1m ago", "level": { "n": 7 }, "windows": [
                 { "label": "5h", "percent": 64, "severity": "normal", "resetsAt": NOW + 3_600_000 },
                 { "label": "week", "percent": 12, "severity": "normal", "resetsAt": NOW + 200_000_000 }] },
-            { "provider": "claude", "status": "2m ago", "windows": [
+            { "provider": "claude", "status": "2m ago", "level": { "n": 23 }, "windows": [
                 { "label": "5h", "percent": 30, "severity": "normal", "resetsAt": NOW + 7_200_000 },
                 { "label": "week", "percent": 81, "severity": "warning", "resetsAt": NOW + 200_000_000 },
                 { "label": "Fable week", "percent": 40, "severity": "normal", "resetsAt": NOW + 210_000_000 }] }
@@ -5718,6 +5827,18 @@ mod tests {
         assert_eq!(g.region[1], g.items[1].rect);
         for k in keys {
             assert!(g.prims.iter().any(|p| p.kind == 3 && p.id.as_str() == k));
+        }
+    }
+
+    /// Each gauge says whose it is under its bars, inside its own rect.
+    #[test]
+    fn each_gauge_names_its_provider() {
+        let g = gauges_of(&gauge_snap(&["codex", "claude"], gauge_usage()));
+        for (it, want) in g.items.iter().zip(["CLAUDE", "CODEX"]) {
+            let [_, y, _, h] = it.rect;
+            let p = g.prims.iter().rfind(|p| p.kind == 1 && &*p.text == want);
+            let top = f64::from(p.unwrap_or_else(|| panic!("{want}")).y);
+            assert!(top > y + h - CALL_H && top < y + h, "{want}: {top}");
         }
     }
 
@@ -5905,6 +6026,7 @@ mod tests {
             "claude".into(),
             crate::bars::Level {
                 to: None,
+                n: None,
                 at: NOW - t,
             },
         );
@@ -5939,6 +6061,7 @@ mod tests {
                 "claude".into(),
                 crate::bars::Level {
                     to: None,
+                    n: None,
                     at: NOW - t,
                 },
             );

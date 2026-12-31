@@ -58,7 +58,7 @@ use crate::maint::out::{self, Sink};
 use crate::maint::run::{Cmd, Runner};
 
 pub(super) mod others;
-pub use others::plugin_details;
+pub use others::{NO_ADMIN, plugin_details};
 
 /// The sections, in the order of the Setup page (spec 3.4.2).
 pub const SECTIONS: [&str; 7] = [
@@ -187,6 +187,16 @@ impl Row {
 
 /// The word of a row that was switched off (no longer in the file it came from).
 const OFF: &str = "off";
+
+/// The user's rows, which come last, by name and then by what they are: one that
+/// is switched moves between two files, and its place in the list must not.
+fn settle_user_rows(rows: &mut [Row]) {
+    let at = rows
+        .iter()
+        .position(|r| r.scope == Scope::User.word())
+        .unwrap_or(rows.len());
+    rows[at..].sort_by_cached_key(|r| (r.name.to_lowercase(), r.detail.clone()));
+}
 
 /// What a section found: its rows, what was said of the whole view, and the
 /// files that could not be read.
@@ -862,6 +872,7 @@ fn hooks_section(env: &Env, opts: &Opts, f: &mut Found) {
         }
         Err(e) => f.notes.push(e),
     }
+    settle_user_rows(&mut f.rows);
     for i in enabled_installs(env, opts, &src, &mut f.notes) {
         let file = i.dir.join("hooks").join("hooks.json");
         if let Some(doc) = read_value(&file, &mut f.notes)
@@ -989,6 +1000,7 @@ fn mcp_section(env: &Env, opts: &Opts, f: &mut Found) {
         }
         Err(e) => f.notes.push(e),
     }
+    settle_user_rows(&mut f.rows);
 }
 
 // ---- permissions ----------------------------------------------------------------------
@@ -1161,6 +1173,13 @@ pub fn run(env: &Env, runner: &dyn Runner, opts: &Opts, sink: &mut dyn Sink) {
         "permissions" => permissions_section(env, opts, &mut f),
         "vscode" => vscode_section(env, &["claudeCode.", "chatManager."], &mut f),
         _ => files_section(env, opts, &mut f),
+    }
+    if section == "plugins" {
+        // by id, the marketplaces last: a first switch gives a plugin an entry
+        // in a file that had none, and its row must not move for that. The sort
+        // is stable, so the scopes of one id stay highest first
+        f.rows
+            .sort_by_cached_key(|r| (r.detail.starts_with("marketplace;"), r.name.to_lowercase()));
     }
     sink.emit(json!({
         "outcome": "view",
@@ -1417,18 +1436,18 @@ mod tests {
         assert_eq!(
             trio(&v),
             [
+                t("only-user@m", "user", "in effect"),
                 t("x@m", "local", "in effect"),
                 t("x@m", "project", "overridden by local"),
                 t("x@m", "user", "overridden by local"),
-                t("only-user@m", "user", "in effect"),
             ]
         );
-        assert_eq!(rows(&v)[1]["detail"], "disabled");
+        assert_eq!(rows(&v)[2]["detail"], "disabled");
         // a managed value is above all of them, and each row says where it is
         f.managed(r#"{"enabledPlugins": {"x@m": false}}"#);
         let v = f.view("plugins", true);
         assert_eq!(
-            trio(&v)[..4],
+            trio(&v)[1..],
             [
                 t("x@m", "managed", "in effect"),
                 t("x@m", "local", "overridden by managed"),
@@ -1437,7 +1456,7 @@ mod tests {
             ]
         );
         assert!(
-            rows(&v)[0]["from"]
+            rows(&v)[1]["from"]
                 .as_str()
                 .unwrap()
                 .ends_with("managed-settings.json")
@@ -1445,7 +1464,7 @@ mod tests {
         // without the project, only the user's and the managed
         let v = f.view("plugins", false);
         assert_eq!(
-            trio(&v)[..2],
+            trio(&v)[1..],
             [
                 t("x@m", "managed", "in effect"),
                 t("x@m", "user", "overridden by managed"),
@@ -1490,16 +1509,16 @@ mod tests {
             got,
             [
                 t("a@m", "user", "in effect"),
-                t("gone@m", "user", "in effect"),
                 t("b@m", "project", "in effect"),
+                t("gone@m", "user", "in effect"),
                 t("m", "user", "in effect"),
             ]
         );
         let r = rows(&v);
         assert_eq!(r[0]["detail"], "enabled; installed 1.2.0");
-        assert_eq!(r[1]["detail"], "enabled; not installed");
-        assert_eq!(r[2]["detail"], "disabled; installed 0.1");
-        assert_eq!(r[2]["from"], "C:/p/b");
+        assert_eq!(r[1]["detail"], "disabled; installed 0.1");
+        assert_eq!(r[1]["from"], "C:/p/b");
+        assert_eq!(r[2]["detail"], "enabled; not installed");
         assert_eq!(r[3]["detail"], "marketplace; o/r");
         // no claude: the scopes still show, and the notes say what is missing
         let v = f.view("plugins", false);
@@ -1731,8 +1750,8 @@ mod tests {
                 t("shared", "project", "in effect"),
                 t("p", "project", "in effect"),
                 t("fetch", "user", "in effect"),
-                t("shared", "user", "overridden by project"),
                 t("gh", "user", "in effect"),
+                t("shared", "user", "overridden by project"),
             ]
         );
         let r = rows(&v);
@@ -1740,7 +1759,7 @@ mod tests {
         assert_eq!(r[2]["detail"], "sse: https://p/sse");
         assert_eq!(r[3]["detail"], "uvx mcp-server-fetch");
         // the secrets are not shown, and no other key of the file is
-        assert_eq!(r[5]["detail"], "http: https://h/mcp?a=b");
+        assert_eq!(r[4]["detail"], "http: https://h/mcp?a=b");
         let all = v.to_string();
         for secret in ["tok-9f3k", "Bearer", "sk-ant", "me@example.com", "not-mine"] {
             assert!(!all.contains(secret), "{secret} in {all}");
@@ -2009,10 +2028,10 @@ mod tests {
             format!("API_KEY={} python x.py", secrets::MARK)
         );
         assert!(r[1]["detail"].as_str().unwrap().ends_with("https://h/x"));
-        assert!(r[2]["detail"].as_str().unwrap().ends_with("--keep x"));
-        assert!(r[3]["detail"].as_str().unwrap().ends_with("--name n"));
+        assert!(r[3]["detail"].as_str().unwrap().ends_with("--keep x"));
+        assert!(r[4]["detail"].as_str().unwrap().ends_with("--name n"));
         // a command that holds no such name is shown as it is
-        assert_eq!(r[4]["detail"], "python C:\\hooks\\guard.py --mode warn");
+        assert_eq!(r[2]["detail"], "python C:\\hooks\\guard.py --mode warn");
         // an MCP server's args, a header written as one word
         put(
             &f.env.claude_json(),
@@ -2069,14 +2088,14 @@ mod tests {
                     "a@m".to_string(),
                     json!({"kind": "plugin", "name": "a@m", "on": true})
                 ),
+                // Chat Manager's own, one not installed and a project install have none
+                ("chatq-ask@chatq-local".to_string(), Value::Null),
+                ("gone@m".to_string(), Value::Null),
                 (
                     "off@m".to_string(),
                     json!({"kind": "plugin", "name": "off@m", "on": false})
                 ),
-                // a project install, Chat Manager's own and one not installed have none
                 ("p@m".to_string(), Value::Null),
-                ("chatq-ask@chatq-local".to_string(), Value::Null),
-                ("gone@m".to_string(), Value::Null),
             ]
         );
 
@@ -2152,8 +2171,9 @@ mod tests {
             got,
             [
                 ("proj".to_string(), "in effect".to_string(), Value::Null),
-                ("live".to_string(), "in effect".to_string(), json!(true)),
+                // by name, on or off: a switch does not move a row
                 ("gone".to_string(), "off".to_string(), json!(false)),
+                ("live".to_string(), "in effect".to_string(), json!(true)),
             ]
         );
 

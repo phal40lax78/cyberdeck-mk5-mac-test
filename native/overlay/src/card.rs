@@ -42,9 +42,9 @@ const WORD_W: f64 = 64.0;
 const END_GAP: f64 = 8.0;
 // Character view's gauge card, the cyberdeck's RAM, in the game's 1080p
 // px (the gauge window draws them 1:1, the hover card at `Gauge::CARD.k`):
-// a row a window, its pips (count, height, gap, the bottom-left cut - the
-// health bar's RAM row in design/cp-ui/ref/hud/s0_tl.png, 36 across the
-// bar), the share of the bar they span, and the gap before its share
+// a row a window, its pips (count, height, gap - the health bar's RAM row in
+// design/cp-ui/ref/hud/s0_tl.png, 36 across the bar; their shape is `pip`),
+// the share of the bar they span, and a cell's bottom-left cut (`cells`)
 const RAM_ROW: f64 = 19.0;
 const PIPS: usize = 36;
 const PIP_H: f64 = 15.0;
@@ -2163,11 +2163,47 @@ pub fn counts_five(u: &Value) -> bool {
     has_five(u, window_part(&model::list(u, "windows"), Part::Health))
 }
 
+/// The gauge `u`'s level, the number in its badge: the 5h windows ended this
+/// week and one (the collector's usage::stamp_levels); None from a file
+/// with none.
+pub fn level(u: &Value) -> Option<i64> {
+    let n = model::f(get(u, "level")?, "n") as i64;
+    (n > 0).then_some(n)
+}
+
 /// The same line as the reset's time and the length of its window, both ms:
 /// the desk device works out the share itself (docs/desk-device-spec.md 8.1).
 pub fn exp_span(u: &Value, now: i64) -> Option<(i64, i64)> {
     let five = has_five(u, window_part(&model::list(u, "windows"), Part::Health));
     exp_line(u, now).map(|(at, _)| (at, if five { FIVE_MS } else { WEEK_MS }))
+}
+
+/// One of the game's RAM pips, `w` by `h` at `at`: the mean of the 36 in
+/// design/cp-ui/ref/hud/s0_tl.png, as the desk device's pip() has it. Its
+/// foot is cut toward the bar's end, the side toward the start has a notch
+/// over the foot, and near the top there is a small hole. Only the lowest
+/// `held` of it, 0 to 1.
+fn pip(at: (f64, f64), w: f64, h: f64, held: f64) -> Shape {
+    let top = 1.0 - held;
+    let q = |&(x, y): &(f64, f64)| (at.0 + w * x, at.1 + h * y.max(top));
+    let body = [
+        (0.0, 0.0),
+        (1.0, 0.0),
+        (1.0, 0.85),
+        (0.5, 1.0),
+        (0.02, 1.0),
+        (0.02, 0.92),
+        (0.2, 0.85),
+        (0.2, 0.72),
+        (0.0, 0.63),
+    ];
+    // wound the other way round, so it is a hole
+    let hole = [(0.24, 0.1), (0.24, 0.17), (0.48, 0.17), (0.48, 0.1)];
+    let mut figures = vec![(body.iter().map(q).collect(), true)];
+    if top <= 0.1 {
+        figures.push((hole.iter().map(q).collect(), true));
+    }
+    Shape::from_figures(&figures)
 }
 
 /// Character view's gauge card, the cyberdeck's bars, each with its words
@@ -2421,8 +2457,7 @@ fn ram(
         let (pw, ph) = (pitch - gap, PIP_H * k);
         for i in 0..PIPS {
             let x = i as f64 * pitch;
-            // the bottom-left cut: tl, tr, br, bl
-            let pip = art::chamfer(x, mid(ph), pw, ph, 0.0, 0.0, 0.0, PIP_CUT * k);
+            let at = (x, mid(ph));
             // how much of a used pip the fill still holds, 0 to 1
             let held = (fill - i as f64).clamp(0.0, 1.0);
             let c = if i < lit {
@@ -2432,21 +2467,17 @@ fn ram(
             } else {
                 red
             };
-            d.add_opt(scene::path(&pip, c, 0, 0.0, false, false));
+            d.add_opt(scene::path(&pip(at, pw, ph, 1.0), c, 0, 0.0, false, false));
             if i >= lit && held > 0.0 && held < 1.0 {
-                // the cyan left at the pip's bottom, its cut kept
-                let hh = ph * held;
-                let low = art::chamfer(
-                    x,
-                    mid(ph) + ph - hh,
-                    pw,
-                    hh,
+                // the cyan left at the pip's bottom
+                d.add_opt(scene::path(
+                    &pip(at, pw, ph, held),
+                    cyan,
+                    0,
                     0.0,
-                    0.0,
-                    0.0,
-                    (PIP_CUT * k).min(hh),
-                );
-                d.add_opt(scene::path(&low, cyan, 0, 0.0, false, false));
+                    false,
+                    false,
+                ));
             }
         }
         words(d, "WEEK", w, y + RAM_ROW * k / 2.0);
@@ -4879,6 +4910,7 @@ fn cells(
     let track = inp.look.argb("track");
     for i in 0..n {
         let x = at.0 + i as f64 * (w + gap);
+        // too low for a pip's notch and hole: they read as quote marks
         let cell = art::chamfer(x, at.1, w, h, 0.0, 0.0, 0.0, PIP_CUT);
         let ink = if i < lit { tone } else { track };
         d.add_opt(scene::path(&cell, ink, 0, 0.0, false, false));
@@ -8759,6 +8791,7 @@ mod tests {
                 bars::Level {
                     to: None,
                     at: NOW - t,
+                    n: None,
                 },
             );
             let c = hud_gauge_fx(&hud_gauge(), &fx);

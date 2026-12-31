@@ -235,14 +235,10 @@ int batteryPercent() {
   return power.getBatteryPercent();
 }
 
-#if CHATQ_DEV
 int fakeCable = -1;
-#endif
 
 Supply supply() {
-#if CHATQ_DEV
   if (fakeCable >= 0) return {fakeCable == 1, fakeCable == 1};
-#endif
   if (!g_pmuOk) return {};
   Bus bus;
   return {power.isVbusIn(), power.isCharging()};
@@ -290,9 +286,7 @@ static void touchTask(void*) {
   // Fingers that lay beside the one followed, a bit each: the hand that holds the
   // board. None of them is a touch when the followed one lifts, only when it comes again.
   uint32_t others = 0, heardMs = 0;
-#if CHATQ_DEV
   uint32_t beganMs = 0, gap = 0, reads = 0, misses = 0, bad = 0, two = 0;
-#endif
   for (;;) {
     const bool edge = ulTaskNotifyTake(pdTRUE, id >= 0 ? pdMS_TO_TICKS(10) : portMAX_DELAY) > 0;
     bool good = false;
@@ -327,7 +321,6 @@ static void touchTask(void*) {
         f.two = f.two || beside;
       }
       portEXIT_CRITICAL(&g_fingerMux);
-#if CHATQ_DEV
       if (id < 0) {
         beganMs = now;
         gap = reads = misses = bad = two = 0;
@@ -337,7 +330,6 @@ static void touchTask(void*) {
       reads++;
       if (r.count > 1) two++;
       if (goneMs) misses++;
-#endif
       id = p->id;
       lastMs = now;
       goneMs = 0;
@@ -345,19 +337,15 @@ static void touchTask(void*) {
     }
     if (id < 0) continue;
     if (good && !goneMs) goneMs = max(now, uint32_t{1});  // not `| 1`: later than now, the wait is over at once
-#if CHATQ_DEV
     if (edge && !good) bad++;
-#endif
     if ((goneMs && now - goneMs >= kLiftMs) || now - lastMs > kSilentMs) {
       portENTER_CRITICAL(&g_fingerMux);
       Finger& f = g_fingers[g_fingerN % kKept];
       f.down = false;
       portEXIT_CRITICAL(&g_fingerMux);
-#if CHATQ_DEV
       trace::note("finger %d,%d to %d,%d in %u ms, %u reads, gap %u, lift seen %d ms, misses %u, bad %u, two %u", f.x0,
                   f.y0, f.x, f.y, (unsigned)(lastMs - beganMs), (unsigned)reads, (unsigned)gap,
                   goneMs ? (int)(goneMs - lastMs) : -1, (unsigned)misses, (unsigned)bad, (unsigned)two);
-#endif
       id = -1;
       goneMs = 0;
     }
@@ -442,20 +430,19 @@ bool touchRead(int16_t& x, int16_t& y, uint32_t& at) {
 
 // ------------------------------------------------------------ display ----
 
-#if CHATQ_DEV
-// The panel bus's speed for the speed test: kept over a restart, not over power off.
+// The panel bus's speed for the speed test (`bus 80`): over one restart, so that a panel
+// that shows nothing at it is well again after the next.
 RTC_NOINIT_ATTR static uint32_t g_bus80;
 constexpr uint32_t kBus80 = 0x80808080;
-int busMhz() { return g_bus80 == kBus80 ? 80 : 40; }
+static int busMhz() {
+  static const int mhz = g_bus80 == kBus80 ? 80 : 40;
+  g_bus80 = 0;
+  return mhz;
+}
 void busMhz(int mhz) { g_bus80 = mhz == 80 ? kBus80 : 0; }
-#endif
 
 static int busHz() {
-#if CHATQ_DEV
   return busMhz() * 1000000;
-#else
-  return ESP32QSPI_FREQUENCY;
-#endif
 }
 
 // ---- blocks on the bus's interrupts, by a device of our own on the vendor's bus

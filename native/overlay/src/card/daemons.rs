@@ -538,15 +538,11 @@ pub fn pips(d: &mut Draw, right: f64, cy: f64, marks: &[bool], now: i64, still: 
     let left = |i: usize| right - PIP_W - i as f64 * PIP_PITCH;
     // `grow` units larger all round
     let cell = |i: usize, grow: f64, fill: u32| {
-        let p = art::chamfer(
-            left(i) - grow,
-            cy - PIP_H / 2.0 - grow,
+        let p = super::pip(
+            (left(i) - grow, cy - PIP_H / 2.0 - grow),
             PIP_W + 2.0 * grow,
             PIP_H + 2.0 * grow,
-            0.0,
-            0.0,
-            0.0,
-            PIP_W * 0.45 + grow * 0.6,
+            1.0,
         );
         scene::path(&p, fill, 0, 0.0, false, false)
     };

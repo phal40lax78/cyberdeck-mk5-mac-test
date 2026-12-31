@@ -178,8 +178,21 @@ fn every_list_is_built_as_powershell_builds_it() {
         for fl in case.flavours() {
             let dir = root.join(format!("{i:03}-{}", common::edition(fl)));
             let _ = fs::remove_dir_all(&dir);
-            let want = case.expect(fl);
-            let got = list(case, fl, &dir).unwrap_or_else(|e| json!({"error": e}));
+            let mut want = case.expect(fl).clone();
+            let mut got = list(case, fl, &dir).unwrap_or_else(|e| json!({"error": e}));
+            // differs on purpose: PowerShell gave another AI's chat no acts
+            // ([chatq_core::phonelist] tests them)
+            for v in [&mut want, &mut got] {
+                let chats = v
+                    .get_mut("body")
+                    .and_then(|b| b.get_mut("chats"))
+                    .and_then(Value::as_array_mut);
+                for c in chats.into_iter().flatten() {
+                    if c["p"] != "claude" {
+                        c["acts"] = json!([]);
+                    }
+                }
+            }
             let body = common::same_ordered(&got["body"], &want["body"]);
             if body && common::same(&got["picks"], &want["picks"]) {
                 report.pass();

@@ -17,9 +17,7 @@ constexpr cqlink::Look kDarkLook = {
     56,         26};
 
 cqlink::Look g_worn{};
-#if CHATQ_DEV
 bool g_sample = false;
-#endif
 
 Tint tintOf(uint32_t argb) { return {argb & 0xFFFFFF, static_cast<uint8_t>(argb >> 24)}; }
 
@@ -91,15 +89,12 @@ void wearSaved() {
 }
 
 void wear(const cqlink::Look& look) {
-#if CHATQ_DEV
   if (g_sample) return;
-#endif
   if (!memcmp(&look, &g_worn, sizeof(look))) return;
   putOn(look);
   store::saveLook(look);
 }
 
-#if CHATQ_DEV
 void sampleLook(int which) {
   // look.rs's light one, and what vstheme.rs makes of "Default High Contrast"
   static constexpr cqlink::Look kLight = {
@@ -121,7 +116,6 @@ void sampleLook(int which) {
   cqlink::Look look;
   putOn(store::look(look) ? look : kDarkLook);
 }
-#endif
 
 }  // namespace panel
 }  // namespace hud

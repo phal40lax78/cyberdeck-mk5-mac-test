@@ -232,13 +232,38 @@ fn is_guid(t: &str) -> bool {
 /// A row with a chat to open: a Claude chat, by its id, in a folder; or a
 /// Codex chat's ended job, whose watch tab is brought forward instead
 /// ([row_watch_job]); or another provider's chat open in a terminal
-/// ([row_terminal_pids]), which needs no folder.
+/// ([row_terminal_pids]), which needs no folder, or anywhere else its open
+/// can show it ([other_open_tip]).
 pub fn row_openable(row: &Value) -> bool {
     row.is_object()
         && is_guid(&s(row, "sessionId"))
         && (!row_terminal_pids(row).is_empty()
-            || (eq(&s(row, "provider"), "claude") || !row_watch_job(row).is_empty())
+            || (eq(&s(row, "provider"), "claude")
+                || !row_watch_job(row).is_empty()
+                || other_open_tip(row).is_some())
                 && !s(row, "cwd").is_empty())
+}
+
+/// What the open does of a Codex, Antigravity or Copilot CLI chat that no
+/// terminal and no watch tab has; None where nothing opens it. An open chat is
+/// in its AI's sidebar in VS Code, by the row's word for it; any other row's
+/// chat goes on in a console, which is Windows' own.
+pub fn other_open_tip(row: &Value) -> Option<&'static str> {
+    let provider = s(row, "provider");
+    if !is_in(&provider, &["codex", "antigravity", "copilotcli"]) {
+        return None;
+    }
+    if !eq(&s(row, "kind"), "session") {
+        return cfg!(windows).then_some(CONSOLE_OPEN_TIP);
+    }
+    if !eq(&s(row, "where"), "vscode") {
+        return None;
+    }
+    Some(if eq(&provider, "codex") {
+        CODEX_OPEN_TIP
+    } else {
+        WINDOW_OPEN_TIP
+    })
 }
 
 /// Another provider's than Claude: a row with no provider is a Claude one.
@@ -265,18 +290,26 @@ pub fn row_terminal_pids(row: &Value) -> Vec<i32> {
 /// What opening a chat in a terminal does, on its chip and the console's line.
 pub const TERMINAL_OPEN_TIP: &str = "Bring the terminal this chat runs in to the front.";
 
+/// What [other_open_tip] says of a chat Codex's sidebar in VS Code has.
+pub const CODEX_OPEN_TIP: &str = "Open this chat in Codex's sidebar in its VS Code window.";
+
+/// And of one that Antigravity's or Copilot's has: no link to a chat of theirs
+/// is known.
+pub const WINDOW_OPEN_TIP: &str =
+    "Bring the VS Code window this chat is open in to the front - pick the chat there.";
+
+/// And of a closed one.
+pub const CONSOLE_OPEN_TIP: &str = "Open this chat in a console window and go on with it there.";
+
 /// The delete chip's words.
 pub const DELETE_TIP: &str = "Delete this chat, as chatrm does - click once more to be sure.";
 
-/// Where a Copilot CLI chat is deleted: chatq deletes and archives none.
-pub const COPILOT_DELETE_TIP: &str = "Delete it in Copilot CLI with /session delete.";
-/// The same for one VS Code runs itself, which has no such command.
-pub const VSCODE_DELETE_TIP: &str = "Delete it in VS Code, where it is open.";
 /// What a row that [row_in_vscode] says in an open's place.
 pub const IN_VSCODE_TIP: &str = "It is open in VS Code.";
 
 /// Another provider's chat open in VS Code with no watch tab to bring
-/// forward: nothing here opens it, as no extension takes a chat by its id.
+/// forward. Said only where [row_openable] is not so: with no folder, nothing
+/// says which window it is in.
 pub fn row_in_vscode(row: &Value) -> bool {
     eq(&s(row, "kind"), "session")
         && row_other(row)
@@ -284,19 +317,13 @@ pub fn row_in_vscode(row: &Value) -> bool {
         && row_watch_job(row).is_empty()
 }
 
-/// A Copilot chat VS Code runs itself (its agent host). A watch tab's row
-/// says `vscode` too, of a chat of the CLI's.
-pub fn copilot_in_vscode(row: &Value) -> bool {
-    eq(&s(row, "where"), "vscode") && !t(row, "tab")
-}
-
-/// Where the Copilot chat of `row` is deleted.
-pub fn copilot_delete_tip(row: &Value) -> &'static str {
-    if copilot_in_vscode(row) {
-        VSCODE_DELETE_TIP
-    } else {
-        COPILOT_DELETE_TIP
-    }
+/// Why another provider's open chat is not deleted or archived now, in the
+/// host's own words. None for a Claude chat's row.
+pub fn close_first(row: &Value) -> Option<String> {
+    use chatq_overlay_collect::remove::{close_first, holder};
+    let say = close_first(holder(Some(row))?);
+    // "a watch tab" at the start of a line
+    Some(say[..1].to_uppercase() + &say[1..])
 }
 
 /// The job whose watch tab a Codex, Antigravity or Copilot CLI chat's row
@@ -337,17 +364,12 @@ pub fn task_ended(row: &Value) -> bool {
 }
 
 /// A row the delete chip takes: a session neither busy nor waiting and in no
-/// terminal or queued run, and no chat of another provider: chatrm deletes a
-/// Claude chat's files only, as the console's bin already guards. A row with
-/// no provider at all is the vectors' (every real session row has one), so it
-/// is not turned away.
-// Deferred: DEFERRED.md "The overlay's delete chip: Claude chats only"
+/// terminal or queued run, and no open chat of another provider: its program
+/// cannot be asked to let it go, and writes to it still. Closed, it is under
+/// Recent, and taken. A row with no provider at all is the vectors' (every
+/// real session row has one), so it is not turned away.
 pub fn row_deletable(row: &Value) -> bool {
     if row_task(row) {
-        return false;
-    }
-    // a Copilot CLI chat, under Recent too; a queued job of it is chatq's own
-    if eq(&s(row, "provider"), "copilotcli") && !eq(&s(row, "kind"), "job") {
         return false;
     }
     if !eq(&s(row, "kind"), "session") {
@@ -357,6 +379,15 @@ pub fn row_deletable(row: &Value) -> bool {
     (provider.is_empty() || eq(&provider, "claude"))
         && !is_in(&s(row, "status"), &["busy", "waiting"])
         && !is_in(&s(row, "where"), &["terminal", "run"])
+}
+
+/// A row whose chat can be archived now: a chat the host takes
+/// (its [chatq_overlay_collect::remove::archivable]), not a job of one.
+pub fn row_archivable(row: &Value) -> bool {
+    !eq(&s(row, "kind"), "job")
+        && !s(row, "sessionId").is_empty()
+        && !s(row, "provider").is_empty()
+        && chatq_overlay_collect::remove::archivable(Some(row))
 }
 
 /// Whether the unread dot can be marked by hand: a session's, but for a chat
@@ -539,6 +570,8 @@ pub fn chip_actions(row: &Value) -> Vec<Action> {
                 "watch",
                 "Bring forward the watch tab of this chat's last job in its VS Code window.".into(),
             ));
+        } else if let Some(tip) = other_open_tip(row) {
+            out.push(action("open", "open", tip.into()));
         } else {
             out.push(action(
                 "open",
@@ -550,16 +583,13 @@ pub fn chip_actions(row: &Value) -> Vec<Action> {
         if row_deletable(row) {
             out.push(action("delete", "delete", DELETE_TIP.into()));
         } else {
-            let why = if eq(&s(row, "provider"), "claude") {
+            let why = close_first(row).unwrap_or_else(|| {
                 "Not while this chat works or waits on you, or while a terminal or a queued prompt has it open."
-            } else if eq(&s(row, "provider"), "copilotcli") {
-                copilot_delete_tip(row)
-            } else {
-                "Only a Claude chat is deleted - chatrm has no other."
-            };
+                    .into()
+            });
             out.push(Action {
                 disabled: true,
-                ..action("delete", "delete", why.into())
+                ..action("delete", "delete", why)
             });
         }
     }
@@ -693,6 +723,50 @@ pub fn press_counts(shown_tick: Option<i64>, press_tick: i64, ms: i64) -> bool {
 /// is still what the shared vectors (vectors/overlay-panel.json) pass.
 pub const CARD_GRACE_MS: f64 = 500.0;
 
+/// How long a pointer on its way to the card (Aim) may stop coming nearer
+/// before the row under it counts, ms.
+pub const AIM_REST_MS: i64 = 300;
+
+/// The pointer's way from a row to its card, which may cross other rows:
+/// it holds while the pointer is between the two and still coming nearer,
+/// so those rows do not take the card down.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Aim {
+    /// where the pointer was last on the row
+    from: (i32, i32),
+    /// the nearest it has come to the card, None until there is one
+    near: Option<i64>,
+    /// when it came that near
+    pub at: i64,
+}
+
+impl Aim {
+    /// The pointer on the row itself.
+    pub fn new(from: (i32, i32), card: Option<Rect>, now: i64) -> Self {
+        Aim {
+            from,
+            near: card.map(|c| c.far(from)),
+            at: now,
+        }
+    }
+
+    /// The way with the pointer now at `at`; None once it is not to the card.
+    pub fn on(self, card: Rect, at: (i32, i32), now: i64) -> Option<Self> {
+        if !card.met(self.from, at) {
+            return None;
+        }
+        let far = card.far(at);
+        if far < self.near.unwrap_or_else(|| card.far(self.from)) {
+            return Some(Aim {
+                near: Some(far),
+                at: now,
+                ..self
+            });
+        }
+        (now - self.at < AIM_REST_MS).then_some(self)
+    }
+}
+
 /// Which row the chip shows for, '' for none. A shown chip is kept
 /// `grace_ms` after the pointer left (CARD_GRACE_MS).
 #[allow(clippy::too_many_arguments)]
@@ -785,6 +859,34 @@ impl Rect {
     /// Whether the point is in the rect.
     pub fn holds(&self, x: i32, y: i32) -> bool {
         x >= self.x && x < self.right() && y >= self.y && y < self.bottom()
+    }
+    /// The point's distance from the rect, squared; 0 in it.
+    fn far(&self, (x, y): (i32, i32)) -> i64 {
+        let gap = |v: i32, lo: i32, hi: i32| i64::from((lo - v).max(v - hi).max(0));
+        let dx = gap(x, self.x, self.right());
+        let dy = gap(y, self.y, self.bottom());
+        dx * dx + dy * dy
+    }
+    /// Whether the line from `from` through `at`, drawn on, meets the rect.
+    fn met(&self, from: (i32, i32), at: (i32, i32)) -> bool {
+        // the part of the line, in steps of from..at, within both spans
+        let (mut lo, mut hi) = (0.0_f64, f64::INFINITY);
+        for (p, q, a, b) in [
+            (from.0, at.0, self.x, self.right()),
+            (from.1, at.1, self.y, self.bottom()),
+        ] {
+            if p == q {
+                if p < a || p > b {
+                    return false;
+                }
+                continue;
+            }
+            let d = f64::from(q - p);
+            let (s, t) = (f64::from(a - p) / d, f64::from(b - p) / d);
+            lo = lo.max(s.min(t));
+            hi = hi.min(s.max(t));
+        }
+        lo <= hi
     }
 }
 
@@ -1343,7 +1445,7 @@ pub fn raise_plan(code: i64) -> Option<RaisePlan> {
         })
     };
     match code {
-        0 | 10 | 16 | 21 => p(false, 5, code),
+        0 | 10 | 16 | 21 | 32 => p(false, 5, code),
         40 | 41 => p(false, 0, 0),
         42 | 43 => p(false, 0, 21),
         25 => p(true, 0, 0),
@@ -2527,7 +2629,8 @@ mod tests {
     }
 
     /// A Codex chat's watch row, as the collector makes it of an ended job's
-    /// tab: the open is the job's watch tab, and nothing of it is deleted.
+    /// tab: the open is the job's watch tab, which has to be closed before the
+    /// chat is deleted.
     #[test]
     fn a_codex_watch_row_opens_its_job_and_is_not_deleted() {
         let sid = "aaaaaaaa-0000-4000-8000-000000000001";
@@ -2543,12 +2646,11 @@ mod tests {
             .map(|a| (a.id, a.label.as_str(), a.disabled))
             .collect();
         assert_eq!(ids, [("open", "watch", false), ("delete", "delete", true)]);
-        assert!(
-            acts[1].tip.starts_with("Only a Claude chat"),
-            "{}",
-            acts[1].tip
+        assert_eq!(
+            acts[1].tip,
+            "A watch tab has the chat open. Close it, and then it is under Recent."
         );
-        // no job: a Codex chat is opened by nothing here
+        // no job, and no word of where it is: nothing to open
         let bare = json!({ "kind": "session", "provider": "codex", "sessionId": sid,
             "cwd": r"C:\w\p", "tab": true });
         assert_eq!(row_watch_job(&bare), "");
@@ -2559,8 +2661,8 @@ mod tests {
             "sessionId": sid, "cwd": r"C:\w\p", "watchJob": "wd1" });
         assert_eq!(row_watch_job(&claude), "");
         assert!(row_openable(&claude) && row_deletable(&claude));
-        // a Copilot CLI chat opens while a process holds it, and is never
-        // deleted here
+        // a Copilot CLI chat opens while a process holds it, and is deleted
+        // once none does
         let mut cli = claude.clone();
         cli["provider"] = json!("copilotcli");
         cli["where"] = json!("terminal");
@@ -2572,11 +2674,14 @@ mod tests {
         assert!(row_openable(&cli) && !row_deletable(&cli));
         let acts = chip_actions(&cli);
         assert_eq!(acts[0].tip, TERMINAL_OPEN_TIP);
-        assert!(acts[1].disabled && acts[1].tip == COPILOT_DELETE_TIP);
+        assert!(acts[1].disabled && acts[1].tip.starts_with("Copilot CLI has the chat open."));
+        assert!(!row_archivable(&cli));
         cli["kind"] = json!("recent");
-        assert!(!row_deletable(&cli));
         cli["pids"] = json!([]);
-        assert!(!row_openable(&cli));
+        // closed, with no folder to start a console in
+        assert!(row_deletable(&cli) && row_archivable(&cli) && !row_openable(&cli));
+        cli["cwd"] = json!(r"C:\w\p");
+        assert_eq!(row_openable(&cli), cfg!(windows));
         assert!(row_terminal_pids(&claude).is_empty());
         assert_eq!(chip_actions(&claude)[0].label, "open");
         // a Codex row with a job id but no folder or a chat id has nothing to open
@@ -2624,14 +2729,29 @@ mod tests {
     }
 
     #[test]
-    fn another_providers_chat_in_vs_code_is_offered_no_open() {
+    fn another_providers_chat_in_vs_code_opens_there() {
         let sid = "aaaaaaaa-0000-4000-8000-000000000001";
-        for provider in ["codex", "antigravity", "copilotcli"] {
+        for (provider, tip) in [
+            ("codex", CODEX_OPEN_TIP),
+            ("antigravity", WINDOW_OPEN_TIP),
+            ("copilotcli", WINDOW_OPEN_TIP),
+        ] {
             let mut row = json!({ "kind": "session", "provider": provider, "status": "idle",
                 "sessionId": sid, "cwd": r"C:\w\p", "pids": [7], "where": "vscode" });
             assert!(row_terminal_pids(&row).is_empty(), "{provider}");
-            assert!(!row_openable(&row) && row_in_vscode(&row), "{provider}");
-            assert!(chip_actions(&row).is_empty(), "{provider}");
+            assert!(row_openable(&row), "{provider}");
+            let acts = chip_actions(&row);
+            assert_eq!(
+                (acts[0].label.as_str(), acts[0].tip.as_str()),
+                ("open", tip)
+            );
+            // still open there, so not deleted
+            assert!(acts[1].disabled, "{provider}");
+            // with no folder nothing says which window
+            let mut lost = row.clone();
+            lost["cwd"] = json!("");
+            assert!(!row_openable(&lost) && row_in_vscode(&lost), "{provider}");
+            assert!(chip_actions(&lost).is_empty(), "{provider}");
             // with a job's watch tab, that is what opens, from a terminal's
             // row too
             row["watchJob"] = json!("wd1");
@@ -2644,22 +2764,75 @@ mod tests {
         }
     }
 
-    /// The CLI's `/session delete` is not named for a chat VS Code runs.
     #[test]
-    fn a_vs_code_copilot_chat_is_deleted_in_vs_code() {
+    fn another_providers_closed_chat_opens_in_a_console_where_windows_has_one() {
+        let sid = "aaaaaaaa-0000-4000-8000-000000000001";
+        for provider in ["codex", "antigravity", "copilotcli"] {
+            let mut row = json!({ "kind": "recent", "provider": provider,
+                "sessionId": sid, "cwd": r"C:\w\p" });
+            assert_eq!(row_openable(&row), cfg!(windows), "{provider}");
+            if cfg!(windows) {
+                let acts = chip_actions(&row);
+                assert_eq!(acts[0].tip, CONSOLE_OPEN_TIP, "{provider}");
+                assert!(acts[1].id == "delete" && !acts[1].disabled, "{provider}");
+            }
+            // a queued prompt going into it: its live view
+            row["kind"] = json!("job");
+            row["job"] = json!({ "state": "running" });
+            if cfg!(windows) {
+                assert_eq!(chip_actions(&row)[0].label, "watch", "{provider}");
+            }
+        }
+        // one with no program here to go on with it
+        for provider in ["gemini", "copilot"] {
+            let row = json!({ "kind": "recent", "provider": provider,
+                "sessionId": sid, "cwd": r"C:\w\p" });
+            assert!(!row_openable(&row), "{provider}");
+        }
+    }
+
+    /// A chat another AI has open is archived by Codex alone, and idle; a
+    /// closed one of any, under Recent.
+    #[test]
+    fn which_chats_of_the_other_ais_are_archived() {
+        for provider in ["codex", "antigravity", "copilotcli"] {
+            let row = |kind: &str, status: &str| {
+                json!({ "kind": kind, "provider": provider, "status": status,
+                    "sessionId": "s", "where": "terminal", "pids": [7] })
+            };
+            assert_eq!(
+                row_archivable(&row("session", "idle")),
+                provider == "codex",
+                "{provider}"
+            );
+            assert!(!row_archivable(&row("session", "busy")), "{provider}");
+            assert!(row_archivable(&row("recent", "recent")), "{provider}");
+            assert!(!row_archivable(&row("job", "queued")), "{provider}");
+        }
+    }
+
+    /// The words name what has a Copilot chat open.
+    #[test]
+    fn a_vs_code_copilot_chat_is_closed_in_vs_code() {
         let sid = "aaaaaaaa-0000-4000-8000-000000000001";
         let mut row = json!({ "kind": "session", "provider": "copilotcli", "status": "idle",
             "sessionId": sid, "cwd": r"C:\w\p", "where": "vscode" });
-        assert_eq!(copilot_delete_tip(&row), VSCODE_DELETE_TIP);
+        let by = |row: &Value, name: &str| {
+            let tip = close_first(row).expect("a tip");
+            assert!(tip.starts_with(&format!("{name} has the chat")), "{tip}");
+        };
+        by(&row, "VS Code");
         row["watchJob"] = json!("wd1");
         let acts = chip_actions(&row);
-        assert!(acts[1].disabled && acts[1].tip == VSCODE_DELETE_TIP);
-        // a watch tab's own row is a CLI's chat, as a terminal's is
+        assert!(acts[1].disabled && Some(&acts[1].tip) == close_first(&row).as_ref());
+        // a watch tab's own row, which no process holds
         row["tab"] = json!(true);
-        assert_eq!(copilot_delete_tip(&row), COPILOT_DELETE_TIP);
+        by(&row, "A watch tab");
         row["tab"] = json!(false);
         row["where"] = json!("terminal");
-        assert_eq!(copilot_delete_tip(&row), COPILOT_DELETE_TIP);
+        by(&row, "Copilot CLI");
+        row["provider"] = json!("claude");
+        assert_eq!(close_first(&row), None);
     }
 
     fn rect(v: &Value) -> Rect {
@@ -2937,6 +3110,11 @@ mod tests {
                 c["input"]["kind"].as_str(),
                 Some("deleteArmed" | "unlocked")
             ) {
+                continue;
+            }
+            // differs on purpose: PowerShell had no open for a chat of
+            // Codex's sidebar ([other_open_tip])
+            if name == "chipActions a Codex chat" {
                 continue;
             }
             let got = norm(&answer(&c["input"]));

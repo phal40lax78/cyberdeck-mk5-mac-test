@@ -51,6 +51,30 @@ pub fn read(head: &str, line: &str, fl: Flavour, zone: Zone) -> Option<Line> {
     None
 }
 
+/// The agent's last words since the last prompt, for a live alert's text and
+/// whether it asks. Read off the record's end; Antigravity's full one, where
+/// there is one, whose words are not cut.
+pub fn last_answer(path: &std::path::Path, fl: Flavour, zone: Zone) -> Option<String> {
+    let full = path.with_file_name("transcript_full.jsonl");
+    let full = path.file_name().is_some_and(|n| n == "transcript.jsonl") && full.is_file();
+    let full = if full {
+        path.with_file_name("transcript_full.jsonl")
+    } else {
+        path.to_path_buf()
+    };
+    let mut said = None;
+    for l in chatq_core::live::index::read_tail(&full, 262_144, fl)?.lines() {
+        for item in read(l, l, fl, zone).map(|l| l.items).unwrap_or_default() {
+            match item {
+                Item::You(_) => said = None,
+                Item::Agent(s) => said = Some(s),
+                _ => {}
+            }
+        }
+    }
+    said
+}
+
 /// The type of a Copilot CLI line: one with a dot in it, then `data`. Claude's
 /// lines can start `{"type":"` and go on with `data`, but no type of theirs
 /// has a dot.

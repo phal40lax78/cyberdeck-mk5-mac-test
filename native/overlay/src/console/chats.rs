@@ -274,7 +274,7 @@ fn chat_entry(i: usize, item: &Item, row: &Value, c: &Ctx) -> Entry {
         } else if ended {
             tips::WATCH_ENDED
         } else {
-            tips::OPEN
+            nv::other_open_tip(row).unwrap_or(tips::OPEN)
         };
     }
     e
@@ -866,7 +866,7 @@ mod tests {
     }
 
     #[test]
-    fn another_providers_chat_has_open_only_where_a_terminal_runs_it() {
+    fn another_providers_chat_has_an_open_that_says_where() {
         let mut here = claude("session", GUID, "idle");
         here["provider"] = json!("codex");
         here["where"] = json!("terminal");
@@ -879,7 +879,8 @@ mod tests {
         let b = built(&[here, there], &[], "", false);
         let here = line(&b, &format!("session:{GUID}"));
         assert_eq!((here.open, here.open_tip), ("Open", nv::TERMINAL_OPEN_TIP));
-        assert_eq!(line(&b, &format!("session:{other}")).open, "");
+        let there = line(&b, &format!("session:{other}"));
+        assert_eq!((there.open, there.open_tip), ("Open", nv::CODEX_OPEN_TIP));
     }
 
     /// K54: a line's buttons carry their tips into the window's row - the

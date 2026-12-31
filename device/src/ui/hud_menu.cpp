@@ -464,7 +464,6 @@ void drawAlerts(lv_layer_t* l) {
 
 #endif
 
-#if CHATQ_DEV
 void alertsDemo(cqlink::Snapshot& s, cqlink::Cards& c) {
   if (c.permitCount) c.permitCount--;
   else if (c.askCount) c.askCount--;
@@ -472,6 +471,5 @@ void alertsDemo(cqlink::Snapshot& s, cqlink::Cards& c) {
   else if (s.reloadCount) s.reloadCount--;
   else if (s.noteCount) s.noteCount--;
 }
-#endif
 
 }  // namespace hud

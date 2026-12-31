@@ -7,7 +7,7 @@
 
 use crate::background::{entry_start, instant_of_filetime};
 use crate::copilot_cli::{HEAD_MAX, WINDOW, WINDOW_MAX};
-use crate::types::{CiMap, CiSet, Entry, Env, Proc, Row, Seams, TextState};
+use crate::types::{BgInfo, CiMap, CiSet, Entry, Env, Proc, Row, Seams, TextState};
 use crate::unread::is_code;
 use crate::words::{cap_prompt, format_title, project_leaf, state_text, state_words};
 use chatq_core::json::{eq_str, to_ps_string};
@@ -305,6 +305,55 @@ pub(crate) fn top_of<'a>(sid: &'a str, parents: &'a HashMap<String, String>) -> 
         }
     }
     at
+}
+
+// ------------------------------------------------------------ what is out
+
+/// How far back a record's first reading goes for what is still out.
+const OUT_BACK: u64 = 32 * 1024 * 1024;
+
+/// Reads a record on from where the last call left it, `line` given each new
+/// whole line: a command still out may have begun turns ago, past any tail.
+/// `st` is how far it got and what it holds; a record that shrank starts over.
+pub(crate) fn read_on<S: Default>(path: &Path, st: &mut (u64, S), line: impl Fn(&mut S, &[u8])) {
+    let Ok(len) = std::fs::metadata(path).map(|m| m.len()) else {
+        return;
+    };
+    if len < st.0 {
+        *st = Default::default();
+    }
+    if len == st.0 {
+        return;
+    }
+    let from = st.0.max(len.saturating_sub(OUT_BACK));
+    let Ok(mut f) = File::open(path) else {
+        return;
+    };
+    let mut bytes = Vec::new();
+    if f.seek(SeekFrom::Start(from)).is_err() || f.take(len - from).read_to_end(&mut bytes).is_err()
+    {
+        return;
+    }
+    // a half-written last line is read once it is whole
+    let Some(end) = bytes.iter().rposition(|&b| b == b'\n') else {
+        return;
+    };
+    for l in bytes[..end].split(|&b| b == b'\n') {
+        line(&mut st.1, l);
+    }
+    st.0 = from + end as u64 + 1;
+}
+
+/// The rows of chats with work out, as Claude's idle one reads
+/// ([crate::rows::background_on]), their words told again.
+pub fn background(rows: &mut [Row], bg: &CiMap<BgInfo>, age_now: Instant, env: &Env) {
+    for r in rows {
+        if let Some(b) = bg.get(&to_ps_string(r.get("sessionId")))
+            && crate::rows::background_on(r, b)
+        {
+            tell(r, age_now, env);
+        }
+    }
 }
 
 // ------------------------------------------------------------ the records

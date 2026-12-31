@@ -93,14 +93,14 @@ pub fn card_source(row: &Value, inp: &SourceIn, env: &CardEnv) -> Source {
     out
 }
 
-/// Another CLI's row's transcript. An open chat's row names its own; else the
-/// job behind the row does: its own job, or the ended one whose watch tab
-/// made it. None for a Claude row. Rust only, so apart from
+/// Another CLI's row's transcript. An open or a Recent chat's row names its
+/// own; else the job behind the row does: its own job, or the ended one whose
+/// watch tab made it. None for a Claude row. Rust only, so apart from
 /// [card_source], which PowerShell's answers pin.
 pub fn cli_path(row: &Value, inp: &SourceIn, env: &CardEnv) -> Option<PathBuf> {
     let r = |k: &str| text(get(Some(row), k));
     let theirs = |v: &Value| Cli::of(&text(get(Some(v), "provider"))) != Cli::Claude;
-    if ieq(&r("kind"), "session") && theirs(row) {
+    if (ieq(&r("kind"), "session") || ieq(&r("kind"), "recent")) && theirs(row) {
         let p = PathBuf::from(r("path"));
         if p.is_file() {
             return Some(p);

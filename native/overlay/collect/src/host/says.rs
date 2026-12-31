@@ -48,7 +48,7 @@ pub fn new_balloon(code: i32) -> Option<String> {
 /// window is in front; None where no window was asked for.
 pub fn raise_words(code: i32) -> Option<i32> {
     match code {
-        0 | 10 | 16 | 21 | 22 | 23 => Some(code),
+        0 | 10 | 16 | 21 | 22 | 23 | 32 => Some(code),
         40 | 41 | 25 => Some(0),
         42 | 43 | 26 => Some(21),
         _ => None,
@@ -89,16 +89,21 @@ pub fn open_say(title: &str, state: &str, code: i32) -> Say {
             keep: 5,
         };
     }
-    if code == 28 {
+    if matches!(code, 28 | 29) {
+        let at = if code == 28 {
+            "shown in its terminal"
+        } else {
+            "opened in a console window"
+        };
         return Say {
             kind: "done",
-            text: format!("{t} - shown in its terminal"),
+            text: format!("{t} - {at}"),
             tone: "dim",
             keep: 5,
         };
     }
     let text = format!("{t} - {}", open_balloon(code).unwrap_or_default());
-    if matches!(code, 16 | 21 | 22) {
+    if matches!(code, 16 | 21 | 22 | 32) {
         return Say {
             kind: "done",
             text,
@@ -244,7 +249,7 @@ pub fn opened(words: &[&str], snap: Option<&Value>, before: Option<&Value>) -> O
     let sid = sid_of(key, row);
     let short: Vec<u16> = sid.encode_utf16().take(8).collect();
     let log = format!("open: {} ended {code}", String::from_utf16_lossy(&short));
-    let read = (matches!(code, 0 | 22 | 25 | 28 | 40 | 41) && !sid.is_empty()).then_some(sid);
+    let read = (matches!(code, 0 | 22 | 25 | 28 | 29 | 40 | 41) && !sid.is_empty()).then_some(sid);
     let words = if look == "front" {
         raise_words(code)
     } else {
@@ -289,6 +294,23 @@ mod tests {
         assert!(o.balloon.is_none());
         assert_eq!((o.said.tone, o.said.keep), ("dim", 5));
         assert!(o.said.text.ends_with(" - shown in its terminal"));
+    }
+
+    /// The console shows the chat; the window brought forward does not yet, so
+    /// its dot stays.
+    #[test]
+    fn another_ais_open_says_where_it_is_and_only_a_console_is_read() {
+        let o = opened(&["s:a", "29", "none"], None, None).unwrap();
+        assert_eq!((o.said.tone, o.read.as_deref()), ("dim", Some("a")));
+        assert!(o.said.text.ends_with(" - opened in a console window"));
+        assert!(o.balloon.is_none());
+        let o = opened(&["s:a", "32", "front"], None, None).unwrap();
+        assert_eq!((o.said.tone, o.read), ("dim", None));
+        assert!(o.said.text.contains("pick the chat"), "{}", o.said.text);
+        for code in ["31", "33"] {
+            let o = opened(&["s:a", code, "none"], None, None).unwrap();
+            assert_eq!((o.said.tone, o.read), ("warn", None), "{code}");
+        }
     }
 
     #[test]

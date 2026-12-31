@@ -51,10 +51,12 @@ void tick();
 // One of the two draw buffers, for glass.cpp while LVGL draws nothing.
 uint16_t* drawBuffer(int i);
 
-#if CHATQ_DEV
-// Draw the screen again and print it, one base64 line of RGB565 per row, for
-// tools/shot.py. Works while the panel is dark.
-void shot();
+// USB debugging (Settings, System): whether the commands over the cable may show
+// and touch the screen. Off at every start, but in the
+// esp32s3-175c-usb build; screens::cableMay() has the rest.
+void debug(bool on);
+bool debugging();
+
 
 // A finger at (x, y) for a moment, read by LVGL as the glass's own.
 void tap(int16_t x, int16_t y);
@@ -62,7 +64,8 @@ void tap(int16_t x, int16_t y);
 void hold(int16_t x, int16_t y);
 // The same, moving to (x2, y2) over about 300 ms before it lifts.
 void drag(int16_t x1, int16_t y1, int16_t x2, int16_t y2);
-#endif
+// That finger is gone at once.
+void lift();
 
 // tick() repeatedly for about `ms` milliseconds.
 void pump(uint32_t ms);

@@ -5122,13 +5122,14 @@ mod panel_exe {
     #[test]
     fn every_end_of_an_open_is_answered_and_a_failure_logged_with_no_path() {
         for code in [
-            0, 10, 15, 16, 20, 21, 25, 26, 30, 40, 41, 42, 43, 50, 7, 1, 2, 64, 101,
+            0, 10, 15, 16, 20, 21, 25, 26, 29, 30, 31, 32, 33, 40, 41, 42, 43, 50, 7, 1, 2, 64, 101,
         ] {
             let name = format!("open-exit-{code}");
             let (ok, say, started, lines) = opened(&name, Some(&format!("exit {code}")));
             let failed = [1, 2, 64, 101].contains(&code);
             let logged = failed || code == 7;
-            assert_eq!(ok, [0, 10, 16, 21, 25, 26].contains(&code), "{code}");
+            let opened = [0, 10, 16, 21, 25, 26, 29, 32];
+            assert_eq!(ok, opened.contains(&code), "{code}");
             let words = if failed {
                 COULD_NOT_OPEN.to_string()
             } else {
@@ -5173,6 +5174,33 @@ mod panel_exe {
         assert!(value("--transcript").ends_with("s-1.jsonl"), "{args:?}");
         assert!(value("--cwd").ends_with("work"), "{args:?}");
         assert_eq!(value("--title"), "start the build");
+        assert!(!args.contains(&"--provider"), "{args:?}");
+    }
+
+    /// Another AI's chat is opened by the exe too, under its provider.
+    #[test]
+    fn an_open_of_another_ais_chat_names_its_provider() {
+        for provider in ["codex", "antigravity", "copilotcli"] {
+            let name = format!("open-{provider}");
+            let (_f, mut ctx) = send_ctx(&name, &[open_msg("aaa1", "n1")]);
+            board_pick(&ctx, json!({"provider": provider}));
+            index_as(&ctx, provider);
+            let dir = captured(&mut ctx);
+            fake_exe(&ctx, "exit 29");
+            let (mut w, mut live) = (WatchState::default(), Live::new(&ctx));
+            sandbox(&ctx, &live.panel);
+            live.poll(&mut w, 0, &PollArgs::loop_poll());
+            let sent = downs(&dir);
+            assert_eq!(sent.len(), 1, "{name} {sent:?}");
+            assert_eq!(sent[0]["ok"], true, "{name} {sent:?}");
+            assert_eq!(sent[0]["say"], "opened at the PC", "{name}");
+            let started = calls(&ctx);
+            let args: Vec<&str> = started[0].split('\t').collect();
+            assert_eq!(args[0], "--open-chat", "{args:?}");
+            let value = |flag: &str| args[args.iter().position(|a| *a == flag).unwrap() + 1];
+            assert_eq!(value("--provider"), provider);
+            assert!(value("--transcript").ends_with("s-1.jsonl"), "{args:?}");
+        }
     }
 
     /// The wait is for the exe alone: what it started, as a VS Code, lives on.
@@ -5371,7 +5399,16 @@ mod panel_exe {
             let started = calls(&ctx);
             assert_eq!(started.len(), 1, "{name} {started:?}");
             let args: Vec<&str> = started[0].split('\t').collect();
-            assert_eq!(args[..5], ["--chat-act", "--format", "1", "--act", act]);
+            let head = [
+                "--chat-act",
+                "--format",
+                "2",
+                "--provider",
+                "claude",
+                "--act",
+                act,
+            ];
+            assert_eq!(args[..7], head);
             let value = |flag: &str| args[args.iter().position(|a| *a == flag).unwrap() + 1];
             assert_eq!(value("--sid"), "s-1");
             assert_eq!(value("--title"), "start the build");
@@ -5389,6 +5426,49 @@ mod panel_exe {
             let want: Vec<_> = why.iter().map(|w| format!("{act}: {w}")).collect();
             assert_eq!(said, want, "{name}");
         }
+    }
+
+    /// Another AI's chat goes to the exe with its provider, its transcript the
+    /// index's and `--home` still Claude's.
+    #[test]
+    fn another_ais_chat_is_archived_and_deleted_by_the_exe_under_its_provider() {
+        for provider in ["codex", "antigravity", "copilotcli"] {
+            for act in ["archive", "delete"] {
+                let name = format!("act-{provider}-{act}");
+                let line = act_msg("aaa1", "n1", act);
+                let answer = json!({"ok": true, "say": "Done."}).to_string();
+                let script = format!("{ANSWER}exit 0");
+                let (_f, mut ctx) = act_ctx(&name, &[line], &script, &answer);
+                board_pick(&ctx, json!({"provider": provider}));
+                index_as(&ctx, provider);
+                let got = acted(&mut ctx, &name, act, false);
+                assert_eq!(got, (true, "Done.".into()), "{name}");
+                let started = calls(&ctx);
+                let args: Vec<&str> = started[0].split('\t').collect();
+                let head = [
+                    "--chat-act",
+                    "--format",
+                    "2",
+                    "--provider",
+                    provider,
+                    "--act",
+                    act,
+                ];
+                assert_eq!(args[..7], head, "{name}");
+                let value = |flag: &str| args[args.iter().position(|a| *a == flag).unwrap() + 1];
+                assert!(value("--transcript").ends_with("s-1.jsonl"), "{args:?}");
+                assert!(value("--home").ends_with(".claude"), "{args:?}");
+            }
+        }
+    }
+
+    /// The index's one row: s-1 is `provider`'s chat.
+    fn index_as(ctx: &Ctx, provider: &str) {
+        let text = format!(
+            "Provider,Path,Size,Mtime,Id\r\n{provider},{},1,1,s-1\r\n",
+            chat_file(ctx).display()
+        );
+        fs::write(Path::new(&ctx.p.data).join("chat-index.csv"), text).unwrap();
     }
 
     /// An exe that ends with no answer is not tried again: the ack says what
@@ -5443,6 +5523,15 @@ mod panel_exe {
                 true,
                 "Archived \"start the build\".".into(),
             ),
+            (
+                "act-dies-archived-codex",
+                "archive",
+                "exit 101",
+                true,
+                true,
+                true,
+                "Archived \"start the build\".".into(),
+            ),
         ] {
             let line = act_msg("aaa1", "n1", act);
             let lines = [line.clone(), line.replace("aaa1", "aaa2")];
@@ -5450,8 +5539,15 @@ mod panel_exe {
             let gate = if gone { "wait-line gate 1\n" } else { "" };
             let script = format!("{ANSWER}{gate}{end}");
             let (_f, mut ctx) = act_ctx(name, &lines, &script, &lie);
+            let provider = if name.ends_with("-codex") {
+                board_pick(&ctx, json!({"provider": "codex"}));
+                index_as(&ctx, "codex");
+                "codex"
+            } else {
+                "claude"
+            };
             if manifest {
-                let dir = Path::new(&ctx.p.data).join("archive/claude/s-1");
+                let dir = Path::new(&ctx.p.data).join(format!("archive/{provider}/s-1"));
                 fs::create_dir_all(&dir).unwrap();
                 fs::write(dir.join("manifest.json"), "{}").unwrap();
             }
@@ -5491,9 +5587,9 @@ mod panel_exe {
         for (name, say, more) in [
             ("act-gone", "that chat is gone", json!({})),
             (
-                "act-codex",
-                "delete is for Claude chats only",
-                json!({"provider": "codex"}),
+                "act-gemini",
+                "delete is for Claude, Codex, Antigravity and Copilot CLI chats only",
+                json!({"provider": "gemini"}),
             ),
         ] {
             let line = act_msg("aaa1", "n1", "delete");

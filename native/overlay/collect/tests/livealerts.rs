@@ -8,7 +8,7 @@ mod common;
 use chatq_core::time::{Flavour, Instant, Zone};
 use chatq_overlay_collect::alerts::{self, State};
 use chatq_overlay_collect::paths::OverlayPaths;
-use chatq_overlay_collect::types::{AutoState, BgInfo, CiMap, Entry, Env, JobView, TextEntry};
+use chatq_overlay_collect::types::{AutoState, BgInfo, CiMap, Entry, Env, JobView, Row, TextEntry};
 use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 use common::Case;
 use serde_json::{Value, json};
@@ -129,6 +129,8 @@ fn run(case: &Case, i: usize, fl: Flavour) -> Value {
         let mut got = alerts::update(
             &mut st,
             &live,
+            &[],
+            &|_| false,
             &auto,
             &bg,
             &texts,
@@ -189,6 +191,8 @@ fn a_chat_with_a_request_of_its_own_gets_no_needs_input() {
         let mut got: Vec<String> = alerts::update(
             &mut st,
             live,
+            &[],
+            &|_| false,
             &CiMap::new(),
             &CiMap::new(),
             &CiMap::new(),
@@ -279,6 +283,8 @@ fn a_print_run_and_a_watchers_job_alert_nobody() {
         alerts::update(
             &mut st,
             live,
+            &[],
+            &|_| false,
             &CiMap::new(),
             &CiMap::new(),
             &CiMap::new(),
@@ -298,4 +304,110 @@ fn a_print_run_and_a_watchers_job_alert_nobody() {
     assert!(pass(&live("idle"), 1).is_empty());
     assert_eq!(pass(&live("idle"), 8), ["chat"]);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The other providers' open chats, from their rows: `needs input` for one
+/// that waits, `done` for one that went idle, held while its background work
+/// is out; none for a turn stopped by hand or a chat a job runs in.
+#[test]
+fn another_providers_chats_alert_as_claudes_do() {
+    for (i, provider) in ["codex", "antigravity", "copilotcli"]
+        .into_iter()
+        .enumerate()
+    {
+        let root =
+            std::env::temp_dir().join(format!("chatq-livealerts-other-{}-{i}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let data = root.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let paths = OverlayPaths::from_data(&data.to_string_lossy());
+        std::fs::write(
+            paths.core.config(),
+            json!({ "ntfy": "made-up" }).to_string(),
+        )
+        .unwrap();
+        let mut env = Env::real(Flavour::Desktop);
+        env.zone = zone();
+        let mut st = State::default();
+        let mono = std::time::Instant::now();
+        let row = |sid: &str, status: &str| {
+            let v = json!({ "sessionId": sid, "provider": provider, "status": status,
+                "title": "Fix it", "cwd": "C:\\w", "detail": "run a tool",
+                "path": "C:\\none\\record.jsonl" });
+            v.as_object()
+                .unwrap()
+                .iter()
+                .map(|(k, x)| (k.clone(), x.clone()))
+                .collect::<Row>()
+        };
+        let rows = |status: &str| -> Vec<Row> {
+            ["plain", "stopped", "run", "bg"]
+                .iter()
+                .map(|s| row(s, status))
+                // one that waits at the first pass is no news, as Claude's
+                .chain([row(
+                    "asks",
+                    if status == "busy" { status } else { "waiting" },
+                )])
+                .collect()
+        };
+        let jobs = [JobView {
+            job: json!({ "id": "j1", "state": "running", "sessionId": "run" }),
+            ..JobView::default()
+        }];
+        let mut pass = |status: &str, out: bool, sec: i64| -> Vec<alerts::Candidate> {
+            let mut bg = CiMap::new();
+            if out {
+                bg.insert(
+                    "bg",
+                    BgInfo {
+                        count: 1,
+                        agents: 1,
+                        ..BgInfo::default()
+                    },
+                );
+            }
+            alerts::update(
+                &mut st,
+                &[],
+                &rows(status),
+                &|sid| sid == "stopped",
+                &CiMap::new(),
+                &bg,
+                &CiMap::new(),
+                &jobs,
+                &paths,
+                zone().wall(base() + TimeDelta::seconds(sec)),
+                mono + Duration::from_secs(sec as u64),
+                &|| Some(100_000.0),
+                &env,
+                &mut Vec::new(),
+            )
+        };
+        let sids = |c: &[alerts::Candidate]| {
+            let mut s: Vec<(String, &str)> = c.iter().map(|c| (c.sid.clone(), c.event)).collect();
+            s.sort();
+            s
+        };
+        assert!(pass("busy", true, 0).is_empty());
+        assert!(pass("idle", true, 1).is_empty());
+        let done = pass("idle", true, 8);
+        assert_eq!(sids(&done), [("plain".to_string(), "done")], "{provider}");
+        assert_eq!(
+            done[0].other,
+            Some((provider, "C:\\none\\record.jsonl".to_string()))
+        );
+        assert_eq!(done[0].entries[0]["Name"], "Fix it");
+        let asked = pass("idle", true, 30);
+        assert_eq!(sids(&asked), [("asks".to_string(), "needs input")]);
+        assert_eq!(asked[0].entries[0]["WaitingFor"], "run a tool");
+        // the work ends: its done follows, 5 s on
+        assert!(pass("idle", false, 31).is_empty());
+        assert_eq!(
+            sids(&pass("idle", false, 40)),
+            [("bg".to_string(), "done")],
+            "{provider}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

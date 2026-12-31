@@ -5,7 +5,7 @@
 //
 // The zip's central directory is the source of truth, and each local
 // header is checked against it. An entry name is never turned into a
-// path: it is compared, as bytes, with the 24 names a pack may hold
+// path: it is compared, as bytes, with the 49 names a pack may hold
 // ([PACK_FILES]) and written under that name. Nothing else in the zip
 // reaches the disk. Every refusal is a [Fail::Refused] whose text is
 // shown to the user as it is; a text built from the zip's own words goes
@@ -28,9 +28,11 @@ use serde_json::Value;
 
 use crate::mood::Phrases;
 use crate::skin;
+use crate::sound;
 
-/// The 24 names a pack holds, in the order export writes them.
-pub const PACK_FILES: [&str; 24] = [
+/// The 49 names a pack holds, in the order export writes them: the last 25
+/// are its sounds, one for each of [sound::Slot::ALL].
+pub const PACK_FILES: [&str; 49] = [
     "skin.json",
     "lines.json",
     "moodmap.json",
@@ -55,6 +57,31 @@ pub const PACK_FILES: [&str; 24] = [
     "moods/swap.json",
     "moods/swap.png",
     "device.cqs",
+    "sounds/card-open.wav",
+    "sounds/card-close.wav",
+    "sounds/press.wav",
+    "sounds/refused.wav",
+    "sounds/ask.wav",
+    "sounds/sent.wav",
+    "sounds/reset.wav",
+    "sounds/complete.wav",
+    "sounds/hover.wav",
+    "sounds/tick.wav",
+    "sounds/hold.wav",
+    "sounds/deleted.wav",
+    "sounds/loading.wav",
+    "sounds/boot.wav",
+    "sounds/menu-open.wav",
+    "sounds/menu-close.wav",
+    "sounds/settings-open.wav",
+    "sounds/settings-close.wav",
+    "sounds/value-up.wav",
+    "sounds/value-down.wav",
+    "sounds/created.wav",
+    "sounds/installed.wav",
+    "sounds/quest-new.wav",
+    "sounds/quest-failed.wav",
+    "sounds/flatlined.wav",
 ];
 
 /// The .zip's size, its entries, its list of entries, and an id's length.
@@ -64,7 +91,8 @@ pub const MAX_DIR: u64 = 4_194_304;
 pub const MAX_ID: usize = 64;
 
 /// The most bytes a file of a pack may have: a .png, lines.json, the
-/// prose files, the desk device's own pack (its limit there), and the rest (skin.json, moodmap.json, a mood's .json).
+/// prose files, the desk device's own pack (its limit there), a sound, and
+/// the rest (skin.json, moodmap.json, a mood's .json).
 pub fn cap(name: &str) -> u64 {
     if name.ends_with(".png") {
         skin::MAX_PNG_BYTES
@@ -74,6 +102,8 @@ pub fn cap(name: &str) -> u64 {
         1024 * 1024
     } else if name == "device.cqs" {
         6 * 1024 * 1024
+    } else if name.ends_with(".wav") {
+        sound::MAX_BYTES
     } else {
         64 * 1024
     }
@@ -85,6 +115,7 @@ fn cap_words(name: &str) -> &'static str {
         skin::MAX_PNG_BYTES => "8 MB",
         c if c == 6 * 1024 * 1024 => "6 MB",
         c if c == 4 * 1024 * 1024 => "4 MB",
+        sound::MAX_BYTES => "2 MB",
         c if c == 1024 * 1024 => "1 MB",
         _ => "64 KB",
     }
@@ -459,7 +490,7 @@ fn put(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
 /// What a pack folder holds that a pack does not (a link, a `.git`, a
 /// draft, a video, a README): the paths, joined by this system's separator,
 /// a folder shown with a trailing one and not walked. Only the top-level
-/// moods and stills are walked; links are never followed.
+/// moods, stills and sounds are walked; links are never followed.
 fn extras(dir: &Path, rel: &str, out: &mut Vec<String>) -> io::Result<()> {
     let mut names = std::fs::read_dir(dir)?
         .map(|e| e.map(|e| e.file_name()))
@@ -473,7 +504,9 @@ fn extras(dir: &Path, rel: &str, out: &mut Vec<String>) -> io::Result<()> {
             out.push(shown);
         } else if md.is_dir() {
             if rel.is_empty()
-                && (name.eq_ignore_ascii_case("moods") || name.eq_ignore_ascii_case("stills"))
+                && ["moods", "stills", "sounds"]
+                    .iter()
+                    .any(|f| name.eq_ignore_ascii_case(f))
             {
                 extras(&dir.join(&n), &format!("{shown}{MAIN_SEPARATOR}"), out)?;
             } else {
@@ -776,9 +809,15 @@ pub fn import(
         now.timestamp_millis()
     )));
     make_staging(&staging.0).map_err(|e| write_fail(&skins, &e))?;
+    let mut unheard = Vec::new();
     for &(i, k) in &taken {
         let name = PACK_FILES[k];
         let bytes = read_entry(&mut f, &all[i], cap(name))?;
+        if name.ends_with(".wav")
+            && let Some(why) = sound::fault(&bytes)
+        {
+            unheard.push((name, why));
+        }
         put(&staging.0, name, &bytes).map_err(|e| write_fail(&skins, &e))?;
     }
 
@@ -812,6 +851,8 @@ pub fn import(
     let loaded = skin::load_dir(&staging.0, &id).map_err(|e| load_fail(&e.to_string()))?;
     let mut notes = loaded.notes.clone();
     notes.extend(Phrases::compile(&id, &loaded.moodmap).1);
+    let unheard = unheard.iter();
+    notes.extend(unheard.map(|(name, why)| format!("skin {id}: {name}: {why}; not played")));
     let name = clean(&loaded.manifest.name, 120);
     let version = clean(&loaded.manifest.version, 120);
 
@@ -1122,7 +1163,7 @@ pub fn export(data: &Path, id: &str, zip: &Path) -> Result<Exported, Fail> {
         let root = skins.join(id);
         for n in PACK_FILES {
             let p = root.join(n);
-            // a moods or stills folder that is a link would lead the read away
+            // a moods, stills or sounds folder that is a link would lead the read away
             if let Some((folder, _)) = n.split_once('/')
                 && std::fs::symlink_metadata(root.join(folder)).is_ok_and(|m| is_link(&m))
             {
@@ -1754,6 +1795,7 @@ mod tests {
             format!("moods/{}.png", skin::SWAP),
             crate::device::pack::READY.to_string(),
         ])
+        .chain(sound::Slot::ALL.map(|s| format!("sounds/{}.wav", s.name())))
         .collect();
         assert_eq!(PACK_FILES.to_vec(), want);
         assert_eq!(DEVICES.len(), 24);
@@ -1952,6 +1994,44 @@ mod tests {
         let mut found = Vec::new();
         extras(&again, "", &mut found).unwrap();
         assert!(found.is_empty(), "{found:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A pack's sounds go through an export and an import byte for byte and
+    /// are no extras, so the pack is replaced later. One that cannot be played
+    /// comes with a note, one that is no slot's is left out.
+    #[test]
+    fn a_packs_sounds_go_through_export_and_import() {
+        let root = scratch("sounds-roundtrip");
+        let (a, b) = (root.join("a"), root.join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        let good = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("sounds/press.wav"));
+        let sounds = [
+            ("sounds/quest-new.wav", good.unwrap()),
+            ("sounds/hover.wav", b"no sound".to_vec()),
+        ];
+        let pack = write_pack(&a, "mini", "1.2.3", &sounds);
+        let zip = root.join("mini-1.2.3.zip");
+        assert_eq!(export(&a, "mini", &zip).unwrap().files, 7);
+        let got = run(&b, &zip, false).unwrap();
+        assert!(got.skipped.is_empty(), "{got:?}");
+        let note = "skin mini: sounds/hover.wav: not a WAV file; not played";
+        assert_eq!(got.notes, [note]);
+        let again = b.join("skins").join("mini");
+        for (n, bytes) in &sounds {
+            assert_eq!(&std::fs::read(again.join(n)).unwrap(), bytes);
+        }
+        assert!(run(&b, &zip, true).is_ok(), "no author's folder");
+        std::fs::write(pack.join("sounds/laugh.wav"), b"x").unwrap();
+        let mut found = Vec::new();
+        extras(&pack, "", &mut found).unwrap();
+        assert_eq!(found, [format!("sounds{MAIN_SEPARATOR}laugh.wav")]);
+        // over its limit it is not exported
+        let long = vec![0; sound::MAX_BYTES as usize + 1];
+        std::fs::write(pack.join("sounds/hover.wav"), long).unwrap();
+        let (says, _) = refused(export(&a, "mini", &zip));
+        assert!(says.starts_with("sounds/hover.wav is over 2 MB"), "{says}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

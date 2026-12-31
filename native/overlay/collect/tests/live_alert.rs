@@ -177,3 +177,73 @@ fn what_will_not_read_sends_nothing_and_says_why() {
     assert!(asks());
     assert!(!data.join("outbox").exists());
 }
+
+/// Another provider's chat: the row's title, its own transcript's last
+/// answer, its provider on the entry and no Claude home; a title or a
+/// transcript is never looked for by Claude's rules.
+#[test]
+fn another_providers_alert_carries_its_own_chat() {
+    let rollout = concat!(
+        r#"{"timestamp":"2026-10-15T04:59:00.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"go"}]}}"#,
+        "\n",
+        r#"{"timestamp":"2026-10-15T04:59:30.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Shall I go on?"}]}}"#,
+        "\n"
+    );
+    for (i, provider) in ["codex", "antigravity", "copilotcli"]
+        .into_iter()
+        .enumerate()
+    {
+        let root = fresh(&format!("other-{i}"));
+        let data = root.join("data");
+        put(&data.join("config.json"), br#"{"ntfy":"made-up"}"#);
+        let file = data.join("record.jsonl");
+        put(&file, rollout.as_bytes());
+        let starts = Arc::new(Mutex::new(0));
+        let env = env_of(&root, Flavour::Core, &starts);
+        for (event, waiting, text) in [
+            (
+                "needs input",
+                "run a tool",
+                "Fix it · waiting on you: run a tool · web",
+            ),
+            ("done", "", ""),
+        ] {
+            let _ = fs::remove_dir_all(data.join("outbox"));
+            let args = json!({ "sessionId": "s1", "event": event, "jobId": null,
+                "entries": [{ "Cwd": "C:\\w\\web", "Name": "Fix it", "WaitingFor": waiting }],
+                "text": null, "auto": null, "claudeHome": "D:\\other\\.claude",
+                "provider": provider, "path": file.to_string_lossy() });
+            let (mut a, mut q) = (|_: String| {}, |_: String| {});
+            let answer = phonesteps::live_alert(
+                &env,
+                &args,
+                &mut Out {
+                    always: &mut a,
+                    quiet: &mut q,
+                },
+            )
+            .unwrap();
+            assert_eq!(answer.request["outcome"], "sent", "{provider}");
+            let sent: Vec<Value> = fs::read_dir(data.join("outbox"))
+                .unwrap()
+                .flatten()
+                .map(|e| serde_json::from_slice(&fs::read(e.path()).unwrap()).unwrap())
+                .collect();
+            assert_eq!(sent.len(), 1);
+            let o = &sent[0];
+            assert_eq!(o["provider"], provider);
+            assert_eq!(o["title"], "Fix it");
+            assert_eq!(o["path"], file.to_string_lossy().as_ref());
+            assert_eq!(o["home"], Value::Null);
+            let said = o["text"].as_str().unwrap();
+            if text.is_empty() {
+                // only the rollout's lines are read as an answer here
+                assert!(said.starts_with("Fix it "), "{said}");
+                assert!(said.contains("finished"), "{said}");
+                assert!(said.contains("asks: \"Shall I go on?\""), "{said}");
+            } else {
+                assert_eq!(said, text);
+            }
+        }
+    }
+}

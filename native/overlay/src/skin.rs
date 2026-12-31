@@ -211,6 +211,11 @@ pub struct Manifest {
     /// the part of a frame the desk device shows, [x, y, w, h] in its
     /// pixels: `device.crop`; the whole of it without one
     pub device: Option<[u32; 4]>,
+    /// how the desk device says the lines: `device.voice` as the device's
+    /// pack carries it, its kind and the numbers the pack sets
+    pub device_voice: Option<Value>,
+    /// or how the PC says them for it, where `device.voice` is speech
+    pub device_speech: Option<Speech>,
     /// the known moods listed, in the file's order
     pub moods: Vec<Mood>,
     pub fallback: BTreeMap<Mood, Mood>,
@@ -658,6 +663,71 @@ const SWAP_PNG: &str = "moods/swap.png";
 const MOODMAP: &str = "moodmap.json";
 const LINES: &str = "lines.json";
 
+/// What `device.voice` may set beside its kind, and from what to what: as
+/// Pack::load of the firmware takes them (device/src/skin/pack.cpp).
+const VOICE: [(&str, f64, f64); 7] = [
+    ("pitch", 150.0, 800.0),
+    ("speed", 0.5, 2.0),
+    ("glow", 0.0, 2.0),
+    ("air", 0.0, 2.0),
+    ("glass", 0.0, 2.0),
+    ("spark", 0.0, 2.0),
+    ("throat", 0.0, 2.0),
+];
+
+/// A voice of the speech program's (native/speech), and what makes it the
+/// skin's own: empty for nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Speech {
+    pub voice: String,
+    pub filter: String,
+}
+
+/// `device.voice` of the kind `speech`. The voice names a file, so it is held to
+/// a name's letters; whether there is one is for the program to say.
+fn speech_of(v: Option<&Value>) -> Result<Option<Speech>, SkinError> {
+    let Some(v) = v.filter(|v| v["kind"] == "speech") else {
+        return Ok(None);
+    };
+    let name = |s: &str| {
+        s.len() <= 32
+            && s.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    };
+    let voice = v["voice"].as_str().filter(|s| !s.is_empty() && name(s));
+    let voice = voice.ok_or_else(|| err(SKIN, "device.voice.voice must be the name of a voice"))?;
+    let filter = v.get("filter").map_or(Some(""), Value::as_str);
+    let filter = filter
+        .filter(|s| name(s))
+        .ok_or_else(|| err(SKIN, "device.voice.filter must be the name of a filter"))?;
+    Ok(Some(Speech {
+        voice: voice.into(),
+        filter: filter.into(),
+    }))
+}
+
+/// `device.voice`. A kind not known here is a newer overlay's: no voice.
+fn voice_of(v: Option<&Value>) -> Result<Option<Value>, SkinError> {
+    let Some(v) = v else { return Ok(None) };
+    let kind = v.get("kind").and_then(Value::as_str);
+    let kind = kind.ok_or_else(|| err(SKIN, "device.voice must be an object with a kind"))?;
+    if kind != "wisp" {
+        return Ok(None);
+    }
+    let mut out = serde_json::json!({ "kind": kind });
+    for (key, least, most) in VOICE {
+        let Some(n) = v.get(key) else { continue };
+        if !n.as_f64().is_some_and(|n| (least..=most).contains(&n)) {
+            return Err(err(
+                SKIN,
+                format!("device.voice.{key} must be a number from {least} to {most}"),
+            ));
+        }
+        out[key] = n.clone();
+    }
+    Ok(Some(out))
+}
+
 /// Every rule of docs/skin-pack.md section 3, in the order a writer meets
 /// them: skin.json, each listed mood's atlas, the tray against its atlas,
 /// moodmap.json, lines.json. An unknown mood id or a newer format minor is
@@ -796,8 +866,11 @@ fn read_pack(root: &Root, folder: &str) -> Result<Skin, SkinError> {
                 )
             })
     };
+    let voiced = m.get("device").and_then(|d| d.get("voice"));
+    let (device_voice, device_speech) = (voice_of(voiced)?, speech_of(voiced)?);
     let device = match m.get("device") {
         None => None,
+        Some(Value::Object(d)) if d.contains_key("voice") && !d.contains_key("crop") => None,
         Some(Value::Object(d)) => {
             let crop = crop_of(d, "device")?;
             let [x, y, cw, ch] = crop.map(u64::from);
@@ -886,6 +959,8 @@ fn read_pack(root: &Root, folder: &str) -> Result<Skin, SkinError> {
             .unwrap_or_default(),
         tray,
         device,
+        device_voice,
+        device_speech,
         moods,
         fallback,
         modes,
@@ -1442,6 +1517,98 @@ mod tests {
             s.atlas_for(Mood::Ready).meta,
             s.atlas(Mood::Idle).unwrap().meta
         );
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// The device's voice: its kind and what the pack sets of it, with or
+    /// without a crop; a kind of later is none, a number out of range no pack.
+    #[test]
+    fn a_pack_may_give_the_desk_device_a_voice() {
+        let data = scratch("device-voice");
+        let file = vectors();
+        let with = |device: Value| {
+            let input = serde_json::json!({ "edit": { "skin.json": { "device": device } } });
+            write_pack(&data, "mini", &case_files(&file["base"], &input));
+            load(&data, "mini").map(|s| (s.manifest.device, s.manifest.device_voice))
+        };
+        let wisp = serde_json::json!({ "kind": "wisp", "pitch": 420, "air": 0.2 });
+        let mut more = wisp.clone();
+        more["later"] = Value::from(1);
+        assert_eq!(
+            with(serde_json::json!({ "voice": more })).unwrap(),
+            (None, Some(wisp))
+        );
+        assert_eq!(
+            with(serde_json::json!({ "crop": [0, 0, 10, 10], "voice": { "kind": "song", "pitch": 1 } }))
+                .unwrap(),
+            (Some([0, 0, 10, 10]), None)
+        );
+        for (voice, why) in [
+            (
+                serde_json::json!("wisp"),
+                "device.voice must be an object with a kind",
+            ),
+            (
+                serde_json::json!({ "pitch": 300 }),
+                "device.voice must be an object with a kind",
+            ),
+            (
+                serde_json::json!({ "kind": "wisp", "pitch": 100 }),
+                "device.voice.pitch must be a number from 150 to 800",
+            ),
+            (
+                serde_json::json!({ "kind": "wisp", "speed": "fast" }),
+                "device.voice.speed must be a number from 0.5 to 2",
+            ),
+        ] {
+            let said = with(serde_json::json!({ "voice": voice }))
+                .unwrap_err()
+                .to_string();
+            assert_eq!(said, format!("skin.json: {why}"));
+        }
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// Speech is the PC's to make: the device's pack says nothing of it.
+    #[test]
+    fn a_pack_may_have_its_lines_said_by_the_pc() {
+        let data = scratch("device-speech");
+        let file = vectors();
+        let with = |voice: Value| {
+            let device = serde_json::json!({ "voice": voice });
+            let input = serde_json::json!({ "edit": { "skin.json": { "device": device } } });
+            write_pack(&data, "mini", &case_files(&file["base"], &input));
+            load(&data, "mini").map(|s| (s.manifest.device_voice, s.manifest.device_speech))
+        };
+        let speech = |filter: &str| Speech {
+            voice: "am_echo".into(),
+            filter: filter.into(),
+        };
+        let v = serde_json::json!({ "kind": "speech", "voice": "am_echo", "filter": "metal" });
+        assert_eq!(with(v).unwrap(), (None, Some(speech("metal"))));
+        let v = serde_json::json!({ "kind": "speech", "voice": "am_echo" });
+        assert_eq!(with(v).unwrap(), (None, Some(speech(""))));
+        for (v, key) in [
+            (serde_json::json!({ "kind": "speech" }), "voice"),
+            (
+                serde_json::json!({ "kind": "speech", "voice": "" }),
+                "voice",
+            ),
+            (
+                serde_json::json!({ "kind": "speech", "voice": "../x" }),
+                "voice",
+            ),
+            (
+                serde_json::json!({ "kind": "speech", "voice": "a", "filter": 1 }),
+                "filter",
+            ),
+        ] {
+            let said = with(v).unwrap_err().to_string();
+            assert_eq!(
+                said,
+                format!("skin.json: device.voice.{key} must be the name of a {key}")
+            );
+        }
         let _ = std::fs::remove_dir_all(&data);
     }
 

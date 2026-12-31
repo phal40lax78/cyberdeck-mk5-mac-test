@@ -320,6 +320,9 @@ mod tests {
         let mut row = chat("Fix it", "waiting", false);
         row["provider"] = json!("codex");
         row["where"] = json!("vscode");
+        assert!(candidates(&[&row]).blocked.is_empty());
+        // with no folder nothing says which window
+        row["cwd"] = json!("");
         let found = candidates(&[&row]);
         assert!(found.open.is_empty());
         assert_eq!(

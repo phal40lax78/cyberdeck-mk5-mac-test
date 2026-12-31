@@ -742,13 +742,13 @@ function chatrm {
 
     A chat in use is kept: a Claude chat working, open in a terminal or with
     background work; a Codex thread open in Codex, written in the last minute
-    or still needed by a fork; an Antigravity chat open in agy. A Copilot CLI
-    chat is deleted in Copilot CLI, with /session delete.
+    or still needed by a fork; an Antigravity chat open in agy; a Copilot CLI
+    chat open in Copilot CLI or VS Code.
     .PARAMETER Target
     One or more ids (part of one is fine), or a chat title.
     .PARAMETER Provider
-    Limit to claude, copilot, codex, gemini or antigravity. Defaults to all of
-    them.
+    Limit to claude, copilot, copilotcli, codex, gemini or antigravity.
+    Defaults to all of them.
     .PARAMETER Force
     Skip the confirmation prompts. Part of an id then takes every chat it
     matches, as part of a title does.
@@ -797,13 +797,14 @@ function chatarchive {
     Put a local AI chat out of the way without losing it; chatrestore brings
     it back.
     .DESCRIPTION
-    A Claude chat and its leftovers move to data/archive/, with a manifest of
-    where each came from; a Codex thread goes through codex archive. Copilot
-    chats have an archive of their own in VS Code, Gemini CLI chats are not
-    archived yet (chatrm deletes one) and Antigravity CLI chats are kept
-    (chatrm deletes one, through agy). A chat at work is kept: a
+    A Claude, Antigravity, Gemini CLI or Copilot CLI chat and its leftovers
+    move to data/archive/, with a manifest of where each came from; a Codex
+    thread goes through codex archive. A Copilot chat of VS Code's has an
+    archive of its own there. A chat at work is kept: a
     Claude chat working or open in a terminal, a Codex thread written in the
-    last minute or with a turn that has not ended. An idle Claude chat open
+    last minute or with a turn that has not ended, an Antigravity or Copilot
+    CLI chat that is open at all, a Gemini CLI one written in the last minute.
+    An idle Claude chat open
     in a VS Code window is archived and its tab asked to close, as chatrm
     does; where no window names its tab it is kept.
 
@@ -813,8 +814,8 @@ function chatarchive {
     .PARAMETER Target
     One or more ids (part of one is fine), or a chat title.
     .PARAMETER Provider
-    Limit to claude, copilot, codex, gemini or antigravity. Defaults to all of
-    them; a Copilot, Gemini CLI or Antigravity chat is named and kept.
+    Limit to claude, copilot, copilotcli, codex, gemini or antigravity.
+    Defaults to all of them; a Copilot chat of VS Code's is named and kept.
     .PARAMETER Force
     Skip the confirmation prompts. Part of an id then takes every chat it
     matches, as part of a title does.
@@ -835,8 +836,7 @@ function chatarchive {
     (cleanupPeriodDays in its settings.json, 30 unless set) deletes them. The
     target is optional with it, and narrows the chats by title as usual. The
     chats are listed, oldest first, and one question covers them all; -Force
-    skips it. Claude chats only: Codex and Copilot keep their own, and Gemini
-    CLI and Antigravity chats are not archived.
+    skips it. Claude chats only: no other AI deletes its idle ones.
     .PARAMETER WhatIf
     With -OlderThan, list the chats and change nothing.
     .EXAMPLE

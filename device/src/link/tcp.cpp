@@ -19,6 +19,7 @@
 #include "../sys/nvs.h"
 #include "../sys/trace.h"
 #include "../sys/ota.h"
+#include "../sys/sound.h"
 #include "../sys/wifi.h"
 #include "ble.h"
 #include "cable.h"  // the firmware's version and protocol number
@@ -46,7 +47,7 @@ constexpr uint32_t kStack = 8192;
 constexpr size_t kStatSize = 2048;     // 16 packs are 1.1 KB of it
 constexpr int kActs = 4;              // taps waiting to be sent
 constexpr int kEvs = 4;               // events the loop task has not taken
-constexpr int kWords = 8;             // `said`s and `talk`s waiting to be sent
+constexpr int kWords = 8;             // `said`s, `talk`s and `speak`s waiting to be sent
 constexpr int32_t kRestMinutes = 10;  // before any `cfg`
 
 struct Slot {
@@ -99,11 +100,11 @@ struct Sealed {
 };
 Sealed g_ans{};          // under the lock
 uint32_t g_ansN = 0;     // the last answer's n, under the lock
-// a `said` or a `talk` on its way from the loop task
+// a `said`, a `talk` or a `speak` on its way from the loop task
 struct Word {
-  const char* how;   // a `said`'s; null: a `talk`
-  const char* what;  // a `talk`'s `do`
-  int64_t n;         // a `said`'s id, or a `talk`'s n
+  const char* how;   // a `said`'s; null: one of the others
+  const char* what;  // a `talk`'s `do`; null too: a `speak`
+  int64_t n;         // a `said`'s or a `speak`'s id, or a `talk`'s n
   int row;
 };
 Word g_words[kWords];  // under the lock
@@ -111,6 +112,7 @@ int g_wordCount = 0;   // under the lock
 Say* g_sayScratch = nullptr;  // as g_scratch and g_snap are
 Say* g_say = nullptr;
 bool g_haveSay = false;  // under the lock
+int16_t* g_pcm = nullptr;  // the link task's own
 Talk* g_talkScratch = nullptr;
 Talk* g_talk = nullptr;
 bool g_haveTalk = false;  // under the lock
@@ -121,7 +123,7 @@ char g_name[12] = {};  // the mDNS name in use
 char g_called[12] = {};  // the Bluetooth one, "" while not paired
 uint32_t g_alone = 0;    // since when there is no session
 uint32_t g_bleTried = 0;
-std::atomic<bool> g_noWifi{false};  // the dev build's `wifi 0`
+std::atomic<bool> g_noWifi{false};  // `wifi 0` over the cable
 std::atomic<bool> g_wifiAsked{false};
 std::atomic<bool> g_carrierAsked{false};
 std::atomic<bool> g_hotspot{false};
@@ -144,6 +146,7 @@ void forgetSaid() {
   g_haveCfg = false;
   g_evCount = 0;
   g_view.timed = false;
+  g_view.speech = false;
   g_view.ackN = 0;
   g_ans.n = g_ansN = 0;
   g_wordCount = 0;
@@ -202,6 +205,7 @@ void drop(int i) {
     dlog::line("link: session over, %s", g_lastEnd.load());
     skin::store::drop();  // a transfer under way goes with its session
     ota::drop();
+    sound::speechEnd(-1);  // no more of it will come
     g_fsFree = skin::store::freeBytes();
     Locked l;
     g_view.up = false;
@@ -346,7 +350,9 @@ void sendWords() {
       w = g_words[0];
       memmove(g_words, g_words + 1, --g_wordCount * sizeof(Word));
     }
-    const size_t n = w.how ? writeSaid(w.n, w.how, body, sizeof(body)) : writeTalk(w.what, w.n, w.row, body, sizeof(body));
+    const size_t n = w.how    ? writeSaid(w.n, w.how, body, sizeof(body))
+                     : w.what ? writeTalk(w.what, w.n, w.row, body, sizeof(body))
+                              : writeSpeak(w.n, body, sizeof(body));
     if (n) g_slots[g_proven].session.send(body, n);
   }
 }
@@ -425,6 +431,8 @@ void onMessage(JsonObjectConst msg) {
       strlcpy(g_view.host, c.host, sizeof(g_view.host));
       strlcpy(g_view.skin, c.skin, sizeof(g_view.skin));
       g_view.rest = c.rest;
+      g_view.mute = c.mute;
+      g_view.speech = c.speech;
       if (c.hasLook) g_view.hasLook = true, g_view.look = c.look;
       *g_cfg = c;
       g_haveCfg = true;
@@ -478,6 +486,17 @@ void onMessage(JsonObjectConst msg) {
       if (!g_haveSay || g_say->id != id) break;  // of a line another has taken the place of
       g_haveSay = false;
       g_view.says++;
+      break;
+    }
+    case Msg::Sound: {
+      int64_t id;
+      size_t n;
+      if (readSound(msg, id, g_pcm, n)) sound::speech(id, g_pcm, n);
+      break;
+    }
+    case Msg::SoundEnd: {
+      int64_t id;
+      if (readSoundEnd(msg, id)) sound::speechEnd(id);
       break;
     }
     case Msg::Talk: {
@@ -795,10 +814,11 @@ void begin(uint32_t fsFree) {
   g_shownCards = static_cast<Cards*>(psAlloc(sizeof(Cards)));
   g_sayScratch = static_cast<Say*>(psAlloc(sizeof(Say)));
   g_say = static_cast<Say*>(psAlloc(sizeof(Say)));
+  g_pcm = static_cast<int16_t*>(psAlloc(kSoundMax));
   g_talkScratch = static_cast<Talk*>(psAlloc(sizeof(Talk)));
   g_talk = static_cast<Talk*>(psAlloc(sizeof(Talk)));
   if (!g_lock || !g_scratch || !g_snap || !g_cardScratch || !g_card || !g_cfg || !g_evs || !g_statBody ||
-      !g_cardsScratch || !g_shownCards || !g_sayScratch || !g_say || !g_talkScratch || !g_talk) {
+      !g_cardsScratch || !g_shownCards || !g_sayScratch || !g_say || !g_pcm || !g_talkScratch || !g_talk) {
     Serial.println("link: no memory, not started");
     return;
   }
@@ -870,6 +890,7 @@ bool menu(Talk& out) {
 }
 
 bool said(int64_t id, const char* how) { return queue({how, nullptr, id, -1}); }
+bool speak(int64_t id) { return queue({nullptr, nullptr, id, -1}); }
 bool talk(const char* what, int64_t n, int row) { return queue({nullptr, what, n, row}); }
 
 uint32_t answer(const char* kind, const char* rid, const char* job, const char* act, const char* raw) {
@@ -921,6 +942,7 @@ void changed() {
   forgetSaid();
   g_view.host[0] = 0;
   g_view.skin[0] = 0;
+  g_view.mute = false;
   g_actCount = 0;
   g_changed = true;
 }

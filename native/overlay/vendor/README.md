@@ -26,12 +26,18 @@ The patch, marked `chatq patch` in the source:
 Licence: MIT OR Apache-2.0, as upstream (`LICENSE-MIT`,
 `LICENSE-APACHE`).
 
-The patch, marked `chatq patch` in the source, macOS only:
+The patches, marked `chatq patch` in the source:
 
-- `BufferImpl::present` (`src/backends/cg.rs`) tells Core Graphics the
-  picture's alpha is premultiplied, where upstream has it skipped.
+- macOS: `BufferImpl::present` (`src/backends/cg.rs`) tells Core Graphics
+  the picture's alpha is premultiplied, where upstream has it skipped.
   Slint's software renderer writes premultiplied alpha already; with it
   skipped, every see-through part of the overlay is drawn filled.
+- Windows: `BufferImpl::age` (`src/backends/win32.rs`) is 0 while a part
+  of the window waits to be painted. Slint paints only what changed at
+  age 1, and nothing at all when nothing did, so a part a new window
+  region uncovered kept its old pixels: after a change of the display's
+  scale the character could stand twice, once at the old size. Held by
+  `a_part_uncovered_is_painted_again` in `src/win32.rs`.
 
 `.cargo-ok` (a registry marker) and upstream's `.github`, `.cargo` and
 `.gitignore` are left out; `Cargo.lock` is ignored by

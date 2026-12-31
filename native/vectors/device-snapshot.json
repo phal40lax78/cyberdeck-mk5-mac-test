@@ -4052,6 +4052,62 @@
               "watchJob": "job-8"
             },
             {
+              "key": "s:codexvs",
+              "kind": "session",
+              "provider": "codex",
+              "status": "idle",
+              "title": "A chat",
+              "project": "proj",
+              "detail": null,
+              "since": 1765843100000,
+              "sessionId": "4f0c2a11-1111-4222-8333-444455556666",
+              "unread": false,
+              "cwd": "C:\\w\\proj",
+              "where": "vscode"
+            },
+            {
+              "key": "s:codexbusy",
+              "kind": "session",
+              "provider": "codex",
+              "status": "busy",
+              "title": "A chat",
+              "project": "proj",
+              "detail": null,
+              "since": 1765843100000,
+              "sessionId": "4f0c2a11-1111-4222-8333-444455556666",
+              "unread": false,
+              "cwd": "C:\\w\\proj",
+              "where": "vscode"
+            },
+            {
+              "key": "s:agyvs",
+              "kind": "session",
+              "provider": "antigravity",
+              "status": "idle",
+              "title": "A chat",
+              "project": "proj",
+              "detail": null,
+              "since": 1765843100000,
+              "sessionId": "4f0c2a11-1111-4222-8333-444455556666",
+              "unread": false,
+              "cwd": "C:\\w\\proj",
+              "where": "vscode"
+            },
+            {
+              "key": "s:copvs",
+              "kind": "session",
+              "provider": "copilotcli",
+              "status": "idle",
+              "title": "A chat",
+              "project": "proj",
+              "detail": null,
+              "since": 1765843100000,
+              "sessionId": "4f0c2a11-1111-4222-8333-444455556666",
+              "unread": false,
+              "cwd": "C:\\w\\proj",
+              "where": "vscode"
+            },
+            {
               "key": "s:noprov",
               "kind": "session",
               "provider": "",
@@ -4097,6 +4153,20 @@
         "mood": "idle",
         "usage": [],
         "rows": [
+          {
+            "k": "s:codexbusy",
+            "kind": "session",
+            "st": "busy",
+            "t": "A chat",
+            "f": "proj",
+            "d": "",
+            "since": 1765843100000,
+            "new": false,
+            "sg": "work",
+            "mk": "panel",
+            "ck": {"from": 1765843100000, "to": null},
+            "acts": ["snooze", "open"]
+          },
           {
             "k": "s:busy",
             "kind": "session",
@@ -4193,7 +4263,7 @@
             "sg": "done",
             "mk": "",
             "ck": {"from": 1765843100000, "to": null},
-            "acts": ["unread", "snooze"]
+            "acts": ["unread", "snooze", "archive"]
           },
           {
             "k": "s:codexjob",
@@ -4207,7 +4277,7 @@
             "sg": "done",
             "mk": "",
             "ck": {"from": 1765843100000, "to": null},
-            "acts": ["unread", "snooze", "open"]
+            "acts": ["unread", "snooze", "open", "archive"]
           },
           {
             "k": "s:agy",
@@ -4234,6 +4304,48 @@
             "new": false,
             "sg": "done",
             "mk": "",
+            "ck": {"from": 1765843100000, "to": null},
+            "acts": ["unread", "snooze", "open"]
+          },
+          {
+            "k": "s:codexvs",
+            "kind": "session",
+            "st": "idle",
+            "t": "A chat",
+            "f": "proj",
+            "d": "",
+            "since": 1765843100000,
+            "new": false,
+            "sg": "done",
+            "mk": "panel",
+            "ck": {"from": 1765843100000, "to": null},
+            "acts": ["unread", "snooze", "open", "archive"]
+          },
+          {
+            "k": "s:agyvs",
+            "kind": "session",
+            "st": "idle",
+            "t": "A chat",
+            "f": "proj",
+            "d": "",
+            "since": 1765843100000,
+            "new": false,
+            "sg": "done",
+            "mk": "panel",
+            "ck": {"from": 1765843100000, "to": null},
+            "acts": ["unread", "snooze", "open"]
+          },
+          {
+            "k": "s:copvs",
+            "kind": "session",
+            "st": "idle",
+            "t": "A chat",
+            "f": "proj",
+            "d": "",
+            "since": 1765843100000,
+            "new": false,
+            "sg": "done",
+            "mk": "panel",
             "ck": {"from": 1765843100000, "to": null},
             "acts": ["unread", "snooze", "open"]
           },
@@ -4439,7 +4551,7 @@
               "since": 1765843100000,
               "sessionId": "4f0c2a11-1111-4222-8333-444455556666",
               "unread": false,
-              "cwd": "C:\\w\\proj"
+              "cwd": ""
             }
           ]
         }

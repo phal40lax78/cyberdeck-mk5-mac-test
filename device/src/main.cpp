@@ -47,16 +47,13 @@ constexpr uint32_t kInUseMs = 5000;  // a touch or a button this long ago
 constexpr size_t kSerialRx = 2048;
 constexpr size_t kSerialTx = 1024;  // some lines, for a print that does not wait
 
-// The dev build (platformio.ini) can also be seen and worked over the cable:
-// `shot`, `tap X Y`, `hold X Y`, `drag X1 Y1 X2 Y2`, `boot`; `wifi 0` leaves the network
-// until `wifi 1`; `crash` is one on purpose. Never in the plain build, where the tap on the
-// glass is what lets a PC pair (spec 7.2).
-#if CHATQ_DEV
-#define DEV_COMMANDS " shot boot crash slow"
-#else
-#define DEV_COMMANDS ""
-#endif
-#define COMMANDS "info power scan radius align fill jpeg hi-flash wipe-fs forget net log reboot" DEV_COMMANDS
+// While USB debugging is on (Settings) it can also be seen and worked over the cable:
+// `shot`, `tap X Y`, `hold X Y`, `drag X1 Y1 X2 Y2`, `boot`. Not what a finger is to
+// answer: the tap on the glass is what lets a PC pair (spec 7.2, screens::cableMay()).
+// Then too `demo N` shows samples, `slow` prints sys/trace.h's record, `wifi 0` leaves
+// the network until `wifi 1`, `bus 80` tries that speed for one start, and `crash` is one
+// on purpose.
+#define COMMANDS "info power scan radius align fill jpeg hi-flash wipe-fs forget net log reboot shot boot crash slow"
 
 void setupWatchdog() {
   esp_task_wdt_config_t cfg;
@@ -211,45 +208,60 @@ void onButton(hw::Button b) {
   }
 }
 
+// Each says why not.
+bool debugging() {
+  if (!ui::debugging()) Serial.println("refused: USB debugging is off (Settings, System)");
+  return ui::debugging();
+}
+
+// whether the cable may see and touch the screen
+bool cableMay() {
+  if (!debugging()) return false;
+  if (g_uiOk && screens::cableMay()) return true;
+  Serial.println("refused: this screen is for a finger only");
+  return false;
+}
+
 void handleCommand(const char* text) {
   String line(text);
   line.trim();
   line.toLowerCase();
   if (line.isEmpty()) return;
-#if CHATQ_DEV
-  int x = 0, y = 0;
-  if (g_uiOk && sscanf(line.c_str(), "tap %d %d", &x, &y) == 2) {
+  int x = 0, y = 0, x2 = 0, y2 = 0;
+  if (sscanf(line.c_str(), "tap %d %d", &x, &y) == 2) {
+    if (!cableMay()) return;
     Serial.printf("> tap %d %d\n", x, y);
     ui::tap(static_cast<int16_t>(x), static_cast<int16_t>(y));
     return;
   }
-  if (g_uiOk && sscanf(line.c_str(), "hold %d %d", &x, &y) == 2) {
+  if (sscanf(line.c_str(), "hold %d %d", &x, &y) == 2) {
+    if (!cableMay()) return;
     Serial.printf("> hold %d %d\n", x, y);
     ui::hold(static_cast<int16_t>(x), static_cast<int16_t>(y));
     return;
   }
+  if (sscanf(line.c_str(), "drag %d %d %d %d", &x, &y, &x2, &y2) == 4) {
+    if (!cableMay()) return;
+    Serial.printf("> drag %d %d %d %d\n", x, y, x2, y2);
+    ui::drag(static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<int16_t>(x2), static_cast<int16_t>(y2));
+    return;
+  }
   if (sscanf(line.c_str(), "bus %d", &x) == 1) {
+    if (!debugging()) return;
     hw::busMhz(x);
-    Serial.printf("> bus %d, restarting\n", hw::busMhz());
+    Serial.printf("> bus %d, restarting\n", x);
     Serial.flush();
     delay(100);
     ESP.restart();
   }
   if (sscanf(line.c_str(), "wifi %d", &x) == 1) {
-    cqlink::tcp::noWifi(!x);
+    if (debugging()) cqlink::tcp::noWifi(!x);
     return;
   }
-  if (g_uiOk && sscanf(line.c_str(), "demo %d", &x) == 1) {
-    hud::demo(x);
+  if (sscanf(line.c_str(), "demo %d", &x) == 1) {
+    if (cableMay()) hud::demo(x);
     return;
   }
-  int x2 = 0, y2 = 0;
-  if (g_uiOk && sscanf(line.c_str(), "drag %d %d %d %d", &x, &y, &x2, &y2) == 4) {
-    Serial.printf("> drag %d %d %d %d\n", x, y, x2, y2);
-    ui::drag(static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<int16_t>(x2), static_cast<int16_t>(y2));
-    return;
-  }
-#endif
   // Only a command is echoed: a `CQ1 ` line that lost its start could hold the
   // WiFi password.
   if (!isCommand(line)) {
@@ -288,17 +300,14 @@ void handleCommand(const char* text) {
     cmdNet();
   } else if (line == "log") {
     dlog::print();
-#if CHATQ_DEV
-  } else if (line == "crash") {
-    abort();
-  } else if (line == "slow") {
-    trace::print();
   } else if (line == "shot") {
-    if (glass::on()) glass::shot();
-    else if (g_uiOk) ui::shot();
+    if (cableMay()) glass::shot();
   } else if (line == "boot") {
-    onButton(hw::Button::Boot);
-#endif
+    if (cableMay()) onButton(hw::Button::Boot);
+  } else if (line == "crash") {
+    if (debugging()) abort();
+  } else if (line == "slow") {
+    if (debugging()) trace::print();
   } else if (line == "reboot") {
     dlog::line("restart asked for over the cable");
     dlog::flush();
@@ -351,13 +360,13 @@ void setup() {
   Serial.setTxTimeoutMs(1);
   Serial.println();
   Serial.printf("=== chatq desk device, M2, firmware %s ===\n", cable::kFwVersion);
+#if CHATQ_USB_DEBUG
+  Serial.println("USB debugging on from the start");  // tools/image.py looks for these words
+#endif
   if (!buffersOk) Serial.println("WARNING: the two DMA draw buffers did not allocate");
 
   dlog::begin();
   guard::begin();
-#if CHATQ_DEV
-  trace::begin();
-#endif
 
   report::markValidIfRollback();
 #if CHATQ_CRASH_AT_START
@@ -428,9 +437,7 @@ void loop() {
   trace::mark("battery");
   readSerial();
   trace::mark("serial");
-#if CHATQ_DEV
   trace::pass();
-#endif
   // after a pass that drew, the finger is looked at again at once
   delay(millis() - began > 10 ? 1 : 5);
 }

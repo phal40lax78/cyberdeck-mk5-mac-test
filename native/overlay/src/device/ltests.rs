@@ -32,6 +32,7 @@ use super::config::{Carrier, DeviceCfg};
 use super::fake::{FIRMWARE, Fake, FakeCable, FakeOpts, small_skin};
 use super::link::{self, Opts, Timing};
 use super::relay::{self, Relay, Why};
+use super::speaker;
 use super::update::Ui;
 use super::{Stop, ops, pack, req, tcp, testkit, update};
 
@@ -93,6 +94,7 @@ impl Running {
             fl: Flavour::Desktop,
             firmware: paths.data().join("fw"),
             open: slow_open,
+            speech: Some(speaker::stand_in),
         };
         let s = stop.clone();
         let handle = thread::spawn(move || {
@@ -1477,7 +1479,8 @@ fn a_firmware_refused_sends_no_byte() {
         let (paths, fake, link, _held) = updating(&format!("m8-{why}"), no);
         assert!(says(&paths, words), "{}", device_json(&paths));
         assert_eq!(count(&fake, "chunk"), 0);
-        assert!(req::pending(&paths).is_empty());
+        // the words are written before the request goes
+        assert!(wait_until(s(5), || req::pending(&paths).is_empty()));
         link.finish();
     }
 }
@@ -1622,6 +1625,55 @@ fn a_line_is_sent_and_ended() {
     put(3, "busy");
     let end = fake.wait_for("say-end", s(5)).expect("its end");
     assert_eq!(end["id"], say["id"]);
+    link.finish();
+}
+
+/// A line said aloud: only for a skin with speech, only when the device asks,
+/// and only the line on show.
+#[test]
+fn a_line_is_said_when_the_device_asks_for_it() {
+    let fake = Fake::start(FakeOpts::new(KEY));
+    let (data, paths) = folder("voice-line");
+    testkit::quiet_clock(&data, chrono::Utc::now().timestamp_millis());
+    speaker::stand_in_parts(&data);
+    let put = |at: i64, status: &str| {
+        let mut r = row("A chat");
+        r["status"] = json!(status);
+        let snap = testkit::overlay(at, vec![r]).to_string();
+        chatq_core::fsx::save_text(&paths.overlay(), &snap).expect("overlay.json");
+    };
+    put(1, "busy");
+    small_skin(&data, "talker");
+    let file = data.join("skins/talker/skin.json");
+    let mut skin: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    skin["device"] = json!({"voice": {"kind": "speech", "voice": "am_echo", "filter": "metal"}});
+    std::fs::write(&file, skin.to_string()).unwrap();
+    let mut c = cfg(KEY);
+    c.skin = "talker".into();
+    let link = Running::with(&paths, fake.addr(), c, None, Timing::REAL);
+    let told = fake.wait_for("cfg", s(5)).expect("a cfg");
+    assert_eq!(
+        (&told["skin"], &told["speech"]),
+        (&json!("talker"), &json!(true))
+    );
+    // the lines' first look is at the first second
+    thread::sleep(Duration::from_millis(1500));
+    put(2, "waiting");
+    let say = fake.wait_for("say", s(5)).expect("a say");
+    fake.send(&json!({"t": "speak", "id": 999}));
+    thread::sleep(Duration::from_millis(300));
+    assert!(bodies(&fake, "sound").is_empty(), "nobody asked for it");
+    fake.send(&json!({"t": "speak", "id": say["id"]}));
+    let sound = fake.wait_for("sound", s(5)).expect("its sound");
+    assert_eq!(sound["id"], say["id"]);
+    assert!(!sound["pcm"].as_str().unwrap().is_empty());
+    // sent away: nothing more of it, and no end either
+    fake.send(&json!({"t": "said", "id": say["id"], "how": "dismissed"}));
+    thread::sleep(Duration::from_millis(400));
+    let n = bodies(&fake, "sound").len();
+    thread::sleep(Duration::from_millis(700));
+    assert_eq!(bodies(&fake, "sound").len(), n);
+    assert!(bodies(&fake, "sound-end").is_empty());
     link.finish();
 }
 

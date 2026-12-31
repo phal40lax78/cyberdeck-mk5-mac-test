@@ -22,6 +22,8 @@
 //            native/vectors/device-cards.json and device-ans.json
 //   talk     the lines and the question menu (spec 9.5, 9.6):
 //            native/vectors/device-talk.json
+//   speaker  the lines said aloud: the speech program, and its sound on its way
+//            (spec 9.5, "Speech")
 //   demo     Demo mode's scene, from the overlay to the link (spec 9.7)
 //   ev       what happened to a chat, for the device's banners (spec 6.4)
 //   addr     the address rules, the other address, the test address, the
@@ -78,6 +80,7 @@ pub mod req;
 pub mod seal;
 pub mod session;
 pub mod snap;
+pub mod speaker;
 pub mod state;
 pub mod talk;
 pub mod tcp;
@@ -202,6 +205,7 @@ pub fn main(data: String) -> i32 {
         fl,
         firmware: update::folder(),
         open: crate::open_native::start,
+        speech: speaker::real(),
     };
     // The link runs on a thread, and this one watches for the stop. A stop
     // that lands in a name lookup, a dial or a handshake can take up to

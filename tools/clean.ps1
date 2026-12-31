@@ -2,7 +2,8 @@
 #
 #     powershell -NoProfile -ExecutionPolicy Bypass -File tools/clean.ps1
 #
-# 1. cargo clean on native/, native/overlay/ and native/brain/ (each its own
+# 1. cargo clean on native/, native/overlay/, native/brain/ and
+#    native/speech/ (each its own
 #    workspace): the target/ folders keep every past build and grow to tens
 #    of GB.
 # 2. data/package/tree, the detached worktree Package builds HEAD in, is
@@ -33,8 +34,8 @@ function Remove-Folder([string]$Path, [string]$Label) {
     }
 }
 
-# 1. the three cargo workspaces
-foreach ($m in 'native\Cargo.toml', 'native\overlay\Cargo.toml', 'native\brain\Cargo.toml') {
+# 1. the four cargo workspaces
+foreach ($m in 'native\Cargo.toml', 'native\overlay\Cargo.toml', 'native\brain\Cargo.toml', 'native\speech\Cargo.toml') {
     cargo clean --manifest-path (Join-Path $repo $m)
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
 }

@@ -74,7 +74,6 @@ uint32_t g_movedAt = 0;
 bool g_thrown = false;
 bool g_caught = false;  // the finger stopped it: that is no tap
 
-#if CHATQ_DEV
 cqlink::Snapshot* g_demo = nullptr;
 cqlink::Cards* g_demoCards = nullptr;
 uint32_t g_demoSkin = 0;  // when a sample of one began to arrive
@@ -82,7 +81,6 @@ uint32_t g_demoLanded = 0;
 int g_demoAir = -1;  // no PC, and the WiFi in this state
 bool g_demoFace = false;  // the clock face, whatever screens.cpp says
 uint32_t g_slowest = 0;  // from one tick to the next
-#endif
 
 glass::Draw drawOf(Page p) {
   switch (p) {
@@ -182,9 +180,7 @@ void openNow(Page p) {
 void faceGone() {
   g_rest = false;
   g_chargeAt = 0;
-#if CHATQ_DEV
   g_demoFace = false;
-#endif
   g_down = false;
   g_touches = ui::touch().count;
   if (g.page == Page::Face) gone();
@@ -589,11 +585,9 @@ void touches() {
   }
   g_down = false;
   g.held = 0;
-#if CHATQ_DEV
   trace::note("gesture page %d open %.2f, from %.0f,%.0f by %.0f,%.0f in %lu ms: %s %d", static_cast<int>(g.page), g.open,
               g_x0, g_y0, dx, dy, static_cast<unsigned long>(g.ms - g_downAt),
               g_drag != Drag::None ? "drag" : g_strayed ? "nothing" : "tap", static_cast<int>(g_drag));
-#endif
   const bool choice = choiceUp();  // a tap on its bubble is its own, held or not
   if (g_drag == Drag::None) {
     // on a page mostly gone when the finger came, it is for what is under it
@@ -702,14 +696,11 @@ void tick(const kit::Model& m, const cqlink::tcp::View& v, const char* foot) {
   if (!g_ready || !g_shown) return;
   g.m = m;
   g.v = &v;
-#if CHATQ_DEV
   g_slowest = max<uint32_t>(g_slowest, millis() - g.ms);
-#endif
   const uint32_t before = g.ms;
   g.ms = millis();
   // the share of what is left that is gone in this pass: a page's passes are long
   const float eased = 1 - powf(0.7f, min<uint32_t>(g.ms - before, 300) / 33.0f);
-#if CHATQ_DEV
   if (g_demo) {
     g.m.linked = true;
     g.m.snap = g_demo;
@@ -732,7 +723,6 @@ void tick(const kit::Model& m, const cqlink::tcp::View& v, const char* foot) {
       if (pct > 100) g_demoSkin = 0, g_demoLanded++;
     }
   }
-#endif
   if (g.m.seq != g_seq || g.m.linked != g_linked) {
     g_seq = g.m.seq;
     newSnap();
@@ -759,10 +749,8 @@ void tick(const kit::Model& m, const cqlink::tcp::View& v, const char* foot) {
   mainTick();
   uint32_t landed = skin::store::generation();
   wlan::State air = wlan::state();
-#if CHATQ_DEV
   landed += g_demoLanded;
   if (g_demo && g_demoAir >= 0) air = static_cast<wlan::State>(g_demoAir);
-#endif
   transferTick(landed, air);
   if (g.page == Page::Permit) ringTick();
 
@@ -782,9 +770,7 @@ void home() {
 }
 
 void rest(bool on) {
-#if CHATQ_DEV
   if (g_demoFace) return;
-#endif
   if (!g_ready || !g_shown || on == g_rest) return;
   if (!on) return faceGone();
   g_rest = true;
@@ -860,7 +846,6 @@ bool busy() { return g.page != Page::Main || g_down || panel::swipeOpen(); }
 // there is no question menu; a pulled tile is what an ask may open over
 bool talking() { return g.page == Page::Main && !g_down && panel::swipeOpen(); }
 
-#if CHATQ_DEV
 int demoWhen = -1;
 bool demoing() { return g_demo != nullptr; }
 
@@ -1130,6 +1115,5 @@ void demo(int step) {
                 static_cast<unsigned long>(c.drawUs / n), static_cast<unsigned long>(c.bendUs / n),
                 static_cast<unsigned long>(c.sendUs / n));
 }
-#endif
 
 }  // namespace hud

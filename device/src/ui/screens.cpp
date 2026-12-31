@@ -11,11 +11,11 @@
 #include "../m0/hw.h"
 #include "../m0/ui.h"
 #include "../skin/player.h"
-#include "../sys/chime.h"
 #include "../sys/hotspot.h"
 #include "../sys/log.h"
 #include "../sys/nvs.h"
 #include "../sys/ota.h"
+#include "../sys/sound.h"
 #include "../sys/trace.h"
 #include "../sys/wifi.h"
 #include "hud.h"
@@ -45,7 +45,7 @@ constexpr float kSwipe = 60;         // a pull this long on Pair goes back
 // one "last use" time serves both the dimming and a wake
 static_assert(rest::kWakeMs == rest::kDimAfterMs, "a wake needs a time of its own");
 
-enum class Scr { None, Pair, Confirm, Install, ForgetAsk, Hud };
+enum class Scr { None, Pair, Confirm, Install, ForgetAsk, DebugAsk, Hud };
 
 bool g_ready = false;
 bool g_chart = false;
@@ -57,6 +57,7 @@ uint32_t g_phoneAt = 0, g_joinedAt = 0;  // 0: nothing joined yet
 uint32_t g_shutAt = 0;     // its time ran out, 0 while it has not
 bool g_phoneAgain = false;  // it is to close and open anew
 bool g_forgetAsk = false;
+bool g_debugAsk = false;  // USB debugging is to go on
 // asks and reloads the user closed, while the snapshot still has them
 uint32_t g_closed[1 + cqlink::kReloads] = {};
 uint32_t g_askIds[1 + cqlink::kReloads] = {};  // those in the snapshot held
@@ -68,6 +69,9 @@ uint32_t g_cardIds[kCardMost] = {};
 // those the chime rang for, asks and cards: kept over a lost link, or it would
 // ring for them again
 uint32_t g_rung[2][kCardMost] = {};
+// a chime held back for the voice, 0 none
+uint32_t g_ringAt = 0;
+constexpr uint32_t kRingMs = 2500;
 cqlink::Cards* g_cards = nullptr;  // empty when not `g_linked`
 uint32_t g_cardsSeen = 0;          // the link's number of the one held
 
@@ -124,7 +128,7 @@ void wake() {
 
 void goBase() {
   g_adding = false;
-  g_forgetAsk = false;
+  g_forgetAsk = g_debugAsk = false;
   hud::home();
 }
 
@@ -158,6 +162,7 @@ void back() {
     case Scr::Confirm: cable::answer(false); break;
     case Scr::Install: ota::answer(false); break;
     case Scr::ForgetAsk: g_forgetAsk = false; break;
+    case Scr::DebugAsk: g_debugAsk = false; break;
     case Scr::Pair: g_adding = false; break;  // not paired: nowhere to go
     default: hud::back(); break;
   }
@@ -188,6 +193,14 @@ void decide(bool yes) {
   if (g_on == Scr::ForgetAsk) {
     if (yes) forget();
     g_forgetAsk = false;
+    return;
+  }
+  if (g_on == Scr::DebugAsk) {
+    if (yes) {
+      ui::debug(true);
+      dlog::line("USB debugging on");
+    }
+    g_debugAsk = false;
     return;
   }
   if (g_on == Scr::Install) return ota::answer(yes);
@@ -222,6 +235,16 @@ void onPairOrWifi() {
   joining::opened();
 }
 void onForgetAsk() { g_forgetAsk = true; }
+// off, with nothing that was tried left: the samples go with a restart
+void onDebug() {
+  if (!ui::debugging()) {
+    g_debugAsk = true;
+    return;
+  }
+  ui::debug(false);
+  cqlink::tcp::noWifi(false);
+  if (hud::demoing()) restart();
+}
 void onRestart() { restart(); }
 void onPowerOff() {
   dlog::line("switched off from Settings");
@@ -240,7 +263,7 @@ void build() {
   g_confirm.no = kit::button(g_confirm.scr, "Decline", -84, 75, 150, 80, onNo);
   g_confirm.yes = kit::button(g_confirm.scr, "Accept", 84, 75, 150, 80, onYes);
 
-  if (!hud::build({onPairOrWifi, onForgetAsk, onRestart, onPowerOff})) Serial.println("hud: no memory");
+  if (!hud::build({onPairOrWifi, onForgetAsk, onRestart, onPowerOff, onDebug})) Serial.println("hud: no memory");
 }
 
 #if CHATQ_PANEL
@@ -266,7 +289,8 @@ lv_obj_t* objectOf(Scr s) {
     case Scr::Pair: return g_pair;
     case Scr::Confirm:
     case Scr::Install:
-    case Scr::ForgetAsk: return g_confirm.scr;
+    case Scr::ForgetAsk:
+    case Scr::DebugAsk: return g_confirm.scr;
     default: return nullptr;  // the HUD draws past LVGL
   }
 }
@@ -288,9 +312,7 @@ bool quiet() {
 // waits: that is what a touch is to find.
 bool faceAllowed() {
   int when = store::num(store::Num::Face);
-#if CHATQ_DEV
   if (hud::demoWhen >= 0) when = hud::demoWhen;
-#endif
   return g_on == Scr::Hud && !hud::asking() && (when == store::kAlways || (when == store::kPlugged && g_plugged == 1));
 }
 
@@ -316,6 +338,7 @@ Scr wanted() {
   if (cable::asking() != cable::Ask::None) return Scr::Confirm;
   if (char what[40]; ota::asking(what)) return Scr::Install;
   if (g_forgetAsk) return Scr::ForgetAsk;
+  if (g_debugAsk) return Scr::DebugAsk;
   return !g_adding && store::paired() ? Scr::Hud : Scr::Pair;
 }
 
@@ -330,6 +353,7 @@ void show(Scr s) {
   g_on = s;
   hud::show(s == Scr::Hud);
   if (s == Scr::Hud) return;
+  ui::lift();  // the cable's finger does not answer these: cableMay()
   lv_screen_load(objectOf(s));
   lv_obj_invalidate(objectOf(s));  // the HUD or a test picture was drawn past LVGL
 }
@@ -342,6 +366,12 @@ void fillConfirm() {
     kit::put(g_confirm.question, q);
     kit::put(g_confirm.yes, "Install");
     kit::put(g_confirm.no, "Not now");
+    return;
+  }
+  if (g_on == Scr::DebugAsk) {
+    kit::put(g_confirm.question, "Let any program on the PC see and tap this screen until a reboot?");
+    kit::put(g_confirm.yes, "Allow");
+    kit::put(g_confirm.no, "Cancel");
     return;
   }
   switch (cable::asking()) {
@@ -404,7 +434,8 @@ void fill(const kit::Model& m, const char* foot) {
     case Scr::Pair: fillPair(); break;
     case Scr::Confirm:
     case Scr::Install:
-    case Scr::ForgetAsk: fillConfirm(); break;
+    case Scr::ForgetAsk:
+    case Scr::DebugAsk: fillConfirm(); break;
     case Scr::Hud: hud::tick(m, g_view, foot); break;
     default: break;
   }
@@ -423,6 +454,29 @@ void prune(uint32_t* closed, int count) {
   }
 }
 
+// The chime, unless the character says it: a line about it comes with it or soon after.
+void ring() {
+  if (g_view.mute) return;
+#if !CHATQ_PANEL
+  if (hud::speaks()) {
+    if (!g_ringAt) g_ringAt = max<uint32_t>(millis(), 1);
+    return;
+  }
+#endif
+  sound::chime(store::num(store::Num::Chime));
+}
+
+void tendRing() {
+#if !CHATQ_PANEL
+  if (!g_ringAt) return;
+  const uint32_t spoke = hud::spokeAt();
+  const bool said = spoke && static_cast<int32_t>(spoke - (g_ringAt - kRingMs)) >= 0;
+  if (!said && millis() - g_ringAt < kRingMs) return;
+  g_ringAt = 0;
+  if (!said && !g_view.mute) sound::chime(store::num(store::Num::Chime));
+#endif
+}
+
 // one that has just come lights the screen, also when it waits its turn
 void wakeForAsks(bool cards) {
   uint32_t* ids = cards ? g_cardIds : g_askIds;
@@ -431,7 +485,7 @@ void wakeForAsks(bool cards) {
   kit::Alert all[kit::kAlertMost];
   const int n = kit::alerts(*g_snap, *g_cards, all);
   int count = 0;
-  bool came = false, ring = false;
+  bool came = false, fresh = false;
   for (int i = 0; i < n; i++) {
     if (!isAsk(all[i]) || isCard(all[i].kind) != cards) continue;
     bool known = false;
@@ -439,13 +493,13 @@ void wakeForAsks(bool cards) {
     came = came || !(known || closedByUser(all[i].id));
     bool rung = false;
     for (const uint32_t id : g_rung[cards]) rung = rung || id == all[i].id;
-    ring = ring || !(rung || closedByUser(all[i].id));
+    fresh = fresh || !(rung || closedByUser(all[i].id));
     now[count++] = all[i].id;
   }
   memcpy(ids, now, most * sizeof(uint32_t));
   memcpy(g_rung[cards], now, sizeof(now));
   if (came) wake();
-  if (ring) chime::play(store::num(store::Num::Chime));
+  if (fresh) ring();
 }
 
 void takeCards() {
@@ -457,9 +511,7 @@ void takeCards() {
     else memset(g_cards, 0, sizeof(*g_cards));
     g_seq++;
     if (!have) return;
-#if CHATQ_DEV
     trace::note("cards");
-#endif
     prune(g_cardClosed, kCardMost);
     wakeForAsks(true);
   } else if (!g_linked && g_cardsSeen) {
@@ -476,9 +528,7 @@ void takeSnapshot() {
     uint32_t n = 0;
     if (tcp::snapshot(*g_snap, n)) {
       g_snaps = n;
-#if CHATQ_DEV
       trace::note("snapshot");
-#endif
       g_linked = true;
       g_seq++;
       prune(g_closed, 1 + cqlink::kReloads);
@@ -506,7 +556,7 @@ void takeSnapshot() {
     g_waiting = g_view.counts.waiting;
     if (rose) {
       wake();
-      chime::play(store::num(store::Num::Chime));
+      ring();
     }
   }
 }
@@ -612,7 +662,7 @@ void tick() {
   // opened from its alert, it counts as opened too
   if (hud::asking()) keepClosed(hud::askKind(), hud::askId());
   if (lv_display_get_inactive_time(nullptr) >= kIdleMs && !hud::asking() &&
-      (g_forgetAsk || (g_on == Scr::Hud && hud::busy() && !hud::resting() && !hud::charging()))) {
+      (g_forgetAsk || g_debugAsk || (g_on == Scr::Hud && hud::busy() && !hud::resting() && !hud::charging()))) {
     goBase();
   }
   tendPhone();
@@ -631,7 +681,12 @@ void tick() {
   if (s != g_on || (s != Scr::Hud && objectOf(s) != lv_screen_active())) show(s);
   fill(model(), footText());
   if (hud::finished()) wake();
+  tendRing();
   light();
+}
+
+bool cableMay() {
+  return ui::debugging() && g_on == Scr::Hud && wanted() == Scr::Hud;
 }
 
 void boot() {

@@ -3,8 +3,9 @@
 // change, `cards` again when they change, `time` now and then, `ack` to each
 // `act` and `ans`, `ping` when the line is quiet, a skin pack when the device
 // needs one (transfer.rs), a chat's card while the device has it open
-// (card.rs), what happened to a chat (ev.rs), and the lines and the question
-// menu (talk.rs); the device sends `stat`, `act`, `ans`, `said`, `talk`,
+// (card.rs), what happened to a chat (ev.rs), the lines and the question menu
+// (talk.rs), and a line's sound (speaker.rs); the device sends `stat`, `act`,
+// `ans`, `said`, `speak`, `talk`,
 // `pong`, `file-go`, `file-ok` and `crash`.
 //
 // Two threads: a reader that owns the [Reader] and the [Opener] and sends each
@@ -151,6 +152,7 @@ pub fn run(s: Conn, k: Keys, ctx: &mut Ctx, stop: &Stop) -> End {
     };
     let end = drive(&mut wire, &rx, ctx, stop);
     ctx.lines.end(Utc::now().timestamp_millis());
+    ctx.speaker.stop();
     // the reader is waiting on the connection: shutting it is what ends it
     wire.s.shut();
     let _ = reader.join();
@@ -210,6 +212,7 @@ fn drive(
     ctx.relook();
     // no talk is open: nothing to send
     ctx.lines.wear(&ctx.skin, Utc::now().timestamp_millis());
+    ctx.respeak();
     let cfg = ctx.cfg_body();
     if let Err(e) = wire
         .send(&time_body())
@@ -357,7 +360,8 @@ fn housekeep(
             clock.next_skins = now + SKINS_EVERY;
             listed = ctx.rechoose();
         }
-        if ctx.relook() || worn || listed {
+        let (looks, speaks) = (ctx.relook(), ctx.respeak());
+        if looks || speaks || worn || listed {
             wire.send(&ctx.cfg_body())?;
         }
         lines_tick(wire, ctx, now)?;
@@ -432,12 +436,14 @@ fn lines_tick(wire: &mut Wire, ctx: &mut Ctx, now: Instant) -> Result<(), End> {
     send_all(wire, &ctx.lines.tick(file, &mut ctx.mood, ms))
 }
 
-/// Each wake: a skin worn anew, a line's time up, the talk's clock.
+/// Each wake: a skin worn anew, a line's time up, the talk's clock, the sound
+/// that is due.
 fn talk_step(wire: &mut Wire, ctx: &mut Ctx) -> Result<(), End> {
     let ms = Utc::now().timestamp_millis();
     send_all(wire, &ctx.lines.wear(&ctx.skin, ms))?;
     let file = ctx.fresh.last().unwrap_or(&Value::Null);
-    send_all(wire, &ctx.lines.clock(file, ms))
+    send_all(wire, &ctx.lines.clock(file, ms))?;
+    send_all(wire, &ctx.speaker.step(ms, ctx.lines.gone))
 }
 
 fn send_all(wire: &mut Wire, bodies: &[String]) -> Result<(), End> {
@@ -485,6 +491,7 @@ fn open_chat(ctx: &Ctx, key: &str) -> Result<(), &'static str> {
     let row = row_of(ctx, key).ok_or(act::OUT_OF_DATE)?;
     let home = ctx.fresh.last().map(super::card::claude_home);
     let ask = ChipIn {
+        provider: model::s(row, "provider"),
         sid: model::s(row, "sessionId"),
         cwd: model::s(row, "cwd"),
         title: model::s(row, "title"),
@@ -687,6 +694,22 @@ fn handle(
         }
         "said" => {
             ctx.lines.said(body, Utc::now().timestamp_millis());
+            if body["how"] == "dismissed"
+                && let Some(id) = body["id"].as_i64()
+            {
+                ctx.speaker.drop_line(id);
+            }
+            None
+        }
+        // it has the line, and its Voice setting is on
+        "speak" => {
+            if ctx.speech
+                && let Some(id) = body["id"].as_i64()
+                && let Some((text, end)) = ctx.lines.words(id)
+                && let Some(how) = ctx.lines.speech()
+            {
+                ctx.speaker.ask(id, end, how, text);
+            }
             None
         }
         "talk" => {

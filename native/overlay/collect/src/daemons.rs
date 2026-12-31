@@ -38,6 +38,11 @@ pub struct Daemon {
     pub kind: &'static str,
     /// epoch ms
     pub since: Option<i64>,
+    /// what it is called, where the pass knows: the other providers'
+    /// ([crate::agy_live], [crate::copilot_cli]). Claude's are read when a
+    /// card asks
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 impl Daemon {
@@ -46,6 +51,7 @@ impl Daemon {
             id: s.id.clone(),
             kind: s.kind.as_str(),
             since: s.at.map(|a| a.timestamp_millis()),
+            name: None,
         }
     }
 }
@@ -172,6 +178,7 @@ impl Foreground {
                         id: id.to_string(),
                         kind: TaskKind::Agent.as_str(),
                         since: began.map(|b| b.timestamp_millis()),
+                        name: None,
                     });
                 }
                 Some(false) => {
@@ -250,9 +257,12 @@ pub fn card(row: &Value, main: &Path, fl: Flavour) -> Option<Value> {
                     meta["description"].as_str().map(str::to_string),
                     said.or(asked),
                 )
+            } else if d["name"].is_string() {
+                (None, None)
             } else {
                 (named(main, &dir, id), None)
             };
+            let name = d["name"].as_str().map(str::to_string).or(name);
             let name = name.map(|n| {
                 limit_text(net_trim(&squash(&hide_secrets(&n, fl))), 80, true).to_string()
             });

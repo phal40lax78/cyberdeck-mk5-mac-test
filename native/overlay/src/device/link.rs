@@ -52,6 +52,7 @@ use super::conn::Conn;
 use super::frame::{End, STALL};
 use super::relay::{self, Why};
 use super::snap::Fresh;
+use super::speaker::{self, Speaker};
 use super::state::{LinkState, State};
 use super::talk::Lines;
 use super::tcp::Keys;
@@ -174,6 +175,8 @@ pub struct Opts {
     pub firmware: PathBuf,
     /// opens a chat ([crate::open_native::start]); a test's opens nothing
     pub open: fn(ChipIn) -> Receiver<Step>,
+    /// starts the speech program; None where there is none
+    pub speech: Option<speaker::Start>,
 }
 
 /// What lives across sessions: the last good overlay.json (so a session that
@@ -206,6 +209,9 @@ pub struct Ctx<'a> {
     /// the link's own, apart from the panel's (spec 9.5)
     pub mood: mood::State,
     pub lines: Lines,
+    pub speaker: Speaker,
+    /// the lines can be said aloud, as `cfg` says it
+    pub speech: bool,
     /// the overlay's Demo mode, laid over what is read
     pub demo: super::demo::Demo,
     /// the last `ev`'s id
@@ -282,6 +288,7 @@ impl Ctx<'_> {
             "host": self.opts.host,
             "skins": skins,
             "look": self.look.map(look_body),
+            "speech": self.speech,
         })
         .to_string()
     }
@@ -343,6 +350,13 @@ impl Ctx<'_> {
             }
             _ => false,
         }
+    }
+
+    /// Whether the worn skin's lines can be said aloud looked at again: true when
+    /// that changed. Not over Bluetooth, which does not carry sound this fast.
+    pub fn respeak(&mut self) -> bool {
+        let can = !self.on_ble && self.speaker.can(self.lines.speech());
+        std::mem::replace(&mut self.speech, can) != can
     }
 
     /// The packs to choose from looked at again: true when the list changed.
@@ -495,6 +509,8 @@ pub fn run(opts: Opts, stop: &Stop) -> State {
         sent: HashMap::new(),
         mood: mood::State::default(),
         lines,
+        speaker: Speaker::new(opts.speech, opts.paths.data().join("speech")),
+        speech: false,
         demo: super::demo::Demo::default(),
         evs: 0,
         opening: Arc::default(),

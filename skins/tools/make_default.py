@@ -768,7 +768,8 @@ def main():
         "mascot": {"w": FW // SCALE, "h": FH // SCALE, "scale": SCALE, "anchor": [80, 79]},   # low in the core, under the eyes
         "colours": {"box": "#0B0B12"},
         "moods": MOODS,
-        "device": {"crop": [60, 48, 360, 288]},   # its light and a little room: 8:9 on the desk device
+        # its light and a little room, 8:9 on the desk device; the voice as make_voice.py has it
+        "device": {"crop": [60, 48, 360, 288], "voice": {"kind": "wisp"}},
         "tray": {"mood": "ready", "frame": 0, "crop": [120, 72, 240, 240]},   # the core, square
         "fallback": {"smug": "ready", "angry": "ready", "scared": "ready", "pleased": "ready", "sad": "idle"},
         "modes": ["killer"],

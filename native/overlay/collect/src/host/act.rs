@@ -293,13 +293,19 @@ pub fn alert_job(c: &crate::alerts::Candidate, ctx: &Ctx, auto: Option<&Value>, 
             "aiTitle": t.ai_title, "first": t.first,
         })
     });
+    let mut args = json!({
+        "sessionId": c.sid, "event": c.event, "jobId": c.job_id,
+        "entries": c.entries, "text": tx, "auto": auto,
+        "claudeHome": env.claude_home.to_string_lossy(),
+    });
+    // another provider's chat: whose, and its own transcript
+    if let Some((provider, path)) = &c.other {
+        args["provider"] = (*provider).into();
+        args["path"] = path.as_str().into();
+    }
     Job {
         op: "live-alert".into(),
-        args: json!({
-            "sessionId": c.sid, "event": c.event, "jobId": c.job_id,
-            "entries": c.entries, "text": tx, "auto": auto,
-            "claudeHome": env.claude_home.to_string_lossy(),
-        }),
+        args,
         run: NativeOp::LiveAlert,
         follow: Follow::Alert(c.sid.clone(), c.event.to_string()),
     }
@@ -561,6 +567,7 @@ pub fn apply(
                 // still holds the deleted file (its row stays that long)
                 ctx.recent.at = None;
                 ctx.recent.list_at = None;
+                ctx.recent.others.at = None;
             }
             Follow::Reload(key) => {
                 let now = chrono::Local::now().naive_local();
@@ -642,6 +649,7 @@ fn unfinished_delete(
     events.balloon(&b, now_ms, log);
     ctx.recent.at = None;
     ctx.recent.list_at = None;
+    ctx.recent.others.at = None;
 }
 
 /// One event of a step's `say`, made again as the host's own.
@@ -1324,6 +1332,7 @@ mod tests {
         assert_eq!(j.run, NativeOp::Chip);
         // a live alert: the chat's entries and its text as the pass read it
         let c = crate::alerts::Candidate {
+            other: None,
             event: "done",
             sid: "s1".into(),
             job_id: None,

@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 const SID: &str = "aaaaaaaa-0000-4000-8000-0000000000aa";
 
 struct Chat {
+    ai: Ai,
     root: PathBuf,
     transcript: PathBuf,
     len: u64,
@@ -49,6 +50,7 @@ impl Chat {
         fs::create_dir_all(root.join("claude/sessions")).unwrap();
         fs::create_dir_all(root.join("data/queue")).unwrap();
         Chat {
+            ai: Ai::Claude,
             len: said.len() as u64,
             root,
             transcript,
@@ -57,9 +59,52 @@ impl Chat {
         }
     }
 
+    /// A closed chat of `ai`, last written to an hour ago.
+    fn of(ai: Ai, name: &str) -> Chat {
+        let c = Chat::new(name);
+        let rel = match ai {
+            Ai::Codex => {
+                format!("codex/sessions/2026/12/01/rollout-2026-12-01T10-00-00-{SID}.jsonl")
+            }
+            Ai::Antigravity => format!(
+                ".gemini/antigravity-cli/brain/{SID}/.system_generated/logs/transcript.jsonl"
+            ),
+            _ => format!("copilot/session-state/{SID}/events.jsonl"),
+        };
+        let transcript = c.root.join(rel);
+        fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+        let text = format!(
+            "{}\n",
+            json!({"type": "session_meta", "payload": {"id": SID}})
+        );
+        fs::write(&transcript, &text).unwrap();
+        if ai == Ai::Antigravity {
+            let db = c.root.join(".gemini/antigravity-cli/conversations");
+            fs::create_dir_all(&db).unwrap();
+            fs::write(db.join(format!("{SID}.db")), "x").unwrap();
+        }
+        let hour = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        let f = fs::File::options().write(true).open(&transcript).unwrap();
+        f.set_modified(hour).unwrap();
+        Chat {
+            ai,
+            transcript,
+            len: text.len() as u64,
+            ..c
+        }
+    }
+
     fn argv(&self, act: &str) -> Vec<OsString> {
-        let mut argv: Vec<OsString> = ["--chat-act", "--format", FORMAT, "--act", act]
+        let head = [
+            "--chat-act",
+            "--format",
+            FORMAT,
+            "--provider",
+            self.ai.name(),
+        ];
+        let mut argv: Vec<OsString> = head
             .iter()
+            .chain(&["--act", act])
             .map(OsString::from)
             .collect();
         let mut put = |flag: &str, v: OsString| {
@@ -73,7 +118,10 @@ impl Chat {
         put("--home", self.root.join("claude").into());
         put("--transcript", self.transcript.clone().into());
         put("--at", ms(chrono::Utc::now()).to_string().into());
-        put("--len", self.len.to_string().into());
+        // chatqd knows a Claude transcript's length alone
+        if self.ai == Ai::Claude {
+            put("--len", self.len.to_string().into());
+        }
         put("--out", self.root.join("data/native/out.json").into());
         argv
     }
@@ -115,7 +163,14 @@ impl Chat {
             },
         };
         let takes = self.takes;
-        let code = run(&self.argv(act), &seams, Arc::new(move |_| takes));
+        let machine = Env {
+            claude_home: self.root.join("claude"),
+            codex_home: self.root.join("codex"),
+            copilot_home: self.root.join("copilot"),
+            user_home: self.root.clone(),
+            ..Env::real(Flavour::Desktop)
+        };
+        let code = run(&self.argv(act), &machine, &seams, Arc::new(move |_| takes));
         let out = fs::read_to_string(self.root.join("data/native/out.json"))
             .map_or(Value::Null, |t| serde_json::from_str(&t).unwrap());
         (code, out)
@@ -141,6 +196,7 @@ fn a_bad_line_is_64_and_another_format_3_with_nothing_touched() {
     let full = c.argv("delete");
     assert!(parse(&full).is_ok());
     for flag in [
+        "--provider",
         "--act",
         "--data",
         "--sid",
@@ -156,6 +212,7 @@ fn a_bad_line_is_64_and_another_format_3_with_nothing_touched() {
     }
     for (flag, value) in [
         ("--act", "open"),
+        ("--provider", "nova"),
         ("--sid", r"..\x"),
         ("--sid", ""),
         ("--len", "x"),
@@ -166,7 +223,7 @@ fn a_bad_line_is_64_and_another_format_3_with_nothing_touched() {
         assert_eq!(parse(&argv).err(), Some(USAGE), "{flag} {value}");
     }
     let mut argv = full.clone();
-    argv[2] = "2".into();
+    argv[2] = "3".into();
     argv.push("--new".into());
     assert_eq!(parse(&argv).err(), Some(OTHER_FORMAT));
     assert!(wants(&full));
@@ -201,6 +258,48 @@ fn a_quiet_chat_is_archived() {
         .join("manifest.json");
     assert!(manifest.exists());
     assert_eq!(c.binned.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_closed_chat_of_another_ai_is_deleted_and_archived() {
+    for ai in [Ai::Codex, Ai::Antigravity, Ai::CopilotCli] {
+        let n = ai.name();
+        let c = Chat::of(ai, &format!("other-{n}"));
+        let (code, out) = c.act("delete");
+        assert_eq!((code, &out["ok"]), (0, &json!(true)), "{n}: {out}");
+        assert!(!c.transcript.exists(), "{n}");
+        assert!(c.binned.load(Ordering::SeqCst) > 0, "{n}");
+        // Codex's own archive is codex's to make: no codex here, so it stays
+        let c = Chat::of(ai, &format!("other-kept-{n}"));
+        let (code, out) = c.act("archive");
+        assert_eq!(code == 0, ai != Ai::Codex, "{n}: {out}");
+        assert_eq!(c.transcript.exists(), ai == Ai::Codex, "{n}");
+        assert_eq!(c.binned.load(Ordering::SeqCst), 0, "{n}");
+    }
+}
+
+#[test]
+fn a_chat_of_another_ai_written_to_since_or_elsewhere_is_kept() {
+    let moved = "that chat moved on at the PC - the list is out of date, refresh it";
+    for ai in [Ai::Antigravity, Ai::CopilotCli] {
+        let c = Chat::of(ai, &format!("other-since-{}", ai.name()));
+        let f = fs::File::options().write(true).open(&c.transcript).unwrap();
+        f.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5))
+            .unwrap();
+        drop(f);
+        c.kept("delete", moved);
+        c.kept("archive", moved);
+    }
+    // a transcript that is not the one its AI has under that id
+    let mut c = Chat::of(Ai::CopilotCli, "other-elsewhere");
+    let away = c.root.join("away.jsonl");
+    fs::copy(&c.transcript, &away).unwrap();
+    let real = std::mem::replace(&mut c.transcript, away);
+    c.kept(
+        "delete",
+        "that chat could not be deleted - replies.log at the PC says why",
+    );
+    assert!(real.exists());
 }
 
 #[test]

@@ -166,8 +166,20 @@ fn by_id(id: &str) -> Value {
 
 // ---------------------------------------------------------- the other AIs
 
+/// `rel` archived by its id, and back again with the same text.
+fn there_and_back(b: &Home, rel: &str) {
+    let text = b.read(rel);
+    aged(&b.root.join(rel), 1);
+    let got = b.run("chatarchive", by_id(A));
+    assert!(got.code == 0 && !b.there(rel), "{} {}", got.out, got.err);
+    assert!(!b.there("bin"));
+    let got = b.run("chatrestore", json!({"Target": [A]}));
+    assert!(got.code == 0, "{} {}", got.out, got.err);
+    assert_eq!(b.read(rel), text);
+}
+
 #[test]
-fn a_gemini_chat_is_not_archived_nor_taken_for_a_near_id() {
+fn a_gemini_chat_is_archived_and_restored_and_not_taken_for_a_near_id() {
     let b = scratch("gemini");
     let rel = ".gemini/tmp/app/chats/session-2026-12-01T10-00-aaaaaaaa.jsonl";
     b.file(
@@ -176,14 +188,7 @@ fn a_gemini_chat_is_not_archived_nor_taken_for_a_near_id() {
             "{{\"sessionId\":\"{A}\"}}\n{{\"type\":\"user\",\"content\":\"plain gemini question\"}}\n"
         ),
     );
-    let got = b.run("chatarchive", by_id(A));
-    assert!(
-        got.out.contains("not archived yet"),
-        "{} {}",
-        got.out,
-        got.err
-    );
-    assert!(got.code == 1 && b.there(rel));
+    there_and_back(&b, rel);
     let got = b.run("chatrm", by_id("aaaaaaaa-1111-4222-8333-000000000009"));
     assert!(
         got.err.contains("no transcript for"),
@@ -195,21 +200,18 @@ fn a_gemini_chat_is_not_archived_nor_taken_for_a_near_id() {
 }
 
 #[test]
-fn a_copilot_cli_chat_is_not_archived() {
+fn a_copilot_cli_chat_is_archived_restored_and_deleted() {
     let b = scratch("copilot-cli");
     let rel = format!("copilot/session-state/{A}/events.jsonl");
     b.file(
         &rel,
         "{\"type\":\"user.message\",\"data\":{\"content\":\"hi\"}}\n",
     );
-    let got = b.run("chatarchive", by_id(A));
-    assert!(
-        got.out.contains("/session delete"),
-        "{} {}",
-        got.out,
-        got.err
-    );
-    assert!(got.code == 1 && b.there(&rel));
+    there_and_back(&b, &rel);
+    aged(&b.root.join(&rel), 1);
+    let got = b.run("chatrm", by_id(A));
+    assert!(got.code == 0 && !b.there(&rel), "{} {}", got.out, got.err);
+    assert!(b.there("bin"));
 }
 
 /// An antigravity CLI chat, its database beside it when `db`.
@@ -233,19 +235,15 @@ fn fake_agy(b: &mut Home, then: &str) {
     b.agy = Some(exe);
 }
 
+#[cfg(windows)]
 #[test]
-fn an_antigravity_chat_is_not_archived() {
+fn an_antigravity_chat_is_archived_and_restored_without_agy() {
     let mut b = scratch("agy-archive");
     let rel = agy_chat(&b, true);
     fake_agy(&mut b, "exit /b 0");
-    let got = b.run("chatarchive", by_id(A));
-    assert!(
-        got.out.contains("chatrm deletes one, through agy"),
-        "{} {}",
-        got.out,
-        got.err
-    );
-    assert!(got.code == 1 && b.there(&rel) && !b.there("agy/ran.txt"));
+    there_and_back(&b, &rel);
+    let db = format!(".gemini/antigravity-cli/conversations/{A}.db");
+    assert!(b.there(&db) && !b.there("agy/ran.txt"));
 }
 
 #[cfg(windows)]

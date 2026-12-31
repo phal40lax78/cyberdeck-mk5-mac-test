@@ -267,15 +267,21 @@ pub fn words(o: &Value) -> String {
     let mode = match text("mode") {
         "warn" => "Warn",
         "deny" => "Deny",
-        _ => {
-            return "Token saver off. Chats that have it stop at once; it leaves new chats.".into();
-        }
+        _ => return format!("Token saver off. {}", reach(o)),
     };
-    match text("plugin") {
-        "installed" | "updated" => {
-            format!("Token saver: {mode}. New chats have it; chats open now after Reload Window.")
+    format!("Token saver: {mode}. {}", reach(o))
+}
+
+/// When chats have what a switch did, which is all the window says: its
+/// dropdown shows the mode.
+pub fn reach(o: &Value) -> &'static str {
+    let text = |k: &str| o.get(k).and_then(Value::as_str).unwrap_or("");
+    match (text("mode"), text("plugin")) {
+        ("warn" | "deny", "installed" | "updated") => {
+            "New chats have it; chats open now after Reload Window."
         }
-        _ => format!("Token saver: {mode}. Chats that have it take this at once."),
+        ("warn" | "deny", _) => "Chats that have it take this at once.",
+        _ => "Chats that have it stop at once; it leaves new chats.",
     }
 }
 

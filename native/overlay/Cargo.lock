@@ -662,7 +662,7 @@ dependencies = [
 
 [[package]]
 name = "chatq-cli"
-version = "1.6.51"
+version = "1.7.0"
 dependencies = [
  "base64 0.22.1",
  "chatq-core",
@@ -683,7 +683,7 @@ dependencies = [
 
 [[package]]
 name = "chatq-core"
-version = "1.6.51"
+version = "1.7.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -703,7 +703,7 @@ dependencies = [
 
 [[package]]
 name = "chatq-overlay"
-version = "1.6.51"
+version = "1.7.0"
 dependencies = [
  "aes",
  "block2 0.6.2",
@@ -726,10 +726,12 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-quartz-core 0.3.2",
  "png",
+ "raw-window-handle",
  "regex",
  "serde_json",
  "skrifa",
  "slint",
+ "softbuffer",
  "toml_edit 0.25.17+spec-1.1.0",
  "tray-icon",
  "windows",
@@ -739,7 +741,7 @@ dependencies = [
 
 [[package]]
 name = "chatq-overlay-collect"
-version = "1.6.51"
+version = "1.7.0"
 dependencies = [
  "chatq-core",
  "chrono",
@@ -756,7 +758,7 @@ dependencies = [
 
 [[package]]
 name = "chatq-send"
-version = "1.6.51"
+version = "1.7.0"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -777,7 +779,7 @@ dependencies = [
 
 [[package]]
 name = "chatqd"
-version = "1.6.51"
+version = "1.7.0"
 dependencies = [
  "chatq-core",
  "chatq-send",

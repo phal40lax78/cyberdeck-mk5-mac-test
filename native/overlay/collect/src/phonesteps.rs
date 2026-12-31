@@ -172,8 +172,12 @@ struct Alert<'a> {
     auto: Option<&'a Value>,
     claude_home: String,
     cwd: String,
-    /// the transcript: the pass's, else found
+    /// the transcript: the pass's, else found; another provider's is the
+    /// one its module read
     path: Option<PathBuf>,
+    /// `codex`, `antigravity` or `copilotcli`; None for Claude, whose rules
+    /// for a title and a transcript are not to be tried on another's
+    other: Option<String>,
 }
 
 impl<'a> Alert<'a> {
@@ -189,10 +193,15 @@ impl<'a> Alert<'a> {
         if claude_home.is_empty() {
             claude_home = join(&env.respawn.home(&env.paths.root), ".claude");
         }
-        let path = given(get(text, "path"))
-            .map(PathBuf::from)
-            .or_else(|| find_transcript_in(Path::new(&claude_home), &cwd, &sid, env.fl));
+        let other = given(args.get("provider"));
+        let path = match other {
+            Some(_) => given(args.get("path")).map(PathBuf::from),
+            None => given(get(text, "path"))
+                .map(PathBuf::from)
+                .or_else(|| find_transcript_in(Path::new(&claude_home), &cwd, &sid, env.fl)),
+        };
         Alert {
+            other,
             event: to_ps_string(args.get("event")),
             job_id: given(args.get("jobId")),
             auto: args.get("auto").filter(|a| truthy(Some(a))),
@@ -205,8 +214,9 @@ impl<'a> Alert<'a> {
         }
     }
 
+    /// Claude's last turn; None for another provider's chat.
     fn last(&self, env: &ActEnv) -> Result<Option<Last>, String> {
-        match &self.path {
+        match self.path.as_ref().filter(|_| self.other.is_none()) {
             Some(p) => last_turn(p, env.fl, env.zone),
             None => Ok(None),
         }
@@ -217,6 +227,7 @@ impl<'a> Alert<'a> {
         let Some(c) = self
             .path
             .as_ref()
+            .filter(|_| self.other.is_none())
             .and_then(|p| read_chunk_in(p, 4096, env.fl))
         else {
             return false;
@@ -231,6 +242,11 @@ impl<'a> Alert<'a> {
     /// title its jobs hold, never its prompt's first line: the alert's text
     /// crosses the push service.
     fn title(&self, env: &ActEnv) -> Result<String, String> {
+        // another provider's row title is the chat's own
+        if self.other.is_some() {
+            let name = given(get(self.entries.first().copied(), "Name"));
+            return Ok(name.map_or_else(|| "a chat".into(), |t| format_title(&t, 60)));
+        }
         let tx = |k: &str| given(get(self.text, k));
         let mut title = tx("customTitle")
             .or_else(|| tx("sidecar"))
@@ -276,6 +292,7 @@ impl<'a> Alert<'a> {
         let tool = self
             .path
             .as_ref()
+            .filter(|_| self.other.is_none())
             .and_then(|p| read_tail(p, 262144, env.fl))
             .and_then(|t| CALL.captures_iter(&t).last().map(|c| c[1].to_string()))
             .map(|t| {
@@ -311,7 +328,11 @@ impl<'a> Alert<'a> {
         let will = ieq(&state, "armed") || ieq(&state, "due");
         let at = to_ps_string(get(self.auto, "at"));
         let Some(t) = turn else {
-            return Ok(format!("{title} {DOT} finished"));
+            let said = (self.other.as_ref())
+                .and(self.path.as_ref())
+                .and_then(|p| crate::card::cli::last_answer(p, env.fl, env.zone));
+            let x = said.map_or_else(String::new, |s| quoted(&s, env));
+            return Ok(format!("{title} {DOT} finished{x}"));
         };
         if t.limit {
             let mut s = format!("{title} {DOT} stopped by the usage limit");
@@ -334,14 +355,11 @@ impl<'a> Alert<'a> {
             }
             return Ok(s);
         }
-        let mut x = String::new();
-        if ieq(&t.kind, "assistant") {
-            let ex = excerpt(&t.text, 200);
-            if !ex.is_empty() {
-                let asked = if asks(&t.text, env.fl) { "asks: " } else { "" };
-                x = format!(" {DOT} {asked}\"{ex}\"");
-            }
-        }
+        let x = if ieq(&t.kind, "assistant") {
+            quoted(&t.text, env)
+        } else {
+            String::new()
+        };
         Ok(format!("{title} {DOT} finished{x}"))
     }
 
@@ -375,7 +393,11 @@ impl<'a> Alert<'a> {
         } else {
             1
         };
-        let home = account(env, &self.claude_home);
+        // the home is a Claude account's
+        let home = match self.other {
+            None => account(env, &self.claude_home),
+            Some(_) => String::new(),
+        };
         hand_over(
             env,
             &Entry {
@@ -391,6 +413,8 @@ impl<'a> Alert<'a> {
                     .map_or_else(String::new, |p| p.to_string_lossy().into_owned()),
                 home: Some(home).filter(|h| !h.is_empty()),
                 job_id: self.job_id.clone().unwrap_or_default(),
+                // Claude's is left out of the file, as PowerShell leaves it
+                provider: self.other.clone().unwrap_or_default(),
                 ..Entry::default()
             },
         )?;
@@ -399,6 +423,16 @@ impl<'a> Alert<'a> {
         ));
         Ok("sent")
     }
+}
+
+/// What the agent said, as the tail of a `finished` alert.
+fn quoted(said: &str, env: &ActEnv) -> String {
+    let ex = excerpt(said, 200);
+    if ex.is_empty() {
+        return String::new();
+    }
+    let asked = if asks(said, env.fl) { "asks: " } else { "" };
+    format!(" {DOT} {asked}\"{ex}\"")
 }
 
 /// Hands one alert over: the file written and a sender

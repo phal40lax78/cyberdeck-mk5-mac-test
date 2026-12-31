@@ -1552,4 +1552,82 @@ mod tests {
     fn the_real_query_answers() {
         let _ = super::full_screen();
     }
+
+    /// A window for softbuffer, by its handle alone.
+    struct Win(super::HWND);
+
+    impl raw_window_handle::HasWindowHandle for Win {
+        fn window_handle(
+            &self,
+        ) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
+            let h = std::num::NonZeroIsize::new(self.0.0 as isize).unwrap();
+            let raw = raw_window_handle::Win32WindowHandle::new(h);
+            Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(raw.into()) })
+        }
+    }
+
+    /// Slint paints only what changed while the picture it drew last is
+    /// still on the window (softbuffer's age 1). A part a new region
+    /// uncovers never got that picture: the age is 0 then, so all is
+    /// painted again. Without it the character stood twice after a scale
+    /// change (vendor/README.md, softbuffer).
+    #[test]
+    fn a_part_uncovered_is_painted_again() {
+        use std::num::NonZeroU32;
+        use windows::Win32::Foundation::RECT;
+        use windows::Win32::Graphics::Gdi::{RDW_INTERNALPAINT, RedrawWindow};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, SW_SHOWNOACTIVATE, ShowWindow, WS_EX_NOACTIVATE,
+            WS_EX_TOOLWINDOW, WS_POPUP,
+        };
+        use windows::core::w;
+
+        let h = unsafe {
+            CreateWindowExW(
+                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                None,
+                WS_POPUP,
+                0,
+                0,
+                100,
+                100,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap()
+        };
+        // on the screen, or it has no part to uncover, but never seen
+        super::set_cloak(h, true);
+        let part = |left, right| RECT {
+            left,
+            top: 0,
+            right,
+            bottom: 100,
+        };
+        super::set_region(h, Some(&[part(0, 50)]));
+        let _ = unsafe { ShowWindow(h, SW_SHOWNOACTIVATE) };
+
+        let display = raw_window_handle::DisplayHandle::windows();
+        let context = softbuffer::Context::new(display).unwrap();
+        let mut surface = softbuffer::Surface::new(&context, Win(h)).unwrap();
+        let side = NonZeroU32::new(100).unwrap();
+        surface.resize(side, side).unwrap();
+        surface.buffer_mut().unwrap().present().unwrap();
+        assert_eq!(surface.buffer_mut().unwrap().age(), 1, "drawn");
+
+        // a redraw Slint asks for itself uncovers nothing
+        let _ = unsafe { RedrawWindow(Some(h), None, None, RDW_INTERNALPAINT) };
+        assert_eq!(surface.buffer_mut().unwrap().age(), 1, "asked for");
+
+        super::set_region(h, Some(&[part(50, 100)]));
+        assert_eq!(surface.buffer_mut().unwrap().age(), 0, "uncovered");
+        surface.buffer_mut().unwrap().present().unwrap();
+        assert_eq!(surface.buffer_mut().unwrap().age(), 1, "drawn again");
+
+        drop(surface);
+        unsafe { DestroyWindow(h).unwrap() };
+    }
 }

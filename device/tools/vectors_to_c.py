@@ -249,6 +249,13 @@ def talk(out):
     table(out, "TalkEndCase", [(text, "json")], "kTalkEnd", [[lit(c["body"])] for c in v["talkEnd"]])
     table(out, "SaidCase", [("int64_t", "id"), (text, "how"), (text, "json")], "kSaid",
           [["%dLL" % c["id"], lit(c["how"]), lit(c["body"])] for c in v["said"]])
+    table(out, "SpeakCase", [("int64_t", "id"), (text, "json")], "kSpeak",
+          [["%dLL" % c["id"], lit(c["body"])] for c in v["speak"]])
+    table(out, "SoundCase", [(text, "json"), ("int64_t", "id"), ("size_t", "n"), ("int16_t", "pcm[8]")], "kSound",
+          [[lit(c["body"]), "%dLL" % c["id"], str(len(c["pcm"])), "{%s}" % ", ".join(map(str, c["pcm"]))]
+           for c in v["sound"]])
+    table(out, "SoundEndCase", [(text, "json"), ("int64_t", "id")], "kSoundEnd",
+          [[lit(c["body"]), "%dLL" % c["id"]] for c in v["soundEnd"]])
     table(out, "TalkOutCase", [(text, "what"), ("int64_t", "n"), ("int", "row"), (text, "json")], "kTalkOut",
           [[lit(c["do"]), "%dLL" % c.get("n", -1), str(c.get("row", -1)), lit(c["body"])] for c in v["talkOut"]])
 

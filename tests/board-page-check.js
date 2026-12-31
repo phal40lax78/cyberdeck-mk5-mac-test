@@ -367,6 +367,12 @@ const rsDown = rs('chatq-send', 'src', 'down.rs');
         waits.join(' / ') === '#12:waiting:needs you:waiting / #12:waiting:needs you:waiting / :waiting:needs you:waiting' && behind.join(' / ') === '#14 after #13 / #14 continues after #13', waits.join(' / ') + ' / ' + behind.join(' / '));
     check('the chat view\'s second line says what a message does, not where the chat is: that is the first line\'s',
         B.stateLine('open', { where: 'vscode', state: 'idle', jobs: [] }) === 'goes in now, closes its tab' && B.stateLine('older', { live: 'open' }) === 'goes in now, closes its tab');
+    const theirs = { h: 'aaaaaa', p: 'codex', where: 'vscode', state: 'idle', jobs: [] };
+    check('another AI\'s open row: its provider as Older chats says it, no "closes its tab", and no Claude-only act on its jobs',
+        B.rowView('open', theirs, 0).sub === 'codex \u00b7 VS Code' && B.stateLine('open', theirs) === 'a message goes next' &&
+        B.stateLine('open', Object.assign({}, theirs, { state: 'busy' })) === 'working now - a message goes into it' &&
+        acts('open', Object.assign({}, theirs, { jobs: [{ h: 'jjjjjj', n: 1, s: 'needs-input' }] })) === 'retry,skip,read',
+        B.rowView('open', theirs, 0).sub + ' / ' + B.stateLine('open', theirs));
     check('the usage lines: the provider on its first window, its tone, "as of" when stale', JSON.stringify(B.usageLines([{ p: 'Claude', stale: true, asof: '2026-09-26T01:00:00Z', parts: [{ w: '5h', pct: 100, limited: true, reset: '2026-09-26T02:10:00Z' }, { w: 'week', pct: 18 }] }]).map((l) => [l.name, l.w, l.pct, l.tone, !!l.right])) ===
         JSON.stringify([['Claude', '5h', 100, 'bad', true], ['', 'week', 18, 'ok', false]]));
     const ulNow = new Date(2026, 8, 26, 12, 0).getTime();

@@ -41,6 +41,7 @@ struct Worn {
   Mood face[kMoods];        // what is worn for each mood
   Clip clips[kMoods];
   Clip swap;  // frames 0: none
+  voice::Shape voice;
 };
 
 portMUX_TYPE g_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -86,6 +87,7 @@ void publish(const char* id) {
     w.clips[i] = g_pack.clip(static_cast<Mood>(i));
   }
   w.swap = g_pack.swap();
+  w.voice = g_pack.voice();
   store::onShow(id);
   portENTER_CRITICAL(&g_mux);
   g_worn = w;
@@ -201,29 +203,26 @@ char g_saved[store::kIdSize] = {};  // as NVS has it
 uint32_t g_shown = 0, g_skipped = 0, g_sumUs = 0, g_worstUs = 0;
 
 void report() {
-#if CHATQ_DEV
   static uint32_t at = 0;
-  if (!g_shown || millis() - at < 60000) return;
+  if (!g_shown || millis() - at < 60000 || !ui::debugging()) return;
   at = millis();
   Serial.printf("skin: decode %.1f ms mean, %.1f worst; %lu frames shown, %lu skipped; stack %lu free\n",
                 g_sumUs / 1000.0f / g_shown, g_worstUs / 1000.0f, static_cast<unsigned long>(g_shown),
                 static_cast<unsigned long>(g_skipped),
                 static_cast<unsigned long>(uxTaskGetStackHighWaterMark(g_task)));
   g_shown = g_skipped = g_sumUs = g_worstUs = 0;
-#endif
 }
 
-// For the dev build's serial: a swap is over too soon to count its frames by eye.
+// Over the cable: a swap is over too soon to count its frames by eye.
 void reportSwap(bool begins) {
-#if CHATQ_DEV
   static uint32_t shown = 0;
+  if (!ui::debugging()) return;
   if (begins) {
     shown = g_shown;
     Serial.println("skin: swap begins");
   } else {
     Serial.printf("skin: swap ends, %lu frames shown\n", static_cast<unsigned long>(g_shown - shown));
   }
-#endif
 }
 
 // The frame the task finished, swapped onto the screen. LVGL reads the image's
@@ -293,6 +292,13 @@ void wear(const char* id) {
     strlcpy(g_saved, worn, sizeof(g_saved));
     ::store::saveSkin(worn);
   }
+}
+
+voice::Shape voice() {
+  portENTER_CRITICAL(&g_mux);
+  const voice::Shape v = g_worn.voice;
+  portEXIT_CRITICAL(&g_mux);
+  return v;
 }
 
 bool tick(const char* mood) {

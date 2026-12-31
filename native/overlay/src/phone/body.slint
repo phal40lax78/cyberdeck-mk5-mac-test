@@ -296,13 +296,11 @@ export component PhoneBody inherits Rectangle {
                                     padding-left: 176px;
                                     padding-top: 3px;
                                     alignment: start;
-                                    Text { text: "From "; color: Pal.dim; font-size: 11.5px; }
                                     Link {
                                         text: "joinjoaomgcd.appspot.com";
-                                        tip: "https://joinjoaomgcd.appspot.com";
+                                        tip: "Get the API key: https://joinjoaomgcd.appspot.com, Join API";
                                         open => { PhoneUi.press("Link"); }
                                     }
-                                    Text { text: " (Join API)."; color: Pal.dim; font-size: 11.5px; }
                                 }
                                 // Devices: its label, its list (up to 5 devices or
                                 // one group) and the Find button on one line
@@ -427,7 +425,7 @@ export component PhoneBody inherits Rectangle {
                                     Note { text: PhoneUi.relay-note.text; tone: PhoneUi.relay-note.tone; }
                                 }
 
-                                Head { before: 8px; text: "Command"; hint: "PowerShell, every alert"; }
+                                Head { before: 8px; text: "Command"; tip: "PowerShell, run for every alert"; }
                                 HorizontalLayout {
                                     padding-top: 4px;
                                     spacing: 8px;

@@ -3,8 +3,8 @@
 //! native/vectors/overlay-says.json.
 //!
 //! Codes 22 and 23 are the native chip's alone (a console of the overlay's
-//! own), and so is 28 (the chat's terminal shown): the frozen vector has
-//! none.
+//! own), and so are 28 (the chat's terminal shown) and the ends of another
+//! AI's chat, 29 and 31 to 33: the frozen vector has none.
 
 /// What the phone is told when the open could not be run, or ended with a
 /// code that is none of an open's own.
@@ -18,7 +18,7 @@ pub fn open_answer(code: Option<i32>) -> (bool, String) {
     match code {
         None | Some(1 | 2 | 64 | 101) => (false, COULD_NOT_OPEN.into()),
         Some(c) => (
-            matches!(c, 0 | 10 | 16 | 21 | 25 | 26),
+            matches!(c, 0 | 10 | 16 | 21 | 25 | 26 | 29 | 32),
             open_balloon(c).unwrap_or_else(|| "opened at the PC".into()),
         ),
     }
@@ -27,14 +27,14 @@ pub fn open_answer(code: Option<i32>) -> (bool, String) {
 /// Whether `code` is one an open ends with itself, so its words are known;
 /// any other, a crash's too, is worth a line in watcher.log.
 pub fn is_open_end(code: i32) -> bool {
-    matches!(code, 0 | 10 | 15 | 16 | 20..=23 | 25 | 26 | 28 | 30 | 40..=43 | 50)
+    matches!(code, 0 | 10 | 15 | 16 | 20..=23 | 25 | 26 | 28..=33 | 40..=43 | 50)
 }
 
 /// What the tray says when an open ends, by its child's exit code; None for
-/// 0, and for 28, whose terminal is in front of the user.
+/// 0, and for 28 and 29, whose terminal or console is in front of the user.
 pub fn open_balloon(code: i32) -> Option<String> {
     let t = match code {
-        0 | 28 => return None,
+        0 | 28 | 29 => return None,
         15 => "A queued prompt is running in that chat - open it once it finishes.",
         16 => "A queued prompt is running in that chat - its live view opens in VS Code.",
         20 => "That chat is open in a terminal - not opened in VS Code as well.",
@@ -52,6 +52,11 @@ pub fn open_balloon(code: i32) -> Option<String> {
             "Claude Code does not list that chat, so its window offers to open it in a terminal - that window also has other folders open, so bring it forward yourself."
         }
         30 => "That chat has not started yet.",
+        31 => "It could not be opened in a console window - see data/logs/watcher.log.",
+        32 => "Its VS Code window was brought forward - pick the chat in the sidebar there.",
+        33 => {
+            "It is open in a VS Code window that also has other folders - go to that window yourself."
+        }
         40 => {
             "Asked its window to show it, but VS Code's code command was not found, so the window was not brought forward."
         }
@@ -85,12 +90,14 @@ mod tests {
         for code in [None, Some(1), Some(2), Some(64), Some(101)] {
             assert_eq!(open_answer(code), could_not, "{code:?}");
         }
-        assert_eq!(open_answer(Some(0)), (true, "opened at the PC".into()));
-        for code in [10, 16, 21, 25, 26] {
+        for code in [0, 29] {
+            assert_eq!(open_answer(Some(code)), (true, "opened at the PC".into()));
+        }
+        for code in [10, 16, 21, 25, 26, 32] {
             let (ok, say) = open_answer(Some(code));
             assert_eq!((ok, Some(say)), (true, open_balloon(code)), "{code}");
         }
-        for code in [15, 20, 30, 40, 41, 42, 43, 50, 3, -1] {
+        for code in [15, 20, 30, 31, 33, 40, 41, 42, 43, 50, 3, -1] {
             let (ok, say) = open_answer(Some(code));
             assert_eq!((ok, Some(say)), (false, open_balloon(code)), "{code}");
         }

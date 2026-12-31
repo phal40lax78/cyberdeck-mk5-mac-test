@@ -95,8 +95,9 @@ pub fn take_apart(text: &str) -> Option<Brief<'_>> {
     digits(seq).then_some(Brief::Removed(seq))
 }
 
-/// A host's said of a snooze, an archive or a delete, as the speech box and
-/// the notes' strip draw it: the mark's name and the words left beside it.
+/// A host's said of a snooze, an archive or a delete, as the notes' strip
+/// draws it: the mark's name and the words left beside it. Character view's
+/// speech box says it whole.
 /// Only the dim said of that kind: a warning keeps its words, and so does a
 /// skin's line that happens to read like one.
 pub fn said_mark(kind: &str, tone: &str, text: &str) -> Option<(&'static str, String)> {

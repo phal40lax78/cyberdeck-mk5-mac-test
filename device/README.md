@@ -107,8 +107,7 @@ newer:
 
     pio run -e esp32s3-175c-panel
 
-`esp32s3-175c-panel-dev` adds the commands of `-dev` below. **Update firmware**
-keeps the one the device has. A Panel firmware older than 0.5.0 does not say
+**Update firmware** keeps the one the device has. A Panel firmware older than 0.5.0 does not say
 that it is one, and an update makes it a Character one. Its lists and pages have
 run on the board; its colours by the PC's theme and its screens for an update,
 charging, the clock and a reboot have not yet.
@@ -153,21 +152,32 @@ The page of the hotspot has a font of its own, `src/sys/hotspot_font.h`, made by
 
 ## Seeing the screen from the PC
 
-`pio run -e esp32s3-175c-dev` is the same firmware with more commands: `shot`
-prints the screen, `slow` prints and empties the record of passes over 45 ms, with
+In any build, turn on **USB debugging** in the device's Settings, under
+**System**: `shot` prints the screen, `tap X Y` touches it, `hold X Y` for
+1.5 s, `drag X Y X2 Y2` pulls across it, and `boot` presses BOOT. It is off
+again after a restart, and the commands are refused on Pair and on the device's
+own questions, which a finger is to answer.
+
+`pio run -e esp32s3-175c-usb` is the same firmware with **USB debugging** on at
+every start, for a developer's own board. `tools/image.py` refuses to pack it.
+
+**USB debugging** turns on more commands: `slow` prints and empties the record of
+passes over 45 ms, with
 what each stage took and which task had each core, and of every touch and what it
-was read as, `tap X Y` touches it, `hold X Y` for 1.5 s, `drag X Y X2 Y2` pulls across it, `boot`
-presses BOOT, and `demo N` shows a sample list and plays one event of it (`demo 0`
+was read as, and `demo N` shows a sample list and plays one event of it (`demo 0`
 loads it, `demo 13` opens a sample permission and `demo 14` a sample question,
 `demo 15` a sample line of two boxes, `demo 16` to `18` sample question
 menus, which send nothing, `demo 23` the charging ring, `demo 24` the clock,
 `demo 26` to `28` pretend the cable out, in and as it is,
-`demo 34` blinks OPEN and sends nothing, `demo 40` to `47` show a question in
+`demo 34` blinks OPEN and sends nothing, `demo 39` leaves one provider, the next each time, `demo 40` to `47` show a question in
 its chat's card (at rest, picked, held, sending, show-only, four long ones at
 their top and scrolled, answered), `demo 48` takes the first alert away,
 `demo 49` fills the usage ring, `demo 50` to `53` show the Panel firmware in the PC's
 colours, dark, light and high contrast, `demo 29` is PWR, `demo 30` only tells how the screen stands, and `demo 31` to `33`
 stand for **Always on** at Off, Plugged in and Always until a restart; `hud::demo` has the rest).
+While samples are shown the word at the foot of the main screen is DEMO, and turning
+**USB debugging** off restarts the device. `wifi 0` leaves the network until `wifi 1`,
+`bus 80` runs the display's bus at 80 MHz for one start, and `crash` is a crash on purpose.
 `tools/shot.py` sends commands, then saves the screen as a PNG, the part
 outside the round glass in grey (it needs pyserial, which PlatformIO's own
 Python has):
@@ -177,8 +187,7 @@ Python has):
     python tools/shot.py COM5 next.png "tap 233 300"
 
 The picture is what is sent to the panel, not what the panel shows: brightness
-and a wrong panel setting are not in it. Do not leave this build on a device in
-use: a program on the PC could accept a pairing by itself.
+and a wrong panel setting are not in it.
 
 ## The link code and its vectors
 
@@ -191,7 +200,10 @@ over USB, every 5 s, one line per failed case and then
 `vectors: N passed, M failed`. The cases reach it as `test/vectors_link.h`
 (and `vectors_pack.h` for the skin pack reader, `src/skin/pack.*`),
 made by `python tools/vectors_to_c.py`; run it again when a vector changes
-(the test suite runs it with `--check`).
+(the test suite runs it with `--check`). `test/vectors_voice.h`, for the voice's
+syllables (`src/sys/voice.*`), and `src/sys/voice_echo.h` are made by
+`python skins/tools/make_voice.py --device` from the repo's root, which needs
+numpy; run it again when the recipe changes.
 
 ## The first flash
 

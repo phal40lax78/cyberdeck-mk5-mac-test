@@ -892,6 +892,16 @@ fn every_act_is_taken_as_powershell_does() {
         .join("../../target/test-data/compose_receive_vectors");
     let mut report = Report::new("compose-receive.json");
     for (i, case) in cases.iter().enumerate() {
+        // differs on purpose: PowerShell marked a Claude chat's dot alone
+        // ([chatq_core::phoneboard] tests the others')
+        if case.name == "unseen of another tool's chat" {
+            continue;
+        }
+        // and so is this: it opened a Claude chat alone
+        // ([chatq_core::phonejob] tests the others')
+        if case.name.starts_with("open of a codex chat") {
+            continue;
+        }
         for fl in case.flavours() {
             run(
                 &mut report,

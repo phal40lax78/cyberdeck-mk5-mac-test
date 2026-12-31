@@ -362,10 +362,7 @@ impl Device {
 
     fn link_words(&self) -> (&'static str, Tone) {
         if !self.seen.overlay {
-            return (
-                "The overlay is not running, so nothing reaches the device.",
-                Tone::Warn,
-            );
+            return ("The overlay is not running.", Tone::Warn);
         }
         // a link that has ended leaves its last device.json
         if !self.seen.linked {
@@ -503,7 +500,7 @@ impl Device {
         let value = self.addr.as_deref().unwrap_or(&self.seen.addr);
         let save = Act {
             id: "dev-addr-save".into(),
-            icon: "send",
+            icon: "save",
             tip: "Save".into(),
             enabled: !self.busy && value.trim() != self.seen.addr,
         };
@@ -523,7 +520,7 @@ impl Device {
         let value = self.logins.get(at).map_or(saved, String::as_str);
         let save = Act {
             id: format!("dev-login-save:{at}"),
-            icon: "send",
+            icon: "save",
             tip: "Save and try".into(),
             enabled: !self.busy && value.trim() != saved,
         };
@@ -665,7 +662,7 @@ impl Device {
         let ask = match id {
             "dev-check" => json!({"op": "status"}),
             "dev-pair" | "dev-wifi" if can(id) => {
-                self.status = "Tap Accept on the device within 60 seconds.".into();
+                self.status = "Tap Accept on the device, within 60 s.".into();
                 json!({"op": id.trim_start_matches("dev-"), "code": self.code.trim(),
                        "ssid": self.ssid, "pass": self.pass.as_str()})
             }
@@ -786,15 +783,15 @@ impl Device {
                 "Its firmware does not fit this version: update it over USB."
             }
             (true, true) if refused && self.seen.state["why"] == "proof" => {
-                "It is paired, but not with this PC as it is now: pair again."
+                "Paired, but not with this PC as it is now: pair again."
             }
-            (true, true) if self.up() => "It is paired and connected.",
-            (true, true) => "It is paired; if it is not connected, check its WiFi.",
-            (true, false) => "It is paired with a PC, but not with this one as it is now.",
-            (false, true) => "It is not paired any more: pair again.",
-            (false, false) => "It is ready to pair.",
+            (true, true) if self.up() => "Paired and connected.",
+            (true, true) => "Paired; if it is not connected, check its WiFi.",
+            (true, false) => "Paired with a PC, but not with this one as it is now.",
+            (false, true) => "Not paired any more: pair again.",
+            (false, false) => "Ready to pair.",
         };
-        format!("The device answers on {port}, firmware {fw}. {then}")
+        format!("{port}, firmware {fw}. {then}")
     }
 }
 
@@ -1213,7 +1210,7 @@ pub(crate) mod tests {
         );
         assert_eq!(boxed.acts.len(), 1);
         let save = act(&d, "dev-addr-save");
-        assert_eq!((save.icon, save.tip.as_str()), ("send", "Save"));
+        assert_eq!((save.icon, save.tip.as_str()), ("save", "Save"));
         assert!(!save.enabled);
         assert_eq!(d.press("dev-addr-save"), None);
         d.edit("dev-addr", "  ");
@@ -1574,7 +1571,7 @@ pub(crate) mod tests {
             "usb": {"port": "COM7", "fw": "0.1.0", "paired": false}, "usbSay": ""});
         assert_eq!(
             ask(found),
-            "The device answers on COM7, firmware 0.1.0. It is not paired any more: pair again."
+            "COM7, firmware 0.1.0. Not paired any more: pair again."
         );
         let none = json!({"ok": true, "say": "Paired with chatq-abcde.", "usb": null,
             "usbSay": "No desk device answers on a USB port. Plug it in and try again."});

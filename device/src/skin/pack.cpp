@@ -87,6 +87,21 @@ bool Pack::load(const Source& from) {
   strlcpy(id_, doc["id"] | "", sizeof(id_));
   strlcpy(src_, doc["src"] | "", sizeof(src_));
   box_ = rgbOf(doc["colours"]["box"] | "", kBoxRgb);
+  // another kind is a newer PC's: no voice, so the chime
+  if (JsonVariantConst v = doc["voice"]; !strcmp(v["kind"] | "", "wisp")) {
+    const auto of = [&v](const char* key, float& to, float least, float most) {
+      const float x = v[key] | to;
+      to = x >= least && x <= most ? x : to;
+    };
+    voice_.on = true;
+    of("pitch", voice_.pitch, 150, 800);
+    of("speed", voice_.speed, 0.5f, 2);
+    of("glow", voice_.glow, 0, 2);
+    of("air", voice_.air, 0, 2);
+    of("glass", voice_.glass, 0, 2);
+    of("spark", voice_.spark, 0, 2);
+    of("throat", voice_.throat, 0, 2);
+  }
   return true;
 }
 
@@ -98,6 +113,7 @@ void Pack::clear() {
   box_ = 0;
   for (Clip& c : clips_) c = {};
   swap_ = {};
+  voice_ = {};
 }
 
 Mood Pack::face(Mood want) const {

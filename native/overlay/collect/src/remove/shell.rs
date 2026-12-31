@@ -4,10 +4,10 @@
 
 use super::chatact::{Jobs, registry_reads, working_in_background};
 use super::store::there;
-use super::take::{self, Ai, Chat, Places, Taken};
+use super::take::{self, Ai, Chat, Taken};
 use super::{
     Cx, Gate, RemoveEnv, RemoveSeams, archive, close_tabs, in_terminal, is_sdk, job_paths,
-    print_live, save_archive, works,
+    print_live, putaway, save_archive, works,
 };
 use crate::types::Entry;
 use chatq_core::json::ieq;
@@ -94,12 +94,12 @@ pub(super) fn thread_of(chat: &Chat) -> Option<String> {
         .map(|(thread, _)| thread)
 }
 
-/// chatrm's and chatclean's delete of one chat. `ask_windows` is false for a
-/// caller that has asked them to close its tab already.
+/// chatrm's and chatclean's delete of one chat, and the panel's and the
+/// phone's of another AI's than Claude. `ask_windows` is false for a caller
+/// that has asked them to close its tab already.
 pub fn delete(
     env: &RemoveEnv,
     seams: &RemoveSeams,
-    places: &Places,
     chat: &Chat,
     drop_queued: bool,
     ask_windows: bool,
@@ -114,7 +114,7 @@ pub fn delete(
     let jobs = job_paths(env).map(|p| {
         Jobs::new(env, seams, p, chat.id, false)
             .of_thread(thread_of(chat))
-            .dropping(drop_queued && chat.ai != Ai::CopilotCli)
+            .dropping(drop_queued)
     });
     let Some(jobs) = jobs else {
         return kept(format!(
@@ -144,7 +144,7 @@ pub fn delete(
         ask: ask_windows && claude && tabs.is_empty(),
         left: Default::default(),
     };
-    let taken = take::delete(env, seams, places, chat, Some(&gate));
+    let taken = take::delete(env, seams, chat, Some(&gate));
     left.append(&mut gate.left.borrow_mut());
     if !taken.gone {
         tabs.clear();
@@ -183,6 +183,28 @@ impl Gate for Asking<'_> {
 
     fn commit(&self) {
         self.jobs.commit();
+    }
+}
+
+/// chatarchive's archive of one chat of any AI, and the panel's and the
+/// phone's of another's than Claude. `group` is the project its list has it
+/// under.
+pub fn archive(
+    env: &RemoveEnv,
+    seams: &RemoveSeams,
+    chat: &Chat,
+    group: &str,
+    drop_queued: bool,
+) -> Done {
+    match chat.ai {
+        Ai::Claude => archive_claude(env, seams, chat, drop_queued),
+        Ai::Codex => putaway::archive_codex(env, seams, chat, group, drop_queued),
+        Ai::Gemini | Ai::Antigravity | Ai::CopilotCli => {
+            putaway::archive_files(env, seams, chat, group, drop_queued)
+        }
+        Ai::Copilot => {
+            kept("VS Code archives Copilot chats itself - from the chat list there".into())
+        }
     }
 }
 
@@ -252,7 +274,7 @@ pub fn archive_claude(
         !tabs.is_empty(),
     ) {
         archive::Saved::Yes => None,
-        archive::Saved::No => Some(format!(
+        archive::Saved::No | archive::Saved::Part => Some(format!(
             "{t} could not be archived - another process holds it, or it is archived already."
         )),
         archive::Saved::NoBin => {

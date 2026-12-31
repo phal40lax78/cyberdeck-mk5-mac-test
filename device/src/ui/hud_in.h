@@ -140,6 +140,9 @@ void boxShade(lv_layer_t* l, float x, float y, float w, float h);  // the dark b
 void mainSnap();                // a new snapshot: what changed in it
 void mainTick();                // what is to be drawn again
 void drawMain(lv_layer_t* l);
+// hud_usb.cpp, for both views: the word at the foot of the main screen while USB debugging is on
+void usbTick();
+void usbDraw(lv_layer_t* l);
 void drawTitles(lv_layer_t* l);
 void listOpen(int n, float y);  // the page of titles comes, chat `n` at this height or near it
 bool listRolls();               // it has a chat to scroll
@@ -169,9 +172,7 @@ void alertsLet(float dx);
 void alertsEase(float eased, bool held);  // once a pass: on to its place; `held`: a finger has it
 int alertAt(float x, float y);  // the alert under a finger, or -1; the words are the middle one's
 bool alertsGo(int i);           // brings it to the middle; true: it is there already
-#if CHATQ_DEV
 void alertsDemo(cqlink::Snapshot& s, cqlink::Cards& c);  // the first one goes
-#endif
 
 // ---- hud_card.cpp
 bool cardBegin();
@@ -194,10 +195,8 @@ bool keyOut(pen::Key k);        // in one of its dark halves
 void keyTick();                 // once a pass, first
 void keyMoved(pen::Key k, float x, float y);  // drawn at x, y: again, if the blink has moved
 void drawCard(lv_layer_t* l);
-#if CHATQ_DEV
 void cardDemo();
 void cardAskDemo(int step, cqlink::Cards& cards);  // demo 40 to 47, the card open
-#endif
 
 // ---- hud_settings.cpp
 void settingsOpen();
@@ -263,9 +262,7 @@ const char* answerSettle(uint32_t id, const char* why);
 bool answerSeal(uint32_t id, const cqlink::PermitCard* p, bool allow, const cqlink::AskCard* a, const uint8_t* picks);
 bool answerStamped(bool btn, int64_t until);  // it takes an answer, and one can be stamped
 bool drawable(const lv_font_t* f, const char* s);  // every character of it is in the font
-#if CHATQ_DEV
 void answerDemo(cqlink::Cards& c, int64_t now);
-#endif
 
 // ---- hud_choice.cpp: the waiting question of the open chat, and those answered from
 // here. All of it but the drawing: a card lays its talk with these and draws the bits.
@@ -324,9 +321,7 @@ bool choiceUp();                 // lifted; true: it was the bubble's, a tap on 
 // finger's own takes no touch for a moment.
 void choicePlaced(float screenY, bool pulled);
 bool choiceOpens();  // true once a question: the card is to show its top
-#if CHATQ_DEV
 void choiceDemo(int step, cqlink::Card& card, cqlink::Cards& cards, const char* key);
-#endif
 
 // ---- hud_talk.cpp: the PC's lines and the question menu
 bool talkBegin();
@@ -349,9 +344,7 @@ bool menuScrolls(float y);
 void menuHold();
 void menuScroll(float dy);
 void drawTalk(lv_layer_t* l);
-#if CHATQ_DEV
 bool talkDemo(int step);        // true: open Page::Talk
-#endif
 
 // ---- hud_banner.cpp
 void bannerStart(const char* kind, const char* key, const char* title);

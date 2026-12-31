@@ -21,7 +21,7 @@ use crate::live::tail::read_chunk_in;
 use crate::live::types::Entry;
 use crate::paths::{Paths, folder_key};
 use crate::phoneboard::{
-    Board, as_folder, chat_acts, console_folders, field, first8, folder_there, job_holds,
+    Board, as_folder, chat_acts, console_folders, field, first8, folder_there, is_guid, job_holds,
     other_home, seq, split_path,
 };
 use crate::phonejob::{limit_phone_mode, phone_sandbox_ok};
@@ -150,45 +150,85 @@ impl Row {
     }
 }
 
+/// A Codex chat's folder and sandbox, from its rollout.
+fn codex_meta(paths: &Paths, env: &Env, id: &str, title: &str, path: &str) -> Result<Meta, String> {
+    if path.is_empty() || !Path::new(path).exists() {
+        // no rollout: no folder, and the sandbox a job would be given
+        return Ok(Meta {
+            cwd: None,
+            mode: Some("workspace-write".into()),
+        });
+    }
+    let row = NewRow {
+        provider: "codex".into(),
+        id: id.into(),
+        title: title.into(),
+        titled: String::new(),
+        group: String::new(),
+        path: path.into(),
+        when: None,
+    };
+    // Err too for a rollout that names no folder: its sandbox may be
+    // known all the same, which this reader does not give
+    let info = chat_info(paths, &row, env)
+        .and_then(Result::ok)
+        .ok_or("a Codex chat's folder and sandbox could not be read")?;
+    Ok(Meta {
+        cwd: Some(info.cwd),
+        mode: info.mode,
+    })
+}
+
+/// The mode an open chat of another AI has of its own, for the board's row of
+/// it, as its row of the list has it; None where it cannot be told. agy's
+/// database is not copied for this: only Codex keeps a mode per chat.
+pub(crate) fn own_mode(
+    paths: &Paths,
+    env: &Env,
+    provider: &str,
+    id: &str,
+    path: &str,
+) -> Option<String> {
+    if ieq(provider, "codex") {
+        codex_meta(paths, env, id, "", path).ok()?.mode
+    } else {
+        Some("default".into())
+    }
+}
+
+/// A chat's own mode (a Codex chat's sandbox) as the phone would run it,
+/// and whether the cap brought it down.
+pub(crate) fn capped_mode(provider: &str, own: Option<&str>, cap: &str) -> (String, bool) {
+    match own {
+        None if ieq(provider, "codex") => ("workspace-write".to_string(), false),
+        None => (cap.to_string(), false),
+        Some(m) if ieq(provider, "codex") => {
+            if phone_sandbox_ok(m, cap) {
+                (m.to_string(), false)
+            } else {
+                ("workspace-write".to_string(), true)
+            }
+        }
+        Some(m) => {
+            let lim = limit_phone_mode(m, cap, provider);
+            (lim.mode, lim.capped)
+        }
+    }
+}
+
 /// The folder and mode of one chat: a bounded read, never the whole
 /// transcript. Err where they cannot be told.
-// Deferred: DEFERRED.md "Codex chats on the phone board"
 fn read_meta(i: &ListIn, r: &Row, metas: &mut Metas) -> Result<Meta, String> {
     let fl = i.fl;
     let data = Path::new(&i.paths.data);
     let file = Path::new(&r.path);
     let meta = if ieq(&r.provider, "codex") {
-        if r.path.is_empty() || !file.exists() {
-            // no rollout: no folder, and the sandbox a job would be given
-            Meta {
-                cwd: None,
-                mode: Some("workspace-write".into()),
-            }
-        } else {
-            let env = Env {
-                fl,
-                zone: i.zone,
-                claude_home: i.claude_home.to_path_buf(),
-            };
-            let row = NewRow {
-                provider: "codex".into(),
-                id: r.id.clone(),
-                title: r.title.clone(),
-                titled: String::new(),
-                group: String::new(),
-                path: r.path.clone(),
-                when: None,
-            };
-            // Err too for a rollout that names no folder: its sandbox may be
-            // known all the same, which this reader does not give
-            let info = chat_info(i.paths, &row, &env)
-                .and_then(Result::ok)
-                .ok_or("a Codex chat's folder and sandbox could not be read")?;
-            Meta {
-                cwd: Some(info.cwd),
-                mode: info.mode,
-            }
-        }
+        let env = Env {
+            fl,
+            zone: i.zone,
+            claude_home: i.claude_home.to_path_buf(),
+        };
+        codex_meta(i.paths, &env, &r.id, &r.title, &r.path)?
     } else if ieq(&r.provider, "antigravity") {
         let home = agy_store(&r.path)
             .map_or_else(|| i.gemini_home.join(AGY_CLI), |s| PathBuf::from(s.home));
@@ -352,21 +392,7 @@ pub fn build_list(i: &ListIn, metas: &mut Metas, strict: bool) -> Result<Board, 
             known.push(cwd.clone());
         }
         let own = meta.mode.filter(|m| !m.is_empty());
-        let (mode, capped) = match &own {
-            None if ieq(&r.provider, "codex") => ("workspace-write".to_string(), false),
-            None => (cap.clone(), false),
-            Some(m) if ieq(&r.provider, "codex") => {
-                if phone_sandbox_ok(m, &cap) {
-                    (m.clone(), false)
-                } else {
-                    ("workspace-write".to_string(), true)
-                }
-            }
-            Some(m) => {
-                let lim = limit_phone_mode(m, &cap, &r.provider);
-                (lim.mode, lim.capped)
-            }
-        };
+        let (mode, capped) = capped_mode(&r.provider, own.as_deref(), &cap);
         let claude = ieq(&r.provider, "claude");
         let pick = Pick {
             kind: "chat".into(),
@@ -393,16 +419,26 @@ pub fn build_list(i: &ListIn, metas: &mut Metas, strict: bool) -> Result<Board, 
         let queued = mine.iter().filter(|j| state_is(j, "queued")).count();
         let at = open.iter().find(|o| ieq(&o.sid, sid));
         let live = at.map_or("", |o| o.state.as_str());
+        let held = mine.iter().any(|j| job_holds(j));
         let acts = if claude {
             let place = if at.is_some_and(|o| o.terminal) {
                 "terminal"
             } else {
                 ""
             };
-            let held = mine.iter().any(|j| job_holds(j));
             chat_acts(None, &cwd, place, sid, held, live)
         } else {
-            Vec::new()
+            // whether another AI's chat is open is not read here: an open
+            // one has its row on the board, `--open-chat` finds where it is
+            // and `--chat-act` refuses it
+            let mut acts = Vec::new();
+            if cfg!(windows) && !cwd.is_empty() && is_guid(sid) {
+                acts.push("open");
+            }
+            if !held {
+                acts.extend(["archive", "delete"]);
+            }
+            acts
         };
         let (leaf, parent) = if cwd.is_empty() {
             (String::new(), Some(String::new()))
@@ -554,6 +590,66 @@ mod tests {
         let folder = built.items.iter().find(|(_, p)| p.kind == "folder");
         let cwd = folder.and_then(|f| f.1.cwd.as_deref());
         assert_eq!(cwd, Some("C:\\"));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Another AI's chat on the list can be archived and deleted, unless a
+    /// job holds it.
+    #[test]
+    fn another_ais_chat_is_offered_archive_and_delete() {
+        let root = std::env::temp_dir().join(format!("phonelist-{}", guid()));
+        let p = Paths::new(root.to_str().unwrap());
+        fs::create_dir_all(p.queue_dir()).unwrap();
+        index(
+            Path::new(&p.data),
+            &[
+                ["codex", "", "cx"],
+                ["antigravity", "", "ag"],
+                ["copilotcli", "", "co"],
+                ["codex", "", "held"],
+            ],
+        );
+        let job = r#"{"id":"j1","seq":1,"state":"queued","sessionId":"held"}"#;
+        fs::write(p.queue_dir().join("j1.json"), job).unwrap();
+        let i = list_in(&p, &root, &root);
+        let built = build_list(&i, &mut Metas::default(), false).expect("a list");
+        let chats = built.body["chats"].as_array().unwrap();
+        assert_eq!(chats.len(), 4);
+        for chat in chats {
+            let want = if chat["id"] == "held" {
+                json!([])
+            } else {
+                json!(["archive", "delete"])
+            };
+            assert_eq!(chat["acts"], want, "{chat}");
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// And opened where it has a folder and there is a console to open it in,
+    /// a job of it or not.
+    #[test]
+    fn another_ais_chat_with_a_folder_is_offered_open() {
+        let root = std::env::temp_dir().join(format!("phonelist-{}", guid()));
+        let p = Paths::new(root.to_str().unwrap());
+        fs::create_dir_all(p.queue_dir()).unwrap();
+        let id = "0a0a0a0a-0a0a-40a0-80a0-0a0a0a0a0001";
+        let text = format!(
+            "Provider,Path,Size,Mtime,Id,Cwd\r\nantigravity,{},1,1,{id},{}\r\n",
+            root.join("none.jsonl").display(),
+            root.display()
+        );
+        fs::write(Path::new(&p.data).join("chat-index.csv"), text).unwrap();
+        let acts = || {
+            let i = list_in(&p, &root, &root);
+            let built = build_list(&i, &mut Metas::default(), false).expect("a list");
+            built.body["chats"][0]["acts"].clone()
+        };
+        let open: &[&str] = if cfg!(windows) { &["open"] } else { &[] };
+        assert_eq!(acts(), json!([open, &["archive", "delete"]].concat()));
+        let job = format!(r#"{{"id":"j1","seq":1,"state":"queued","sessionId":"{id}"}}"#);
+        fs::write(p.queue_dir().join("j1.json"), job).unwrap();
+        assert_eq!(acts(), json!(open));
         fs::remove_dir_all(&root).unwrap();
     }
 

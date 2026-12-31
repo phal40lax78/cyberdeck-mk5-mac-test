@@ -414,7 +414,7 @@ chatfind commit | Select-Object Provider, Title, Id, Age
 ## Find and delete
 
 Claude Code, Copilot Chat, Codex, Gemini CLI and Antigravity's CLI keep every chat on disk, and none offers a
-per-chat delete (Copilot CLI has its own, `/session delete`): `claude project purge` works a whole project at a time, and
+per-chat delete but Copilot CLI (`/session delete`): `claude project purge` works a whole project at a time, and
 archiving in VS Code only hides a chat. `chatrm` deletes one chat, whichever
 tool wrote it.
 
@@ -476,7 +476,12 @@ chatarchive -OlderThan 25            # put those away, asked once
   ends it, and anywhere a rollout untouched for 12 hours has none. `codex archive` runs on the
   Codex home the thread's rollout is under, and the archive keeps that home
   for `chatrestore` - not whatever `CODEX_HOME` says by then.
-- **Copilot:** VS Code archives those itself, from its chat list. Cyberdeck never
+- **Antigravity, Gemini CLI and Copilot CLI:** the chat's files move into
+  `data/archive/<ai>/`, all of them or none, and `chatrestore` puts them back
+  where they were. None of the three has an archive of its own, so its own list
+  may still name the chat while it is away. An open chat is kept: close it
+  first. Gemini CLI does not say, so one written to in the last minute is.
+- **Copilot Chat:** VS Code archives those itself, from its chat list. Cyberdeck never
   touches that list (`hiddenSessionIds`).
 
 `chatuninstall -All` refuses while the archive holds anything — it is the only
@@ -784,10 +789,10 @@ first), `queue_list` (open and failed jobs; `all` adds finished ones),
 | Claude Code | `~/.claude/projects/<slug>/<uuid>.jsonl` (`CLAUDE_CONFIG_DIR` honoured) |
 | Copilot Chat | `<Code user>/workspaceStorage/<hash>/chatSessions/<uuid>.jsonl`, or `.json` from before VS Code 1.109; of a window with no folder, `<Code user>/globalStorage/emptyWindowChatSessions/<uuid>.jsonl` |
 | Codex | `~/.codex/sessions/**/rollout-*.jsonl` (`CODEX_HOME` honoured, as it was when the tool loaded: the index, the Codex usage and the archive all read that one home) |
-| Gemini CLI | `~/.gemini/tmp/<project>/chats/session-*.jsonl` (`GEMINI_CLI_HOME` honoured as the folder that holds `.gemini`, as the CLI does); the project's folder is read from `~/.gemini/projects.json`, else the `.project_root` file in its tmp folder. Read-only: found, searched, listed and deleted, not archived or queued ([Gemini CLI chats](docs/guide-find-delete.md#gemini-cli-chats)) |
-| Antigravity CLI | `~/.gemini/antigravity-cli/brain/<uuid>/.system_generated/logs/transcript.jsonl` (`GEMINI_CLI_HOME` honoured by Cyberdeck's reads, as the folder that holds `.gemini`); title and folder from `conversation_summaries.db` (read through the system's SQLite, from a copy), else the first prompt and `cache/last_conversations.json`. Found, searched and listed, queued into (a run is `agy -p ... --conversation <id>`, held while another agy has the chat open) and deleted by `chatrm` (its files go to the bin, then agy is asked to drop its entry); never archived ([Antigravity chats](docs/guide-find-delete.md#antigravity-chats)) |
+| Gemini CLI | `~/.gemini/tmp/<project>/chats/session-*.jsonl` (`GEMINI_CLI_HOME` honoured as the folder that holds `.gemini`, as the CLI does); the project's folder is read from `~/.gemini/projects.json`, else the `.project_root` file in its tmp folder. Found, searched, listed, deleted and archived, not queued into ([Gemini CLI chats](docs/guide-find-delete.md#gemini-cli-chats)) |
+| Antigravity CLI | `~/.gemini/antigravity-cli/brain/<uuid>/.system_generated/logs/transcript.jsonl` (`GEMINI_CLI_HOME` honoured by Cyberdeck's reads, as the folder that holds `.gemini`); title and folder from `conversation_summaries.db` (read through the system's SQLite, from a copy), else the first prompt and `cache/last_conversations.json`. Found, searched and listed, queued into (a run is `agy -p ... --conversation <id>`, held while another agy has the chat open) and deleted by `chatrm` (its files go to the bin, then agy is asked to drop its entry); archived by `chatarchive` ([Antigravity chats](docs/guide-find-delete.md#antigravity-chats)) |
 | Antigravity (VS Code sidebar) | `~/.gemini/antigravity/brain/<uuid>/.system_generated/logs/transcript.jsonl`, the same layout and the same `conversation_summaries.db` reading as the CLI's; read like the CLI's, queued into through the sidebar's hub while it runs; deleted like the CLI's, the hub or `agy --app_data_dir=antigravity` asked to drop the entry ([Antigravity chats](docs/guide-find-delete.md#antigravity-chats)) |
-| Copilot CLI | `~/.copilot/session-state/<uuid>/events.jsonl` (`COPILOT_HOME` honoured), with the title and folder from `workspace.yaml` beside it. Read only: found, listed, shown live and queued into (a run is `copilot --resume=<id>`, held while the chat is open in the CLI); not deleted or archived here ([Copilot CLI chats](docs/guide-find-delete.md#copilot-cli-chats)) |
+| Copilot CLI | `~/.copilot/session-state/<uuid>/events.jsonl` (`COPILOT_HOME` honoured), with the title and folder from `workspace.yaml` beside it. Found, listed, shown live, queued into (a run is `copilot --resume=<id>`, held while the chat is open in the CLI), and deleted or archived once closed ([Copilot CLI chats](docs/guide-find-delete.md#copilot-cli-chats)) |
 | the CLIs | `claude` / `codex` on PATH, else the copy bundled in the VS Code extension; `CHATQ_CLAUDE` / `CHATQ_CODEX` override. PATH wins even when the copy there is older than the extension's - an npm install left behind, say - so `chatinstall` and `chatproviders` name the one picked, its version and where it came from, and warn when a PATH one is older than the extension's |
 | running chats (overlay) | `~/.claude/sessions/<pid>.json`, the list Claude Code keeps of what runs; the `<pid>.<hash>.key` beside each is never opened. On Windows also the `inuse.<pid>.lock` in a Copilot CLI chat's folder; `~/.codex/thread-writer-locks/<id>.lock`, for its name, and whether the thread's rollout is held open; `presence/<id>.lock` in each Antigravity store. For the pickup log alone, VS Code's `workspaceStorage/<hash>/GitHub.copilot-chat/transcripts/` and `chatSessions/`. All read only |
 | usage (overlay) | Claude's usage endpoint, with the login in `~/.claude/.credentials.json` (the keychain on macOS); the `cachedUsageUtilization` block of `~/.claude.json` as the fallback. Copilot's through `gh api copilot_internal/user` - `gh` with its own login (`CHATQ_GH` names another `gh`) |

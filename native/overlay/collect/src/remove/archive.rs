@@ -1,10 +1,11 @@
-//! The archive of a Claude chat. On the archive's own
-//! volume the manifest is written first and the files are then renamed into
-//! `archive/claude/<id>`, the transcript first: nothing is copied, nothing is
-//! deleted, and a late append goes along. On another volume they are copied,
-//! compared and flushed, and the originals go to the Recycle Bin. A kill at
-//! any step leaves every byte in the home or the archive, for the next
-//! archive or `chatrestore` to put right.
+//! The archive of a chat kept in files: Claude's, Gemini CLI's,
+//! Antigravity's and Copilot CLI's (Codex has a command of its own for it).
+//! On the archive's own volume the manifest is written first and the files
+//! are then renamed into `archive/<provider>/<id>`, the transcript first:
+//! nothing is copied, nothing is deleted, and a late append goes along. On
+//! another volume they are copied, compared and flushed, and the originals go
+//! to the Recycle Bin. A kill at any step leaves every byte in the home or
+//! the archive, for the next archive or `chatrestore` to put right.
 
 use super::{Cx, guard, leftovers, store};
 use chatq_core::json::{get, ieq};
@@ -23,6 +24,29 @@ pub enum Saved {
     No,
     /// kept: on another volume, and the Recycle Bin will not take it
     NoBin,
+    /// a [Put::whole] chat neither whole at home nor in the archive: what
+    /// moved would not go back
+    Part,
+}
+
+/// What goes into the archive, and how.
+pub(super) struct Put<'a> {
+    pub provider: &'a str,
+    /// its folder's name under `archive/<provider>`
+    pub key: &'a str,
+    pub id: &'a str,
+    pub title: &'a str,
+    pub group: &'a str,
+    /// the folder all the files are under
+    pub home: &'a Path,
+    /// what is its transcript to the index
+    pub transcript: &'a Path,
+    /// the first keeps the chat home where it does not go
+    pub files: Vec<PathBuf>,
+    /// every file goes or none: the AI reads them together. Such a chat has
+    /// no window to write it back, so no tombstone, which would take it
+    /// again once restored
+    pub whole: bool,
 }
 
 /// What is where the chat's archive is to go.
@@ -215,9 +239,8 @@ fn one_volume(from: &Path, to: &Path) -> bool {
 /// Whether `file` is on another volume than the archive, so that its
 /// original would go to the bin.
 pub(super) fn crosses(cx: &Cx, file: &Path) -> bool {
-    let root = cx.env.archive_dir.join("claude");
     // the archive's folder may not be made yet: the nearest one there is
-    let at = root.ancestors().find(|p| p.exists());
+    let at = cx.env.archive_dir.ancestors().find(|p| p.exists());
     cx.seams.across || !file.parent().zip(at).is_some_and(|(d, a)| one_volume(d, a))
 }
 
@@ -281,19 +304,64 @@ pub(super) fn move_new(from: &Path, to: &Path, same_volume: bool) -> io::Result<
     }
 }
 
-/// The chat `id` with its transcript `file` into the archive.
+/// The Claude chat `id` with its transcript `file` into the archive, and what
+/// it leaves beside it.
 pub(super) fn save(cx: &Cx, file: &Path, id: &str, title: &str, group: &str) -> Saved {
+    if !fs::symlink_metadata(file).is_ok_and(|m| m.is_file()) {
+        return Saved::No;
+    }
+    let home = cx.home();
+    let extras = leftovers::of(file, home, cx.env.env.fl)
+        .into_iter()
+        .filter(|p| !linked(p) && guard::inside(p, home));
+    let put = Put {
+        provider: "claude",
+        key: id,
+        id,
+        title,
+        group,
+        home,
+        transcript: file,
+        files: std::iter::once(file.to_path_buf()).chain(extras).collect(),
+        whole: false,
+    };
+    save_files(cx, put)
+}
+
+/// [Put]'s files into the archive.
+pub(super) fn save_files(cx: &Cx, put: Put) -> Saved {
+    let Put {
+        provider,
+        key,
+        id,
+        title,
+        group,
+        home,
+        transcript,
+        files,
+        whole,
+    } = put;
+    let Some(file) = files.first().cloned() else {
+        return Saved::No;
+    };
+    let file = file.as_path();
+    if whole
+        && files
+            .iter()
+            .any(|p| linked(p) || !guard::unlinked(p, &[home]))
+    {
+        return Saved::No;
+    }
     let arch = cx.env.archive_dir.clone();
-    let root = arch.join("claude");
-    let dest = root.join(id);
-    let part = root.join(format!(".partial-{id}"));
+    let root = arch.join(provider);
+    let dest = root.join(key);
+    let part = root.join(format!(".partial-{key}"));
     let drop_path = |d: &Path| {
         if store::there(d) {
             let _ = guard::remove(d, &[&arch]);
         }
     };
-    if fs::create_dir_all(&root).is_err() || !fs::symlink_metadata(file).is_ok_and(|m| m.is_file())
-    {
+    if fs::create_dir_all(&root).is_err() {
         return Saved::No;
     }
     // only ever copies: nothing leaves the home while it has this name
@@ -307,12 +375,8 @@ pub(super) fn save(cx: &Cx, file: &Path, id: &str, title: &str, group: &str) -> 
         Standing::Carry(items) => Some(items),
         Standing::Taken => return Saved::No,
     };
-    let home = cx.home().to_path_buf();
-    let extras = leftovers::of(file, &home, cx.env.env.fl)
+    let sources: Vec<Source> = files
         .into_iter()
-        .filter(|p| !linked(p) && guard::inside(p, &home));
-    let sources: Vec<Source> = std::iter::once(file.to_path_buf())
-        .chain(extras)
         .enumerate()
         .map(|(mut n, from)| {
             let name = from
@@ -372,7 +436,7 @@ pub(super) fn save(cx: &Cx, file: &Path, id: &str, title: &str, group: &str) -> 
         let to = s.at(build);
         if copy(&s.from, &to, &mut Vec::new()).is_ok() && held(&s.from, &to) {
             cx.step("copied");
-        } else if i == 0 {
+        } else if i == 0 || whole {
             undo(build);
             return Saved::No;
         } else {
@@ -390,7 +454,7 @@ pub(super) fn save(cx: &Cx, file: &Path, id: &str, title: &str, group: &str) -> 
             .chain(old.iter().cloned())
             .collect();
         json!({
-            "v": 1, "provider": "claude", "id": id, "title": title, "group": group,
+            "v": 1, "provider": provider, "id": id, "title": title, "group": group,
             "archivedAt": chatq_core::time::stamp_utc(cx.now()), "items": items,
         })
         .to_string()
@@ -417,16 +481,30 @@ pub(super) fn save(cx: &Cx, file: &Path, id: &str, title: &str, group: &str) -> 
     // as it does a deleted one - the same tombstone takes that back, and is
     // there before the transcript goes
     let tomb = &cx.env.tomb_path;
-    let line = store::add_tombstone(tomb, file, cx.now(), cx.env.env.zone);
+    let line = (!whole).then(|| store::add_tombstone(tomb, file, cx.now(), cx.env.env.zone));
     cx.step("tombstone");
     let take = |s: &Source| -> io::Result<()> {
         let done = if s.across {
-            (cx.seams.keep)(&s.from, &[&home])
+            (cx.seams.keep)(&s.from, &[home])
         } else {
             fs::rename(&s.from, s.at(&dest))
         };
         cx.step("taken");
         done
+    };
+    // what went comes back, beside or into what is there still; only then
+    // does the archive go, which may hold all there is of it
+    let bring_back = || {
+        let mut back = true;
+        for s in &sources {
+            let at = s.at(&dest);
+            back &= !store::there(&at) || restore_item(&at, &s.from);
+        }
+        if !back {
+            return Saved::Part;
+        }
+        undo(&dest);
+        Saved::No
     };
     let moved = take(&sources[0]);
     // the move's own answer says what happened: something at the old path
@@ -434,11 +512,20 @@ pub(super) fn save(cx: &Cx, file: &Path, id: &str, title: &str, group: &str) -> 
     // the only transcript. Across volumes a bin that errs with the file gone
     // leaves the copy as all there is.
     if moved.is_err() && (!sources[0].across || store::there(file)) {
-        store::drop_tombstone(tomb, &line);
-        undo(&dest);
-        return match moved {
-            Err(e) if sources[0].across && e.kind() == io::ErrorKind::Unsupported => Saved::NoBin,
-            _ => Saved::No,
+        if let Some(line) = &line {
+            store::drop_tombstone(tomb, line);
+        }
+        let kept = if whole {
+            bring_back()
+        } else {
+            undo(&dest);
+            Saved::No
+        };
+        return match (moved, kept) {
+            (Err(e), Saved::No) if sources[0].across && e.kind() == io::ErrorKind::Unsupported => {
+                Saved::NoBin
+            }
+            (_, kept) => kept,
         };
     }
     cx.step("moved");
@@ -450,6 +537,8 @@ pub(super) fn save(cx: &Cx, file: &Path, id: &str, title: &str, group: &str) -> 
         let gone = take(s).is_ok();
         if gone {
             cx.step("moved");
+        } else if whole && store::there(&s.from) {
+            return bring_back();
         } else if !s.across || held(&s.at(&dest), &s.from) {
             // all of it is still at home, so ours is not needed; a folder the
             // bin took part of keeps its copy and its place
@@ -464,6 +553,6 @@ pub(super) fn save(cx: &Cx, file: &Path, id: &str, title: &str, group: &str) -> 
         // one not there is skipped by chatrestore, so a failure here is none
         let _ = write(&dest, &listed);
     }
-    store::drop_index_row(&cx.env.index_path, file);
+    store::drop_index_row(&cx.env.index_path, transcript);
     Saved::Yes
 }

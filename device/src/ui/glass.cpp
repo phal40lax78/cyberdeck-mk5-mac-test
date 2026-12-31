@@ -3,6 +3,7 @@
 #pragma GCC optimize("O3")  // the rest is built for size
 
 #include <Arduino_GFX_Library.h>
+#include <esp_heap_caps.h>
 #include <esp_task_wdt.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
@@ -113,9 +114,7 @@ lv_obj_t* g_img = nullptr;      // the player's
 lv_obj_t* g_blank = nullptr;
 const uint16_t* g_frame = nullptr;
 
-#if CHATQ_DEV
 Cost g_cost{};
-#endif
 
 inline uint32_t spread(uint16_t c) { return (c | (static_cast<uint32_t>(c) << 16)) & kMask; }
 
@@ -694,9 +693,7 @@ int g_restN = 0;
 
 // What is dirty, into the flat layer: the last frame may still be on its way
 void draw(Sheet& s) {
-#if CHATQ_DEV
   const uint32_t t0 = micros();
-#endif
   if (s.late && s.by) {  // what waits is not there to be moved
     s.by = 0;
     toDraw(s, s.slid);
@@ -713,7 +710,6 @@ void draw(Sheet& s) {
   }
   g_drawing = nullptr;
   trace::mark(&s == g_sheet ? "base" : "over");
-#if CHATQ_DEV
   const uint32_t us = micros() - t0;
   g_cost.drawUs += us;
   if (us > 20000) {
@@ -725,14 +721,11 @@ void draw(Sheet& s) {
     }
     trace::note("drew %s:%s%s", &s == g_sheet ? "main" : "page", s.moved ? " slid" : "", at);
   }
-#endif
 }
 
 // And what draw() drew into the bent one, which the last frame has to be done with
 void bend(Sheet& s) {
-#if CHATQ_DEV
   const uint32_t t0 = micros();
-#endif
   if (s.moved) bendArea(s, s.slid);
   for (int i = 0; i < s.dirtyN; i++) {
     if (!s.moved || !within(s.dirty[i], s.slid)) bendArea(s, s.dirty[i]);
@@ -743,9 +736,7 @@ void bend(Sheet& s) {
     for (int i = 0; i < g_restN; i++) toDraw(s, g_rest[i]);
     s.late = g_restN;
   }
-#if CHATQ_DEV
   g_cost.bendUs += micros() - t0;
-#endif
 }
 
 bool makeSheet(Sheet& s) {
@@ -879,9 +870,7 @@ bool tick(const char* mood) {
     if (g_on) g_all = true;  // waking shows it all
     return false;
   }
-#if CHATQ_DEV
   const uint32_t began = millis();
-#endif
   // Under a page that covers all, with a finger on it or its list still coasting, the picture
   // stands still: a frame of the character's sends the whole glass, and the page is to keep up.
   const bool covered = g_seen >= kN, held = covered && (ui::touch().down || g_sheet[Over].by);
@@ -907,9 +896,7 @@ bool tick(const char* mood) {
   if (g_seen) bend(g_sheet[Over]);
   if (g_all) touchRows(0, kN);
   if (g_y0 >= g_y1) return false;
-#if CHATQ_DEV
   const uint32_t t = micros();
-#endif
   present(g_y0, g_y1);
   // While something moves the next frame is drawn beside this one's sending. Else core 0
   // has the character's next picture to decode, and both cores send.
@@ -918,11 +905,9 @@ bool tick(const char* mood) {
   g_all = false;
   g_y0 = kN, g_y1 = 0;
   g_x0 = kN, g_x1 = 0;
-#if CHATQ_DEV
   g_cost.sendUs += micros() - t;
   g_cost.frames++;
   g_cost.worstMs = max<uint32_t>(g_cost.worstMs, millis() - began);
-#endif
   return true;
 }
 
@@ -933,7 +918,6 @@ void flatOf(int x, int y, float& fx, float& fy) {
   fy = kC + dy * f;
 }
 
-#if CHATQ_DEV
 Cost cost() {
   const Cost c = g_cost;
   g_cost = {};
@@ -942,8 +926,11 @@ Cost cost() {
 
 void shot() {
   finish();
-  static char line[(kN * 2 + 2) / 3 * 4 + 1];
-  static uint16_t row[kN];
+  constexpr size_t kLine = (kN * 2 + 2) / 3 * 4 + 1;
+  // not static: internal RAM is short
+  auto* row = static_cast<uint16_t*>(heap_caps_malloc(kN * 2 + kLine, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!row) return Serial.println("shot: no memory"), void();
+  char* line = reinterpret_cast<char*>(row + kN);
   // drawn() is to have told of every pixel, or it is neither shown nor cleared
   int stray = 0;
   for (const Sheet& s : g_sheet) {
@@ -953,16 +940,16 @@ void shot() {
   Serial.printf("shot: %d %d\n", kN, kN);
   for (int y = 0; y < kN; y++) {
     compose(y, y + 1, 0, kN, row);
-    for (uint16_t& c : row) c = __builtin_bswap16(c);
+    for (int x = 0; x < kN; x++) row[x] = __builtin_bswap16(row[x]);
     size_t n = 0;
-    mbedtls_base64_encode(reinterpret_cast<unsigned char*>(line), sizeof(line), &n,
+    mbedtls_base64_encode(reinterpret_cast<unsigned char*>(line), kLine, &n,
                           reinterpret_cast<const unsigned char*>(row), kN * 2);
     Serial.printf("#%d ", y);
     Serial.println(line);
     esp_task_wdt_reset();
   }
   Serial.println("shot: end");
+  heap_caps_free(row);
 }
-#endif
 
 }  // namespace glass

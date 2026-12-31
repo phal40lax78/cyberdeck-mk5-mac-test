@@ -7,9 +7,11 @@
 #include "../link/mem.h"
 #include "../link/seal.h"
 #include "../m0/hw.h"
+#include "../m0/ui.h"
+#include "../skin/player.h"
 #include "../skin/store.h"
-#include "../sys/chime.h"
 #include "../sys/nvs.h"
+#include "../sys/sound.h"
 #include "../sys/wifi.h"
 #include "hud_in.h"
 
@@ -22,11 +24,11 @@ using store::Num;
 
 enum class Row : uint8_t {
   Display, Bright, Night, Rest, Face, Anim, Skin,
-  Alerts, Chime, Mute,
+  Alerts, Chime, Voice, VoiceVolume, Mute,
   Connection, Carrier, Wifi, Forget,
-  System, Restart, Off, Firmware, Pc, Free,
+  System, Usb, Restart, Off, Firmware, Pc, Free,
 };
-constexpr int kRowMost = 20;
+constexpr int kRowMost = 23;
 enum class Kind : uint8_t { Head, Toggle, Pick, Slide, Go, Hold, Info };
 
 constexpr float kRowTop = 118, kListEnd = 372;                // the list is seen between these
@@ -81,14 +83,17 @@ Kind kindOf(Row r) {
     case Row::Connection:
     case Row::System: return Kind::Head;
     case Row::Anim:
+    case Row::Usb:
     case Row::Mute: return Kind::Toggle;
     case Row::Night:
     case Row::Rest:
     case Row::Face:
     case Row::Skin:
     case Row::Chime:
+    case Row::Voice:
     case Row::Carrier: return Kind::Pick;
-    case Row::Bright: return Kind::Slide;
+    case Row::Bright:
+    case Row::VoiceVolume: return Kind::Slide;
     case Row::Wifi: return Kind::Go;
     case Row::Forget:
     case Row::Restart:
@@ -113,12 +118,15 @@ const char* nameOf(Row r) {
     case Row::Skin: return "Skin";
     case Row::Alerts: return "Alerts";
     case Row::Chime: return "Chime";
+    case Row::Voice: return "Voice";
+    case Row::VoiceVolume: return "Voice volume";
     case Row::Mute: return "Mute alerts";
     case Row::Connection: return "Connection";
     case Row::Carrier: return "Connect by";
     case Row::Wifi: return "Pair or add WiFi";
     case Row::Forget: return "Forget this PC";
     case Row::System: return "System";
+    case Row::Usb: return "USB debugging";
     case Row::Restart: return "Reboot";
     case Row::Off: return "Power off";
     case Row::Firmware: return "Firmware";
@@ -140,6 +148,7 @@ constexpr Choice kRest[] = {{-1, "As the PC"}, {1, "1 min"}, {5, "5 min"}, {10, 
 constexpr Choice kFace[] = {{store::kNever, "Off"}, {store::kPlugged, "Plugged in"}, {store::kAlways, "Always"}};
 constexpr Choice kCarrier[] = {{store::kAuto, "Auto"}, {store::kWifi, "WiFi"}, {store::kBle, "Bluetooth"}};
 constexpr Choice kChime[] = {{0, "Off"}, {20, "20 %"}, {40, "40 %"}, {60, "60 %"}, {80, "80 %"}, {100, "100 %"}};
+constexpr Choice kVoice[] = {{store::kSilent, "Off"}, {store::kUrgent, "Urgent"}, {store::kEvery, "All"}};
 
 struct Pick {
   const Choice* list;
@@ -151,6 +160,7 @@ Pick pickOf(Row r) {
   if (r == Row::Rest) return {kRest, 6, Num::Rest};
   if (r == Row::Face) return {kFace, 3, Num::Face};
   if (r == Row::Chime) return {kChime, 6, Num::Chime};
+  if (r == Row::Voice) return {kVoice, 3, Num::Voice};
   return {kCarrier, 3, Num::Carrier};
 }
 
@@ -173,13 +183,20 @@ int indexOf(Row r) {
   return 0;
 }
 
-bool onOf(Row r) { return r == Row::Anim ? g.anim : g_mute.to >= 0 ? g_mute.to : g_cfg->mute; }
+// a slider's place, 10 to 100
+int slideOf(Row r) { return r == Row::Bright ? g.bright : store::num(Num::VoiceVolume); }
+
+bool onOf(Row r) {
+  if (r == Row::Usb) return ui::debugging();
+  return r == Row::Anim ? g.anim : g_mute.to >= 0 ? g_mute.to : g_cfg->mute;
+}
 
 // what a row says besides its name
 void valueOf(Row r, char* out, size_t cap) {
   out[0] = 0;
   switch (r) {
-    case Row::Bright: snprintf(out, cap, "%d", g.bright); break;
+    case Row::Bright:
+    case Row::VoiceVolume: snprintf(out, cap, "%d", slideOf(r)); break;
     case Row::Skin: strlcpy(out, g_cfg->skins[skinNow()].name, cap); break;
     case Row::Firmware: strlcpy(out, cqlink::cable::kFwVersion, cap); break;
     case Row::Pc: strlcpy(out, *g.v->host ? g.v->host : *g_host ? g_host : "none", cap); break;
@@ -208,7 +225,8 @@ void readCfg() {
   } else {
     g_mute.to = g_skin.to = -1;
   }
-  const bool mute = g_haveCfg && g_cfg->hasMute, skin = g_haveCfg && g_cfg->skinCount > 1;
+  const bool mute = g_haveCfg && g_cfg->hasMute, skin = g_haveCfg && g_cfg->skinCount > 1,
+             voice = skin::player::voice().on || (g_haveCfg && g_cfg->speech);
   static uint32_t had = 0;
   uint32_t has = 0;
   g_rowN = 0;
@@ -216,6 +234,7 @@ void readCfg() {
   for (int i = 0; i < kRowMost; i++) {
     const Row r = static_cast<Row>(i);
     if ((r == Row::Skin && !skin) || (r == Row::Mute && !mute)) continue;
+    if ((r == Row::Voice || r == Row::VoiceVolume) && !voice) continue;
     g_at[g_rowN] = y;
     g_rows[g_rowN++] = r;
     has |= 1u << i;
@@ -260,7 +279,13 @@ int rowAt(float x, float y) {
   return -1;
 }
 
-// a step of a choice or of the slider: -1 or 1
+// How the voice sounds as it is set now; `text` is what it says. Speech, which
+// the PC makes, has no sample.
+void sample(const char* text) {
+  if (skin::player::voice().on) sound::say(skin::player::voice(), "ready", false, text, store::num(Num::VoiceVolume), 0);
+}
+
+// a step of a choice or of a slider: -1 or 1
 void step(Row r, int by) {
   if (r == Row::Bright) {
     const int to = constrain((g.bright / 10 + by) * 10, 10, 100);
@@ -269,6 +294,14 @@ void step(Row r, int by) {
     hw::brightness(to);
     g_brightMoved = true;
     return;
+  }
+  if (r == Row::VoiceVolume) {
+    const int to = constrain(slideOf(r) + by * 10, 10, 100);
+    if (to == slideOf(r)) return;
+    store::saveNum(Num::VoiceVolume, to);
+    char t[8];
+    snprintf(t, sizeof(t), "%d", to);
+    return sample(t);
   }
   const int was = indexOf(r), to = constrain(was + by, 0, countOf(r) - 1);
   if (to == was) return;
@@ -280,7 +313,10 @@ void step(Row r, int by) {
   const Pick p = pickOf(r);
   store::saveNum(p.num, p.list[to].value);
   if (r == Row::Carrier) cqlink::tcp::carrier();
-  if (r == Row::Chime) chime::play(p.list[to].value);  // how loud that is
+  if (r == Row::Chime) sound::chime(p.list[to].value);  // how loud that is
+  if (r != Row::Voice) return;
+  if (p.list[to].value == store::kSilent) sound::hush();
+  else sample(p.list[to].word);
 }
 
 // ---- how a row looks
@@ -340,13 +376,13 @@ void drawRow(lv_layer_t* l, int i, float y) {
   frame(l, kCtlL, mid - 19, kRight - kCtlL, 38, 9, kGround, 210, kRim);
   const bool slide = kind == Kind::Slide;
   const int n = slide ? 0 : countOf(r), at = slide ? 0 : indexOf(r);
-  const bool less = slide ? g.bright > 10 : at > 0, more = slide ? g.bright < 100 : at < n - 1;
+  const bool less = slide ? slideOf(r) > 10 : at > 0, more = slide ? slideOf(r) < 100 : at < n - 1;
   arrow(l, kCtlL + 17, mid, -1, less, pressed && g_side < 0);
   arrow(l, kRight - 17, mid, 1, more, pressed && g_side > 0);
   if (slide) {
     constexpr float kFrom = kCtlL + 36, kTo = kRight - 36, kKnob = 42;
     pen::fill(l, kFrom, mid - 1, kTo - kFrom, 2, 0x862B25);
-    const float x = kFrom + (kTo - kFrom - kKnob) * constrain((g.bright - 10) / 90.0f, 0.0f, 1.0f);
+    const float x = kFrom + (kTo - kFrom - kKnob) * constrain((slideOf(r) - 10) / 90.0f, 0.0f, 1.0f);
     frame(l, roundf(x), mid - 14, kKnob, 28, 8, 0x5A1D20, 255, pen::kRed);
     return pen::text(l, value, &font_m, roundf(x) + kKnob / 2, mid + 7, pen::kCyan, Al::Mid);
   }
@@ -582,6 +618,8 @@ bool settingsTap(float x, float y, const Hooks& hooks) {
       if (r == Row::Anim) {
         g.anim = !g.anim;
         store::saveAnim(g.anim);
+      } else if (r == Row::Usb) {
+        hooks.debug();
       } else {
         const bool to = !onOf(r);
         ask(g_mute, to);

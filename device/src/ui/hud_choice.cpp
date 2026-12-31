@@ -89,9 +89,7 @@ struct {
   int row;        // of g_rows, -1 between them
 } g_press = {};
 float g_gauge = 0;
-#if CHATQ_DEV
 float g_demoGauge = 0;
-#endif
 
 const cqlink::Card* g_read = nullptr;  // the card up, once it is read
 
@@ -475,9 +473,7 @@ void choiceForget() {
   memset(g_notTaken, 0, sizeof(g_notTaken));
   g_n = 0;
   g_used = 0;
-#if CHATQ_DEV
   g_demoGauge = 0;
-#endif
 }
 
 uint32_t choiceTick(const cqlink::Card* card, const char* key) {
@@ -631,9 +627,7 @@ const char* choiceWhy() {
 }
 
 float choiceGauge() {
-#if CHATQ_DEV
   if (g_demoGauge > 0) return g_demoGauge;
-#endif
   return g_gauge;
 }
 
@@ -695,7 +689,6 @@ bool choiceOpens() {
   return true;
 }
 
-#if CHATQ_DEV
 namespace {
 
 struct Sample {
@@ -811,6 +804,5 @@ void choiceDemo(int step, cqlink::Card& c, cqlink::Cards& cards, const char* key
   strlcpy(c.tool, "Bash", sizeof(c.tool));
   strlcpy(c.what, "run the tests", sizeof(c.what));
 }
-#endif
 
 }  // namespace hud

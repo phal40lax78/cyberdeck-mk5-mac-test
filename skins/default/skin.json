@@ -36,7 +36,10 @@
       48,
       360,
       288
-    ]
+    ],
+    "voice": {
+      "kind": "wisp"
+    }
   },
   "tray": {
     "mood": "ready",

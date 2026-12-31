@@ -4,13 +4,17 @@
 // not one byte on stdout:
 //
 //   --open-chat --root R --sid S --cwd C --home H --transcript T [--title X]
+//               [--provider P]
 //
 // in any order. A flag's value is the next argument whatever it looks like:
 // a chat's title may start with "--".
 //
 // It never grants or takes the foreground, as PowerShell's open from the
-// watcher does not: the seams have no console and no terminal, and `code -n`
-// is started as it is, so Windows may only flash VS Code on the taskbar.
+// watcher does not: the seams have no terminal, and `code -n` is started as
+// it is, so Windows may only flash VS Code on the taskbar. A chat of
+// `--provider codex`, `antigravity` or `copilotcli` that is closed goes on in
+// a console, as at the PC, but minimized on the taskbar; a Claude chat has
+// none.
 //
 // Exit codes: the open's own (Show-ChatFresh's); 2 where nothing was written
 // (the chip's [Step::Fallback], a panic before the write among them); 1 for a
@@ -18,11 +22,12 @@
 // panics in `parse_args` (main.rs) and exits 101.
 
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::channel;
 
 use chatq_core::paths::Paths;
+use chatq_core::provider::Cli;
 use chatq_overlay_collect::chip::{ChipIn, ChipSeams, Step, show};
 
 use crate::open_native;
@@ -45,7 +50,7 @@ pub fn run(argv: &[OsString]) -> i32 {
     };
     // it prints nothing, a panic's own message included
     std::panic::set_hook(Box::new(|_| {}));
-    let s = seams(&i.data);
+    let s = seams(&i);
     answer(&i, &s, show)
 }
 
@@ -56,7 +61,7 @@ fn parse(argv: &[OsString]) -> Option<ChipIn> {
         return None;
     }
     let (mut root, mut sid, mut cwd, mut home) = (None, None, None, None);
-    let (mut transcript, mut title) = (None, None);
+    let (mut transcript, mut title, mut provider) = (None, None, None);
     while let Some(flag) = it.next() {
         let slot = match flag? {
             "--root" => &mut root,
@@ -65,12 +70,14 @@ fn parse(argv: &[OsString]) -> Option<ChipIn> {
             "--home" => &mut home,
             "--transcript" => &mut transcript,
             "--title" => &mut title,
+            "--provider" => &mut provider,
             _ => return None,
         };
         *slot = Some(it.next()??.to_string());
     }
     let root = root.filter(|r| !r.is_empty())?;
     Some(ChipIn {
+        provider: provider.unwrap_or_default(),
         sid: sid?,
         cwd: cwd?,
         title: title.unwrap_or_default(),
@@ -85,10 +92,14 @@ fn parse(argv: &[OsString]) -> Option<ChipIn> {
     })
 }
 
-/// The machine's own seams, with neither a console nor a terminal: each
-/// would take the foreground.
-fn seams(data: &Path) -> ChipSeams {
-    ChipSeams::real(Arc::new(open_native::window_exact), data.join("logs"))
+/// The machine's own seams, with no terminal, which would take the
+/// foreground, and a console for another AI's chat alone, minimized.
+fn seams(i: &ChipIn) -> ChipSeams {
+    let mut s = ChipSeams::real(Arc::new(open_native::window_exact), i.data.join("logs"));
+    if Cli::of(&i.provider) != Cli::Claude {
+        s.console = open_native::console_seam(false);
+    }
+    s
 }
 
 /// `work` run on this thread under the open's own panic rule
@@ -109,6 +120,7 @@ fn answer(i: &ChipIn, s: &ChipSeams, work: open_native::Work) -> i32 {
 mod tests {
     use super::*;
     use chatq_overlay_collect::code::{CodeOutcome, CodeRun};
+    use std::path::Path;
     use std::sync::atomic::AtomicBool;
     use std::time::Duration;
 
@@ -152,6 +164,9 @@ mod tests {
         assert_eq!(i.data, Path::new("R").join("data"));
         assert_eq!(i.transcript.as_deref(), Some(Path::new("T")));
         assert!(i.watch_job.is_empty() && i.pids.is_empty());
+        assert!(i.provider.is_empty());
+        let theirs = [&FULL[..], &["--provider", "codex"]].concat();
+        assert_eq!(parse(&argv(&theirs)).unwrap().provider, "codex");
 
         // any order, no title, an empty transcript, a title like a flag
         let i = parse(&argv(&[
@@ -199,10 +214,14 @@ mod tests {
     }
 
     #[test]
-    fn the_verbs_seams_have_no_console_and_no_terminal() {
-        let s = seams(Path::new("data"));
-        assert!(s.console.is_none());
-        assert!(s.terminal.is_none());
+    fn the_verbs_seams_have_no_terminal_and_a_console_for_another_ai_alone() {
+        let mut i = parse(&argv(&FULL)).unwrap();
+        for (provider, has) in [("", false), ("claude", false), ("codex", true)] {
+            i.provider = provider.into();
+            let s = seams(&i);
+            assert_eq!(s.console.is_some(), has && cfg!(windows), "{provider}");
+            assert!(s.terminal.is_none());
+        }
     }
 
     /// A scratch data folder under the test binary's own, its transcript
@@ -220,6 +239,7 @@ mod tests {
         let transcript = d.join(format!("{SID}.jsonl"));
         std::fs::write(&transcript, "{\"type\":\"user\"}\n").unwrap();
         ChipIn {
+            provider: String::new(),
             sid: SID.into(),
             cwd: d.join("cwd").to_string_lossy().into_owned(),
             title: "a chat".into(),
@@ -239,6 +259,8 @@ mod tests {
             lookup: None,
             window_exact: Arc::new(|_| true),
             code: Arc::new(code),
+            codex: Arc::new(|_| panic!("a Codex link")),
+            held: None,
             now: Arc::new(chrono::Utc::now),
             console: None,
             terminal: None,

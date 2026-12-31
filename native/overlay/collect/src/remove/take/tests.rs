@@ -13,10 +13,12 @@ const ID: &str = "aaaaaaaa-1111-4222-8333-000000000001";
 const OTHER: &str = "bbbbbbbb-1111-4222-8333-000000000002";
 const KID: &str = "cccccccc-1111-4222-8333-000000000003";
 
+/// Copilot CLI's delete, and the archive of the AIs that have none.
+mod ais;
+
 struct Sandbox {
     dir: PathBuf,
     env: RemoveEnv,
-    places: Places,
     seams: RemoveSeams,
     /// what went into the bin, in order: the names
     binned: Arc<Mutex<Vec<String>>>,
@@ -42,10 +44,10 @@ fn scratch(name: &str) -> Sandbox {
     env.env.user_home = dir.clone();
     env.close_wait = Duration::from_millis(50);
     env.close_poll = Duration::from_millis(10);
-    let places = Places {
+    env.places = Places {
         gemini: dir.join("gemini"),
         code_user: dir.join("code"),
-        agy: None,
+        ..Places::default()
     };
     let binned = Arc::new(Mutex::new(Vec::new()));
     let (seen, bin) = (binned.clone(), dir.join("bin"));
@@ -65,7 +67,6 @@ fn scratch(name: &str) -> Sandbox {
     Sandbox {
         dir,
         env,
-        places,
         seams,
         binned,
     }
@@ -90,7 +91,7 @@ impl Sandbox {
             path,
             title: "t",
         };
-        delete(&self.env, &self.seams, &self.places, &chat, None)
+        delete(&self.env, &self.seams, &chat, None)
     }
 
     fn names(&self) -> Vec<String> {
@@ -227,11 +228,11 @@ fn the_shell_keeps_a_chat_with_a_queued_prompt_until_drop_jobs() {
         path: &chat,
         title: "t",
     };
-    let kept = shell::delete(&b.env, &b.seams, &b.places, &c, false, true);
+    let kept = shell::delete(&b.env, &b.seams, &c, false, true);
     assert!(!kept.taken.gone);
     assert!(kept.taken.why.expect("why").contains("#1 queued"));
     assert!(chat.exists() && job.exists());
-    let done = shell::delete(&b.env, &b.seams, &b.places, &c, true, true);
+    let done = shell::delete(&b.env, &b.seams, &c, true, true);
     assert!(done.taken.gone, "{:?}", done.taken);
     assert!(!chat.exists() && !job.exists());
 }
@@ -252,7 +253,7 @@ fn the_shell_keeps_a_working_chat() {
         path: &chat,
         title: "t",
     };
-    let got = shell::delete(&b.env, &b.seams, &b.places, &c, false, true);
+    let got = shell::delete(&b.env, &b.seams, &c, false, true);
     assert!(!got.taken.gone);
     assert!(got.taken.why.expect("why").contains("is working"));
     assert!(chat.exists());
@@ -506,15 +507,6 @@ fn a_chat_outside_its_ais_folder_is_kept() {
     assert!(!got.gone && stray.exists());
 }
 
-#[test]
-fn copilot_cli_is_never_touched() {
-    let b = scratch("copilotcli");
-    let chat = b.file(&format!("copilot/session-state/{ID}/events.jsonl"), "{}\n");
-    let got = b.run(Ai::CopilotCli, ID, &chat);
-    assert!(got.why.expect("why").contains("/session delete"));
-    assert!(chat.exists() && b.names().is_empty());
-}
-
 // ---------------------------------------------------------------- Antigravity
 
 #[cfg(windows)]
@@ -686,7 +678,7 @@ fn drop_jobs_gives_the_prompt_back_when_the_delete_keeps_the_chat() {
     let job = job(&b, 1, ID, "");
     b.seams.bin = Arc::new(|_: &Path, _: &[&Path]| Err(io::Error::other("held")));
     let c = chat_of(Ai::Claude, ID, &chat);
-    let got = shell::delete(&b.env, &b.seams, &b.places, &c, true, true);
+    let got = shell::delete(&b.env, &b.seams, &c, true, true);
     assert!(!got.taken.gone && chat.exists(), "{:?}", got.taken);
     still_queued(&job);
 }
@@ -705,11 +697,11 @@ fn drop_jobs_gives_the_prompt_back_when_the_archive_keeps_the_chat() {
 
 #[test]
 fn drop_jobs_gives_the_prompt_back_when_codex_will_not_archive() {
-    let (b, chat) = codex_box("drop-codex");
+    let (mut b, chat) = codex_box("drop-codex");
     let job = job(&b, 1, ID, "");
     let c = chat_of(Ai::Codex, ID, &chat);
-    let exe = b.dir.join("no-codex-here.exe");
-    let got = super::super::putaway::archive_codex(&b.env, &b.seams, Some(&exe), &c, "g", true);
+    b.env.places.codex = Some(b.dir.join("no-codex-here.exe"));
+    let got = super::super::putaway::archive_codex(&b.env, &b.seams, &c, "g", true);
     assert!(!got.taken.gone, "{:?}", got.taken);
     still_queued(&job);
 }
@@ -720,7 +712,7 @@ fn a_chat_kept_for_one_job_gives_the_set_aside_one_back() {
     let auto = job(&b, 1, ID, ",\"auto\":true");
     job(&b, 2, ID, "");
     let c = chat_of(Ai::Claude, ID, &chat);
-    let got = shell::delete(&b.env, &b.seams, &b.places, &c, false, true);
+    let got = shell::delete(&b.env, &b.seams, &c, false, true);
     assert!(got.taken.why.expect("why").contains("#2 queued"));
     still_queued(&auto);
 }
@@ -734,7 +726,7 @@ fn a_job_on_the_thread_holds_a_row_that_names_a_later_rollout() {
     );
     job(&b, 1, ID, "");
     let c = chat_of(Ai::Codex, OTHER, &chat);
-    let got = shell::delete(&b.env, &b.seams, &b.places, &c, false, true);
+    let got = shell::delete(&b.env, &b.seams, &c, false, true);
     assert!(!got.taken.gone && chat.exists(), "{:?}", got.taken);
 }
 
@@ -989,7 +981,7 @@ fn antigravity_looks_at_the_lock_again_before_the_first_move() {
 #[cfg(windows)]
 fn fake_agy(b: &mut Sandbox) -> PathBuf {
     let exe = b.file("agy/agy.cmd", "@echo off\r\necho x>\"%~dp0ran.txt\"\r\n");
-    b.places.agy = Some(exe);
+    b.env.places.agy = Some(exe);
     b.dir.join("agy/ran.txt")
 }
 
@@ -1000,7 +992,7 @@ fn antigravity_keeps_a_chat_a_queued_prompt_holds_and_runs_nothing() {
     let ran = fake_agy(&mut b);
     let job = job(&b, 1, ID, ",\"provider\":\"antigravity\"");
     let c = chat_of(Ai::Antigravity, ID, &chat);
-    let got = shell::delete(&b.env, &b.seams, &b.places, &c, false, true);
+    let got = shell::delete(&b.env, &b.seams, &c, false, true);
     assert!(got.taken.why.expect("why").contains("#1 queued"));
     assert!(chat.exists() && b.names().is_empty() && !ran.exists());
     still_queued(&job);
@@ -1108,7 +1100,7 @@ fn a_codex_delete_carries_no_tabs_and_asks_no_window() {
     let tab = format!("{{\"sessionId\":\"{ID}\",\"label\":\"t\",\"cwd\":\"c\"}}");
     let asked = a_window_with_the_chat(&mut b, "t", &tab);
     let c = chat_of(Ai::Codex, ID, &chat);
-    let got = shell::delete(&b.env, &b.seams, &b.places, &c, false, true);
+    let got = shell::delete(&b.env, &b.seams, &c, false, true);
     assert!(got.taken.gone, "{:?}", got.taken);
     assert!(got.tabs.is_empty() && got.left.is_empty(), "{:?}", got.tabs);
     assert_eq!(*asked.lock().expect("asked"), 0);
@@ -1124,7 +1116,7 @@ fn a_chat_with_no_title_asks_no_window_to_close_it() {
         path: &chat,
         title: "",
     };
-    let got = shell::delete(&b.env, &b.seams, &b.places, &c, false, true);
+    let got = shell::delete(&b.env, &b.seams, &c, false, true);
     assert!(got.taken.gone, "{:?}", got.taken);
     assert!(got.left.is_empty(), "{:?}", got.left);
     assert_eq!(*asked.lock().expect("asked"), 0);
@@ -1272,7 +1264,7 @@ fn a_restore_of_an_archive_cut_off_part_way_leaves_the_chat_whole() {
             (row.id.as_str(), row.title.as_str(), row.provider.as_str()),
             (ID, "half", "claude")
         );
-        let got = putaway::restore(&b.env, &b.seams, None, &row);
+        let got = putaway::restore(&b.env, &b.seams, &row);
         assert_eq!(got, Ok(None), "{name}");
         assert_eq!(
             b.read(&format!("claude/projects/p/{ID}.jsonl")),
@@ -1304,7 +1296,7 @@ fn a_restore_into_a_folder_that_is_there_says_what_stayed() {
             (format!("1-{ID}/sub/b.txt"), "only here"),
         ],
     );
-    let got = putaway::restore(&b.env, &b.seams, None, &only_archive(&b));
+    let got = putaway::restore(&b.env, &b.seams, &only_archive(&b));
     let note = got.expect("restored").expect("a note");
     assert!(note.contains("not put back"), "{note}");
     assert_eq!(
@@ -1343,10 +1335,10 @@ fn a_codex_archive_and_restore_go_to_the_rollouts_own_home() {
         &format!("acct2/sessions/2026/12/01/rollout-2026-12-01T10-00-00-{ID}.jsonl"),
         "{\"type\":\"session_meta\",\"payload\":{}}\n",
     );
-    let exe = fake_codex(&b);
+    b.env.places.codex = Some(fake_codex(&b));
     let home = b.dir.join("acct2");
     let c = chat_of(Ai::Codex, ID, &chat);
-    let got = putaway::archive_codex(&b.env, &b.seams, Some(&exe), &c, "g", false);
+    let got = putaway::archive_codex(&b.env, &b.seams, &c, "g", false);
     assert!(got.taken.gone, "{:?}", got.taken);
     let manifest = format!("data/archive/codex/{ID}/manifest.json");
     assert!(b.dir.join(&manifest).exists());
@@ -1355,7 +1347,7 @@ fn a_codex_archive_and_restore_go_to_the_rollouts_own_home() {
     let row = only_archive(&b);
     assert_eq!((row.id.as_str(), row.provider.as_str()), (ID, "codex"));
     assert_eq!(row.home, home);
-    let back = putaway::restore(&b.env, &b.seams, Some(&exe), &row);
+    let back = putaway::restore(&b.env, &b.seams, &row);
     assert_eq!(back, Ok(None));
     assert!(!b.dir.join(&manifest).exists());
     let ran = b.read("fake/ran.txt");
@@ -1404,7 +1396,7 @@ fn agy_that(b: &mut Sandbox, then: &str) -> PathBuf {
         "agy/agy.cmd",
         &format!("@echo off\r\n>\"%~dp0ran.txt\" echo %*\r\n{then}\r\n"),
     );
-    b.places.agy = Some(exe);
+    b.env.places.agy = Some(exe);
     b.dir.join("agy/ran.txt")
 }
 
@@ -1634,7 +1626,7 @@ fn a_restore_replaces_a_windows_stub_but_never_messages() {
         let row = only_archive(&b);
         assert_eq!((row.id.as_str(), row.provider.as_str()), (ID, "claude"));
         fs::write(&chat, since).expect("written back");
-        let got = putaway::restore(&b.env, &b.seams, None, &row);
+        let got = putaway::restore(&b.env, &b.seams, &row);
         let dir = b.dir.join(format!("data/archive/claude/{ID}"));
         if back {
             assert_eq!(got, Ok(None), "{name}");

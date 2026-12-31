@@ -2,8 +2,8 @@
 // 3.4.2 and 7.2), pure like the pages beside it: the setup of Claude Code,
 // Codex, Antigravity or Copilot one section at a time (plugins, skills,
 // hooks, MCP servers, permissions, VS Code, files), each row with its scope,
-// its state and the file it comes from, for no project or for one of the
-// folders the chats name. A child of pages.rs, like check.rs.
+// its state and the file it comes from (its tooltip), for no project or for one
+// of the folders the chats name. A child of pages.rs, like check.rs.
 //
 // The AI, the section, the project and the token saver (Claude Code's alone) are
 // dropdowns on top; a section is also reached by its deep word
@@ -12,8 +12,9 @@
 // The page writes two things: the token saver's dropdown (spec 3.4.2), whose
 // job `hook saver <mode>` writes the choice and puts the plugin as it says,
 // and a tick on a user plugin, MCP server or hook (spec 12.7, step 7.2), which
-// asks for the switch's plan first and shows it with a button that runs that
-// plan and no other; while a write runs both are grey like any writing button.
+// asks for the switch's plan first. **Save** in the footer runs that plan and no
+// other: its tooltip says what it writes, and a command it runs is on the page
+// too. While a write runs both are grey like any writing button.
 // The view's other rows write nothing.
 //
 // The view is asked for when the page is first shown, and again when the AI, the
@@ -25,26 +26,29 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::{Choice, Effect, Event, Job, Kind, Pick, Row, Tag, Tone, list, n, plural, s};
+use super::{Choice, Effect, Event, Job, Kind, Pick, Row, Tag, Tone, list, n, s};
 use crate::maint::hook::saver;
 use crate::maint::setup::ai::Ai;
 use crate::maint::setup::view;
 
 /// What the Show dropdown's label says of the page.
-pub const LINE: &str = "What this AI has set up on this PC, and where each part comes from. A row with a tick can be switched; the rest change nothing.";
+pub const LINE: &str = "What this AI has set up on this PC. A row's tooltip says where it comes from; one with a tick can be switched.";
 /// What the sections that have switches say of them.
-pub const SWITCH_LINE: &str = "Ticked is on. A tick shows what would change, and Save does it; it applies to new chats, and open ones after Reload Window.";
+pub const SWITCH_LINE: &str =
+    "Ticked is on. Save writes a change: for new chats, and open ones after Reload Window.";
 /// The same for the AIs whose open chats a Reload Window does not bring it to.
-pub const SWITCH_LINE_OTHERS: &str = "Ticked is on. A tick shows what would change, and Save does it; it applies to new chats, and open ones once restarted.";
-/// The token saver's dropdown: it is a hook of Claude Code's, whichever AI the
-/// page shows.
-pub const SAVER_LABEL: &str = "Token saver (Claude Code only)";
+pub const SWITCH_LINE_OTHERS: &str =
+    "Ticked is on. Save writes a change: for new chats, and open ones once restarted.";
+/// The token saver's dropdown: a hook of Claude Code's, so only that AI's page
+/// has it.
+pub const SAVER_LABEL: &str = "Token saver";
 /// What the token saver's dropdown says of itself.
 pub const SAVER_LINE: &str = "Steers every wait a chat would make into a background one.";
-/// What a page without a project says.
-pub const NO_PROJECT: &str = "none (user and managed only)";
+/// The Project dropdown's first choice, and what a page without a project shows.
+pub const NO_PROJECT: &str = "None";
+pub const NO_PROJECT_TIP: &str = "User and managed settings only";
 /// The same for the AIs whose managed settings the view does not read.
-pub const NO_PROJECT_OTHERS: &str = "none (user only)";
+pub const NO_PROJECT_TIP_OTHERS: &str = "User settings only";
 
 /// Each section's id, as the setup view names it, and its name on the page.
 pub const SECTIONS: [(&str, &str); 7] = [
@@ -57,12 +61,11 @@ pub const SECTIONS: [(&str, &str); 7] = [
     ("files", "Files"),
 ];
 
-/// A switch the user ticked: what was picked, the row's name for the words, its
-/// plan once it has come, and whether that plan was told to run.
+/// A switch the user ticked: what was picked, its plan once it has come, and
+/// whether that plan was told to run.
 #[derive(Debug)]
 pub struct Switching {
     pub pick: Pick,
-    pub label: String,
     pub plan: Option<Value>,
     running: bool,
 }
@@ -74,7 +77,8 @@ impl Switching {
     }
 }
 
-/// The text `claude plugin details` gave for a plugin.
+/// The text `claude plugin details` gave for a plugin, or for another AI's
+/// [view::plugin_details].
 #[derive(Debug)]
 pub struct Details {
     pub name: String,
@@ -106,14 +110,17 @@ pub struct Setup {
     managed: PathBuf,
     /// the token saver's mode as the choices say it: off, warn or deny
     pub saver: String,
-    /// what the last switch said, and whether it was a refusal
-    saver_said: Option<(String, bool)>,
+    /// why the token saver's last pick was refused
+    saver_said: Option<String>,
     /// the switch ticked, being planned, shown or run
     pub switching: Option<Switching>,
     /// plans asked for and not answered yet
     plans_out: u32,
-    /// what the last switch said, and whether it was a refusal
-    switch_said: Option<(String, bool)>,
+    /// why the last switch was refused
+    switch_said: Option<String>,
+    /// what the last Save said, for the status line once the view read again
+    /// has come
+    saved: Option<String>,
 }
 
 impl Setup {
@@ -139,6 +146,7 @@ impl Setup {
             switching: None,
             plans_out: 0,
             switch_said: None,
+            saved: None,
         }
     }
 
@@ -216,7 +224,7 @@ impl Setup {
                 }
                 let plan_id = s(plan, "planId").to_string();
                 w.running = true;
-                *status = "Switching...".into();
+                *status = "Saving...".into();
                 vec![Effect::Job(Job::SwitchRun {
                     pick: w.pick.clone(),
                     plan_id,
@@ -276,7 +284,7 @@ impl Setup {
                     };
                     self.said = None;
                     self.detailing = Some(name.clone());
-                    *status = "Reading the plugin's details...".into();
+                    *status = "Looking...".into();
                     let from = (!claude).then(|| (self.ai, PathBuf::from(key)));
                     vec![Effect::Job(Job::SetupDetails(name, from))]
                 } else if let Some(file) = id.strip_prefix("open:") {
@@ -342,7 +350,6 @@ impl Setup {
         self.plans_out += 1;
         self.switching = Some(Switching {
             pick: pick.clone(),
-            label: s(row, "name").to_string(),
             plan: None,
             running: false,
         });
@@ -384,6 +391,9 @@ impl Setup {
                     "view" if mine => {
                         self.shown = Some(line.clone());
                         self.error = None;
+                        if let Some(say) = self.saved.take() {
+                            *status = say;
+                        }
                     }
                     "view" => {}
                     // a refusal says no section: it is the page's only when the
@@ -412,7 +422,8 @@ impl Setup {
                 }
             }
             Tag::SetupOpen => match outcome {
-                "opened" => *status = "Opened in VS Code.".into(),
+                // VS Code comes up with it
+                "opened" => {}
                 // no `code` to take it: the shell's own open
                 "shell" => {
                     if let Some(f) = self.opening.take() {
@@ -430,7 +441,12 @@ impl Setup {
                 if let Some(m) = line.get("mode").and_then(Value::as_str) {
                     self.saver = mode_of(m).to_string();
                 }
-                self.saver_said = Some((saver::words(line), outcome != "saver"));
+                if outcome == "saver" {
+                    self.saver_said = None;
+                    *status = saver::reach(line).into();
+                } else {
+                    self.saver_said = Some(saver::words(line));
+                }
             }
             Tag::SwitchPlan => {
                 self.plans_out = self.plans_out.saturating_sub(1);
@@ -449,32 +465,26 @@ impl Setup {
                     w.plan = Some(line.clone());
                 } else {
                     self.switching = None;
-                    self.switch_said = Some((error, true));
+                    self.switch_said = Some(error);
                 }
             }
             Tag::SwitchRun => {
                 let Some(w) = self.switching.take() else {
                     return fx;
                 };
-                let state = if w.pick.on { "on" } else { "off" };
                 match outcome {
                     "switched" => {
-                        // what the page shows is not what is now
+                        // what the page shows is not what is now; the tick
+                        // says the state, the status line when chats have it
                         fx.extend(self.again());
-                        self.switch_said = Some((
-                            if line["changed"].as_bool() == Some(true) {
-                                format!("{} is switched {state}. {}", w.label, s(line, "say"))
-                            } else {
-                                s(line, "say").to_string()
-                            },
-                            false,
-                        ));
+                        *status = s(line, "say").to_string();
+                        self.saved = Some(status.clone());
                     }
                     "changed" => {
                         // what was shown is not what would be done: look again
                         self.plans_out += 1;
                         fx.push(Effect::Job(Job::SwitchPlan(w.pick.clone())));
-                        self.switch_said = Some((error, true));
+                        self.switch_said = Some(error);
                         self.switching = Some(Switching {
                             plan: None,
                             running: false,
@@ -483,7 +493,7 @@ impl Setup {
                     }
                     _ => {
                         fx.extend(self.again());
-                        self.switch_said = Some((error, true));
+                        self.switch_said = Some(error);
                     }
                 }
             }
@@ -496,43 +506,44 @@ impl Setup {
 
     pub fn rows(&self) -> Vec<Row> {
         if let Some(d) = &self.details {
-            return details_rows(d);
+            let mut r = details_rows(d);
+            r.extend(self.save_row());
+            return r;
         }
         let label = SECTIONS
             .iter()
             .find(|(i, _)| *i == self.section)
             .map_or("", |(_, l)| l);
-        let mut r = vec![
-            self.ai_row(),
-            self.show_row(),
-            self.project_row(),
-            self.saver_row(),
-        ];
-        if let Some((words, refused)) = &self.saver_said {
-            r.push(Row::text(words).tone(if *refused { Tone::Error } else { Tone::Ok }));
+        let mut r = vec![self.ai_row(), self.show_row(), self.project_row()];
+        if self.ai == Ai::Claude {
+            r.push(self.saver_row());
+            if let Some(why) = &self.saver_said {
+                r.push(Row::text(why).tone(Tone::Error));
+            }
         }
         r.push(Row::gap());
-        let mut head =
-            Row::head(label).with_act("su-again", "refresh", "Read again", self.out == 0);
-        let switches = match self.section {
-            "plugins" | "mcp" => true,
-            "hooks" => matches!(self.ai, Ai::Claude | Ai::Antigravity),
-            "skills" => self.ai != Ai::Claude,
-            _ => false,
-        };
-        if switches {
-            head = head.tip(if self.ai == Ai::Claude {
+        let mut tip = Vec::new();
+        if self.switches() {
+            tip.push(if self.ai == Ai::Claude {
                 SWITCH_LINE
             } else {
                 SWITCH_LINE_OTHERS
             });
         }
-        r.push(head);
-        if let Some(w) = &self.switching {
-            r.extend(switch_rows(w));
+        // what is not listed, once the list is there
+        let header = self.shown.iter().flat_map(|v| list(v, "header"));
+        tip.extend(header.filter_map(Value::as_str).filter(|h| aside(h)));
+        r.push(Row::head(label).tip(&tip.join("\n")).with_act(
+            "su-again",
+            "refresh",
+            "Read again",
+            self.out == 0,
+        ));
+        if let Some(plan) = self.switching.as_ref().and_then(|w| w.plan.as_ref()) {
+            r.extend(command_rows(plan));
         }
-        if let Some((words, refused)) = &self.switch_said {
-            r.push(Row::text(words).tone(if *refused { Tone::Error } else { Tone::Ok }));
+        if let Some(why) = &self.switch_said {
+            r.push(Row::text(why).tone(Tone::Error));
         }
         match (&self.shown, &self.error) {
             (_, Some(e)) => r.push(Row::text(e).tone(Tone::Error)),
@@ -542,7 +553,50 @@ impl Setup {
         if let Some(said) = &self.said {
             r.push(Row::text(said).tone(Tone::Error));
         }
+        r.extend(self.save_row());
         r
+    }
+
+    /// Whether the section shown has rows that can be switched.
+    fn switches(&self) -> bool {
+        match self.section {
+            "plugins" | "mcp" => true,
+            "hooks" => matches!(self.ai, Ai::Claude | Ai::Antigravity),
+            "skills" => self.ai != Ai::Claude,
+            _ => false,
+        }
+    }
+
+    /// The footer's Save, on once a tick's plan has come: its tooltip is what
+    /// that plan does. None for a section with nothing to switch.
+    fn save_row(&self) -> Option<Row> {
+        let w = self.switching.as_ref();
+        if !self.switches() && w.is_none() {
+            return None;
+        }
+        let plan = w.and_then(|w| w.plan.as_ref());
+        let running = w.is_some_and(|w| w.running);
+        let mut tip = vec!["Save".to_string()];
+        for i in plan.into_iter().flat_map(|p| list(p, "rows")) {
+            let (what, target) = (s(i, "what"), s(i, "target"));
+            tip.push(match s(i, "action") {
+                "run" => format!("runs: {what}"),
+                "write" => format!("writes {target}: {what}"),
+                "edit" => format!("edits {target}: {what}"),
+                "copy" => format!("copies {target} into {}", s(i, "to")),
+                _ => format!("nothing to do: {what}"),
+            });
+        }
+        tip.extend(plan.map(|p| s(p, "say").to_string()));
+        let ready = plan.is_some_and(|p| n(p, "writes") > 0) && !running;
+        let row = Row::writer("su-sw-run", "Save", ready)
+            .icon("save")
+            .tip(&tip.join("\n"))
+            .main();
+        Some(match w {
+            Some(_) => row.with_act("su-sw-cancel", "close", "Cancel", !running),
+            None => row,
+        })
     }
 
     fn ai_row(&self) -> Row {
@@ -593,14 +647,14 @@ impl Setup {
             };
             of(p, words)
         };
-        let mut choices = vec![of(
-            "",
-            match self.ai {
-                Ai::Claude => NO_PROJECT,
-                _ => NO_PROJECT_OTHERS,
+        let mut choices = vec![Choice {
+            tip: match self.ai {
+                Ai::Claude => NO_PROJECT_TIP,
+                _ => NO_PROJECT_TIP_OTHERS,
             }
             .to_string(),
-        )];
+            ..of("", NO_PROJECT.to_string())
+        }];
         choices.extend(self.projects.iter().map(|p| named(p)));
         if let Some(p) = on
             .as_deref()
@@ -642,38 +696,28 @@ fn dropdown(id: &str, label: &str, choices: Vec<Choice>) -> Row {
     }
 }
 
-/// The plan of a switch, as the page was shown it, and the button that runs it.
-fn switch_rows(w: &Switching) -> Vec<Row> {
-    let state = if w.pick.on { "on" } else { "off" };
-    let mut r = vec![
-        Row::gap(),
-        Row::head(&format!("Switch {} {state}", w.label)),
-    ];
-    let Some(plan) = &w.plan else {
-        r.push(Row::dim("Looking at what the switch would do..."));
-        return r;
-    };
-    for i in list(plan, "rows") {
-        let (what, target) = (s(i, "what"), s(i, "target"));
-        r.push(match s(i, "action") {
-            "run" => Row::text(&format!("runs: {what}")),
-            "write" => Row::text(&format!("writes {target}: {what}")),
-            "edit" => Row::text(&format!("edits {target}: {what}")),
-            "copy" => Row::text(&format!("copies {target} into {}", s(i, "to"))),
-            _ => Row::text(&format!("nothing to do: {what}")).tone(Tone::Dim),
-        });
-    }
-    r.push(Row::dim(s(plan, "say")));
-    let writes = n(plan, "writes");
-    r.push(
-        Row::writer("su-sw-run", "Save", writes > 0 && !w.running).with_act(
-            "su-sw-cancel",
-            "close",
-            "Cancel",
-            !w.running,
-        ),
-    );
-    r
+/// What of a switch's plan stays on the page: a command it runs, and why there
+/// is nothing to save. The rest is Save's tooltip.
+fn command_rows(plan: &Value) -> Vec<Row> {
+    list(plan, "rows")
+        .iter()
+        .filter_map(|i| match s(i, "action") {
+            "run" => Some(
+                Row::text(s(i, "what"))
+                    .icon("run")
+                    .icon_tip("Save runs this"),
+            ),
+            "write" | "edit" | "copy" => None,
+            _ => Some(Row::dim(&format!("Nothing to do: {}", s(i, "what")))),
+        })
+        .collect()
+}
+
+/// A line of the view's header that only says what is never listed: it is the
+/// heading's tooltip. Any other (a policy that silences hooks, an AI with no
+/// setup here) stays on the page.
+fn aside(line: &str) -> bool {
+    line.starts_with("No project is picked:") || line == view::NO_ADMIN
 }
 
 /// The mode a choices file's word means: anything but warn and deny is off.
@@ -685,19 +729,31 @@ fn mode_of(word: &str) -> &'static str {
     }
 }
 
-/// The way back, on view however long the text is, and a plugin's details,
-/// line by line.
+/// The way back, on view however long the text is, and a plugin's details: a
+/// counted part is a heading, and what one of its lines says after the name is
+/// that line's tooltip.
 fn details_rows(d: &Details) -> Vec<Row> {
     let mut r = vec![
         Row::button("su-back", "Back", true).icon("back"),
-        Row::head(&format!("Details: {}", d.name)),
+        Row::head(&d.name),
     ];
     for line in d.text.lines() {
-        if line.trim().is_empty() {
-            r.push(Row::gap());
+        let part = |l: &str| {
+            let n = l.strip_suffix(')').and_then(|l| l.rsplit_once(" ("));
+            n.is_some_and(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        };
+        r.push(if line.trim().is_empty() {
+            Row::gap()
+        } else if let Some(item) = line.strip_prefix("  ") {
+            match item.split_once(": ") {
+                Some((name, what)) => Row::text(name).tip(what),
+                None => Row::text(item),
+            }
+        } else if part(line) {
+            Row::head(line)
         } else {
-            r.push(Row::text(line));
-        }
+            Row::text(line)
+        });
     }
     r
 }
@@ -712,42 +768,69 @@ fn tone_of(state: &str) -> Tone {
     }
 }
 
+/// A plugin's detail with what the page shows already left out: the tick, or
+/// the word *off*, says whether it is enabled, and a version is a version.
+fn plugin_words(detail: &str, ticked: bool) -> String {
+    let words = detail.split("; ").filter_map(|w| match w {
+        "enabled" | "installed" => None,
+        "disabled" => (!ticked).then_some("off"),
+        _ => Some(w.strip_prefix("installed ").unwrap_or(w)),
+    });
+    words.collect::<Vec<_>>().join(", ")
+}
+
 /// A section's rows: what the view said of the whole (header), the files it
-/// could not read (notes), then each row with where it comes from. The box of
-/// the row being switched shows what was picked.
+/// could not read (notes), then each row, its tooltip saying where it comes
+/// from. The box of the row being switched shows what was picked.
 fn view_rows(v: &Value, switching: Option<&Switching>) -> Vec<Row> {
     let mut r = Vec::new();
-    for h in list(v, "header") {
-        r.push(Row::dim(h.as_str().unwrap_or("")));
+    for h in list(v, "header").iter().filter_map(Value::as_str) {
+        if !aside(h) {
+            r.push(Row::dim(h));
+        }
     }
     for n in list(v, "notes") {
         r.push(Row::text(n.as_str().unwrap_or("")).tone(Tone::Warn));
     }
     let rows = list(v, "rows");
     if rows.is_empty() {
-        r.push(Row::dim("Nothing here."));
+        r.push(Row::dim("None."));
         return r;
     }
     let section = s(v, "section");
     let claude = s(v, "ai") == Ai::Claude.id();
     for (at, i) in rows.iter().enumerate() {
         let (name, detail) = (s(i, "name"), s(i, "detail"));
-        let text = if detail.is_empty() {
-            name.to_string()
-        } else {
-            format!("{name}  -  {detail}")
-        };
+        let (from, note) = (s(i, "from"), s(i, "note"));
         let state = s(i, "state");
-        // a row in effect says nothing of it: that is what a row is unless it
-        // says otherwise
-        let mut words = vec![s(i, "scope")];
-        if state != "in effect" {
-            words.push(state);
+        let switch = i.get("switch");
+        // what tells one row from the next is on it; what describes it is in
+        // its tooltip, before where it comes from
+        let (mut text, mut words, mut tip) = (name.to_string(), Vec::new(), Vec::new());
+        match section {
+            "plugins" => words.push(plugin_words(detail, switch.is_some())),
+            "permissions" | "files" => words.push(detail.to_string()),
+            "skills" | "mcp" => tip.push(detail),
+            _ if !detail.is_empty() => text = format!("{name}  -  {detail}"),
+            _ => {}
+        }
+        // the user's own and in effect is what a row is unless it says
+        // otherwise, and a tick says off
+        let scope = s(i, "scope");
+        if scope != "user" {
+            words.push(scope.to_string());
+        }
+        if state != "in effect" && !(state == "off" && switch.is_some()) {
+            words.push(state.to_string());
         }
         words.retain(|w| !w.is_empty());
+        words.dedup();
+        tip.push(note);
+        tip.push(from);
+        tip.retain(|t| !t.is_empty());
         // a row that can be switched is a tick: on when it is, its place in the
         // view what the tick names
-        let mut row = match i.get("switch") {
+        let mut row = match switch {
             Some(sw) => Row {
                 write: true,
                 ..Row::tick(
@@ -759,8 +842,9 @@ fn view_rows(v: &Value, switching: Option<&Switching>) -> Vec<Row> {
                 )
             },
             None => Row::text(&text).tone(tone_of(state)),
-        };
-        let (from, note) = (s(i, "from"), s(i, "note"));
+        }
+        .tip(&tip.join("\n"))
+        .detail(&words.join(", "));
         // a plugin that is in effect has its details; a marketplace has none.
         // Another AI's are read from its folder, so one that is off has them too
         let key = match s(i, "folder") {
@@ -776,14 +860,7 @@ fn view_rows(v: &Value, switching: Option<&Switching>) -> Vec<Row> {
             let id = format!("su-open:{from}");
             row = row.with_act(&id, "open", "Open in VS Code", true);
         }
-        r.push(row.detail(&words.join(", ")));
-        match (from.is_empty(), note.is_empty()) {
-            (true, true) => {}
-            (false, true) => r.push(Row::dim(from)),
-            (true, false) => r.push(Row::dim(note)),
-            (false, false) => r.push(Row::dim(&format!("{from}  -  {note}"))),
-        }
+        r.push(row);
     }
-    r.push(Row::dim(&plural(rows.len(), "row", "rows")));
     r
 }

@@ -709,7 +709,10 @@ fn screen(s: &mut Scan, include: &[String]) {
                 }
             }
             Kind::Toml => {
-                let t = secrets::redact_toml(body, &mut whats);
+                let own = (item.name == carry::CODEX_CONFIG)
+                    .then(|| carry::untrusted(body, &mut whats))
+                    .flatten();
+                let t = secrets::redact_toml(own.as_deref().unwrap_or(body), &mut whats);
                 if t != body {
                     now = t;
                     changed = Some(now.clone().into_bytes());
@@ -2537,13 +2540,13 @@ mod tests {
     }
 
     #[test]
-    fn export_strips_codex_toml_env_and_bearer_token() {
+    fn export_strips_codex_toml_env_bearer_token_and_trust() {
         let m = run_over(
             "codextoml",
             &files_of(&[
                 (
                     ".codex/config.toml",
-                    "model = \"o3\"\n# a comment\n[mcp_servers.x]\ncommand = \"npx\"\nbearer_token = \"abc\"\n[mcp_servers.x.env]\nAPI_KEY = \"k\"\nPLAIN = \"1\"\n",
+                    "model = \"o3\"\n# a comment\n[mcp_servers.x]\ncommand = \"npx\"\nbearer_token = \"abc\"\n[mcp_servers.x.env]\nAPI_KEY = \"k\"\nPLAIN = \"1\"\n[projects.'c:\\w']\ntrust_level = \"trusted\"\n",
                 ),
                 EXT_EMPTY,
             ]),
@@ -2558,7 +2561,8 @@ mod tests {
                 && t.contains("command = \"npx\"")
         );
         assert!(!t.contains("\"abc\"") && !t.contains("\"k\""), "{t}");
-        assert_eq!(stripped.len(), 2);
+        assert!(!t.contains("trust"), "{t}");
+        assert_eq!(stripped.len(), 3);
     }
 
     #[test]

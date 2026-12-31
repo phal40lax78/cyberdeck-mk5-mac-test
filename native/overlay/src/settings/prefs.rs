@@ -10,7 +10,7 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -34,14 +34,12 @@ use crate::skin;
 use crate::sound::Slot;
 use crate::trayicon::{self, Art};
 
-const DOWN: &str =
-    "The overlay is not running - changes are saved to config.json and take effect when it starts.";
+const DOWN: &str = "The overlay is not running: changes take effect when it starts.";
 const NOT_TAKEN: &str = "Not taken - the overlay did not answer in 10 s.";
 const OTHER: &str = "The overlay running is another version. Restart it.";
 const NO_PACK: &str = "Start the overlay to wear a pack";
 const NO_DEMO: &str = "Windows only";
-const VS_UNSENT: &str =
-    "VS Code has not sent its colours yet. In VS Code, run Developer: Reload Window.";
+const VS_UNSENT: &str = "No colours from VS Code yet: run Developer: Reload Window there.";
 
 /// A row's name in its choices' ids (`theme:light`), and its key.
 const ROWS: [(&str, Key); 12] = [
@@ -622,11 +620,20 @@ pub(crate) fn read_cfg(data: &Path) -> Value {
         .map_or(Value::Null, |c| config_value(&c))
 }
 
+fn read_state(data: &Path) -> Value {
+    chatq_core::config::read_config(&data.join("overlay-state.json"), Flavour::Desktop)
+}
+
+/// The folder of the pack on show (app::pack_on_show), as it is now.
+pub(crate) fn pack_on_show(data: &Path) -> Option<PathBuf> {
+    crate::app::pack_on_show(data, &read_state(data))
+}
+
 /// config.json, the worn pack, data/skins/ and the overlay, as they are now.
 pub(crate) fn read(data: &Path) -> Seen {
     let cfg = read_cfg(data);
     let packs = skin::scan(data);
-    let state = chatq_core::config::read_config(&data.join("overlay-state.json"), Flavour::Desktop);
+    let state = read_state(data);
     Seen {
         overlay: overlay_state(data),
         cfg,

@@ -101,6 +101,44 @@ def complete(o):
         tone(o, 0.05 + i * 0.075, 0.45, f * 1.006, f * 1.006, 0.35, 4)
 
 
+def quest_new(o):
+    # a riser, then a fifth that opens: something begins
+    noise(o, 0, 0.16, 600, 6000, 0.5, 2, seed=11)
+    tone(o, 0, 0.18, 293.7, 587.3, 0.7, 2, fm=0.6)
+    for start, f in ((0.14, 587.3), (0.24, 880.0)):
+        tone(o, start, 0.36, f, f, 0.8, 4, fm=1.1)
+        tone(o, start, 0.36, f * 1.006, f * 1.006, 0.35, 4)
+
+
+def quest_failed(o):
+    # a buzz, then two steps down that sag at their ends
+    noise(o, 0, 0.09, 300, 3500, 0.7, 4, seed=13)
+    tone(o, 0, 0.12, 155.6, 147, 0.9, 3, fm=2.5, ratio=1.41)
+    for start, f in ((0.12, 440.0), (0.28, 311.1)):
+        tone(o, start, 0.36, f, f * 0.94, 0.8, 4, fm=1.3)
+        tone(o, start, 0.36, f / 2, f * 0.47, 0.5, 3)
+
+
+def flatlined(o):
+    # one heartbeat, then the line that does not stop
+    noise(o, 0, 0.14, 60, 900, 0.9, 5, seed=15)
+    tone(o, 0, 0.3, 98, 49, 1.0, 4, fm=0.8)
+    tone(o, 0.17, 0.77, 987.8, 987.8, 0.55, 0.8)
+    tone(o, 0.17, 0.77, 990.8, 990.8, 0.25, 0.8)
+
+
+def created(o):
+    noise(o, 0, 0.02, 2500, 10000, 0.5, seed=17)
+    for start, f in ((0, 784.0), (0.05, 1174.7)):
+        tone(o, start, 0.1, f, f, 0.8, 5, fm=0.8)
+
+
+def deleted(o):
+    # crumbles away: static over a fall
+    noise(o, 0, 0.2, 500, 8000, 0.8, 4, seed=19)
+    tone(o, 0, 0.21, 880, 165, 0.8, 3, fm=1.4, ratio=1.41)
+
+
 # the slot's file name, its seconds and what fills them
 SOUNDS = {
     "card-open": (0.09, card_open),
@@ -111,6 +149,11 @@ SOUNDS = {
     "sent": (0.31, sent),
     "reset": (0.44, reset),
     "complete": (0.7, complete),
+    "quest-new": (0.61, quest_new),
+    "quest-failed": (0.65, quest_failed),
+    "flatlined": (0.95, flatlined),
+    "created": (0.16, created),
+    "deleted": (0.22, deleted),
 }
 
 

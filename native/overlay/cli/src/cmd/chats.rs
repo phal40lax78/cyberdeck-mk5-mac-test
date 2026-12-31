@@ -13,8 +13,9 @@ use chatq_overlay_collect::paths;
 use chatq_overlay_collect::remove::putaway::{self, Archived};
 use chatq_overlay_collect::remove::shell::{self, Done};
 use chatq_overlay_collect::remove::store::{self, Reload};
-use chatq_overlay_collect::remove::take::{self, Ai, Chat, Places};
+use chatq_overlay_collect::remove::take::{self, Ai, Chat};
 use chatq_overlay_collect::remove::{RemoveEnv, RemoveSeams};
+use chatq_overlay_collect::types::Env;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -25,7 +26,6 @@ use std::time::{Duration, SystemTime};
 struct World {
     env: RemoveEnv,
     seams: RemoveSeams,
-    places: Places,
     homes: index::Homes,
     data: PathBuf,
     fl: Flavour,
@@ -39,27 +39,22 @@ fn world(r: &Request) -> World {
     } else {
         PathBuf::from(&r.claude)
     };
-    let mut env = RemoveEnv::new(&data, claude.clone(), fl, Zone::Local);
-    env.env.codex_home = paths::codex_home();
-    env.env.copilot_home = paths::copilot_home();
-    env.env.user_home = paths::user_home();
-    let agy_env = chatq_core::clifind::Env::process(&env.env.user_home, &claude);
-    let mut places = Places {
-        gemini: paths::gemini_home(),
-        code_user: paths::code_user(),
-        agy: chatq_core::clifind::exe_pick("antigravity", &agy_env).map(|p| p.path.into()),
+    let machine = Env {
+        claude_home: claude.clone(),
+        ..Env::real(fl)
     };
+    let mut env = RemoveEnv::new(&data, claude.clone(), fl, Zone::Local).beside(&machine);
     let homes = index::Homes {
         claude,
         codex: env.env.codex_home.clone(),
-        gemini: places.gemini.clone(),
+        gemini: env.places.gemini.clone(),
         copilot: env.env.copilot_home.clone(),
-        code_user: places.code_user.clone(),
+        code_user: env.places.code_user.clone(),
     };
     let mut seams = RemoveSeams::real();
     // under the test root alone: a folder there stands for the bin, the
-    // processes are those its procs.json lists, and no agy of this machine
-    // is started
+    // processes are those its procs.json lists, and no agy or
+    // codex of this machine is started
     if let Some(root) = std::env::var_os(TEST_ROOT).filter(|v| !v.is_empty()) {
         let bin = PathBuf::from(&root).join("bin");
         let listed = PathBuf::from(&root).join("procs.json");
@@ -82,12 +77,12 @@ fn world(r: &Request) -> World {
             let text = std::fs::read(&listed).unwrap_or_default();
             Some(serde_json::from_slice(&text).unwrap_or_default())
         });
-        places.agy = std::env::var_os("CHATQ_ANTIGRAVITY").map(PathBuf::from);
+        env.places.agy = std::env::var_os("CHATQ_ANTIGRAVITY").map(PathBuf::from);
+        env.places.codex = None;
     }
     World {
         env,
         seams,
-        places,
         homes,
         data,
         fl,
@@ -458,7 +453,6 @@ impl Took {
 fn take_all(w: &World, r: &Request, chosen: &[Row], archive: bool, ghosts: bool) -> Took {
     catch_ctrl_c();
     let mut took = Took::default();
-    let exe = archive.then(|| codex_exe(w)).flatten();
     let verb = if archive { "archived" } else { "deleted " };
     for x in chosen {
         if stopped() {
@@ -481,46 +475,14 @@ fn take_all(w: &World, r: &Request, chosen: &[Row], archive: bool, ghosts: bool)
             continue;
         }
         let drop = r.flag("DropJobs");
-        let done = if !archive {
-            shell::delete(&w.env, &w.seams, &w.places, &x.chat(), drop, true)
+        let done = if archive {
+            shell::archive(&w.env, &w.seams, &x.chat(), &x.group, drop)
         } else {
-            match x.ai {
-                Ai::Claude => shell::archive_claude(&w.env, &w.seams, &x.chat(), drop),
-                Ai::Codex => putaway::archive_codex(
-                    &w.env,
-                    &w.seams,
-                    exe.as_deref(),
-                    &x.chat(),
-                    &x.group,
-                    drop,
-                ),
-                _ => {
-                    let why = match x.ai {
-                        Ai::Copilot => {
-                            "VS Code archives Copilot chats itself - from the chat list there"
-                        }
-                        Ai::Gemini => "Gemini CLI chats are not archived yet - chatrm deletes one",
-                        Ai::Antigravity => {
-                            "Antigravity chats are not archived - chatrm deletes one, through agy"
-                        }
-                        _ => {
-                            "Copilot CLI chats are not archived - delete it in Copilot CLI with /session delete"
-                        }
-                    };
-                    say_kept(&x.title, why);
-                    took.failed = true;
-                    continue;
-                }
-            }
+            shell::delete(&w.env, &w.seams, &x.chat(), drop, true)
         };
         took.add(x, done, verb);
     }
     took
-}
-
-fn codex_exe(w: &World) -> Option<PathBuf> {
-    let env = chatq_core::clifind::Env::process(&w.env.env.user_home, &w.homes.claude);
-    chatq_core::clifind::exe_pick("codex", &env).map(|p| p.path.into())
 }
 
 /// Whether the chats are idle for this folder's project; under
@@ -683,9 +645,7 @@ fn taking(r: &Request, archive: bool) -> i32 {
                 .any(|p| !p.as_str().is_some_and(|p| ieq(p, "claude")))
         });
     if older.is_some() && named {
-        out::error(
-            "  -OlderThan archives Claude chats only: Codex and Copilot keep their own, Gemini CLI and Antigravity chats are not archived",
-        );
+        out::error("  -OlderThan archives Claude chats only: no other AI deletes its idle ones");
         return 1;
     }
     if r.flag("WhatIf") && older.is_none() {
@@ -901,7 +861,7 @@ pub fn forget(r: &Request) -> i32 {
     };
     let w = world(r);
     // the delete by id has asked the windows before it calls
-    let done = shell::delete(&w.env, &w.seams, &w.places, &chat, false, false);
+    let done = shell::delete(&w.env, &w.seams, &chat, false, false);
     i32::from(!said(r.text("Title"), &done, "deleted "))
 }
 
@@ -976,32 +936,27 @@ pub fn restore(r: &Request) -> i32 {
             ));
             1
         }
-        [one] => {
-            let exe = codex_exe(&w);
-            match putaway::restore(&w.env, &w.seams, exe.as_deref(), one) {
-                Ok(note) => {
-                    if let Some(n) = note {
-                        out::error(&format!("  {n}"));
-                    }
-                    let ai = if ieq(&one.provider, "codex") {
-                        Ai::Codex
-                    } else {
-                        Ai::Claude
-                    };
-                    load(&w, &[ai]);
-                    out::say(&format!("  restored {}", one.title), Colour::Green);
+        [one] => match putaway::restore(&w.env, &w.seams, one) {
+            Ok(note) => {
+                if let Some(n) = note {
+                    out::error(&format!("  {n}"));
+                }
+                let ai = Ai::parse(&one.provider).unwrap_or(Ai::Claude);
+                load(&w, &[ai]);
+                out::say(&format!("  restored {}", one.title), Colour::Green);
+                if matches!(ai, Ai::Claude | Ai::Codex) {
                     out::say(
                         "  reload the VS Code window to see it in the chat list",
                         Colour::DarkGray,
                     );
-                    0
                 }
-                Err(why) => {
-                    say_kept(&one.title, &why);
-                    1
-                }
+                0
             }
-        }
+            Err(why) => {
+                say_kept(&one.title, &why);
+                1
+            }
+        },
         many => {
             out::error(&format!(
                 "  '{t}' matches {} archived chats - type more of the title, or its id:",
@@ -1177,6 +1132,8 @@ mod tests {
         env.env.user_home = dir.clone();
         env.close_wait = Duration::from_millis(50);
         env.close_poll = Duration::from_millis(10);
+        env.places.gemini = dir.join("gemini");
+        env.places.code_user = dir.join("code");
         let mut seams = RemoveSeams::real();
         let bin = dir.join("bin");
         seams.bin = Arc::new(move |p: &Path, _: &[&Path]| {
@@ -1188,11 +1145,6 @@ mod tests {
         let w = World {
             env,
             seams,
-            places: Places {
-                gemini: dir.join("gemini"),
-                code_user: dir.join("code"),
-                agy: None,
-            },
             homes: index::Homes {
                 claude: dir.join("claude"),
                 codex: dir.join("codex"),

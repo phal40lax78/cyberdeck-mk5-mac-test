@@ -57,8 +57,8 @@ use crate::model::{self, Rect, eq, s};
 use crate::scene::{self, Prim};
 use crate::sound::Slot;
 use crate::{
-    bars, brief, card, clock, controls, events, fade, flatlined, look, panel, skin, snapshot, ui,
-    visor, win32,
+    bars, card, clock, controls, events, fade, flatlined, look, panel, skin, snapshot, ui, visor,
+    win32,
 };
 
 /// What the box says now.
@@ -69,10 +69,6 @@ pub(super) struct Content {
     pub(super) label: String,
     pub(super) status: bool,
     pub(super) text: String,
-    /// the mark that says part of `text`, and the words left beside it
-    /// (brief::said_mark): drawn in their place, `text` kept whole for what
-    /// reads it
-    pub(super) mark: Option<(&'static str, String)>,
     /// a turn follows this one: the replies wait for the last
     pub(super) more: bool,
     pub(super) warn: bool,
@@ -547,7 +543,8 @@ impl App {
     }
 
     /// An EXP line's reset come: its badge plays the level-up, and the log
-    /// says so, in either view.
+    /// says so, in either view. A level with no reset, of a provider with no
+    /// 5h window, is no news: only its badge plays.
     pub(super) fn levels_step(&mut self, now_ms: i64) {
         let now = bars::levels(&self.gauge_fx.levels, &self.snap, now_ms);
         let was = std::mem::replace(&mut self.gauge_fx.levels, now);
@@ -556,9 +553,12 @@ impl App {
         }
         for u in model::active_usage(&self.snap) {
             let p = model::s(u, "provider").trim().to_lowercase();
-            let up = self.gauge_fx.levels.get(&p).is_some_and(|l| l.at == now_ms);
-            if up && was.get(&p).is_some_and(|l| l.at != now_ms) {
-                self.log.window(&p, crate::card::counts_five(u), now_ms);
+            let five = crate::card::counts_five(u);
+            let (Some(l), Some(o)) = (self.gauge_fx.levels.get(&p), was.get(&p)) else {
+                continue;
+            };
+            if l.at == now_ms && o.at != now_ms && (five || l.to != o.to) {
+                self.log.window(&p, five, now_ms);
             }
         }
     }
@@ -1155,13 +1155,11 @@ impl App {
         // character says everything, nothing is a STATUS line
         let voice = self.anim.skin().voice().to_string();
         if let Some(x) = self.said.as_ref().filter(|x| x.said.kind != "line") {
-            let text = x.said.text.clone();
-            let mark = brief::said_mark(&x.said.kind, &x.said.tone, &text);
             return Some(Content {
                 key: format!("said:{}", x.id),
                 label: voice,
-                text,
-                mark,
+                // whole: the character speaks, a mark is for the strip (notes.rs)
+                text: x.said.text.clone(),
                 warn: eq(&x.said.tone, "error"),
                 ..Content::default()
             });
@@ -1435,11 +1433,7 @@ impl App {
             face: self.face,
             label: content.label.clone(),
             status: content.status,
-            text: content
-                .mark
-                .as_ref()
-                .map_or_else(|| content.text.clone(), |(_, words)| words.clone()),
-            mark: content.mark.as_ref().map(|(name, _)| *name),
+            text: content.text.clone(),
             warn: content.warn,
             picker: waits.then_some(&picker),
             // the ask's timer while its choice waits: gone with a pick
@@ -1884,13 +1878,12 @@ mod tests {
         assert!(!a.visible[ASIDE]);
     }
 
-    /// A snooze, an archive and a delete reach the box as a mark and what is
-    /// left, their words whole in `text`; one not done, and a skin's line,
-    /// as words alone.
+    /// A snooze, an archive and a delete, done or not, are said whole: the
+    /// character speaks, the marks are the strip's (brief::said_mark).
     #[test]
-    fn a_said_reaches_the_box_as_its_mark() {
+    fn a_said_reaches_the_box_in_whole_words() {
         let mut a = super::super::test_app("say-mark");
-        let mut content = |kind: &str, tone: &str, text: &str| {
+        let mut said = |kind: &str, tone: &str, text: &str| {
             a.said = Some(super::super::SaidSlot {
                 id: "x".into(),
                 said: panel::Said {
@@ -1902,22 +1895,12 @@ mod tests {
                 },
                 until: std::time::Instant::now() + Duration::from_secs(60),
             });
-            let c = a.say_content(ui::epoch_ms()).unwrap();
-            assert_eq!(c.text, text);
-            c.mark
+            assert_eq!(a.say_content(ui::epoch_ms()).unwrap().text, text);
         };
-        let some = |mark, words: &str| Some((mark, words.to_string()));
-        assert_eq!(
-            content("snooze", "dim", "snoozed 'T' until 14:05"),
-            some("hold", "T \u{b7} 14:05")
-        );
-        assert_eq!(
-            content("archive", "dim", "Archived \"T\"."),
-            some("box", "T")
-        );
-        assert_eq!(content("delete", "dim", "Deleted \"T\"."), some("bin", "T"));
-        assert_eq!(content("delete", "warn", "Deleted \"T\"."), None);
-        assert_eq!(content("delete", "warn", "\"T\" is at work."), None);
+        said("snooze", "dim", "snoozed 'T' until 14:05");
+        said("archive", "dim", "Archived \"T\".");
+        said("delete", "dim", "Deleted \"T\".");
+        said("delete", "warn", "\"T\" is at work.");
     }
 
     const SCENE_SAY: &str = r#"say {"name":"Ada","text":"Ready when you are.","replies":[{"id":"go","label":"Go","primary":true},{"id":"wait","label":"Wait"}]}"#;

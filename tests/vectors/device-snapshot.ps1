@@ -191,7 +191,12 @@ function Test-NvDeviceSnapOpenable($Row) {
     if ((Get-NvDeviceSnapText (Get-NvDeviceSnapProp $Row 'cwd')) -eq '') { return $false }
     $provider = Get-NvDeviceSnapText (Get-NvDeviceSnapProp $Row 'provider')
     if ($provider -eq 'claude') { return $true }
-    return ($provider -in 'codex', 'antigravity' -and (Get-NvDeviceSnapText (Get-NvDeviceSnapProp $Row 'watchJob')) -ne '')
+    if ($provider -notin 'codex', 'antigravity', 'copilotcli') { return $false }
+    # a chat that is not open goes on in a console, Windows' alone: no case
+    # here has one with a folder (snap.rs tests it)
+    if ((Get-NvDeviceSnapText (Get-NvDeviceSnapProp $Row 'kind')) -ne 'session') { throw 'a closed chat of another AI, with a folder' }
+    return ((Get-NvDeviceSnapText (Get-NvDeviceSnapProp $Row 'watchJob')) -ne '' -or
+        (Get-NvDeviceSnapText (Get-NvDeviceSnapProp $Row 'where')) -eq 'vscode')
 }
 
 function Test-NvDeviceSnapDeletable($Row) {
@@ -220,8 +225,10 @@ function Get-NvDeviceSnapActs($Row) {
     if ($kind -ne 'job' -and (Get-NvDeviceSnapText (Get-NvDeviceSnapProp $Row 'sessionId')) -ne '') { $acts.Add('snooze') }
     if (Test-NvDeviceSnapOpenable $Row) { $acts.Add('open') }
     $deletable = Test-NvDeviceSnapDeletable $Row
-    if ($deletable -and $kind -ne 'job' -and
-        (Get-NvDeviceSnapText (Get-NvDeviceSnapProp $Row 'provider')) -eq 'claude' -and
+    $provider = Get-NvDeviceSnapText (Get-NvDeviceSnapProp $Row 'provider')
+    # Codex archives an idle chat it has open
+    $idle = $kind -eq 'session' -and $provider -eq 'codex' -and $status -notin 'busy', 'waiting'
+    if (($deletable -or $idle) -and $kind -ne 'job' -and $provider -ne '' -and
         (Get-NvDeviceSnapText (Get-NvDeviceSnapProp $Row 'sessionId')) -ne '') { $acts.Add('archive') }
     if ($deletable) { $acts.Add('delete') }
     return , $acts.ToArray()
@@ -647,6 +654,10 @@ Register-NvVector -Name 'device-snapshot' -About 'The desk device''s snap (docs/
         (& $may 's:codexjob' ([ordered]@{ provider = 'codex'; watchJob = 'job-7' }))
         (& $may 's:agy' ([ordered]@{ provider = 'antigravity' }))
         (& $may 's:agyjob' ([ordered]@{ provider = 'antigravity'; watchJob = 'job-8' }))
+        (& $may 's:codexvs' ([ordered]@{ provider = 'codex'; where = 'vscode' }))
+        (& $may 's:codexbusy' ([ordered]@{ provider = 'codex'; where = 'vscode'; status = 'busy' }))
+        (& $may 's:agyvs' ([ordered]@{ provider = 'antigravity'; where = 'vscode' }))
+        (& $may 's:copvs' ([ordered]@{ provider = 'copilotcli'; where = 'vscode' }))
         (& $may 's:noprov' ([ordered]@{ provider = '' }))
         (& $may 's:busy' ([ordered]@{ status = 'busy' }))
     )
@@ -663,7 +674,7 @@ Register-NvVector -Name 'device-snapshot' -About 'The desk device''s snap (docs/
         (& $may 'c:noid' ([ordered]@{ kind = 'cutoff'; status = 'cutoff'; sessionId = '' }))
         (& $may 'j:claude' ([ordered]@{ kind = 'job'; status = 'running' }))
         (& $may 'j:queued' ([ordered]@{ kind = 'job'; status = 'queued'; sessionId = '' }))
-        (& $may 'j:codex' ([ordered]@{ kind = 'job'; provider = 'codex'; status = 'needs-input' }))
+        (& $may 'j:codex' ([ordered]@{ kind = 'job'; provider = 'codex'; status = 'needs-input'; cwd = '' }))
     )
     [ordered]@{ name = 'acts: archive and delete'; input = [ordered]@{ op = 'build'; file = (New-NvDeviceSnapFileIn $gone2 (New-NvDeviceSnapHeaderIn ([ordered]@{})) (New-NvDeviceSnapCountsIn ([ordered]@{}))) } }
 

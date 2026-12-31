@@ -1,12 +1,12 @@
-//! What chatarchive does to a Codex thread, and what chatrestore brings back
-//! of either AI's. A Claude chat's way in is [super::shell::archive_claude];
-//! history entries stay while a chat is archived, so a restore has none to
-//! put back.
+//! What an archive does to a chat of any AI but Claude, and what chatrestore
+//! brings back of every one's. A Claude chat's way in is
+//! [super::shell::archive_claude]; history entries, and an AI's own list of
+//! its chats, stay while one is archived, so a restore has none to put back.
 
 use super::chatact::Jobs;
 use super::shell::{Done, kept, thread_of};
 use super::store::there;
-use super::take::{self, Chat, Taken};
+use super::take::{self, Ai, Chat, Taken};
 use super::{Cx, Gate, RemoveEnv, RemoveSeams, archive, job_paths, leftovers};
 use chatq_core::json::{get, ieq};
 use chatq_core::sidebarrun::{Kind, Record};
@@ -106,7 +106,6 @@ fn codex_home_of(path: &Path) -> Option<&Path> {
 pub fn archive_codex(
     env: &RemoveEnv,
     seams: &RemoveSeams,
-    exe: Option<&Path>,
     chat: &Chat,
     group: &str,
     drop_queued: bool,
@@ -115,7 +114,7 @@ pub fn archive_codex(
     if let Some(why) = codex_busy(chat.path, SystemTime::from((seams.now)())) {
         return kept(format!("{t}: {why}."));
     }
-    let Some(exe) = exe else {
+    let Some(exe) = env.places.codex.as_deref() else {
         return kept(format!(
             "{t} is kept: no codex CLI found - only codex archive can archive a Codex thread."
         ));
@@ -152,6 +151,87 @@ pub fn archive_codex(
     }
     jobs.commit();
     super::store::drop_index_row(&env.index_path, chat.path);
+    Done {
+        taken: Taken {
+            gone: true,
+            ..Taken::default()
+        },
+        ..Done::default()
+    }
+}
+
+/// A Gemini CLI, Antigravity or Copilot CLI chat put away under data/archive
+/// ([archive::save_files]), all of it or nothing: these have no archive of
+/// their own.
+pub fn archive_files(
+    env: &RemoveEnv,
+    seams: &RemoveSeams,
+    chat: &Chat,
+    group: &str,
+    drop_queued: bool,
+) -> Done {
+    let t = format!("\"{}\"", chat.title);
+    let Some(paths) = job_paths(env) else {
+        return kept(format!("{t} is kept - the queue cannot be read."));
+    };
+    // given back as `jobs` is dropped, where the chat stays
+    let jobs = Jobs::new(env, seams, paths, chat.id, true).dropping(drop_queued);
+    if let Some(say) = jobs.refuse(chat.path, chat.id, &t) {
+        return kept(say);
+    }
+    let mut cx = Cx {
+        env,
+        seams,
+        procs: None,
+    };
+    // looked at last, as a job may have been waited for
+    let bundle = match take::bundle(&mut cx, chat, &t) {
+        Ok(b) => b,
+        Err(why) => return kept(why),
+    };
+    let no_bin = || super::no_bin(&t).replace("nothing deleted", "nothing archived");
+    if !bundle
+        .files
+        .iter()
+        .all(|f| !archive::crosses(&cx, f) || (seams.takes)(f))
+    {
+        return kept(no_bin());
+    }
+    // a resumed Gemini session has a file for each start, all of one id
+    let stem = chat.path.file_stem().unwrap_or_default().to_string_lossy();
+    let key = if chat.ai == Ai::Gemini {
+        &stem
+    } else {
+        chat.id
+    };
+    if !leftovers::id_shaped(key) || !leftovers::id_shaped(chat.id) {
+        return kept(format!("{t} names no id to archive it by - kept."));
+    }
+    let put = archive::Put {
+        provider: chat.ai.name(),
+        key,
+        id: chat.id,
+        title: chat.title,
+        group,
+        home: &bundle.root,
+        transcript: chat.path,
+        files: bundle.files,
+        whole: true,
+    };
+    let why = match archive::save_files(&cx, put) {
+        archive::Saved::Yes => None,
+        archive::Saved::No => Some(format!(
+            "{t} could not be archived - another process holds it, or it is archived already."
+        )),
+        archive::Saved::NoBin => Some(no_bin()),
+        archive::Saved::Part => Some(format!(
+            "{t} is archived in part: a file of it is held open, and the rest would not go back. chatrestore brings it back."
+        )),
+    };
+    if let Some(why) = why {
+        return kept(why);
+    }
+    jobs.commit();
     Done {
         taken: Taken {
             gone: true,
@@ -285,16 +365,31 @@ pub fn archived(env: &RemoveEnv, names: &dyn Fn(&str) -> Option<String>) -> Vec<
     out
 }
 
+/// The folders an archived chat of `provider` may go back under; None for one
+/// this version has no archive of.
+fn homes_of(env: &RemoveEnv, provider: &str) -> Option<Vec<PathBuf>> {
+    let gemini = &env.places.gemini;
+    match Ai::parse(provider)? {
+        Ai::Claude => Some(vec![env.env.claude_home.clone()]),
+        Ai::Gemini => Some(vec![gemini.join("tmp")]),
+        Ai::Antigravity => Some(vec![
+            gemini.join("antigravity-cli"),
+            gemini.join("antigravity"),
+        ]),
+        Ai::CopilotCli => Some(vec![env.env.copilot_home.join("session-state")]),
+        Ai::Codex | Ai::Copilot => None,
+    }
+}
+
 /// What a restore came to: Err why the chat stays in the archive, Ok what
 /// to add about files that stayed there.
 pub fn restore(
     env: &RemoveEnv,
     seams: &RemoveSeams,
-    exe: Option<&Path>,
     row: &Archived,
 ) -> Result<Option<String>, String> {
     if ieq(&row.provider, "codex") {
-        let Some(exe) = exe else {
+        let Some(exe) = env.places.codex.as_deref() else {
             return Err("no codex CLI found - codex unarchive is the only way back".into());
         };
         codex_run(exe, &row.home, "unarchive", &row.id)?;
@@ -325,16 +420,23 @@ pub fn restore(
         .find(|it| get(Some(it), "transcript").and_then(Value::as_bool) == Some(true))
         .ok_or_else(none)?;
     let (to, src) = from(main).zip(stored(main)).ok_or_else(none)?;
-    // only ever back under the Claude home
-    let home = env.env.claude_home.clone();
+    // only ever back under the AI's own home
+    let homes = homes_of(env, &row.provider).ok_or_else(|| {
+        format!(
+            "\"{}\" is a chat of an AI this version does not restore - kept in the archive.",
+            row.title
+        )
+    })?;
     let outside = row
         .items
         .iter()
         .filter_map(from)
-        .any(|p| !super::guard::inside(&p, &home));
+        .any(|p| !homes.iter().any(|h| super::guard::inside(&p, h)));
+    let claude = ieq(&row.provider, "claude");
     if outside {
+        let ai = if claude { "Claude" } else { &row.provider };
         return Err(format!(
-            "\"{}\" was archived from another Claude folder than this one - kept in the archive.",
+            "\"{}\" was archived from another {ai} folder than this one - kept in the archive.",
             row.title
         ));
     }
@@ -343,13 +445,25 @@ pub fn restore(
         seams,
         procs: None,
     };
+    // what goes together comes back together, or not at all
+    let taken = row
+        .items
+        .iter()
+        .filter_map(|it| from(it).zip(stored(it)))
+        .find(|(to, src)| there(src) && there(to) && !archive::held(src, to));
+    if let Some((to, _)) = taken.filter(|_| !claude) {
+        return Err(format!(
+            "a chat is at {} now - move it away first. Kept in the archive.",
+            to.display()
+        ));
+    }
     if there(&src) && there(&to) && !archive::held(&src, &to) {
         // the window's stub, written back after the archive, may go; a chat
         // written since may not
         let len =
             std::fs::metadata(&to).map_or(i64::MAX, |m| i64::try_from(m.len()).unwrap_or(i64::MAX));
         if crate::index::claude_is_stub(&to, len, env.env.fl) && (cx.seams.takes)(&to) {
-            let _ = (cx.seams.bin)(&to, &[&home]);
+            let _ = (cx.seams.bin)(&to, &[&env.env.claude_home]);
         }
         if there(&to) {
             return Err(format!(

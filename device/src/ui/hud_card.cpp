@@ -97,10 +97,8 @@ uint16_t g_titleAt[2];
 int g_titleN = 0;
 uint32_t g_titleOf = 0, g_titleFrom = 0;  // the title that is typed, and since when
 int g_titleChars = 0, g_titleOut = 0;     // its characters, and those drawn
-#if CHATQ_DEV
 bool g_demo = false;
 void demoTalk(int pages);
-#endif
 
 struct Button {
   Key key;
@@ -437,9 +435,7 @@ void older() {
     g_pages++;
     char n[8];
     snprintf(n, sizeof(n), "%d", g_pages);
-#if CHATQ_DEV
     if (!g_demo)
-#endif
       cqlink::tcp::act("card", g_key, n);
   }
   layAgain();
@@ -511,9 +507,7 @@ void keyMoved(Key k, float x, float y) {
   static bool out = false;
   if (k != g_pressed || keyOut(k) == out) return;
   out = !out;
-#if CHATQ_DEV
   trace::note("key %d %s at %lu ms", static_cast<int>(k), out ? "out" : "back", static_cast<unsigned long>(g.ms));
-#endif
   glass::dirty(glass::Over, pen::area(x - 44, y - 44, 88, 70));
 }
 
@@ -556,7 +550,6 @@ bool cardTick() {
   const cqlink::Row& r = snap().rows[g_row];
 
   const uint32_t before = g_seq;
-#if CHATQ_DEV
   if (g_demo) {
     if (!g_have) came();
     if (g_old == Old::Loading && g.ms - g_oldAt > 800) {
@@ -564,7 +557,6 @@ bool cardTick() {
       came();
     }
   } else
-#endif
   if (g_asked && cqlink::tcp::card(*g_card, g_seq) && (g_seq != before || !g_have)) {
     if (is(g_card->key, g_key)) came();
   }
@@ -782,7 +774,6 @@ void drawCard(lv_layer_t* l) {
   }
 }
 
-#if CHATQ_DEV
 namespace {
 void demoTalk(int pages) {
   cqlink::Card& c = *g_card;
@@ -827,6 +818,5 @@ void cardAskDemo(int step, cqlink::Cards& cards) {
   // 46: the hint's line well over the view
   if (step == 46) pull(g_high - viewHigh() - g_labelY - 120);
 }
-#endif
 
 }  // namespace hud

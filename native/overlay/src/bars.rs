@@ -79,11 +79,13 @@ pub struct Fx {
 }
 
 /// A provider's level: the reset its EXP line counts to (card::exp_reset),
-/// epoch ms, and when it last levelled up - that reset reached.
+/// epoch ms, when it last levelled up - that reset reached - and its number
+/// (card::level).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Level {
     pub to: Option<i64>,
     pub at: i64,
+    pub n: Option<i64>,
 }
 
 /// How much of a provider's health bar is yellow (card::rush), 0 to 1 of
@@ -176,15 +178,20 @@ pub const LEVEL_NEAR: i64 = 120_000;
 /// line's reset has come, or whose window has moved on to a later one
 /// with it near, stamped `now`, then counting to its next; one new
 /// stamped long ago (a gauge coming in is no level-up), as is one whose
-/// reset passed more than LEVEL_NEAR before it was seen. Kept for a
-/// provider the snapshot does not have, as `after` keeps a bar.
+/// reset passed more than LEVEL_NEAR before it was seen. One with no 5h
+/// window, whose line counts to the week's end, levels up as its number
+/// rises too. Kept for a provider the snapshot does not have, as `after` keeps a bar.
 pub fn levels(prev: &BTreeMap<String, Level>, snap: &Value, now: i64) -> BTreeMap<String, Level> {
     let mut out = prev.clone();
     for u in model::active_usage(snap) {
         let p = s(u, "provider").trim().to_lowercase();
         let to = crate::card::exp_reset(u, now);
+        let n = crate::card::level(u);
         let at = match prev.get(&p) {
-            Some(Level { to: Some(o), at }) if (*o <= now || to.is_none_or(|n| n > *o)) => {
+            Some(l) if !crate::card::counts_five(u) && l.n.is_some() && n > l.n => now,
+            Some(Level {
+                to: Some(o), at, ..
+            }) if (*o <= now || to.is_none_or(|n| n > *o)) => {
                 if (now - o).abs() <= LEVEL_NEAR {
                     now
                 } else {
@@ -194,7 +201,7 @@ pub fn levels(prev: &BTreeMap<String, Level>, snap: &Value, now: i64) -> BTreeMa
             Some(l) => l.at,
             None => LONG_AGO,
         };
-        out.insert(p, Level { to, at });
+        out.insert(p, Level { to, at, n });
     }
     out
 }
@@ -806,7 +813,8 @@ mod tests {
             first["claude"],
             Level {
                 to: Some(1000),
-                at: LONG_AGO
+                at: LONG_AGO,
+                n: None
             }
         );
         // not yet: the stamp kept
@@ -814,14 +822,22 @@ mod tests {
         assert_eq!(early["claude"].at, LONG_AGO);
         // reached, the data not yet moved on: stamped, counting to none
         let up = levels(&early, &snap(1000), 1000);
-        assert_eq!(up["claude"], Level { to: None, at: 1000 });
+        assert_eq!(
+            up["claude"],
+            Level {
+                to: None,
+                at: 1000,
+                n: None
+            }
+        );
         // the next window come in: no second level-up
         let next = levels(&up, &snap(1000 + 18_000_000), 5000);
         assert_eq!(
             next["claude"],
             Level {
                 to: Some(1000 + 18_000_000),
-                at: 1000
+                at: 1000,
+                n: None
             }
         );
         // the data rolled a few seconds early (the clocks apart): played
@@ -833,7 +849,8 @@ mod tests {
             late["claude"],
             Level {
                 to: None,
-                at: LONG_AGO
+                at: LONG_AGO,
+                n: None
             }
         );
         // the window lost far ahead of its reset (a fetch gap): not
@@ -848,9 +865,30 @@ mod tests {
             lost["claude"],
             Level {
                 to: None,
-                at: LONG_AGO
+                at: LONG_AGO,
+                n: None
             }
         );
+    }
+
+    /// With no 5h window the level's number rising is the level-up, once;
+    /// Claude's plays at its reset alone, not again as its number follows.
+    #[test]
+    fn a_provider_with_no_5h_levels_up_as_its_number_rises() {
+        let snap = |p: &str, n: i64| {
+            json!({ "header": { "usage": [{ "provider": p, "level": { "n": n }, "windows": [
+                { "label": "week", "percent": 10, "resetsAt": 900_000_000 }] }] },
+                "rows": [{ "key": "r", "kind": "session", "provider": p, "status": "idle" }] })
+        };
+        for (p, at) in [("copilot", 50), ("claude", LONG_AGO)] {
+            let first = levels(&BTreeMap::new(), &snap(p, 4), 0);
+            assert_eq!(first[p].at, LONG_AGO);
+            let up = levels(&first, &snap(p, 5), 50);
+            assert_eq!((up[p].at, up[p].n), (at, Some(5)));
+            assert_eq!(levels(&up, &snap(p, 5), 90)[p].at, at);
+            // the week over: 1 again is no rise
+            assert_eq!(levels(&up, &snap(p, 1), 95)[p].at, at);
+        }
     }
 
     /// A 5h that will not last turns yellow from the change on, by how far
@@ -951,7 +989,14 @@ mod tests {
         assert!(wake(&fx, 5000 + DROP_END).is_some());
         // a level-up plays for LEVEL_END, then rests
         let mut lv = Fx::default();
-        lv.levels.insert("c".into(), Level { to: None, at: 0 });
+        lv.levels.insert(
+            "c".into(),
+            Level {
+                to: None,
+                at: 0,
+                n: None,
+            },
+        );
         assert!(wake(&lv, LEVEL_END - 1).is_some());
         assert_eq!(wake(&lv, LEVEL_END), None);
         assert_eq!(wake(&fx, 5000 + DROP_END * RAM_SLOW), None);

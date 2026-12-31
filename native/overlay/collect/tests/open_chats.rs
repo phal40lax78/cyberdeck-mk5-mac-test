@@ -1218,3 +1218,83 @@ fn the_rows_of_a_rigs_home() {
         std::thread::sleep(Duration::from_millis(500));
     }
 }
+
+// ---------------------------------------------------------- background work
+
+#[test]
+fn a_codex_sub_agent_at_work_is_its_chats_work() {
+    let store = Store::new("codex-work");
+    let s = seams();
+    let chat = store.thread(A, &[meta(A, "codex_vscode")]);
+    let sub = store.thread(B, &[child_of(B, A), started("t", T0)]);
+    let _held = [hold(&chat), hold(&sub)];
+    let mut st = codex();
+    read(&mut st, &store, &s, later(0));
+    let work: Vec<_> = st.work().collect();
+    assert_eq!(work.len(), 1);
+    assert_eq!(work[0].0, A);
+    assert_eq!((work[0].1[0].id.as_str(), work[0].1[0].kind), (B, "agent"));
+    append(&_held[1], &(complete("t", T1) + "\n"));
+    read(&mut st, &store, &s, later(3));
+    assert_eq!(st.work().count(), 0);
+
+    // a turn begun before the chat's program started is a dead one's
+    held_by(A, TERM_CHILD);
+    append(&_held[1], &(started("u", T2) + "\n"));
+    let mut st = codex();
+    read(&mut st, &store, &seams_at("2026-12-24T15:35:00Z"), later(6));
+    assert_eq!(st.work().count(), 0);
+}
+
+#[test]
+fn an_antigravity_command_is_out_until_its_task_reports_an_end() {
+    let store = Store::new("agy-work");
+    let _lock = store.presence("antigravity-cli", A);
+    held_by(A, TERM_CHILD);
+    let s = seams_at("2026-12-24T15:00:00Z");
+    let run = step(
+        "PLANNER_RESPONSE",
+        "MODEL",
+        "2026-12-24T15:31:00Z",
+        json!({ "tool_calls": [{ "name": "run_command",
+            "args": { "CommandLine": "\"npm run dev\"" } }] }),
+    );
+    let sent = step(
+        "GENERIC",
+        "MODEL",
+        "2026-12-24T15:31:00Z",
+        json!({ "status": "RUNNING",
+            "content": "Tool is running as a background task with task id: c/task-2\nTask Description: x" }),
+    );
+    let mut lines = vec![asked("go"), run, sent, answered()];
+    let p = store.full("antigravity-cli", A, &lines);
+    let mut st = agy_state();
+    read_agy(&mut st, &store, &s, later(0));
+    let work: Vec<_> = st.work().collect();
+    assert_eq!(work.len(), 1);
+    assert_eq!(work[0].0, A);
+    let d = &work[0].1[0];
+    assert_eq!((d.id.as_str(), d.kind), ("c/task-2", "shell"));
+    assert_eq!(d.name.as_deref(), Some("npm run dev"));
+    assert_eq!(d.since, Some(ms("2026-12-24T15:31:00Z")));
+
+    // the same record under an agy started since: the command died with its
+    let mut dead = agy_state();
+    read_agy(
+        &mut dead,
+        &store,
+        &seams_at("2026-12-24T15:35:00Z"),
+        later(0),
+    );
+    assert_eq!(dead.work().count(), 0);
+
+    lines.push(step(
+        "SYSTEM_MESSAGE",
+        "SYSTEM",
+        "2026-12-24T15:32:00Z",
+        json!({ "content": "sender=c/task-2 priority=1 Task id finished\nCommand exited with code 0." }),
+    ));
+    append(&hold(&p), &(lines[lines.len() - 1].clone() + "\n"));
+    read_agy(&mut st, &store, &s, later(3));
+    assert_eq!(st.work().count(), 0);
+}

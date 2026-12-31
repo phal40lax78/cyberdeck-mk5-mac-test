@@ -5,6 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "../sys/voice.h"
+
 namespace skin {
 
 constexpr int kW = 320, kH = 256;
@@ -62,6 +64,7 @@ class Pack {
   Mood face(Mood want) const;
   // played once at a face change; frames 0: the pack has none
   const Clip& swap() const { return swap_; }
+  const voice::Shape& voice() const { return voice_; }  // not `on`: the pack has none
   const Clip& clip(Mood m) const { return clips_[static_cast<int>(m)]; }
   const Frame& frame(uint32_t i) const { return frames_[i]; }
   uint32_t count() const { return count_; }
@@ -72,6 +75,7 @@ class Pack {
   uint32_t box_ = 0;
   Clip clips_[kMoods] = {};
   Clip swap_ = {};
+  voice::Shape voice_;
   Mood fallback_[kMoods] = {};
   Frame* frames_ = nullptr;  // PSRAM
   uint32_t count_ = 0;

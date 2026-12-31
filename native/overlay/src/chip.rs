@@ -175,6 +175,9 @@ pub struct Check<'a> {
     /// on the card's window as it shows: the pointer keeps the card as the
     /// chip's does, and is no press on the chip (the armed logic is not fed it)
     pub on_card: bool,
+    /// the card's window as it shows: a pointer on its way there keeps the
+    /// card over the rows it crosses (model::Aim)
+    pub card: Option<Rect>,
     /// mid-drag
     pub blocked: bool,
     pub collapsed: bool,
@@ -205,6 +208,8 @@ pub struct Chip {
     /// under, its rest, the row shown for (key), spent, armed
     pub st: ChipState,
     pub entry: Option<Entry>,
+    /// the pointer's way from the row to its card
+    aim: Option<model::Aim>,
     pub acts: Vec<Action>,
     /// the actions and the ring the face was made for (Get-ChatOverlayChipSig,
     /// Get-ChatOverlayChipNameSig)
@@ -307,10 +312,16 @@ impl Chip {
         self.visible = false;
         self.st.key.clear();
         self.entry = None;
+        self.aim = None;
         self.st.armed = false;
         self.shown_tick = None;
         self.pressed = false;
         self.pressed_id.clear();
+    }
+
+    /// Whether the pointer at `at`, off the row, is on its way to the card.
+    pub fn aims(&self, card: Option<Rect>, at: (i32, i32), now: i64) -> Option<model::Aim> {
+        self.aim?.on(card?, at, now)
     }
 
     /// Update-ChatOverlayChip: one pointer check. The tile drag's is the
@@ -352,11 +363,24 @@ impl Chip {
         if on_card {
             self.st.over_at = Some(c.now);
         }
+        let mut aiming = false;
+        if self.st.key.is_empty() || on_card {
+            self.aim = None;
+        } else if on_chip || eq(&under, &self.st.key) {
+            self.aim = Some(model::Aim::new(c.at, c.card, c.now));
+        } else if !c.down
+            && let Some(aim) = self.aims(c.card, c.at, c.now)
+        {
+            // the grace runs from when it last came nearer
+            self.st.over_at = Some(aim.at);
+            self.aim = Some(aim);
+            aiming = true;
+        }
         let rested = self.st.under_at.map_or(0.0, |at| (c.now - at) as f64);
         let since = self.st.over_at.map_or(f64::MAX, |at| (c.now - at) as f64);
         let target = model::chip_target(
             &self.st.key,
-            &under,
+            if aiming { "" } else { &under },
             rested,
             on_chip || on_card,
             since,
@@ -628,6 +652,7 @@ mod tests {
             on_chip: false,
             part: "",
             on_card: false,
+            card: None,
             blocked: false,
             collapsed: false,
             delay: 400.0,
@@ -800,6 +825,97 @@ mod tests {
         // no chip, no card to be on: nothing comes of it
         on.now = 6000;
         assert_eq!(c.update(&on), Up::Idle);
+    }
+
+    /// Rows s:1 to s:3 down the panel, s:1's card up at the panel's left
+    /// from its row down, and the pointer last on s:1 at `AIM_FROM`, 500.
+    fn aim_app() -> (Chip, Vec<Entry>, Rect) {
+        let es: Vec<_> = [("s:1", 29), ("s:2", 71), ("s:3", 113)]
+            .map(|(k, top)| entry(chat(k, "idle"), top))
+            .into();
+        let card = Rect::new(PANEL.x - 300, PANEL.y + 20, 280, 400);
+        let mut c = Chip::default();
+        for (y, now) in [(1, 0), (0, 10), (0, 500), (0, 500)] {
+            let mut on = check(&es, (AIM_FROM.0, AIM_FROM.1 + y), now);
+            on.card = Some(card);
+            c.update(&on);
+        }
+        assert_eq!(c.key(), "s:1");
+        (c, es, card)
+    }
+    const AIM_FROM: (i32, i32) = (PANEL.x + 100, PANEL.y + 60);
+
+    #[test]
+    fn a_pointer_on_its_way_to_the_card_crosses_other_rows() {
+        let (mut c, es, card) = aim_app();
+        // slantwise over s:2 and s:3, longer than the grace in all
+        for (x, y, now, under) in [
+            (80, 75, 700, "s:2"),
+            (50, 100, 900, "s:2"),
+            (20, 125, 1150, "s:3"),
+            (-10, 150, 1400, ""),
+        ] {
+            let mut ck = check(&es, (PANEL.x + x, PANEL.y + y), now);
+            ck.card = Some(card);
+            assert_eq!(c.update(&ck), Up::Kept, "{now}");
+            assert_eq!(c.st.under, under, "{now}");
+            assert_eq!(c.key(), "s:1");
+        }
+        let mut on = check(&es, (card.right() - 5, PANEL.y + 160), 1600);
+        on.card = Some(card);
+        on.on_card = true;
+        assert_eq!(c.update(&on), Up::Kept);
+        // back off the card onto another row: no way to it any more
+        let mut ck = check(&es, (PANEL.x + 20, PANEL.y + 125), 1650);
+        ck.card = Some(card);
+        assert_eq!(c.update(&ck), Up::Gone);
+    }
+
+    #[test]
+    fn a_stop_on_the_way_to_the_card_gives_the_row_under_it_its_turn() {
+        let (mut c, es, card) = aim_app();
+        let mut ck = check(&es, (PANEL.x + 80, PANEL.y + 75), 600);
+        ck.card = Some(card);
+        assert_eq!(c.update(&ck), Up::Kept);
+        ck.now = 600 + model::AIM_REST_MS - 1;
+        assert_eq!(c.update(&ck), Up::Kept);
+        ck.now += 1;
+        assert_eq!(c.update(&ck), Up::Gone);
+        // its rest counts from when the pointer came on it
+        ck.now = 1000;
+        assert_eq!(c.update(&ck), Up::Shown);
+        assert_eq!(c.key(), "s:2");
+    }
+
+    #[test]
+    fn a_pointer_not_going_to_the_card_changes_rows_at_once() {
+        // along the list, a little to the card's side; straight down; away
+        // from the card; and a press on the way
+        for (dx, dy, down) in [
+            (-1, 20, false),
+            (0, 20, false),
+            (8, 20, false),
+            (-20, 15, true),
+        ] {
+            let (mut c, es, card) = aim_app();
+            let mut ck = check(&es, (AIM_FROM.0 + dx, AIM_FROM.1 + dy), 530);
+            ck.card = Some(card);
+            ck.down = down;
+            assert_eq!(c.update(&ck), Up::Gone, "{dx},{dy}");
+        }
+    }
+
+    #[test]
+    fn the_way_to_a_card_at_the_right_is_kept_too() {
+        let (mut c, es, _) = aim_app();
+        let card = Some(Rect::new(PANEL.x + 160, PANEL.y + 20, 280, 400));
+        let from = (PANEL.x + 40, PANEL.y + 60);
+        for (at, now) in [(from, 520), ((from.0 + 30, from.1 + 20), 560)] {
+            let mut ck = check(&es, at, now);
+            ck.card = card;
+            assert_eq!(c.update(&ck), Up::Kept, "{now}");
+        }
+        assert_eq!(c.st.under, "s:2");
     }
 
     /// The card's 500 ms: the pointer off the row and the card, the chip (and

@@ -8,7 +8,7 @@
 # release: build.rs refuses to build when they differ.
 [package]
 name = "chatq-overlay"
-version = "1.6.51"
+version = "1.7.0"
 edition = "2024"
 publish = false
 
@@ -186,13 +186,17 @@ chatq-send = { path = "../crates/chatq-send" }
 
 # clock.rs's tests: a vector's zone found by name, the system's left alone
 # device/testkit.rs seals a throwaway link key by DPAPI (Win32_Security_Cryptography)
+# win32.rs's test of the patched softbuffer: Slint's own two, nothing new built
 [target.'cfg(windows)'.dev-dependencies]
+raw-window-handle = "0.6"
+softbuffer = { version = "0.4.8", default-features = false }
 windows = { version = "0.62.2", features = ["Win32_Security_Cryptography", "Win32_System_Time"] }
 
 # tray-icon 0.26.1 with one getter added, TrayIcon::window_uid, so the
 # balloon needs no search for the icon's uID (vendor/README.md; DEFERRED.md
 # "tray-icon's private balloon id"). softbuffer 0.4.8 with its Mac
-# picture's alpha kept: without it every window is a filled box there.
+# picture's alpha kept: without it every window is a filled box there; and
+# on Windows a window's uncovered part painted anew.
 # i-slint-renderer-software 1.18.1 with a path cut to the part of the window
 # painted anew, as Slint 1.19 does, so a change paints only itself
 # (vendor/README.md; DEFERRED.md "Slint's painter, a patched copy").

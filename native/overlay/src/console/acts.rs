@@ -429,8 +429,6 @@ impl Shell {
         if !nv::row_openable(&f.row) {
             let why = if nv::row_in_vscode(&f.row) {
                 "that chat is open in VS Code"
-            } else if eq(&s(&f.row, "provider"), "copilotcli") {
-                "that chat is not open in a terminal"
             } else {
                 "that chat has no folder to open in VS Code"
             };
@@ -470,6 +468,7 @@ impl Shell {
             None => {
                 open::grant(&open::code_pids());
                 Kid::Native(open_native::start(ChipIn {
+                    provider: s(&f.row, "provider"),
                     sid: sid.clone(),
                     cwd: s(&f.row, "cwd"),
                     title: f.title.clone(),

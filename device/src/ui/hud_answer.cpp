@@ -279,12 +279,10 @@ bool answerStamped(bool btn, int64_t until) { return btn && g.m.timed && g.m.utc
 
 bool answerSeal(uint32_t id, const cqlink::PermitCard* p, bool allow, const cqlink::AskCard* a, const uint8_t* picks) {
   const char* why = a ? a->why : nullptr;
-#if CHATQ_DEV
   if (demoing()) {  // a sample sends nothing
     remember(id, 0, why, picks);
     return true;
   }
-#endif
   cqlink::Entropy e;
   esp_fill_random(&e, sizeof(e));
   static char raw[cqlink::kRawSize];
@@ -442,7 +440,6 @@ void drawAnswer(lv_layer_t* l) {
 #endif
 }
 
-#if CHATQ_DEV
 void answerDemo(cqlink::Cards& c, int64_t now) {
   memset(&c, 0, sizeof(c));
   cqlink::PermitCard& p = c.permit[c.permitCount++];
@@ -482,6 +479,5 @@ void answerDemo(cqlink::Cards& c, int64_t now) {
     strlcpy(b.chat, i ? "Name the new skins" : "Split the long test", sizeof(b.chat));
   }
 }
-#endif
 
 }  // namespace hud

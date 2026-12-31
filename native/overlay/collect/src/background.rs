@@ -424,6 +424,18 @@ pub(crate) fn entry_start(
     chatq_core::live::background::entry_start(e, procs, &mut || (seams.procs)(), zone)
 }
 
+/// [BgInfo] of another provider's list of what a chat has out.
+pub fn info_of(list: &[Daemon]) -> BgInfo {
+    let count = |k: TaskKind| list.iter().filter(|d| d.kind == k.as_str()).count() as i32;
+    BgInfo {
+        count: list.len() as i32,
+        workflows: count(TaskKind::Workflow),
+        agents: count(TaskKind::Agent),
+        shells: count(TaskKind::Shell),
+        since: list.iter().filter_map(|d| d.since).min(),
+    }
+}
+
 /// The overlay pass's background state: by sid, the chats with work out.
 /// `whole` is `-Whole` (no slice).
 #[allow(clippy::too_many_arguments)]

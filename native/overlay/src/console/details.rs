@@ -25,7 +25,7 @@ use serde_json::Value;
 
 use super::compose::{MODELS, MODES, SANDBOXES, leaf};
 use super::model::job_status::{Short, Status, date, deferral, job_status};
-use crate::model::{get, row_openable, s};
+use crate::model::{get, other_open_tip, row_openable, s};
 use crate::permit::{self, Ask};
 use chatq_core::whyheld::WhyHeld;
 
@@ -641,15 +641,19 @@ fn buttons<Tz: TimeZone>(job: &Value, f: &Facts, now: NaiveDateTime, zone: &Tz) 
             )
         }),
     }
-    // its chat in VS Code, once there is a transcript to open
+    // its chat, once there is a transcript to open: in VS Code, or for
+    // another AI's wherever its open finds it
     if state != "running" && row_openable(job) && f.chat_there {
+        let (label, tip) = match other_open_tip(job) {
+            Some(_) => (
+                "Open chat",
+                "Open this chat where it is open now, or in a console window",
+            ),
+            None => ("Open in VS Code", "Open this chat in its VS Code window"),
+        };
         acts.push(Btn {
             icon: "open",
-            ..btn(
-                "Open in VS Code",
-                format!("jobopen:{id}"),
-                "Open this chat in its VS Code window",
-            )
+            ..btn(label, format!("jobopen:{id}"), tip)
         });
     }
     let mut out = Vec::new();
