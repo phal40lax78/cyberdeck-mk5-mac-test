@@ -729,6 +729,7 @@ mod tests {
     /// The gauge window at the top left, bent and held on screen.
     #[test]
     fn golden_hud_gauges_visor() {
+        crate::clock::wall_in_utc();
         let a = hud_app("bend-golden-gauges", (700, 400));
         golden(&a, GAUGE, "hud-gauges-visor");
     }

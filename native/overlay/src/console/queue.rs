@@ -435,6 +435,7 @@ impl From<&Line> for DetailRow {
             size: l.size,
             bold: l.bold,
             whole: l.whole,
+            on: l.whole && l.text.starts_with(super::details::ON),
             chips: l.chips,
             slot: 0,
             mark: l.mark.into(),

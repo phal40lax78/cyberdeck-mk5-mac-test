@@ -225,6 +225,8 @@ slint::slint! {
         size: float,
         bold: bool,
         whole: bool,
+        // a `whole` line that goes on from the one above (details.rs `ON`)
+        on: bool,
         chips: bool,
         slot: int,
         // before the text a mark or a dot in a tone, at the right end words
@@ -933,7 +935,7 @@ slint::slint! {
                 font-size: r.size * 1px;
                 font-weight: r.bold ? 700 : 400;
             }
-            Text {
+            words := Text {
                 x: 2px;
                 width: parent.width - 4px;
                 height: parent.height;
@@ -941,6 +943,18 @@ slint::slint! {
                 color: Status.tone(r.tone);
                 font-size: r.size * 1px * min(1, self.width / max(1px, full.preferred-width));
                 font-weight: r.bold ? 700 : 400;
+                vertical-alignment: center;
+            }
+            // a Mac takes the mark in `words` from its emoji face, which the
+            // software renderer draws as nothing (scene.rs `symbol-face`): it
+            // is drawn over the room left there
+            if r.on && Platform.os == OperatingSystemType.macos : Text {
+                x: words.x;
+                height: parent.height;
+                text: "\u{21aa}";
+                color: words.color;
+                font-family: "Apple Symbols";
+                font-size: words.font-size;
                 vertical-alignment: center;
             }
         }

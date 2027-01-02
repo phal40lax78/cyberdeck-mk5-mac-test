@@ -227,7 +227,7 @@ fn pieces(word: &str, width: usize) -> Vec<(String, usize)> {
 /// The mark of a line that goes on from the one above it, so that where a call
 /// has a line's end of its own is seen. No call can show one: it is no letter of
 /// [permit::width]'s.
-const ON: &str = "\u{21aa} ";
+pub(super) const ON: &str = "\u{21aa} ";
 const ON_COLS: usize = 3;
 
 /// A line of a call to be allowed, in lines of at most `width` columns and with

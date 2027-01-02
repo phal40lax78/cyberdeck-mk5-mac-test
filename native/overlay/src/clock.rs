@@ -21,7 +21,25 @@ pub type Wall<'a> = &'a dyn Fn(i64) -> NaiveDateTime;
 
 /// The panel's own wall clock: this PC's zone, as Get-Date reads it.
 pub fn local_wall(ms: i64) -> NaiveDateTime {
-    Zone::Local.wall(DateTime::<Utc>::from_timestamp_millis(ms).unwrap_or_default())
+    let at = DateTime::<Utc>::from_timestamp_millis(ms).unwrap_or_default();
+    #[cfg(test)]
+    if IN_UTC.get() {
+        return at.naive_utc();
+    }
+    Zone::Local.wall(at)
+}
+
+#[cfg(test)]
+thread_local! {
+    static IN_UTC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The calling test's [local_wall] is UTC's: for a golden drawn by the app,
+/// which has no zone of its own to be given, so that it is the same on a PC
+/// anywhere.
+#[cfg(test)]
+pub(crate) fn wall_in_utc() {
+    IN_UTC.set(true);
 }
 
 /// The truth of a value as the snapshot's rules take it.
