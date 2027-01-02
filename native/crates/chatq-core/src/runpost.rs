@@ -468,7 +468,7 @@ pub fn policy(
         if ctx.cancelled {
             io.complete_job(job, "failed", out, "cancelled");
         } else if ctx.into {
-            not_sent(io, job, &reason(out), ctx);
+            not_sent(io, job, &reason(out), has(out, "again"), ctx);
         } else {
             held(io, job, out, ctx, alerts)?;
         }
@@ -611,11 +611,14 @@ fn held(
 
 /// The `held` row of a prompt that did not get into the open chat
 /// ([crate::livesend]): the start is put back, and the job waits for the chat
-/// as one always did, with no second try. Nothing is lost by it, so no alert.
-fn not_sent(io: &mut dyn PostIo, job: &mut Value, why: &str, ctx: &Ctx) {
+/// as one always did, with no second try; `again`: with one, as only the
+/// moment was wrong. Nothing is lost by it, so no alert.
+fn not_sent(io: &mut dyn PostIo, job: &mut Value, why: &str, again: bool, ctx: &Ctx) {
     runstate::undo_start(job, ctx.was);
     set_prop(job, "state", json!("running"));
-    set_prop(job, "liveOff", json!(true));
+    if !again {
+        set_prop(job, "liveOff", json!(true));
+    }
     let said = format!("not sent into the open chat ({why}) - waits for it");
     io.set_job_state_existing(job, "queued", &said);
     io.log(&format!("#{} {said}", text(job, "seq")));

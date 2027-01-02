@@ -11,14 +11,16 @@
 //! `chatqd input-run --sessions <dir> --session <id> --pid <n> --transcript
 //! <file> --ask <file>` is the run's process where a window holds the chat's
 //! input: it leaves the prompt at `--ask`, `<pid>-<id>.ask`, and follows the
-//! turn the same way.
+//! turn the same way. With no `--ask` the chat is in a terminal, and the prompt
+//! is typed into its input box ([copilotbox]).
 
 use crate::USAGE;
 use crate::cli::run::{self, Spec};
+use crate::copilotbox::{self, Typed};
 use chatq_core::fsx;
 use chatq_core::json::{eq_str, get, ieq, to_ps_string};
 use chatq_core::live::procs;
-use chatq_core::livesend::{self, CUT, Follow, NOT_SENT, Sent, Turn, UNSURE};
+use chatq_core::livesend::{self, CUT, Follow, NOT_SENT, NOT_YET, Sent, Turn, UNSURE};
 use chatq_core::time::Flavour;
 use serde_json::{Value, json};
 use std::fs::{self, File};
@@ -65,7 +67,7 @@ struct Ask {
     transcript: PathBuf,
     settings: String,
     claude: String,
-    /// `input-run`'s alone
+    /// `input-run`'s alone, empty for a chat in a terminal
     ask: PathBuf,
 }
 
@@ -113,18 +115,20 @@ pub fn args(
     ]
 }
 
-/// [args] of `input-run`.
+/// [args] of `input-run`; `ask` is None for a chat in a terminal.
 pub fn input_args(
     sessions: &Path,
     session: &str,
     pid: i32,
     transcript: &str,
-    ask: &Path,
+    ask: Option<&Path>,
 ) -> Vec<String> {
-    let mut a = args(sessions, session, pid, transcript, ask, "");
+    let mut a = args(sessions, session, pid, transcript, Path::new(""), "");
     a[0] = "input-run".into();
     a.truncate(9);
-    a.extend(["--ask".into(), ask.to_string_lossy().into_owned()]);
+    if let Some(ask) = ask {
+        a.extend(["--ask".into(), ask.to_string_lossy().into_owned()]);
+    }
     a
 }
 
@@ -157,7 +161,14 @@ pub fn input_run(args: &[String]) -> ExitCode {
     let mut prompt = Vec::new();
     let _ = std::io::stdin().read_to_end(&mut prompt);
     let prompt = String::from_utf8_lossy(&prompt);
-    exit(type_in(&ask, &prompt, PACE, &mut std::io::stdout()))
+    let out = &mut std::io::stdout();
+    exit(if ask.ask.as_os_str().is_empty() {
+        let pid = u32::try_from(ask.pid).unwrap_or(0);
+        let mut keys = |prompt: &str| copilotbox::type_in(pid, prompt);
+        key_in(&ask, &prompt, &mut keys, PACE, out)
+    } else {
+        type_in(&ask, &prompt, PACE, out)
+    })
 }
 
 fn exit(end: Result<(), (u8, String)>) -> ExitCode {
@@ -303,6 +314,33 @@ fn type_in(ask: &Ask, prompt: &str, pace: Pace, out: &mut dyn Write) -> Result<(
         std::thread::sleep(pace.look.min(Duration::from_millis(100)));
     }
     follow(ask, Follow::typed(prompt, id), tail, pace, out)
+}
+
+/// Types the prompt into the box of the chat's terminal, by `keys`, and
+/// follows the turn that reads it to its end. Err as [send]'s.
+fn key_in(
+    ask: &Ask,
+    prompt: &str,
+    keys: &mut dyn FnMut(&str) -> Typed,
+    pace: Pace,
+    out: &mut dyn Write,
+) -> Result<(), (u8, String)> {
+    if matches!(chat(ask), Chat::Gone) {
+        return Err((NOT_SENT, "the chat's process is gone".into()));
+    }
+    // a continue's text is made as the run starts: nobody has looked at it yet
+    if !copilotbox::typable(prompt) {
+        return Err((NOT_SENT, "its text cannot be typed".into()));
+    }
+    let tail = Tail::end_of(&ask.transcript);
+    match keys(prompt) {
+        Typed::Sent => follow(ask, Follow::typed(prompt, ""), tail, pace, out),
+        Typed::Not => Err((NOT_YET, "its input box was in use".into())),
+        Typed::Left => {
+            let why = "it may be in the chat's input box, not sent - look there";
+            Err((UNSURE, why.into()))
+        }
+    }
 }
 
 /// Sends the message and follows the turn that reads it to its end. Err is an
@@ -571,6 +609,57 @@ mod tests {
         assert_eq!(type_go(&ask).0.unwrap_err().0, 80);
     }
 
+    fn key_go(
+        ask: &Ask,
+        keys: &mut dyn FnMut(&str) -> Typed,
+    ) -> (Result<(), (u8, String)>, String) {
+        let mut out = Vec::new();
+        let end = key_in(ask, "do\tit\n", keys, FAST, &mut out);
+        (end, String::from_utf8(out).unwrap())
+    }
+
+    /// The terminal gives the prompt an id of its own, and its tab is spaces
+    /// there: it is known by its text.
+    #[test]
+    fn a_prompt_typed_into_a_terminal_is_followed_by_its_text() {
+        let ask = open_chat("keyed", "busy");
+        let t = ask.transcript.clone();
+        let (end, out) = key_go(&ask, &mut |prompt| {
+            assert_eq!(prompt, "do\tit\n");
+            let other = json!({"type": "user", "uuid": "u0", "message": {"content": "do it"}});
+            let typed = json!({"type": "attachment", "attachment": {"type": "queued_command",
+                "commandMode": "prompt", "prompt": "do    it"}});
+            add(&t, &format!("{other}\n"));
+            add(&t, &reply("not this one", "end_turn"));
+            add(&t, &format!("{typed}\n"));
+            add(&t, &reply("all done", "end_turn"));
+            Typed::Sent
+        });
+        assert_eq!(end, Ok(()));
+        assert!(
+            out.contains("all done") && !out.contains("not this one"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn a_prompt_that_was_not_typed_says_what_to_do_with_it() {
+        let ask = open_chat("not-keyed", "idle");
+        for (typed, code) in [(Typed::Not, 83), (Typed::Left, 81)] {
+            let (end, out) = key_go(&ask, &mut |_| typed);
+            assert_eq!((end.unwrap_err().0, out.as_str()), (code, ""));
+        }
+        let mut out = Vec::new();
+        let end = key_in(&ask, "a\u{3}", &mut |_| unreachable!(), FAST, &mut out);
+        assert_eq!(end.unwrap_err().0, 80, "no later try types it either");
+        set(&ask, "S2", "idle");
+        assert_eq!(
+            key_go(&ask, &mut |_| unreachable!()).0.unwrap_err().0,
+            80,
+            "another chat in that process"
+        );
+    }
+
     #[test]
     fn the_arguments_come_back_as_given() {
         let a = args(
@@ -590,9 +679,12 @@ mod tests {
             ("set", "c.exe")
         );
         assert!(Ask::parse(&a[1..5]).is_none());
-        let a = input_args(Path::new("s d"), "S1", 7, "t.jsonl", Path::new("7-I.ask"));
-        assert_eq!(a[0], "input-run");
-        let ask = Ask::parse(&a[1..]).unwrap();
-        assert_eq!((ask.pid, ask.ask.as_path()), (7, Path::new("7-I.ask")));
+        for file in ["7-I.ask", ""] {
+            let given = (!file.is_empty()).then_some(Path::new(file));
+            let a = input_args(Path::new("s d"), "S1", 7, "t.jsonl", given);
+            assert_eq!(a[0], "input-run");
+            let ask = Ask::parse(&a[1..]).unwrap();
+            assert_eq!((ask.pid, ask.ask.as_path()), (7, Path::new(file)));
+        }
     }
 }

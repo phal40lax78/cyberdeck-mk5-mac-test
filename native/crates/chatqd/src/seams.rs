@@ -5,6 +5,7 @@
 //! `dieAt`, `permitWait`, `permitExe`, `parallel` and `joinBase`; any other
 //! name is another reader's.
 
+use crate::copilotbox::Look;
 use crate::http::{self, Fail, loopback, url_host};
 use crate::send::Capture;
 use chatq_core::blockscan::ps_double;
@@ -98,6 +99,9 @@ pub struct Seams {
     /// `permitExe` (M5): the exe the permit bridge's launch names in place of
     /// Windows PowerShell (`[string]` of the value, empty is none)
     pub permit_exe: Option<String>,
+    /// how a terminal's input box stands, in place of a look at a real one:
+    /// set by the tests of this crate alone, and no name in the file
+    pub box_look: Option<Look>,
     /// `parallel`: N, the runs the loop
     /// holds at once, in place of config.json's `parallel` (which is no limit
     /// where absent): the tests' way to run at 1 whatever the file says (the M5
@@ -214,6 +218,7 @@ impl Seams {
             permit_exe: json::get(v, "permitExe")
                 .map(|e| json::to_ps_string(Some(e)))
                 .filter(|e| !e.is_empty()),
+            box_look: None,
             // a whole number or its text, a fraction half to even; a cast
             // that throws leaves N alone
             parallel: json::get(v, "parallel")

@@ -20,6 +20,7 @@ use crate::fsx;
 use crate::jobs::{is_continue, ps_int, set_prop};
 use crate::json::{get, ieq, parse_tolerant_in, ps_return, to_ps_string, truthy};
 use crate::lane::Alert;
+use crate::livesend::BOX_WHY;
 use crate::paths::{Paths, join};
 use crate::permitrun::json_compact;
 use crate::time::{Flavour, Instant, Zone, date_of_in, stamp_in, stamp_utc};
@@ -409,6 +410,7 @@ pub fn defer(
                 "background" => "its background work ran for 24 h",
                 "in-use" => "its tab stayed in use for 24 h",
                 "turn" => "its chat stayed in a turn for 24 h",
+                BOX_WHY => "its chat's input box stayed in use for 24 h",
                 w => crate::provider::held_by(w)
                     .map_or("the chat stayed busy for 24 h", |h| h.gave_up),
             };
@@ -445,7 +447,10 @@ pub fn defer(
     // again, so a tab someone stays in is asked less often. A thread VS
     // Code's Codex extension holds is the same: each look is a codex run
     // that failed at once; an open Antigravity session is a wait that long too.
-    let mut back: i64 = if ["in-use", "turn"].iter().any(|w| ieq(&why, w))
+    // An input box is free as soon as the user pauses, so it is asked often.
+    let mut back: i64 = if ieq(&why, BOX_WHY) {
+        if tries <= 30 { 10 } else { 60 }
+    } else if ["in-use", "turn"].iter().any(|w| ieq(&why, w))
         || crate::provider::held_by(&why).is_some()
     {
         [60, 120, 300][(tries.clamp(1, 3) - 1) as usize]

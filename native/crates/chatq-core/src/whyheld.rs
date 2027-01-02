@@ -3,6 +3,7 @@
 //! match with no `_` arm, so a new reason does not compile without its words.
 
 use crate::json::{self, ieq};
+use crate::livesend::BOX_WHY;
 use crate::provider::{HeldWhy, held_by};
 use crate::reserve::Hold;
 use crate::spare::Spare;
@@ -20,6 +21,8 @@ pub enum WhyHeld {
     Background(Option<String>),
     InUse,
     Turn,
+    /// its chat's input box in a terminal is in use
+    Box,
     Busy,
     VsCode,
     /// a chat held open elsewhere
@@ -60,6 +63,8 @@ impl WhyHeld {
             WhyHeld::InUse
         } else if ieq(word, "turn") {
             WhyHeld::Turn
+        } else if ieq(word, BOX_WHY) {
+            WhyHeld::Box
         } else if ieq(word, "vscode") {
             WhyHeld::VsCode
         } else if let Some(h) = held_by(word) {
@@ -120,6 +125,7 @@ impl WhyHeld {
             },
             WhyHeld::InUse => "waits for you to leave its tab".to_string(),
             WhyHeld::Turn => "waits for its chat's turn to end".to_string(),
+            WhyHeld::Box => "waits for you to leave its chat's input box empty".to_string(),
             WhyHeld::Busy => "waits for its chat, which is busy".to_string(),
             WhyHeld::VsCode => "waits while its chat is open in VS Code".to_string(),
             WhyHeld::Held(h) => h.said.to_string(),

@@ -1,5 +1,5 @@
 //! `chatqd console-box` on a real console: this test's own exe, started again
-//! on a hidden console of its own, draws an input box as Copilot CLI does and
+//! on a hidden console of its own, draws an input box as Copilot CLI and Claude do and
 //! keeps what is sent from it.
 #![cfg(windows)]
 
@@ -22,7 +22,8 @@ const PROMPT: &str = "Fix the build,\r\nthen run it — 안녕하세요 @READ";
 
 /// The chat in the hidden console: what is in its box when it starts is in
 /// `box`, and what is sent goes to `sent`. With `deaf` there it reads its keys
-/// and shows none.
+/// and shows none; with `hint` its box is empty and shows that; with `home` the
+/// cursor is before what is in it, as with a hint.
 #[test]
 #[ignore = "started by the tests below"]
 fn the_chat() {
@@ -43,10 +44,15 @@ fn the_chat() {
         SetConsoleMode(keys, ENABLE_VIRTUAL_TERMINAL_INPUT).unwrap();
         SetConsoleMode(screen, out).unwrap();
     }
+    let hint = fs::read_to_string(dir.join("hint")).unwrap_or_default();
+    let home = !hint.is_empty() || dir.join("home").exists();
     let draw = |text: &str| {
         let rule = "─".repeat(60);
-        let text = text.replace('\n', "\r\n  ");
-        let all = format!("\x1b[2J\x1b[H● done\r\n{rule}\r\n❯ {text}\r\n{rule}\r\n / commands");
+        let shown = if text.is_empty() { &hint } else { text };
+        let shown = shown.replace('\n', "\r\n  ");
+        let at = if home { "\x1b[3;3H" } else { "" };
+        let all =
+            format!("\x1b[2J\x1b[H● done\r\n{rule}\r\n❯ {shown}\r\n{rule}\r\n / commands{at}");
         let all: Vec<u16> = all.encode_utf16().collect();
         unsafe { WriteConsoleW(screen, &all, None, None) }.unwrap();
     };
@@ -65,7 +71,11 @@ fn the_chat() {
         if let Some((start, rest)) = typed.split_once("\x1b[200~")
             && let Some((paste, rest)) = rest.split_once("\x1b[201~")
         {
-            text = format!("{text}{start}{paste}");
+            text = if home {
+                format!("{start}{paste}{text}")
+            } else {
+                format!("{text}{start}{paste}")
+            };
             typed = rest.to_string();
             draw(&text);
         }
@@ -98,7 +108,7 @@ fn until(what: &Path) {
 }
 
 impl Chat {
-    fn new(name: &str, in_box: &str, deaf: bool) -> Chat {
+    fn new(name: &str, in_box: &str, files: &[(&str, &str)]) -> Chat {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../target/test-data")
@@ -106,8 +116,8 @@ impl Chat {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("box"), in_box).unwrap();
-        if deaf {
-            fs::write(dir.join("deaf"), "").unwrap();
+        for (file, text) in files {
+            fs::write(dir.join(file), text).unwrap();
         }
         let child = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "the_chat", "--ignored", "--nocapture"])
@@ -147,9 +157,9 @@ impl Chat {
 
 #[test]
 fn a_prompt_is_typed_into_an_empty_box_and_sent() {
-    let chat = Chat::new("sent", "", false);
-    assert_eq!(chat.asked(1, false), Some(1), "somebody is typing");
-    assert_eq!(chat.asked(1, true), Some(1));
+    let chat = Chat::new("sent", "", &[]);
+    assert_eq!(chat.asked(1, false), Some(3), "somebody is typing");
+    assert_eq!(chat.asked(1, true), Some(3));
     assert_eq!(chat.asked(9, false), Some(0));
     assert!(!chat.sent(), "a look types nothing");
     assert_eq!(chat.asked(9, true), Some(0));
@@ -160,21 +170,39 @@ fn a_prompt_is_typed_into_an_empty_box_and_sent() {
 
 #[test]
 fn a_box_in_use_is_left_alone() {
-    let chat = Chat::new("in-use", "the user's own", false);
-    assert_eq!(chat.asked(9, false), Some(1));
-    assert_eq!(chat.asked(9, true), Some(1));
+    let chat = Chat::new("in-use", "the user's own", &[]);
+    assert_eq!(chat.asked(9, false), Some(3));
+    assert_eq!(chat.asked(9, true), Some(3));
+    assert!(!chat.sent());
+}
+
+#[test]
+fn a_box_that_shows_its_own_hint_is_typed_into() {
+    let hint = "Try \"fix typecheck errors\"";
+    let chat = Chat::new("hint", "", &[("hint", hint)]);
+    assert_eq!(chat.asked(9, false), Some(0));
+    assert_eq!(chat.asked(9, true), Some(0));
+    until(&chat.dir.join("sent"));
+    let sent = fs::read_to_string(chat.dir.join("sent")).unwrap();
+    assert_eq!(sent.trim_end(), PROMPT.replace("\r\n", "\n"));
+}
+
+#[test]
+fn a_prompt_before_the_users_own_words_is_not_sent() {
+    let chat = Chat::new("home", "the user's own", &[("home", "")]);
+    assert_eq!(chat.asked(9, true), Some(2));
     assert!(!chat.sent());
 }
 
 #[test]
 fn a_paste_the_box_does_not_show_is_not_sent() {
-    let chat = Chat::new("deaf", "", true);
+    let chat = Chat::new("deaf", "", &[("deaf", "")]);
     assert_eq!(chat.asked(9, true), Some(2));
 }
 
 #[test]
 fn a_program_with_no_console_or_gone_is_not_typed_into() {
-    let chat = Chat::new("gone", "", false);
+    let chat = Chat::new("gone", "", &[]);
     let pid = chat.child.id().to_string();
     drop(chat);
     let code = |pid: &str| {

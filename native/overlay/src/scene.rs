@@ -487,18 +487,17 @@ pub fn tinted(mut p: Prim, argb: u32) -> Prim {
     p
 }
 
-/// The image prim at `i` of the scene's list moved to the cell `clip`, the
-/// rest of the list left alone: the mascot's frame stepped between redraws.
-pub fn set_clip(scene: &Scene, i: usize, clip: [u32; 4]) {
+/// The image prim at `i` of the scene's list given the cell `clip` of `img`,
+/// the rest of the list left alone: the mascot's frame stepped between
+/// redraws.
+pub fn set_image(scene: &Scene, i: usize, img: &slint::Image, clip: [u32; 4]) {
     let model = scene.get_prims();
     let Some(mut p) = model.row_data(i).filter(|p| p.kind == 4) else {
         return;
     };
     let [cx, cy, cw, ch] = clip.map(|v| i32::try_from(v).unwrap_or(i32::MAX));
-    if (p.clip_x, p.clip_y, p.clip_w, p.clip_h) == (cx, cy, cw, ch) {
-        return;
-    }
     (p.clip_x, p.clip_y, p.clip_w, p.clip_h) = (cx, cy, cw, ch);
+    p.img = img.clone();
     model.set_row_data(i, p);
 }
 

@@ -234,7 +234,7 @@ impl Prefs {
                 ..Row::new(Kind::Tick, name).tip(&tip)
             });
         }
-        let tip = "A queued prompt goes into a Claude chat that is open in a VS Code tab as if you typed it there. Unticked, it waits for the turn to end.";
+        let tip = "A queued prompt goes into a Claude chat that is open in a VS Code tab, or in a terminal on Windows, as if you typed it there. Unticked, it waits for the turn to end.";
         out.push(Row {
             id: "live:claude".into(),
             on: self.seen.live_claude,

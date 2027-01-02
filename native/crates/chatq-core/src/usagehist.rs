@@ -42,7 +42,7 @@ use std::collections::HashSet;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 /// One row of [usage_history_in]: a day (`yyyy-MM-dd`) or a project.
 #[derive(Clone, Debug, PartialEq)]
@@ -85,10 +85,12 @@ pub struct Query<'a> {
 pub struct Turn {
     /// The local day of its timestamp
     pub day: NaiveDate,
-    /// The project folder's name (the slug)
-    pub project: String,
+    /// The project folder's name (the slug). Shared, as `model` is: a file's
+    /// turns name one project and a model or two (Scan::named), and a cache
+    /// of two weeks of turns held each name a hundred thousand times.
+    pub project: Arc<str>,
     /// `message.model`; empty where the record gives none
-    pub model: String,
+    pub model: Arc<str>,
     /// `input_tokens`
     pub input: i64,
     /// `output_tokens`
@@ -122,11 +124,13 @@ pub struct FileKey {
 #[derive(Clone, Debug, PartialEq)]
 pub struct FileTurns {
     /// In file order, each with its dedupe key (`message id|request id`, or
-    /// empty where the record has neither, which is never deduped), before
-    /// the dedupe across files that [count] makes. None is a turn left out
-    /// because a figure of its is not a number: it keeps its key, so the
-    /// first copy of a message wins whether or not it is a good one.
-    pub turns: Vec<(String, Option<Turn>)>,
+    /// empty where the record has neither, which is never deduped), each key
+    /// once: a transcript writes a message again with every block of it, and
+    /// only the first counts. The dedupe across files is [count]'s. None is a
+    /// turn left out because a figure of its is not a number: it keeps its
+    /// key, so the first copy of a message wins whether or not it is a good
+    /// one.
+    pub turns: Vec<(Box<str>, Option<Turn>)>,
 }
 
 /// `$_.Name` of a folder, and the leaf of the first cwd a record of it gave.
@@ -188,7 +192,7 @@ pub fn usage_history_in(q: &Query<'_>, fl: Flavour, zone: Zone) -> Result<Vec<Ro
     };
     for t in &turns {
         let key = if q.by_project {
-            t.project.clone()
+            t.project.to_string()
         } else {
             t.day.format("%Y-%m-%d").to_string()
         };
@@ -273,8 +277,8 @@ struct Scan {
     fl: Flavour,
     zone: Zone,
     by_project: bool,
-    /// kept in `cands` with their keys and not deduped, a bad figure kept as
-    /// a None: [file_turns]
+    /// kept in `cands` with their keys, a bad figure kept as a None:
+    /// [file_turns]
     lenient: bool,
     /// local midnight of the first day
     start: NaiveDateTime,
@@ -283,8 +287,10 @@ struct Scan {
     /// the day before `start`, as text: a stamp dated earlier is dropped
     floor: String,
     seen: HashSet<String>,
+    /// the projects and models met, one copy of each for all their turns
+    names: HashSet<Arc<str>>,
     turns: Vec<Turn>,
-    cands: Vec<(String, Option<Turn>)>,
+    cands: Vec<(Box<str>, Option<Turn>)>,
 }
 
 fn utc() -> Zone {
@@ -293,8 +299,7 @@ fn utc() -> Zone {
 
 impl Scan {
     /// The window of `q`; `lenient` keeps each turn with its dedupe key and
-    /// counts a bad figure as skipped, where the strict scan dedupes as it
-    /// goes and fails.
+    /// counts a bad figure as skipped, where the strict scan fails.
     fn new(q: &Query<'_>, fl: Flavour, zone: Zone, lenient: bool) -> Result<Scan, String> {
         let today = zone.wall(q.now).date();
         // DateTime.AddDays throws before 0001 and past 9999
@@ -321,6 +326,7 @@ impl Scan {
             end: midnight(after),
             floor: floor.format("%Y-%m-%d").to_string(),
             seen: HashSet::new(),
+            names: HashSet::new(),
             turns: Vec::new(),
             cands: Vec::new(),
         })
@@ -438,8 +444,8 @@ pub fn window_files(q: &Query<'_>, fl: Flavour, zone: Zone) -> Result<Vec<FileKe
 
 /// The turns of one transcript `path` of [window_files], as the scan of
 /// [usage_history_in] meets them, but each kept with its dedupe key and none
-/// dropped for being met before (that is [count]'s), and a turn with a figure
-/// that is no number kept as a None rather than failing. Err for a file that
+/// dropped for being met in another file (that is [count]'s), and a turn with
+/// a figure that is no number kept as a None rather than failing. Err for a file that
 /// cannot be opened or read to its end, so that a cache does not keep it as
 /// one with no turns. `by_project` is ignored, as in [turns_in]: no leaf is
 /// returned, and a cwd that has none must not drop the file. New, the
@@ -464,6 +470,8 @@ pub fn file_turns(
         .ok_or_else(|| "the file is not under the root".to_string())?;
     let f = open_read(path).map_err(|e| e.to_string())?;
     each_line(f, fl, |line| s.line(line, &name, &mut None))?;
+    // held for as long as the file is in the window
+    s.cands.shrink_to_fit();
     Ok(FileTurns { turns: s.cands })
 }
 
@@ -478,7 +486,7 @@ pub fn count(files: &[&FileTurns]) -> (Vec<Turn>, i64) {
     let mut skipped = 0i64;
     for f in files {
         for (key, t) in &f.turns {
-            if !key.is_empty() && !seen.insert(key.as_str()) {
+            if !key.is_empty() && !seen.insert(key) {
                 continue;
             }
             match t {
@@ -572,7 +580,7 @@ impl Scan {
         } else {
             format!("{mid}|{rid}")
         };
-        if !self.lenient && !key.is_empty() && !self.seen.insert(key.clone()) {
+        if !key.is_empty() && !self.seen.insert(key.clone()) {
             return Ok(());
         }
         let fl = self.fl;
@@ -588,10 +596,11 @@ impl Scan {
         )
         .and_then(|v| to_int(v, "System.Int64", i64::MIN, i64::MAX, fl).ok())
         .unwrap_or(0);
+        let (project, model) = (self.named(dir), self.named(&model));
         let figures = || -> Result<Turn, String> {
             Ok(Turn {
                 day: at.date(),
-                project: dir.to_string(),
+                project,
                 model,
                 input: figure("input_tokens")?,
                 output: figure("output_tokens")?,
@@ -604,13 +613,25 @@ impl Scan {
         };
         if self.lenient {
             match figures() {
-                Ok(t) => self.cands.push((key, Some(t))),
-                Err(_) => self.cands.push((key, None)),
+                Ok(t) => self.cands.push((key.into(), Some(t))),
+                Err(_) => self.cands.push((key.into(), None)),
             }
         } else {
             self.turns.push(figures()?);
         }
         Ok(())
+    }
+}
+
+impl Scan {
+    /// `name` as the scan already holds it, or new.
+    fn named(&mut self, name: &str) -> Arc<str> {
+        if let Some(n) = self.names.get(name) {
+            return n.clone();
+        }
+        let n: Arc<str> = name.into();
+        self.names.insert(n.clone());
+        n
     }
 }
 
@@ -841,9 +862,9 @@ mod tests {
         for fl in [Flavour::Desktop, Flavour::Core] {
             let t = turns_in(&query(&root), fl, zone()).unwrap();
             assert_eq!(t.len(), 2, "{fl:?}");
-            assert_eq!(t[0].model, "claude-opus-5");
+            assert_eq!(&*t[0].model, "claude-opus-5");
             assert_eq!(t[0].day, NaiveDate::from_ymd_opt(2026, 10, 20).unwrap());
-            assert_eq!(t[0].project, "C--work-projA");
+            assert_eq!(&*t[0].project, "C--work-projA");
             assert_eq!(
                 (
                     t[0].input,
@@ -854,7 +875,7 @@ mod tests {
                 ),
                 (10, 1, 4, 3, 7)
             );
-            assert_eq!(t[1].model, "claude-haiku-5");
+            assert_eq!(&*t[1].model, "claude-haiku-5");
             assert_eq!((t[1].input, t[1].cache_write_1h), (2, 0));
         }
     }
@@ -933,7 +954,7 @@ mod tests {
         );
         let t = turns_in(&query(&root), Flavour::Desktop, zone()).unwrap();
         assert_eq!(t.len(), 1);
-        assert_eq!(t[0].model, "from-b");
+        assert_eq!(&*t[0].model, "from-b");
     }
 
     /// A record with neither a message id nor a request id.
@@ -1002,12 +1023,48 @@ mod tests {
         let files = window_files(&q, Flavour::Core, zone()).unwrap();
         let fa = file_turns(&files[0].path, &q, Flavour::Core, zone()).unwrap();
         let fb = file_turns(&files[1].path, &q, Flavour::Core, zone()).unwrap();
-        assert_eq!(fa.turns[0].0, "");
-        assert_eq!(fa.turns[1].0, "msg_1|req_1");
-        assert_eq!(fb.turns[0].0, "");
+        assert_eq!(&*fa.turns[0].0, "");
+        assert_eq!(&*fa.turns[1].0, "msg_1|req_1");
+        assert_eq!(&*fb.turns[0].0, "");
         let (turns, skipped) = count(&[&fa, &fb]);
         assert_eq!((turns.len(), skipped), (3, 0));
         assert_eq!(turns.iter().filter(|t| t.input == 7).count(), 2);
+    }
+
+    /// A message of three blocks is three records of one key: the file keeps
+    /// the first, and its names once, not once a turn.
+    #[test]
+    fn a_file_keeps_a_message_once_and_its_names_once() {
+        let n = |id: &str, n: i64| rec(NOON, id, "m", &format!("{{\"input_tokens\":{n}}}"));
+        let a = vec![
+            n("1", 5),
+            n("1", 6),
+            n("2", 7),
+            n("1", 8),
+            bare(NOON, 9),
+            bare(NOON, 9),
+        ];
+        let root = root("once", "C--work-projA", &[("a.jsonl", a)]);
+        let q = query(&root);
+        let files = window_files(&q, Flavour::Core, zone()).unwrap();
+        let f = file_turns(&files[0].path, &q, Flavour::Core, zone()).unwrap();
+        let got: Vec<i64> = f
+            .turns
+            .iter()
+            .map(|(_, t)| t.as_ref().unwrap().input)
+            .collect();
+        assert_eq!(got, [5, 7, 9, 9]);
+        let turns: Vec<&Turn> = f.turns.iter().filter_map(|(_, t)| t.as_ref()).collect();
+        assert!(
+            turns
+                .iter()
+                .all(|t| Arc::ptr_eq(&t.project, &turns[0].project))
+        );
+        assert!(turns.iter().all(|t| Arc::ptr_eq(&t.model, &turns[0].model)));
+        assert_eq!(
+            count(&[&f]),
+            (turns_in(&q, Flavour::Core, zone()).unwrap(), 0)
+        );
     }
 
     #[test]

@@ -3138,7 +3138,7 @@ impl App {
         }
     }
 
-    /// A frame on: the mascot's prim moved to its cell in place, nothing
+    /// A frame on: the mascot's prim given its next frame in place, nothing
     /// else drawn or measured again. Not while a swap atlas plays: its
     /// frame is that prim, drawn by the stage at its own fps (hud::stage),
     /// and the new face waits at frame 0 for the redraw that ends the swap
@@ -3151,7 +3151,8 @@ impl App {
         if self.fx.is_none()
             && let Some(i) = self.built.as_ref().and_then(|b| b.mascot)
         {
-            scene::set_clip(&self.scenes[PANEL], i, self.anim.art_clip());
+            let m = self.anim.mascot();
+            scene::set_image(&self.scenes[PANEL], i, &m.img, anim::cut(m.clip, m.art));
         }
     }
 

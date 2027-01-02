@@ -218,6 +218,7 @@ fn held_for(job: &Value) -> String {
         }
         WhyHeld::InUse => "leave its tab".to_string(),
         WhyHeld::Turn => "its turn".to_string(),
+        WhyHeld::Box => "leave its input box empty".to_string(),
         WhyHeld::Held(h) => match h.why {
             "codex-held" => "reload its window",
             "antigravity-held" => "close it there",
@@ -362,6 +363,7 @@ mod tests {
             ("background", "", "a background command"),
             ("in-use", "", "leave its tab"),
             ("turn", "", "its turn"),
+            ("box", "", "leave its input box empty"),
             ("codex-held", "", "reload its window"),
             ("antigravity-held", "", "close it there"),
             ("copilotcli-held", "", "the chat is open in Copilot CLI"),

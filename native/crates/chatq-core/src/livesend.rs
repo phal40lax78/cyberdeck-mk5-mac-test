@@ -23,6 +23,10 @@
 //! (`lookInputs` in extension.js). A run of chatq's own, whose tab is closed,
 //! is held so by the watcher ([take_asks]).
 //!
+//! A chat in a terminal of this PC is typed into ([Way::Box]): the same
+//! `input-run` puts the prompt in its input box as keys, on Windows, and
+//! follows the turn by the prompt's text, as its record has no id of ours.
+//!
 //! Codex and Copilot CLI take one through a hook of theirs
 //! ([crate::hooklive]), Antigravity through its language server
 //! ([crate::hubrun]).
@@ -40,6 +44,9 @@ pub const NOT_SENT: u8 = 80;
 pub const UNSURE: u8 = 81;
 /// Exit code: it reached the chat, whose turn did not end.
 pub const CUT: u8 = 82;
+/// Exit code: nothing reached the chat, as its input box was in use again as
+/// the prompt was to be typed. The job looks at the box anew.
+pub const NOT_YET: u8 = 83;
 
 /// `live.claudeMessage` in config.json, which `chatq -LiveIn` and the Settings
 /// window set: a prompt goes into a Claude chat at work as a message from
@@ -50,8 +57,8 @@ pub fn message_on(cfg: &Value) -> bool {
 }
 
 /// `live.claude` in config.json, set likewise: a prompt goes into a Claude chat
-/// that is open in a VS Code window of this PC through its tab's own Claude, at
-/// work or not. On until it is turned off.
+/// that is open on this PC as the user's own, at work or not: through its VS
+/// Code tab's own Claude, or typed into its terminal. On until it is turned off.
 pub fn tab_on(cfg: &Value) -> bool {
     get(get(Some(cfg), "live"), "claude") != Some(&Value::Bool(false))
 }
@@ -64,6 +71,9 @@ pub enum Way {
     /// Claude's, through the input of the process of this pid, which a window
     /// of VS Code holds
     Input(i32),
+    /// Claude's, typed into the input box of the process of this pid in a
+    /// terminal
+    Box(i32),
     /// one of agy's in a terminal, through its own server at this port
     /// ([crate::hubrun])
     Server(u32),
@@ -71,6 +81,19 @@ pub enum Way {
     /// ([crate::hooklive])
     Hook(Tool),
 }
+
+/// What an open Claude chat does with a job's prompt ([crate::runpre::PreIo::chat_input]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Input {
+    Takes(Way),
+    /// its terminal's input box is in use: the job waits for it
+    Later,
+    /// no way in: the job goes as it did
+    No,
+}
+
+/// The `deferWhy` word of a job that waits for a terminal's input box.
+pub const BOX_WHY: &str = "box";
 
 /// The name the relay's model is told to send to.
 pub const PLACEHOLDER: &str = "chatq-placeholder";
@@ -397,6 +420,9 @@ pub fn verdict(exit_code: i32, std_err: &str) -> Option<Value> {
         NOT_SENT => "held",
         UNSURE => "needs-input",
         CUT => "failed",
+        NOT_YET => {
+            return Some(json!({"kind": "held", "reason": one_line(std_err), "again": true}));
+        }
         _ => return None,
     };
     Some(json!({"kind": kind, "reason": one_line(std_err)}))
@@ -447,15 +473,21 @@ pub enum Turn {
 /// The chat's transcript, read on from where it was before the send.
 pub struct Follow {
     want: String,
-    /// the id it was typed under; None for a message from another session
+    /// the id it was typed under, "" in a terminal, which gives it its own;
+    /// None for a message from another session
     id: Option<String>,
     pub turn: Turn,
     last: String,
     status: Value,
 }
 
+/// A terminal's Claude makes a pasted tab four spaces, and a long paste ends
+/// in the space typed after it, before the tag Claude puts around it.
 fn same(s: &str) -> String {
-    s.replace("\r\n", "\n").trim().to_string()
+    let lines: Vec<String> = (s.trim().lines())
+        .map(|l| l.replace('\t', "    ").trim_end().to_string())
+        .collect();
+    lines.join("\n")
 }
 
 impl Follow {
@@ -821,6 +853,13 @@ mod tests {
         assert!(
             lands(user("J", "first\nfix it\nnow\nlast")),
             "read with others"
+        );
+        assert!(
+            lands(user(
+                "J",
+                "\n\n<pasted_content id=\"786a\">\nfix it\nnow \n</pasted_content id=\"786a\">\n"
+            )),
+            "a long one, as a terminal's Claude keeps it"
         );
         assert!(!lands(user("J", "fix it\nnowhere")));
         let tool =

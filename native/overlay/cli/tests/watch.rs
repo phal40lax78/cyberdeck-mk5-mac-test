@@ -99,6 +99,8 @@ fn a_live_runs_words_are_the_watchers() {
     let got = exe("live-run");
     assert_eq!(got.status.code(), Some(64));
     assert!(got.stdout.is_empty());
-    assert_eq!(exe("offer-run").status.code(), Some(64));
+    for word in ["input-run", "offer-run", "console-box"] {
+        assert_eq!(exe(word).status.code(), Some(64), "{word}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

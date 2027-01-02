@@ -11,7 +11,7 @@ namespace cable {
 
 // what `hello` and `stat` say of this firmware
 // (a macro too: the image's own descriptor, sys/appdesc.cpp, needs the literal)
-#define CHATQ_FW "0.6.0"
+#define CHATQ_FW "0.5.0"
 constexpr const char* kFwVersion = CHATQ_FW;
 // Which of the two firmwares this is, as `stat` says it. tools/image.py finds
 // the whole mark in the image.

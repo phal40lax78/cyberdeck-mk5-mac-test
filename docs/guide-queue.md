@@ -202,11 +202,11 @@ taken like any other.
   for a hook that exits 2 and for one that answers JSON
   `permissionDecision: "deny"` too.
 - <a id="into-a-chat-at-work"></a>**Into an open Claude chat.** A prompt for a
-  Claude chat that is open in a VS Code tab on this PC goes into that tab, as if
-  you had typed it there. At rest, the chat starts on it at once. At work, it
-  reads it between two of its steps. You see the prompt and the answer in the
-  tab as they come, a permission it needs is asked there, and a "yes" to what
-  the chat asked counts as yours. The job runs until that turn ends, which
+  Claude chat that is open on this PC, in a VS Code tab or [in a
+  terminal](#into-a-claude-terminal), goes into it there, as if you had typed it.
+  At rest, the chat starts on it at once. At work, it reads it between two of its
+  steps. You see the prompt and the answer there as they come, a permission it
+  needs is asked there, and a "yes" to what the chat asked counts as yours. The job runs until that turn ends, which
   includes what the chat was doing already, and its history says `sent into the
   open chat`.
   - **These go another way,** the tab being closed for the run and opened again
@@ -214,9 +214,28 @@ taken like any other.
     says: a job with a mode, model or effort of its own; one with files; a
     `/command`; a continue for a chat that is at work; a chat that waits for
     your answer; and one open twice.
-  - **Only in a VS Code window of this PC,** and only for a tab that opened
-    after chatq's extension was loaded: reload the window once after the
-    update. A chat in a terminal, or in a WSL or SSH window, goes the other way.
+  - **A VS Code tab** takes it if it opened after chatq's extension was loaded:
+    reload the window once after the update.
+  - <a id="into-a-claude-terminal"></a>**A terminal** takes it on Windows, VS
+    Code's own terminal too. chatq pastes the prompt into Claude's input box,
+    reads it back and presses Enter, with no window brought to the front.
+    - It does so only while the box is empty and nobody has touched the keyboard
+      or mouse for two seconds. Until then the job `waits for you to leave its
+      chat's input box empty`, and chatq looks again every 10 seconds, after 5
+      minutes every minute. What you had half typed stays as it is, and so does
+      a message of yours that the chat has not read yet.
+    - A hint of Claude's own in the box, as `Try "fix typecheck errors"`, counts
+      as empty. chatq tells it from your words by the cursor, which stands
+      before a hint: with your cursor moved to the start of what you typed, the
+      prompt is pasted before it.
+    - If the box does not end with the prompt within 15 seconds of the paste, it
+      is left there unsent and the job is `needs input`: look at the chat.
+    - A prompt that begins with `!`, `&` or `?` is not typed: those can mean
+      something of their own in the box.
+    - Claude marks a long prompt as pasted text, as it does one you paste there
+      yourself. It still counts as yours.
+  - **Any other** goes the other way: a terminal on a Mac, a WSL or SSH window,
+    or a Claude Code whose input box chatq does not know.
   - **A prompt that did not get in** goes the other way too, and the history
     says why. One that may have got in is never sent again: the job is `needs
     input`, or `failed` where the chat was closed or stopped in the turn.
@@ -243,7 +262,7 @@ taken like any other.
   - With `parallel` set to 1, other jobs wait until that turn ends, one that
     cuts in too.
   - <a id="as-a-message"></a>**As a message from another session** is the one way
-    into a chat at work that is open elsewhere, such as a terminal: tick
+    into a chat at work that is open elsewhere, such as a Mac's terminal: tick
     **Claude, as a message**, or `chatq -LiveIn all,claude-message`. It is off
     because Claude Code tells the chat that such a message is never your
     consent, so a "yes" sent this way is refused; the `done` alert says so. A
@@ -289,7 +308,7 @@ taken like any other.
       chatq's hook does not run in it.
   - **Which programs** is `chatq -LiveIn all`, which it is until you change it,
     `chatq -LiveIn none`, or a list: `chatq -LiveIn antigravity,codex`. `all` is
-    these three and [Claude](#into-a-chat-at-work) in a VS Code tab. The
+    these three and [Claude](#into-a-chat-at-work). The
     hook of one left out is taken out of its file. The Settings window's
     General page has the same as ticks, **Send queued prompts to
     open chats**; what a tick could not do, and Codex's ask to trust the hook, are

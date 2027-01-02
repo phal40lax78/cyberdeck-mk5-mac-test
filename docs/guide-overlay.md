@@ -2528,9 +2528,9 @@ to the range.
 `chatq-overlay`, `chatq-overlay.exe` on Windows (native/SPEC.md 3.10 and 8): one
 process that collects the chats, carries out what you click and draws the
 panel in Rust and Slint, with the character's art in Character view
-(up to 45 MiB for the built-in skin and 64 MiB for a pack, and 17 MiB more
-while the built-in's burst between faces plays; held only while that view
-shows it). It is the only overlay there is. The console and the Settings
+(about 7 MiB for the built-in skin, and 17 MiB more while its burst between
+faces plays; a pack's depends on how much of its picture is clear, 64 MiB at
+the very most; held only while that view shows it). It is the only overlay there is. The console and the Settings
 window are the exe's own. Measured on this PC, the console's process takes
 about 8 MB while it is open ([the Rust overlay on a
 Mac](#the-rust-overlay-on-a-mac) says what differs there).

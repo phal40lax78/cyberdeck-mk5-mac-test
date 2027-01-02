@@ -102,7 +102,16 @@ fn main() -> std::process::ExitCode {
     // program, which in `chatqrun -Foreground` is this one
     if matches!(
         argv.first().map(String::as_str),
-        Some("hub-run" | "sidebar-run" | "live-run" | "live-hook" | "offer-run" | "tie")
+        Some(
+            "hub-run"
+                | "sidebar-run"
+                | "live-run"
+                | "live-hook"
+                | "input-run"
+                | "offer-run"
+                | "console-box"
+                | "tie"
+        )
     ) {
         return chatqd::main();
     }

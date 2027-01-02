@@ -139,11 +139,11 @@ pub fn summary(
             if let Some(h) = hours.get_mut(t.hour as usize) {
                 *h = h.saturating_add(n);
             }
-            let p = projects.entry(t.project.as_str()).or_insert(0);
+            let p = projects.entry(&t.project).or_insert(0);
             *p = p.saturating_add(n);
             // a turn with no model id has no model to name
             if !t.model.is_empty() {
-                let m = models.entry(t.model.as_str()).or_insert(0);
+                let m = models.entry(&t.model).or_insert(0);
                 *m = m.saturating_add(n);
             }
         }
@@ -154,7 +154,7 @@ pub fn summary(
             && !t.model.is_empty()
             && table.is_some_and(|tb| tb.cost(t).is_none())
         {
-            unpriced.insert(t.model.as_str());
+            unpriced.insert(&t.model);
         }
     }
     // the earlier hour wins a tie: only a larger sum takes the place

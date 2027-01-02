@@ -29,7 +29,7 @@ use crate::live::stop::{Judged, Old};
 use crate::live::tail::Chunk;
 use crate::live::transcript::slug_in;
 use crate::live::types::Entry;
-use crate::livesend::Way;
+use crate::livesend::{BOX_WHY, Input, Way};
 use crate::paths::{Paths, join};
 use crate::permitrun::{self, PermitRun};
 use crate::prelive::{self, Act, LiveAction};
@@ -211,10 +211,11 @@ pub trait PreIo {
     fn live_into(&mut self, _job: &Value, _act: &LiveAction) -> Option<i32> {
         None
     }
-    /// The chat's process, where a window holds its input and the job's prompt
-    /// can be typed there. Rust only, as [PreIo::live_into].
-    fn chat_input(&mut self, _job: &Value, _act: &LiveAction) -> Option<i32> {
-        None
+    /// Whether the job's prompt can be typed into its open chat, in the tab
+    /// whose window holds its input or in its terminal. Rust only, as
+    /// [PreIo::live_into].
+    fn chat_input(&mut self, _job: &Value, _act: &LiveAction) -> Input {
+        Input::No
     }
     /// Whether a run that takes more goes in the job's chat
     /// ([crate::livesend::run_ahead]). Rust only, as [PreIo::live_into].
@@ -833,10 +834,22 @@ fn start(
     }
     let mut act = io.live_action(&job, &live, now);
     let cut = has(&job, "cutIn") && io.run_ahead(&job);
-    let mut into = if act.action == Act::Run && !act.beside {
-        None
+    let input = if act.action == Act::Run && !act.beside {
+        Input::No
     } else {
-        io.chat_input(&job, &act).map(Way::Input)
+        io.chat_input(&job, &act)
+    };
+    if input == Input::Later {
+        let wait = Wait {
+            why: Some(BOX_WHY.into()),
+            ..Wait::default()
+        };
+        defer_job(io, &mut job, &wait, now, alerts)?;
+        return Ok(None);
+    }
+    let mut into = match input {
+        Input::Takes(way) => Some(way),
+        _ => None,
     };
     if cut && claude && into.is_none() {
         no_cut(io, &mut job);
@@ -1068,8 +1081,8 @@ fn start(
     for f in ["deferWhy", "deferSince", "deferNote", "deferTries"] {
         set_prop(&mut job, f, Value::Null);
     }
-    // the windows show such a run in the chat's own tab: no view of it beside
-    let in_tab = matches!(into, Some(Way::Input(_)));
+    // the chat's own tab or terminal shows such a run: no view of it beside
+    let in_tab = matches!(into, Some(Way::Input(_) | Way::Box(_)));
     if in_tab || has(&job, "inTab") {
         let v = if in_tab { json!(true) } else { Value::Null };
         set_prop(&mut job, "inTab", v);

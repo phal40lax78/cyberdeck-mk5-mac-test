@@ -4461,7 +4461,7 @@ function queueBehind(chain, slots, chat) {
 const PROVIDER_NAMES = new Map([['claude', 'Claude'], ['codex', 'Codex'], ['antigravity', 'Antigravity'], ['copilotcli', 'Copilot CLI']]);
 // What a job put off waits for, where its deferUntil is only its next look:
 // the board's words for a deferral, the "since" left off
-const DEFER_WORDS = { 'in-use': 'waits for you to leave its tab', turn: "waits for its chat's turn to end", background: 'waits for a background command', 'codex-held': "held by VS Code's Codex extension - reload its window", 'antigravity-held': 'open in another Antigravity session - close it there', 'copilotcli-held': 'the chat is open in Copilot CLI' };
+const DEFER_WORDS = { 'in-use': 'waits for you to leave its tab', turn: "waits for its chat's turn to end", box: "waits for you to leave its chat's input box empty", background: 'waits for a background command', 'codex-held': "held by VS Code's Codex extension - reload its window", 'antigravity-held': 'open in another Antigravity session - close it there', 'copilotcli-held': 'the chat is open in Copilot CLI' };
 // Those words for a job's deferWhy: none for busy and auto-continue's vscode
 // hold, whose time says it; a word this version does not know, with the word
 function deferWords(why) {

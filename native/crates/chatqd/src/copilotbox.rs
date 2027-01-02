@@ -1,9 +1,10 @@
-//! `chatqd console-box`: the input box of a Copilot CLI open in a terminal,
-//! read and typed into. Copilot CLI has no other way in for a chat at rest:
-//! its hooks run in a turn, and it answers no other program. Windows only: a
-//! console can be joined there by the pid of a program on it, its screen read
-//! and keys put in its input, whatever window shows it and with none brought to
-//! the front.
+//! `chatqd console-box`: the input box of a Copilot CLI or a Claude open in a
+//! terminal, read and typed into; Claude Code's (2.1.358) is laid out as
+//! Copilot CLI's. Copilot CLI has no other way in for a chat at rest: its hooks
+//! run in a turn, and it answers no other program. Claude has none that makes
+//! the prompt the user's own. Windows only: a console can be joined there by
+//! the pid of a program on it, its screen read and keys put in its input,
+//! whatever window shows it and with none brought to the front.
 //! Deferred: DEFERRED.md "An idle Codex or Copilot CLI chat"
 //!
 //! `console-box --pid N [--type]`, the prompt on stdin, is a process of its
@@ -14,7 +15,9 @@
 //! The prompt goes in as one paste (bracketed, so its line breaks are text),
 //! is read back from the screen, and only then sent with Enter. Nothing is
 //! typed while the user is: the box must be empty on two looks and the PC's
-//! last input some seconds old.
+//! last input some seconds old. An empty box can show a hint of its own (`Try
+//! "fix typecheck errors"`), which reads as words typed there; the cursor tells
+//! them apart, as it stands before a hint and after the user's words.
 
 /// What became of a prompt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +28,24 @@ pub enum Typed {
     Not,
     /// it may be in the box, not sent
     Left,
+}
+
+/// How a box stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub enum Look {
+    /// empty, and nobody is typing
+    Free,
+    /// it has text, or somebody is at the PC's keyboard or mouse
+    InUse,
+    /// no box: a question, an approval or a menu in its place, or a screen
+    /// that cannot be read
+    None,
+}
+
+/// Whether the box of the program `pid` is empty and nobody is typing.
+pub fn ready(pid: u32) -> bool {
+    look(pid) == Look::Free
 }
 
 /// Whether a prompt is plain text in the box: not a command, a shell line, a
@@ -38,17 +59,17 @@ pub fn typable(prompt: &str) -> bool {
 }
 
 #[cfg(not(windows))]
-pub use other::{ready, run, type_in};
+pub use other::{look, run, type_in};
 #[cfg(windows)]
-pub use win::{ready, run, type_in};
+pub use win::{look, run, type_in};
 
 #[cfg(not(windows))]
 mod other {
-    use super::Typed;
+    use super::{Look, Typed};
     use std::process::ExitCode;
 
-    pub fn ready(_pid: u32) -> bool {
-        false
+    pub fn look(_pid: u32) -> Look {
+        Look::None
     }
 
     pub fn type_in(_pid: u32, _prompt: &str) -> Typed {
@@ -69,19 +90,38 @@ fn box_of(screen: &[String]) -> Option<String> {
         let l = l.trim();
         l.chars().count() >= 20 && l.chars().all(|c| c == '─')
     };
+    // Claude's has the chat's name in it, where it was given one
+    let named = |l: &String| {
+        let l = l.trim();
+        l.chars().count() >= 20 && l.starts_with("──") && l.ends_with('─')
+    };
     let end = screen.iter().rposition(rule)?;
-    let start = screen[..end].iter().rposition(rule)?;
+    let start = screen[..end].iter().rposition(named)?;
     let text = screen[start + 1..end].join("\n");
     Some(text.trim_start().strip_prefix('❯')?.trim().to_string())
 }
 
+/// Whether nothing is typed in the box: it is empty, or the cursor, at column
+/// and line `at`, stands at its start, where what it shows is its own hint.
+/// The user's words with the cursor put before them pass too; the prompt is
+/// then not read back at the box's end ([holds]), so it is not sent.
+#[cfg(any(windows, test))]
+fn empty(screen: &[String], at: (usize, usize)) -> Option<bool> {
+    let text = box_of(screen)?;
+    let first = screen.iter().rposition(|l| l.starts_with('❯'));
+    Some(text.is_empty() || at.0 == 2 && first == Some(at.1))
+}
+
 /// Whether the box holds the prompt: its end, as a long one scrolls, by the
 /// letters and digits alone, as a console shows some other characters its own
-/// way; or the mark that stands for a paste of many lines.
+/// way; or no more than the mark that stands for a paste of many lines.
 #[cfg(any(windows, test))]
 fn holds(text: &str, prompt: &str) -> bool {
     let plain = |s: &str| -> Vec<char> { s.chars().filter(|c| c.is_alphanumeric()).collect() };
-    if text.contains("[Paste #") {
+    let mark = ["[Paste #", "[Pasted text #"]
+        .iter()
+        .find_map(|m| text.strip_prefix(m));
+    if mark.is_some_and(|m| m.find(']') == Some(m.len() - 1)) {
         return true;
     }
     let want = plain(prompt);
@@ -91,7 +131,7 @@ fn holds(text: &str, prompt: &str) -> bool {
 
 #[cfg(windows)]
 mod win {
-    use super::{Typed, box_of, holds, typable};
+    use super::{Look, Typed, box_of, empty, holds, typable};
     use crate::USAGE;
     use crate::seams::Seams;
     use chatq_core::idle;
@@ -110,14 +150,21 @@ mod win {
         ReadConsoleOutputCharacterW, SetConsoleCtrlHandler, WriteConsoleInputW,
     };
 
-    /// How long the process is given: it reads a screen and waits for one.
+    /// How long the process is given for a look.
     const LIMIT: Duration = Duration::from_secs(15);
+    /// How long the box is given to show the prompt: Claude at work on a busy
+    /// PC has taken more than 4 s.
+    const SHOWN: Duration = Duration::from_secs(15);
     /// How long nobody has touched the PC's keyboard or mouse.
     const HANDS_OFF: f64 = 2.0;
 
-    /// Whether the box of the Copilot CLI `pid` is empty and nobody is typing.
-    pub fn ready(pid: u32) -> bool {
-        ask(pid, None) == Some(0)
+    /// How the box of the program `pid` stands.
+    pub fn look(pid: u32) -> Look {
+        match ask(pid, None) {
+            Some(0) => Look::Free,
+            Some(3) => Look::InUse,
+            _ => Look::None,
+        }
     }
 
     /// The prompt typed into its box and sent.
@@ -125,7 +172,7 @@ mod win {
         match ask(pid, Some(prompt)) {
             Some(0) => Typed::Sent,
             // it did not start, or refused before the first key
-            Some(1 | 64) => Typed::Not,
+            Some(1 | 3 | 64) => Typed::Not,
             _ => Typed::Left,
         }
     }
@@ -148,11 +195,12 @@ mod win {
         if let Some(mut to) = child.stdin.take() {
             let _ = to.write_all(prompt.unwrap_or_default().as_bytes());
         }
+        let limit = LIMIT + prompt.map_or(Duration::ZERO, |_| SHOWN);
         let since = Instant::now();
         loop {
             match child.try_wait() {
                 Ok(Some(s)) => return s.code(),
-                Ok(None) if since.elapsed() < LIMIT => sleep(Duration::from_millis(20)),
+                Ok(None) if since.elapsed() < limit => sleep(Duration::from_millis(20)),
                 _ => {
                     let _ = child.kill();
                     let _ = child.wait();
@@ -176,15 +224,18 @@ mod win {
         let mut prompt = Vec::new();
         let _ = std::io::stdin().read_to_end(&mut prompt);
         let prompt = String::from_utf8_lossy(&prompt);
-        let done = match Console::join(pid) {
-            Some(c) if ty => c.type_in(&prompt),
-            Some(c) if c.ready() => Typed::Sent,
-            _ => Typed::Not,
+        let Some(c) = Console::join(pid) else {
+            return ExitCode::from(1);
         };
-        ExitCode::from(match done {
-            Typed::Sent => 0,
-            Typed::Not => 1,
-            Typed::Left => 2,
+        ExitCode::from(match c.look() {
+            Look::None => 1,
+            Look::InUse => 3,
+            Look::Free if ty => match c.type_in(&prompt) {
+                Typed::Sent => 0,
+                Typed::Not => 1,
+                Typed::Left => 2,
+            },
+            Look::Free => 0,
         })
     }
 
@@ -215,14 +266,18 @@ mod win {
             })
         }
 
-        /// The lines its window shows.
-        fn lines(&self) -> Option<Vec<String>> {
+        /// The lines its window shows, and the cursor's column and line there.
+        fn screen(&self) -> Option<(Vec<String>, (usize, usize))> {
             let mut i = CONSOLE_SCREEN_BUFFER_INFO::default();
             // SAFETY: `i` is the call's to fill.
             unsafe { GetConsoleScreenBufferInfo(handle(&self.screen), &raw mut i) }.ok()?;
             let w = i.srWindow;
             let width = usize::try_from(w.Right - w.Left + 1).ok()?;
-            (w.Top..=w.Bottom)
+            let at = i.dwCursorPosition;
+            // out of the window it is at no place in the box
+            let cell = |n: i16| usize::try_from(n).unwrap_or(usize::MAX);
+            let at = (cell(at.X - w.Left), cell(at.Y - w.Top));
+            let lines: Option<Vec<String>> = (w.Top..=w.Bottom)
                 .map(|y| {
                     let mut line = vec![0u16; width];
                     let mut n = 0;
@@ -235,29 +290,39 @@ mod win {
                     let text = String::from_utf16_lossy(&line[..n as usize]);
                     Some(text.replace('\0', ""))
                 })
-                .collect()
+                .collect();
+            Some((lines?, at))
         }
 
         fn text(&self) -> Option<String> {
-            box_of(&self.lines()?)
+            box_of(&self.screen()?.0)
         }
 
-        /// The box is empty on two looks, and nobody is typing.
-        fn ready(&self) -> bool {
-            let empty = || self.text().is_some_and(|t| t.is_empty());
+        /// It is free where the box is empty on two looks and nobody is typing.
+        fn look(&self) -> Look {
+            let empty = || self.screen().and_then(|(lines, at)| empty(&lines, at));
             let idle = Seams::load()
                 .idle_seconds
                 .or_else(|| idle::seconds(Flavour::Core));
-            idle.is_some_and(|s| s >= HANDS_OFF) && empty() && {
-                sleep(Duration::from_millis(300));
-                empty()
+            let Some(first) = empty() else {
+                return Look::None;
+            };
+            if !first || idle.is_none_or(|s| s < HANDS_OFF) {
+                return Look::InUse;
+            }
+            sleep(Duration::from_millis(300));
+            match empty() {
+                Some(true) => Look::Free,
+                Some(false) => Look::InUse,
+                None => Look::None,
             }
         }
 
+        /// The prompt typed into a box that is free.
         fn type_in(&self, prompt: &str) -> Typed {
             let prompt = prompt.replace("\r\n", "\n");
             let prompt = prompt.trim();
-            if prompt.is_empty() || !typable(prompt) || !self.ready() {
+            if prompt.is_empty() || !typable(prompt) {
                 return Typed::Not;
             }
             // the space closes the list that a last word with an @ opens
@@ -266,7 +331,7 @@ mod win {
             }
             let since = Instant::now();
             while !self.text().is_some_and(|t| holds(&t, prompt)) {
-                if since.elapsed() > Duration::from_secs(4) {
+                if since.elapsed() > SHOWN {
                     return Typed::Left;
                 }
                 sleep(Duration::from_millis(100));
@@ -342,6 +407,9 @@ mod tests {
             box_of(&screen(&["❯ one", "  two"])).as_deref(),
             Some("one\n  two")
         );
+        let mut named = screen(&["❯ mine"]);
+        named[1] = format!("{} the chat ──", "─".repeat(48));
+        assert_eq!(box_of(&named).as_deref(), Some("mine"));
         // another box's rules above it
         let mut two = screen(&["❯ theirs"]);
         two.extend(screen(&["❯ "]));
@@ -357,6 +425,19 @@ mod tests {
     }
 
     #[test]
+    fn a_hint_in_the_box_is_not_the_users_words() {
+        let hint = screen(&["❯ Try \"fix typecheck errors\""]);
+        assert_eq!(empty(&hint, (2, 2)), Some(true));
+        // typed there, the cursor is after them, or on a line of their own
+        assert_eq!(empty(&hint, (28, 2)), Some(false));
+        assert_eq!(empty(&screen(&["❯ one", "  "]), (2, 3)), Some(false));
+        // while the screen is drawn the cursor is anywhere
+        assert_eq!(empty(&hint, (2, 0)), Some(false));
+        assert_eq!(empty(&screen(&["❯ "]), (0, 0)), Some(true));
+        assert_eq!(empty(&screen(&["1. Yes"]), (2, 2)), None);
+    }
+
+    #[test]
     fn a_prompt_is_known_again_as_a_console_shows_it() {
         let ko = "안녕하세요 테스트 — “quoted” 😀 끝 @READ";
         assert!(holds("안녕하세요 테스트 — “quoted” \u{FFFD} 끝 @READ", ko));
@@ -367,6 +448,14 @@ mod tests {
             &long
         ));
         assert!(holds("[Paste #1 - 12 lines]", "a\nb"));
+        assert!(holds("[Pasted text #1 +12 lines]", "a\nb"));
+        // put before words that were there
+        assert!(!holds("do it the user's own", "do it"));
+        assert!(!holds("[Pasted text #1 +12 lines] the user's own", "a\nb"));
+        assert!(!holds(
+            "[Pasted text #2 +12 lines] [Pasted text #1 +3 lines]",
+            "a\nb"
+        ));
         assert!(!holds("안녕하세요", ko));
         assert!(!holds("do it x", "do it"));
         assert!(!holds("", "do it"));

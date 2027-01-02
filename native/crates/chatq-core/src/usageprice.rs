@@ -307,8 +307,8 @@ mod tests {
     fn turn(model: &str, input: i64, output: i64, write: i64, write_1h: i64, read: i64) -> Turn {
         Turn {
             day: NaiveDate::from_ymd_opt(2026, 12, 16).unwrap(),
-            project: "p".to_string(),
-            model: model.to_string(),
+            project: "p".into(),
+            model: model.into(),
             input,
             output,
             cache_write: write,

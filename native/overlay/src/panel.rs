@@ -270,7 +270,7 @@ pub struct Built {
     pub recent_h: f64,
     pub line: f64,
     /// the HUD's character (App::redraw_hud): its image prim, its index
-    /// in `prims`, for its frame to be stepped in place (scene::set_clip);
+    /// in `prims`, for its frame to be stepped in place (scene::set_image);
     /// None here, the tile panel drawing no character
     pub mascot: Option<usize>,
     /// the HUD's character's rect, for the pointer resting on it; None

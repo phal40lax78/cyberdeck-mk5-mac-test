@@ -266,7 +266,9 @@ px, 8 MiB (8,388,608 bytes) on disk, and 64 MiB (67,108,864 bytes)
 decoded (sheet width x height x 4, so the sides' cap is the budget; 24
 MiB before 1.0.0, 8 MiB before 0.11.35), at most 120 frames. A swap
 atlas has the same budget of its own and is a second sheet held beside
-the face's while it plays.
+the face's while it plays. The face's is held without its clear pixels, so
+what a pack costs while it shows is its art, not its sheets' size: leave
+what is not art wholly clear (alpha 0).
 
 Frame cap: the stage draws a 160x128 mascot 480x384 (1.0.0), so a frame
 of 480x384 (`scale` 3) is 1:1 at 100 %; such a frame is 737,280 bytes
@@ -1181,7 +1183,7 @@ Acceptance:
   `tests/vectors/common.ps1`), and only `cargo test` in `native/overlay/`
   runs them. Synthetic packs only, never a real pack's.
 - Memory: with a full pack on show, the overlay's working set grows by one
-  decoded atlas (at most 67,108,864 bytes, 80 frames of 480x384) and not by seven;
-  by two only while a pack's swap atlas plays (the swap's sheet, at most
+  atlas's pixels that are not clear (at most 67,108,864 bytes, 80 frames of
+  480x384 with none clear) and not by seven; by two only while a pack's swap atlas plays (the swap's sheet, at most
   67,108,864 bytes too), which is let go when it is over.
 - The public repo builds and runs with no `data/skins/` folder at all.

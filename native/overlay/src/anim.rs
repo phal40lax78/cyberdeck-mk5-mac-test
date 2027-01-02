@@ -1,7 +1,8 @@
 // The mascot's atlas animator, docs/skin-pack.md section 6's second piece:
-// the PNG of the mood on show decoded - one face's atlas at a time, never
-// all seven, and only while Character view draws it - and the frame it is
-// on, stepped by the HUD's timer at the atlas's fps (App::mascot_step).
+// the PNG of the mood on show read into packed frames - one face's atlas at
+// a time, never all seven, and only while Character view draws it, its clear
+// pixels left out (Frames) - and the frame it is on, the one that is a
+// picture, stepped by the HUD's timer at the atlas's fps (App::mascot_step).
 // `loop` wraps; `pingpong` runs back from the last frame, neither end shown
 // twice. A mood switch starts the new atlas at frame 0; a redraw keeps the
 // frame. A pack's sheet that fails to decode - the loader read only its
@@ -46,11 +47,15 @@ pub fn frame_at(play: Play, frames: u32, step: u64) -> u32 {
 /// the file can change after it.
 pub fn decode(bytes: &[u8], meta: &AtlasMeta) -> Result<SharedPixelBuffer<Rgba8Pixel>, String> {
     let mut out = decode_straight(bytes, meta)?;
+    out.make_mut_slice().iter_mut().for_each(premultiply);
+    Ok(out)
+}
+
+fn premultiply(px: &mut Rgba8Pixel) {
     let pre = |c: u8, a: u8| ((u16::from(c) * u16::from(a) + 127) / 255) as u8;
-    for px in out.make_mut_slice().iter_mut().filter(|p| p.a < 255) {
+    if px.a < 255 {
         (px.r, px.g, px.b) = (pre(px.r, px.a), pre(px.g, px.a), pre(px.b, px.a));
     }
-    Ok(out)
 }
 
 /// [decode] short of the premultiply: straight RGBA, as the tray's still
@@ -59,27 +64,8 @@ pub fn decode_straight(
     bytes: &[u8],
     meta: &AtlasMeta,
 ) -> Result<SharedPixelBuffer<Rgba8Pixel>, String> {
-    let bad = |e: png::DecodingError| format!("does not decode: {e}");
-    let mut d = png::Decoder::new(std::io::Cursor::new(bytes));
-    d.set_transformations(
-        png::Transformations::EXPAND | png::Transformations::STRIP_16 | png::Transformations::ALPHA,
-    );
-    let mut r = d.read_info().map_err(bad)?;
-    let (w, h) = (r.info().width, r.info().height);
-    let size = u64::from(w) * u64::from(h) * 4;
-    if size > skin::MAX_DECODED_BYTES {
-        return Err(format!(
-            "{w}x{h} is {size} bytes decoded, over {}",
-            skin::MAX_DECODED_BYTES
-        ));
-    }
-    let (sw, sh) = meta.sheet();
-    if (w, h) != (sw, sh) {
-        return Err(format!(
-            "{w}x{h} is not the {sw}x{sh} sheet its frame data gives"
-        ));
-    }
-    let mut out = SharedPixelBuffer::<Rgba8Pixel>::new(w, h);
+    let mut r = reader(bytes, meta)?;
+    let mut out = SharedPixelBuffer::<Rgba8Pixel>::new(r.info().width, r.info().height);
     match r.output_color_type() {
         (png::ColorType::Rgba, png::BitDepth::Eight) => {
             r.next_frame(out.make_mut_bytes()).map_err(bad)?;
@@ -94,6 +80,162 @@ pub fn decode_straight(
         (c, b) => return Err(format!("decodes to {c:?} at {b:?}, not 8-bit RGBA")),
     }
     Ok(out)
+}
+
+fn bad(e: png::DecodingError) -> String {
+    format!("does not decode: {e}")
+}
+
+/// A sheet's PNG open at its first row, held to the budget and the grid
+/// ([decode]).
+fn reader<'a>(
+    bytes: &'a [u8],
+    meta: &AtlasMeta,
+) -> Result<png::Reader<std::io::Cursor<&'a [u8]>>, String> {
+    let mut d = png::Decoder::new(std::io::Cursor::new(bytes));
+    d.set_transformations(
+        png::Transformations::EXPAND | png::Transformations::STRIP_16 | png::Transformations::ALPHA,
+    );
+    let r = d.read_info().map_err(bad)?;
+    let (w, h) = (r.info().width, r.info().height);
+    let size = u64::from(w) * u64::from(h) * 4;
+    if size > skin::MAX_DECODED_BYTES {
+        return Err(format!(
+            "{w}x{h} is {size} bytes decoded, over {}",
+            skin::MAX_DECODED_BYTES
+        ));
+    }
+    let (sw, sh) = meta.sheet();
+    if (w, h) != (sw, sh) {
+        return Err(format!(
+            "{w}x{h} is not the {sw}x{sh} sheet its frame data gives"
+        ));
+    }
+    Ok(r)
+}
+
+/// One frame of a face's sheet with its clear pixels left out, premultiplied:
+/// the runs of the others, each (where it starts, how many) in the frame's
+/// pixels row after row, and those pixels.
+#[derive(Default)]
+struct Packed {
+    runs: Vec<(u32, u32)>,
+    px: Vec<Rgba8Pixel>,
+}
+
+/// A face's sheet as it is held: every frame [Packed]. Three quarters and
+/// more of a sheet is clear (of the built-in's and Skippy's alike), so 53 MB
+/// of pixels are 13. Deflate would make them 9, for half a second more at
+/// each change of face and 2 ms a frame for as long as the face plays; this
+/// costs neither.
+struct Frames {
+    w: u32,
+    h: u32,
+    cols: u32,
+    cells: Vec<Packed>,
+}
+
+impl Frames {
+    /// A sheet's PNG, read row by row: the sheet itself never exists. The
+    /// same checks and words as [decode]; an interlaced PNG, whose rows come
+    /// in passes, is decoded whole first.
+    fn read(bytes: &[u8], meta: &AtlasMeta) -> Result<Frames, String> {
+        let mut out = Frames {
+            w: meta.w,
+            h: meta.h,
+            cols: meta.cols,
+            cells: (0..meta.frames).map(|_| Packed::default()).collect(),
+        };
+        let mut r = reader(bytes, meta)?;
+        let (w, h) = (r.info().width, r.info().height);
+        if r.info().interlaced {
+            drop(r);
+            let sheet = decode(bytes, meta)?;
+            for (y, row) in (0..).zip(sheet.as_slice().chunks_exact(w as usize)) {
+                out.row(y, row);
+            }
+        } else {
+            let grey = match r.output_color_type() {
+                (png::ColorType::Rgba, png::BitDepth::Eight) => false,
+                (png::ColorType::GrayscaleAlpha, png::BitDepth::Eight) => true,
+                (c, b) => return Err(format!("decodes to {c:?} at {b:?}, not 8-bit RGBA")),
+            };
+            let mut row = Vec::with_capacity(w as usize);
+            for y in 0..h {
+                let line = r
+                    .next_row()
+                    .map_err(bad)?
+                    .ok_or("does not decode: the rows end early")?;
+                row.clear();
+                if grey {
+                    let ga = line.data().as_chunks::<2>().0;
+                    row.extend(ga.iter().map(|s| Rgba8Pixel::new(s[0], s[0], s[0], s[1])));
+                } else {
+                    let px = line.data().as_chunks::<4>().0;
+                    row.extend(px.iter().map(|s| Rgba8Pixel::new(s[0], s[1], s[2], s[3])));
+                }
+                row.iter_mut().for_each(premultiply);
+                out.row(y, &row);
+            }
+        }
+        for f in &mut out.cells {
+            f.runs.shrink_to_fit();
+            f.px.shrink_to_fit();
+        }
+        Ok(out)
+    }
+
+    /// The sheet's row `y`, premultiplied, dealt out to the frames it crosses.
+    fn row(&mut self, y: u32, line: &[Rgba8Pixel]) {
+        let first = (y / self.h * self.cols) as usize;
+        let base = y % self.h * self.w;
+        let cells = self.cells.iter_mut().skip(first);
+        for (f, cell) in cells.zip(line.chunks_exact(self.w as usize)) {
+            for (i, p) in (base..).zip(cell).filter(|(_, p)| p.a > 0) {
+                match f.runs.last_mut() {
+                    Some((at, n)) if *at + *n == i => *n += 1,
+                    _ => f.runs.push((i, 1)),
+                }
+                f.px.push(*p);
+            }
+        }
+    }
+
+    /// Frame `i` as a picture of its own.
+    fn picture(&self, i: u32) -> Image {
+        let mut out = SharedPixelBuffer::<Rgba8Pixel>::new(self.w, self.h);
+        let px = out.make_mut_slice();
+        if let Some(f) = self.cells.get(i as usize) {
+            let mut rest = f.px.as_slice();
+            for &(at, n) in &f.runs {
+                let (run, left) = rest.split_at(n as usize);
+                px[at as usize..][..run.len()].copy_from_slice(run);
+                rest = left;
+            }
+        }
+        Image::from_rgba8_premultiplied(out)
+    }
+
+    /// The box that holds the art of every frame: [art_box], of the frames.
+    fn art(&self) -> Option<[u32; 4]> {
+        let mut b: Option<[u32; 4]> = None;
+        for f in &self.cells {
+            let at = f.runs.iter().flat_map(|&(at, n)| at..at + n);
+            for (i, _) in at.zip(&f.px).filter(|(_, p)| p.a >= ART_ALPHA) {
+                let (x, y) = (i % self.w, i / self.w);
+                b = Some(b.map_or([x, y, x + 1, y + 1], |[l, t, r, bt]| {
+                    [l.min(x), t.min(y), r.max(x + 1), bt.max(y + 1)]
+                }));
+            }
+        }
+        b
+    }
+
+    /// What the frames hold, in bytes.
+    fn bytes(&self) -> u64 {
+        let of = |f: &Packed| size_of_val(&*f.runs) + size_of_val(&*f.px);
+        self.cells.iter().map(|f| of(f) as u64).sum()
+    }
 }
 
 /// A pixel this opaque, 0 to 255, is the character's art; fainter is the
@@ -178,9 +320,9 @@ pub fn art_left(skin: &Skin) -> Option<f64> {
 }
 
 /// The mascot on show: the skin's display size in units (skin.json's
-/// mascot.w and h), its decoded atlas, the frame's cell of it, and the box
-/// the face's art keeps to in every frame ([art_box]) - the HUD's character
-/// (hud::StageIn), which the stage cuts to that box.
+/// mascot.w and h), the frame's picture, the whole of it as a cell, and the
+/// box the face's art keeps to in every frame ([Frames::art]) - the HUD's
+/// character (hud::StageIn), which the stage cuts to that box.
 #[derive(Clone, Debug)]
 pub struct Mascot {
     pub w: f64,
@@ -203,31 +345,50 @@ pub struct Swap {
     pub art: [u32; 4],
 }
 
-/// The atlas a mood plays, decoded: its frame data, its display size, the
-/// image, its decoded bytes and its art's box ([art_box]).
-struct Sheet {
+/// The atlas a mood plays: its frame data, its display size, its frames,
+/// its art's box ([Frames::art]) and the frame that is a picture now.
+struct Face {
     meta: AtlasMeta,
     size: (f64, f64),
+    frames: Frames,
+    art: Option<[u32; 4]>,
+    shown: Option<(u32, Image)>,
+}
+
+fn face_of(skin: &Skin, mood: Mood) -> Result<Face, String> {
+    let a = skin.atlas_for(mood);
+    let frames = a
+        .png
+        .bytes()
+        .map_err(|e| format!("cannot be read: {e}"))
+        .and_then(|b| Frames::read(&b, &a.meta))?;
+    let m = &skin.manifest.mascot;
+    Ok(Face {
+        meta: a.meta.clone(),
+        size: (f64::from(m.w), f64::from(m.h)),
+        art: frames.art(),
+        frames,
+        shown: None,
+    })
+}
+
+/// A swap's atlas, decoded whole, as it plays for half a second: its frame
+/// data, the image, its decoded bytes and its art's box ([art_box]).
+struct Sheet {
+    meta: AtlasMeta,
     image: Image,
     bytes: u64,
     art: Option<[u32; 4]>,
 }
 
-fn sheet_of(skin: &Skin, mood: Mood) -> Result<Sheet, String> {
-    sheet_from(skin, skin.atlas_for(mood))
-}
-
-/// `a`, an atlas of `skin`, decoded.
-fn sheet_from(skin: &Skin, a: &Atlas) -> Result<Sheet, String> {
+fn sheet_from(a: &Atlas) -> Result<Sheet, String> {
     let buf = a
         .png
         .bytes()
         .map_err(|e| format!("cannot be read: {e}"))
         .and_then(|b| decode(&b, &a.meta))?;
-    let m = &skin.manifest.mascot;
     Ok(Sheet {
         meta: a.meta.clone(),
-        size: (f64::from(m.w), f64::from(m.h)),
         bytes: u64::from(buf.width()) * u64::from(buf.height()) * 4,
         art: art_box(buf.as_slice(), buf.width(), &a.meta),
         image: Image::from_rgba8_premultiplied(buf),
@@ -236,13 +397,13 @@ fn sheet_from(skin: &Skin, a: &Atlas) -> Result<Sheet, String> {
 
 /// `mood`'s sheet from `skin`, or, where it fails to decode, the default
 /// skin's, with the line that says so.
-fn open(skin: &Skin, mood: Mood) -> (Sheet, Option<String>) {
-    match sheet_of(skin, mood) {
+fn open(skin: &Skin, mood: Mood) -> (Face, Option<String>) {
+    match face_of(skin, mood) {
         Ok(s) => (s, None),
         Err(e) => {
             let face = skin.face(mood).as_str();
             let note = format!("skin {}: moods/{face}.png: {e}; using default", skin.id());
-            let s = sheet_of(&Skin::default(), mood)
+            let s = face_of(&Skin::default(), mood)
                 .unwrap_or_else(|e| panic!("the built-in {face} atlas: {e}"));
             (s, Some(note))
         }
@@ -250,7 +411,7 @@ fn open(skin: &Skin, mood: Mood) -> (Sheet, Option<String>) {
 }
 
 /// The mascot as it plays: the skin, the true mood and the face it wears
-/// (Skin::face), the face's frame data, its one sheet - decoded when the
+/// (Skin::face), the face's frame data, its one sheet - read when the
 /// mascot is first drawn (Anim::mascot) and let go with the Panel view
 /// (Anim::release), which never draws it - the skin's swap sheet beside it
 /// while a swap plays (Anim::swap), and the steps taken since that face
@@ -265,7 +426,7 @@ pub struct Anim {
     /// the mood the face came on for, which the sheet is opened for: the
     /// default's stand-in for a failed sheet is that mood's
     opened_for: Mood,
-    sheet: Option<Sheet>,
+    sheet: Option<Face>,
     /// the skin's swap sheet, the second one held: decoded as a swap
     /// begins, let go as it ends (swap_over), and by release and set_skin
     swap: Option<Sheet>,
@@ -380,21 +541,6 @@ impl Anim {
         frame_at(m.play, m.frames, self.step)
     }
 
-    /// The frame's cell of the sheet, [x, y, w, h] in its pixels.
-    pub fn clip(&self) -> [u32; 4] {
-        self.meta.clip(self.frame())
-    }
-
-    /// The frame's cell cut to the face's art ([cut]), as the stage draws
-    /// it (hud::art_cut): the whole cell before the sheet is decoded.
-    pub fn art_clip(&self) -> [u32; 4] {
-        let clip = self.clip();
-        self.sheet
-            .as_ref()
-            .and_then(|s| s.art)
-            .map_or(clip, |art| cut(clip, art))
-    }
-
     /// More than one frame: something for a timer to step.
     pub fn animates(&self) -> bool {
         self.meta.frames > 1
@@ -405,12 +551,12 @@ impl Anim {
         Duration::from_secs_f64(1.0 / f64::from(self.meta.fps.max(1)))
     }
 
-    /// What the decoded face sheet holds, in bytes: the one atlas, none
-    /// before its decode and after its release. The swap sheet is a second
+    /// What the face's packed sheet holds, in bytes: the one atlas, none
+    /// before it is read and after its release. The swap sheet is a second
     /// one held beside it, counted by [Anim::swap_bytes] and not here.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn bytes(&self) -> u64 {
-        self.sheet.as_ref().map_or(0, |s| s.bytes)
+        self.sheet.as_ref().map_or(0, |s| s.frames.bytes())
     }
 
     /// What the decoded swap sheet holds, in bytes: none but while a swap
@@ -439,7 +585,7 @@ impl Anim {
     pub fn swap(&mut self) -> Option<Swap> {
         let a = self.skin.swap().filter(|_| !self.swap_bad)?;
         if self.swap.is_none() {
-            match sheet_from(&self.skin, a) {
+            match sheet_from(a) {
                 Ok(s) => self.swap = Some(s),
                 Err(e) => {
                     selflog::line(&format!(
@@ -460,7 +606,7 @@ impl Anim {
         })
     }
 
-    /// The mascot at the frame on now, its sheet decoded first if it is
+    /// The mascot at the frame on now, its sheet read first if it is
     /// not held: on the UI thread, before the frame that shows it. A sheet
     /// that fails to decode is the default's, in one line (see [open]).
     pub fn mascot(&mut self) -> Mascot {
@@ -474,14 +620,23 @@ impl Anim {
             self.meta = sheet.meta.clone();
             self.sheet = Some(sheet);
         }
-        let s = self.sheet.as_ref().expect("decoded above");
-        let clip = self.clip();
+        let i = self.frame();
+        let s = self.sheet.as_mut().expect("read above");
+        let img = match &s.shown {
+            Some((at, img)) if *at == i => img.clone(),
+            _ => {
+                let img = s.frames.picture(i);
+                s.shown = Some((i, img.clone()));
+                img
+            }
+        };
+        let whole = [0, 0, s.meta.w, s.meta.h];
         Mascot {
             w: s.size.0,
             h: s.size.1,
-            img: s.image.clone(),
-            clip,
-            art: s.art.unwrap_or([0, 0, clip[2], clip[3]]),
+            img,
+            clip: whole,
+            art: s.art.unwrap_or(whole),
         }
     }
 }
@@ -539,6 +694,10 @@ mod tests {
         }
         out
     }
+
+    /// What a [blank_png] of two 8 x 8 frames holds packed: blank is black
+    /// and opaque, so every pixel, and a run a frame.
+    const OPAQUE: u64 = 16 * 8 * 4 + 2 * 8;
 
     /// A folder of its own beside the test exe, emptied first.
     fn scratch(name: &str) -> PathBuf {
@@ -618,8 +777,13 @@ mod tests {
         );
     }
 
+    /// `held` bytes of a sheet of `whole` decoded: packed, a quarter at most.
+    fn packed(held: u64, whole: u64) -> bool {
+        held > 0 && held * 4 < whole
+    }
+
     /// The default skin's idle: no sheet held until the mascot is drawn,
-    /// then one, 47,185,920 bytes, frame 0 at the start; stepped, a redraw
+    /// then one, packed, frame 0 at the start; stepped, a redraw
     /// keeps the frame; a mood switch starts the new sheet at frame 0 and
     /// still holds one; the same mood keeps its frame.
     #[test]
@@ -628,23 +792,86 @@ mod tests {
         assert_eq!(a.bytes(), 0, "nothing decoded before the first draw");
         assert!(a.animates());
         assert_eq!(a.interval(), Duration::from_secs_f64(1.0 / 10.0));
-        assert_eq!(a.clip(), [0, 0, 480, 384]);
         for _ in 0..9 {
             a.advance();
         }
         assert_eq!(a.frame(), 9);
-        assert_eq!(a.clip(), [480, 384, 480, 384]);
         let m = a.mascot();
-        assert_eq!(a.bytes(), 3840 * 3072 * 4);
-        assert_eq!((m.w, m.h, m.clip), (160.0, 128.0, [480, 384, 480, 384]));
-        assert_eq!(a.mascot().clip, m.clip, "a redraw keeps the frame");
+        let held = a.bytes();
+        assert!(packed(held, 3840 * 3072 * 4), "{held}");
+        assert_eq!((m.w, m.h, m.clip), (160.0, 128.0, [0, 0, 480, 384]));
+        assert_eq!(a.mascot().img, m.img, "a redraw keeps the frame");
         a.set_mood(Mood::Idle);
         assert_eq!(a.frame(), 9, "the same mood keeps its frame");
-        assert_eq!(a.bytes(), 3840 * 3072 * 4, "and its sheet");
+        assert_eq!(a.bytes(), held, "and its sheet");
         a.set_mood(Mood::Ready);
         assert_eq!((a.frame(), a.bytes()), (0, 0), "the old sheet let go");
         assert_ne!(a.mascot().img, m.img);
-        assert_eq!(a.bytes(), 3840 * 2688 * 4);
+        assert!(packed(a.bytes(), 3840 * 2688 * 4), "{}", a.bytes());
+    }
+
+    /// The frames as they are held against the sheet decoded whole: the
+    /// same pixels in each and the same art box, for every sheet of the
+    /// built-in, a grey one, and one whose last row of cells is not full.
+    #[test]
+    fn packed_frames_are_the_sheets_cells_pixel_for_pixel() {
+        let same = |png: &[u8], meta: &AtlasMeta, name: &str| {
+            let sheet = decode(png, meta).unwrap();
+            let f = Frames::read(png, meta).unwrap();
+            assert_eq!(f.cells.len() as u32, meta.frames, "{name}");
+            assert_eq!(
+                f.art(),
+                art_box(sheet.as_slice(), sheet.width(), meta),
+                "{name}"
+            );
+            for i in 0..meta.frames {
+                let [x, y, w, h] = meta.clip(i).map(|v| v as usize);
+                let got = f.picture(i).to_rgba8_premultiplied().unwrap();
+                assert_eq!((got.width(), got.height()), (meta.w, meta.h));
+                let rows = sheet.as_slice().chunks_exact(sheet.width() as usize);
+                let want = rows.skip(y).take(h).flat_map(|r| &r[x..x + w]);
+                assert!(got.as_slice().iter().eq(want), "{name}: frame {i}");
+            }
+        };
+        let skin = Skin::default();
+        for mood in skin.moods() {
+            let a = skin.atlas(mood).unwrap();
+            same(&a.png.bytes().unwrap(), &a.meta, mood.as_str());
+        }
+        same(&blank_png(16, 8), &meta(2, 8, 8, 2, Play::Loop), "grey");
+        let odd = rgba_png(24, 16, |x, y| ((x * 31 + y * 17) % 256) as u8);
+        same(&odd, &meta(5, 8, 8, 3, Play::Loop), "five of six cells");
+    }
+
+    /// A frame drawn from its own picture is, byte for byte, the frame drawn
+    /// from its cell of the whole sheet, at every scale a screen has: the
+    /// renderer takes each pixel by its place in the cell.
+    #[test]
+    fn a_frames_picture_draws_as_its_cell_of_the_sheet_at_every_scale() {
+        use crate::scene::{self, golden};
+        let skin = Skin::default();
+        let a = skin.atlas_for(Mood::Idle);
+        let png = a.png.bytes().unwrap();
+        let sheet = Image::from_rgba8_premultiplied(decode(&png, &a.meta).unwrap());
+        let f = Frames::read(&png, &a.meta).unwrap();
+        let art = f.art().unwrap();
+        let (sc, win) = golden::scene();
+        for scale_factor in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {
+            win.dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor });
+            let side = (600.0 * scale_factor) as u32;
+            for i in [0, 7, 63] {
+                let draw = |img: &Image, cell: [u32; 4]| {
+                    let (w, h) = (f64::from(art[2] - art[0]), f64::from(art[3] - art[1]));
+                    let p = scene::image(20.3, 30.7, w * 1.1, h * 1.1, img, cut(cell, art));
+                    scene::show(&sc, vec![p]);
+                    golden::render(&sc, &win, side, side)
+                };
+                let want = draw(&sheet, a.meta.clip(i));
+                let got = draw(&f.picture(i), [0, 0, a.meta.w, a.meta.h]);
+                assert!(want.iter().any(|c| *c > 0), "something is drawn");
+                assert!(got == want, "frame {i} at {scale_factor}");
+            }
+        }
     }
 
     /// The Panel view lets the sheet go and the next draw decodes it again,
@@ -659,14 +886,10 @@ mod tests {
             a.advance();
         }
         let m = a.mascot();
-        assert_eq!(a.bytes(), 3840 * 3072 * 4);
+        assert!(packed(a.bytes(), 3840 * 3072 * 4), "{}", a.bytes());
         a.release();
         assert_eq!(a.bytes(), 0);
-        assert_eq!(
-            (a.frame(), a.clip()),
-            (3, m.clip),
-            "release keeps the frame"
-        );
+        assert_eq!(a.frame(), 3, "release keeps the frame");
         assert!(!a.set_mood(Mood::Idle));
         assert_eq!(a.frame(), 3, "the same face keeps its frame");
         let again = a.mascot();
@@ -680,7 +903,7 @@ mod tests {
         assert_eq!((a.face(), a.frame(), a.bytes()), (Mood::Ready, 0, 0));
         a.advance();
         a.release();
-        assert_eq!(a.mascot().clip, a.clip());
+        a.mascot();
         assert_eq!(a.frame(), 1);
         assert!(a.set_mood(Mood::Idle));
         assert_eq!((a.frame(), a.bytes()), (0, 0));
@@ -716,8 +939,13 @@ mod tests {
         let (ready, note) = open(&s, Mood::Ready);
         assert_eq!(note, None);
         assert_eq!(
-            (ready.meta.frames, ready.meta.play, ready.size, ready.bytes),
-            (2, Play::Pingpong, (8.0, 8.0), 16 * 8 * 4)
+            (
+                ready.meta.frames,
+                ready.meta.play,
+                ready.size,
+                ready.frames.bytes()
+            ),
+            (2, Play::Pingpong, (8.0, 8.0), OPAQUE)
         );
         // the pack's frame data stands until the draw finds the sheet bad,
         // then the default's plays; let go and drawn again, still the default's
@@ -730,7 +958,7 @@ mod tests {
         assert_eq!(a.interval(), Duration::from_secs_f64(1.0 / 10.0));
         a.release();
         assert_eq!(a.mascot().clip, [0, 0, 480, 384]);
-        assert_eq!(a.bytes(), 47_185_920);
+        assert!(packed(a.bytes(), 47_185_920), "{}", a.bytes());
         let _ = std::fs::remove_dir_all(&data);
     }
 
@@ -810,7 +1038,10 @@ mod tests {
         assert!(!a.skin().gone(), "the built-in is never gone");
         assert_eq!(a.bytes(), 0, "set_skin decodes nothing");
         a.mascot();
-        assert_eq!(a.bytes(), 3840 * 3072 * 4, "the default's idle sheet");
+        assert!(
+            packed(a.bytes(), 3840 * 3072 * 4),
+            "the default's idle sheet"
+        );
         mini(&data, &[("idle", 10), ("ready", 10)]);
         a.advance();
         a.set_skin(skin::load_or_default(&data, "mini"));
@@ -819,7 +1050,7 @@ mod tests {
             ("mini", Mood::Idle, 0)
         );
         a.mascot();
-        assert_eq!(a.bytes(), 16 * 8 * 4);
+        assert_eq!(a.bytes(), OPAQUE);
         let _ = std::fs::remove_dir_all(&data);
     }
 
@@ -1006,17 +1237,13 @@ mod tests {
         assert_eq!(a.swap_len(), Some(200), "4 frames at 20 a second");
         assert_eq!((a.bytes(), a.swap_bytes()), (0, 0), "nothing at the load");
         a.mascot();
-        assert_eq!(
-            (a.bytes(), a.swap_bytes()),
-            (16 * 8 * 4, 0),
-            "the face alone"
-        );
+        assert_eq!((a.bytes(), a.swap_bytes()), (OPAQUE, 0), "the face alone");
         let sw = a.swap().expect("the swap sheet");
         assert_eq!((sw.meta.frames, sw.meta.fps), (4, 20));
         assert_eq!(sw.art, [1, 2, 6, 7], "the union over its frames");
         assert_eq!(
             (a.bytes(), a.swap_bytes()),
-            (16 * 8 * 4, 16 * 16 * 4),
+            (OPAQUE, 16 * 16 * 4),
             "a second sheet beside the face's"
         );
         assert_eq!(a.swap().unwrap().img, sw.img, "held, not decoded again");
@@ -1032,7 +1259,7 @@ mod tests {
             "the new face starts at frame 0"
         );
         a.swap_over();
-        assert_eq!((a.bytes(), a.swap_bytes()), (16 * 8 * 4, 0), "it is over");
+        assert_eq!((a.bytes(), a.swap_bytes()), (OPAQUE, 0), "it is over");
         assert!(a.swap().is_some());
         a.release();
         assert_eq!((a.bytes(), a.swap_bytes()), (0, 0));
@@ -1075,7 +1302,7 @@ mod tests {
         assert_eq!((a.swap_len(), a.swap_bytes()), (None, 0));
         assert!(a.swap().is_none(), "and stays none");
         assert_eq!(a.mascot().clip, [0, 0, 8, 8]);
-        assert_eq!(a.bytes(), 16 * 8 * 4);
+        assert_eq!(a.bytes(), OPAQUE);
         // another sheet, a good one, worn after: tried again
         swap_pack(&data, &swap_sheet());
         a.set_skin(skin::load(&data, "mini").unwrap());
@@ -1094,7 +1321,7 @@ mod tests {
         assert!(s.notes.is_empty(), "{:?}", s.notes);
         let (sheet, note) = open(&s, Mood::Idle);
         assert_eq!(note, None);
-        assert_eq!(sheet.bytes, 47_185_920);
+        assert!(packed(sheet.frames.bytes(), 47_185_920));
         let mut a = Anim::new(s, Mood::Idle);
         assert!(a.animates());
         assert_eq!(a.mascot().clip, [0, 0, 480, 384]);
@@ -1129,10 +1356,17 @@ mod tests {
             let t = std::time::Instant::now();
             let sw = a.swap().expect("the pack's swap sheet");
             let swap = t.elapsed();
+            let t = std::time::Instant::now();
+            for _ in 0..50 {
+                a.advance();
+                a.mascot();
+            }
+            let frame = t.elapsed() / 50;
             println!(
-                "[{profile}] run {run}: idle sheet {} B in {:.1} ms; swap sheet {} B ({} frames at {} fps) in {:.1} ms",
+                "[{profile}] run {run}: idle sheet {} B in {:.1} ms, a frame in {:.2} ms; swap sheet {} B ({} frames at {} fps) in {:.1} ms",
                 a.bytes(),
                 face.as_secs_f64() * 1000.0,
+                frame.as_secs_f64() * 1000.0,
                 a.swap_bytes(),
                 sw.meta.frames,
                 sw.meta.fps,

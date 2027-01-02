@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::cli::version::Versions;
+use crate::copilotbox::Look;
 use crate::fakecli;
 use crate::seams::Seams;
 use crate::watch::looping::Live;
@@ -1847,6 +1848,101 @@ fn a_prompt_is_typed_into_a_chat_whose_window_holds_its_input() {
             !(h.seen.sent.iter()).any(|(_, a, _)| a.text.contains("another session")),
             "{:?}",
             h.seen.sent
+        );
+    }
+}
+
+/// `j1` for a chat in a terminal, `status`, whose input box stands `look`.
+fn queue_for_terminal_chat(c: &mut Ctx, status: &str, look: Look) {
+    queue_for_open_chat(c);
+    fs::write(c.p.config(), "{}").unwrap();
+    c.seams.box_look = Some(look);
+    let sessions = Path::new(&c.args.root).join("home/sessions");
+    let reg = sessions.join(format!("{}.json", std::process::id()));
+    let mut e: Value = serde_json::from_slice(&fs::read(&reg).unwrap()).unwrap();
+    e["status"] = json!(status);
+    e["entrypoint"] = json!("cli");
+    fs::write(&reg, e.to_string()).unwrap();
+}
+
+/// A chat in a terminal takes it in its input box, at work or at rest, and
+/// then the prompts of other jobs.
+#[test]
+fn a_prompt_is_typed_into_a_chat_in_a_terminal() {
+    for status in ["busy", "idle"] {
+        let mut c = ctx(&format!("box-{status}"));
+        queue_for_terminal_chat(&mut c, status, Look::Free);
+        let mut h = StubHost::new(&c);
+        let script = format!("wait-stdin\nout-text {INIT}\\n\nout-text {DONE}\\n\nexit 0\n");
+        let args = live_go(&c, &mut h, &script);
+        assert_eq!(args[0], "input-run", "{status}: {args:?}");
+        assert!(!args.contains(&"--ask".to_string()), "{args:?}");
+        let j = job_file(&c);
+        assert_eq!(
+            (&j["state"], &j["inTab"], &j["cutInto"]),
+            (&json!("done"), &json!(true), &json!(true))
+        );
+        let seen_in = fs::read(Path::new(&c.args.root).join("fake/rec/stdin.bin")).unwrap();
+        assert_eq!(seen_in, b"do it");
+    }
+}
+
+/// Nothing runs beside a terminal whose user is at its box, and a job that cuts
+/// in still does once the box is free.
+#[test]
+fn a_prompt_waits_for_a_terminals_input_box() {
+    for status in ["busy", "idle"] {
+        let mut c = ctx(&format!("box-used-{status}"));
+        queue_for_terminal_chat(&mut c, status, Look::InUse);
+        cut_behind_a_run(&c);
+        let mut h = StubHost::new(&c);
+        let args = live_go(&c, &mut h, "exit 0\n");
+        assert!(args.is_empty(), "{status}: {args:?}");
+        let j = job_file(&c);
+        assert_eq!(
+            (&j["state"], &j["deferWhy"], &j["cutIn"], &j["liveOff"]),
+            (&json!("queued"), &json!("box"), &json!(true), &Value::Null)
+        );
+        assert!(j["deferUntil"].is_string(), "{j}");
+    }
+}
+
+/// With no box to read, or the way off, a chat at work is waited for as before.
+#[test]
+fn a_terminal_with_no_box_to_type_into_is_waited_for() {
+    for (name, look, config) in [
+        ("none", Look::None, "{}"),
+        ("off", Look::Free, r#"{"live": {"claude": false}}"#),
+    ] {
+        let mut c = ctx(&format!("box-{name}"));
+        queue_for_terminal_chat(&mut c, "busy", look);
+        fs::write(c.p.config(), config).unwrap();
+        let mut h = StubHost::new(&c);
+        let args = live_go(&c, &mut h, "exit 0\n");
+        assert!(args.is_empty(), "{name}: {args:?}");
+        let j = job_file(&c);
+        assert_eq!(
+            (&j["state"], &j["deferWhy"]),
+            (&json!("queued"), &json!("busy")),
+            "{name}"
+        );
+    }
+}
+
+/// The box was in use again as it was to be typed: the next look finds it out.
+#[test]
+fn a_prompt_the_box_did_not_take_in_time_is_tried_again() {
+    let mut c = ctx("box-not-yet");
+    queue_for_terminal_chat(&mut c, "idle", Look::Free);
+    for _ in 0..2 {
+        let mut h = StubHost::new(&c);
+        let script = "wait-stdin\nerr-text its input box was in use\\n\nexit 83\n";
+        let args = live_go(&c, &mut h, script);
+        assert_eq!(args[0], "input-run", "{args:?}");
+        let j = job_file(&c);
+        assert_eq!(
+            (&j["state"], &j["attempts"], &j["liveOff"]),
+            (&json!("queued"), &json!(0), &Value::Null)
         );
     }
 }

@@ -4,9 +4,10 @@
 
 use super::handover::RunHandover;
 use super::world::RunWorld;
+use crate::copilotbox::{self, Look};
 use crate::watch::looping::complete;
 use crate::watch::probe::{self, parent_env};
-use crate::{copilotbox, hooklivecli, livecli};
+use crate::{hooklivecli, livecli};
 use chatq_core::argline::arg_line_for;
 use chatq_core::attach;
 use chatq_core::attachsync;
@@ -25,7 +26,7 @@ use chatq_core::live::signals::noise;
 use chatq_core::live::stop::{Judged, StopAsk};
 use chatq_core::live::tail::Chunk;
 use chatq_core::live::types::{Entry, Proc};
-use chatq_core::livesend::{self, Way};
+use chatq_core::livesend::{self, Input, Way};
 use chatq_core::log::add_log_line;
 use chatq_core::paths::{self, Paths, join};
 use chatq_core::permitrun::{self, BridgeEnv, PermitIo, PermitRun};
@@ -598,22 +599,41 @@ impl PreIo for RunWorld<'_> {
             .map(|_| e.pid)
     }
 
-    fn chat_input(&mut self, job: &Value, act: &LiveAction) -> Option<i32> {
+    fn chat_input(&mut self, job: &Value, act: &LiveAction) -> Input {
         if !livesend::tab_on(&self.live.config()) {
-            return None;
+            return Input::No;
         }
         // a run of chatq's own is no chat to send into, unless asked to cut in
-        let e = livesend::holder(&act.live).or_else(|| {
+        let Some(e) = livesend::holder(&act.live).or_else(|| {
             let cut = truthy(get(Some(job), "cutIn"));
             livesend::own_run(&act.live).filter(|_| cut)
-        })?;
+        }) else {
+            return Input::No;
+        };
         let idle = e.status.eq_ignore_ascii_case("idle");
         let prompt = PreIo::read_prompt(self, job).unwrap_or_default();
         // a file would have to be let in by a question in the chat
         if !livesend::types(job, &prompt, idle) || !PreIo::attachments(self, job).is_empty() {
-            return None;
+            return Input::No;
         }
-        self.held_as(e.pid).map(|_| e.pid)
+        if self.held_as(e.pid).is_some() {
+            return Input::Takes(Way::Input(e.pid));
+        }
+        // a terminal's: a tab's Claude has no input box, nor has a run's
+        if !e.entrypoint.eq_ignore_ascii_case("cli") || !copilotbox::typable(&prompt) {
+            return Input::No;
+        }
+        let look = |pid| {
+            self.ctx
+                .seams
+                .box_look
+                .unwrap_or_else(|| copilotbox::look(pid))
+        };
+        match u32::try_from(e.pid).map_or(Look::None, look) {
+            Look::Free => Input::Takes(Way::Box(e.pid)),
+            Look::InUse => Input::Later,
+            Look::None => Input::No,
+        }
     }
 
     fn run_ahead(&mut self, job: &Value) -> bool {
@@ -626,7 +646,7 @@ impl PreIo for RunWorld<'_> {
         match Tool::of(&text(job, "provider")) {
             Some(t) => hooklive::tools_on(&self.live.config()).contains(&t),
             None => match into {
-                Some(way) => matches!(way, Way::Input(_)),
+                Some(way) => matches!(way, Way::Input(_) | Way::Box(_)),
                 None => self.holds(job, prompt),
             },
         }
@@ -722,10 +742,20 @@ impl PreIo for RunWorld<'_> {
                     &sid,
                     pid,
                     &text(job, "path"),
-                    &ask,
+                    Some(&ask),
                 );
                 // one left there by a killed run would go in after it
                 Some(ask)
+            }
+            Way::Box(pid) => {
+                l.args = livecli::input_args(
+                    &self.live.sessions_dir(&text(job, "home")),
+                    &sid,
+                    pid,
+                    &text(job, "path"),
+                    None,
+                );
+                None
             }
             Way::Server(port) => {
                 let store = agy_store(&text(job, "path")).ok_or("the chat has no folder")?;
