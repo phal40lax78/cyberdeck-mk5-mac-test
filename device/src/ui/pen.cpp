@@ -552,13 +552,13 @@ uint32_t lit(uint32_t rgb, const Blink& b) {
   return out;
 }
 
-void sign(lv_layer_t* l, float x, float y, float z, Sign s, const Blink& b, bool query) {
+void sign(lv_layer_t* l, float x, float y, float z, Sign s, const Blink& b, bool quiet) {
   if (s == Sign::None || !touches(l, area(x - z - 1, y - z - 1, 2 * z + 2, 2 * z + 2))) return;
   const bool ghost = s == Sign::Queue && b.box == Blink::Box::Rest;
   if (ghost && b.ghost <= 0) return;
   const bool full = b.box == Blink::Box::Full ||
                     (b.box == Blink::Box::Rest && (s == Sign::Need || s == Sign::Unread || s == Sign::Cut));
-  const uint32_t c = full ? lit(ink(s), b) : ink(s);
+  const uint32_t c = full ? lit(ink(s), b) : quiet ? shade(ink(s), 0.5f) : ink(s);
   const uint32_t dark = s == Sign::Cut || s == Sign::Queue ? kDarkGreen : kDark;
   const uint8_t o = 255 * b.o * (ghost ? b.ghost : 1);
   const float k = z / 11;
@@ -568,28 +568,29 @@ void sign(lv_layer_t* l, float x, float y, float z, Sign s, const Blink& b, bool
     const float q = z - i * k;
     poly(l, p, cut(p, x - q, y - q, 2 * q, 2 * q, 0, 0, 0, (9 - 0.586f * i) * k), rgb, o);
   };
-  // the PC's strokes, in a box of side 1 from the corner
-  auto mark = [&](uint32_t rgb) {
-    static constexpr float kHook[][2] = {{0.34f, 0.37f}, {0.38f, 0.27f}, {0.5f, 0.24f}, {0.63f, 0.27f},
-                                         {0.67f, 0.37f}, {0.63f, 0.46f}, {0.5f, 0.54f},  {0.5f, 0.62f}};
-    const float w = max(1.5f, 0.26f * z);
-    auto at = [&](int i) { return Pt{x - z + 2 * z * kHook[i][0], y - z + 2 * z * kHook[i][1]}; };
-    for (int i = 0; i < 7; i++) line(l, at(i), at(i + 1), w, rgb, o);
-    fill(l, x - w / 2, y - z + 1.4f * z, w, w, rgb, o);
-  };
   if (!full) {
     box(0, c);
     box(2.4f, kGround);
-    if (query) mark(c);
     return;
   }
   box(0, dark);
   box(1, c);
   box(2.2f, shade(c, 0.6f));
   box(3.2f, c);
-  if (query) return mark(dark);
   fill(l, x - 1.2f * k, y - 6 * k, max(2.0f, 2.8f * k), 7.6f * k, dark, o);
   fill(l, x - 1.2f * k, y + 3.6f * k, max(2.0f, 2.8f * k), max(2.0f, 2.8f * k), dark, o);
+}
+
+// Two halves, as poly takes no hollow side; on whole pixels, or a seam shows at the waist
+// where they meet.
+void hourglass(lv_layer_t* l, float x, float y, float z, uint32_t rgb, uint8_t o) {
+  x = roundf(x), y = roundf(y);
+  const float w = roundf(3.2f * z), h = roundf(4.4f * z), bar = roundf(1.6f * z), waist = roundf(0.9f * z);
+  for (const float up : {-1.0f, 1.0f}) {
+    const Pt p[6] = {{x - w, y + up * h},         {x + w, y + up * h},  {x + w, y + up * (h - bar)},
+                     {x + waist, y},              {x - waist, y},       {x - w, y + up * (h - bar)}};
+    poly(l, p, 6, rgb, o);
+  }
 }
 
 void mark(lv_layer_t* l, float x, float y, Mark m, uint32_t rgb) {

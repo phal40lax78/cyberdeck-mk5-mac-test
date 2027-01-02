@@ -26,7 +26,7 @@ use crate::cli::run::{
 use crate::sys::{self, Piped, PipedChild};
 use chatq_core::jobs::state_in;
 use chatq_core::journal::{self, Ended, Env, Files, Out};
-use chatq_core::json::to_ps_string;
+use chatq_core::json::{get, to_ps_string};
 use chatq_core::lane::Alert;
 use chatq_core::permitgate;
 use chatq_core::permittick::TickRun;
@@ -451,6 +451,8 @@ impl RunEnd {
 /// named as `PreIo::name(io, ...)` or `PostIo::name(io, ...)`.
 pub trait RunIo: PreIo + PostIo {
     fn host(&mut self) -> &mut dyn Host;
+    /// The Codex home of a job whose own is `over`, "" for none
+    fn codex_home(&self, over: &str) -> String;
     /// The run's `#<seq>`, which the Ios' log lines and alerts name
     fn set_seq(&mut self, seq: &str);
     /// The run's end, for the post-run to read
@@ -744,16 +746,27 @@ fn launch(
     }))
 }
 
-/// The Antigravity job takes the chat id the stream named and the transcript's
-/// path ([runlive::adopt_agy_chat]), and is written where it changed. The job
-/// as its file holds it now, so an edit made meanwhile is kept; one removed
-/// meanwhile stays gone.
-fn keep_agy_chat(io: &mut dyn RunIo, id: &str, st: &St) {
+/// A new Antigravity or Codex chat's job takes the chat id the stream named
+/// and the transcript's path ([runlive::adopt_agy_chat],
+/// [runlive::adopt_codex_chat]), and is written where it changed. The job as
+/// its file holds it now, so an edit made meanwhile is kept; one removed
+/// meanwhile stays gone. Nothing for the other two, whose id is chatq's own.
+fn keep_new_chat(io: &mut dyn RunIo, cli: Cli, id: &str, st: &St) {
+    if !matches!(cli, Cli::Antigravity | Cli::Codex) {
+        return;
+    }
     let Some(mut job) = io.host().job(id) else {
         return;
     };
-    let home = PreIo::agy_home(io);
-    if runlive::adopt_agy_chat(&mut job, &to_ps_string(Some(&st.session)), &home) {
+    let changed = if cli == Cli::Codex {
+        let over = to_ps_string(get(Some(&job), "home"));
+        let home = io.codex_home(&over);
+        runlive::adopt_codex_chat(&mut job, &to_ps_string(Some(&st.thread)), &home)
+    } else {
+        let home = PreIo::agy_home(io);
+        runlive::adopt_agy_chat(&mut job, &to_ps_string(Some(&st.session)), &home)
+    };
+    if changed {
         PreIo::save_job(io, &job, true);
     }
 }
@@ -786,12 +799,10 @@ impl Cell {
         self.tick.line(&line.text);
         if self.st.init && !self.st.started {
             self.st.started = true;
-            // a new Antigravity chat: its id is known now, and kept on the
-            // job at once, so a run cut from here on is resumed, not made
-            // again - before the alert, which may wait on a push or a hook
-            if self.plan.provider == Cli::Antigravity {
-                keep_agy_chat(io, &self.picked.id, &self.st);
-            }
+            // a new Antigravity or Codex chat: its id is known now, and kept
+            // on the job at once, so a run cut from here on is resumed, not
+            // made again - before the alert, which may wait on a push or a hook
+            keep_new_chat(io, self.plan.provider, &self.picked.id, &self.st);
             let a = self.picked.as_pick();
             started_alert(io.host(), &a, &self.plan, &self.st);
         }
@@ -928,10 +939,9 @@ impl Cell {
         let _ = fs::remove_file(&stdin);
 
         // as the init line did, for a run whose init write failed or whose
-        // id came only with its result: a chat agy made is resumed from now on
-        if plan.provider == Cli::Antigravity {
-            keep_agy_chat(io, a.id, &st);
-        }
+        // id came only with its result, and for a Codex chat's file, which
+        // may not be there at its first line: the chat is resumed from now on
+        keep_new_chat(io, plan.provider, a.id, &st);
         let by_stop = tick.by_stop;
         let secs = (io.host().now() - started).num_seconds();
         let stopped_word = match stopped {

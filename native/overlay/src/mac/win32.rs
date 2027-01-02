@@ -746,6 +746,27 @@ pub fn idle_ms() -> Option<i64> {
     (secs.is_finite() && secs >= 0.0).then_some((secs * 1000.0) as i64)
 }
 
+/// When the Mac was started, epoch ms (sysctl kern.boottime).
+pub fn booted() -> Option<i64> {
+    let mut at = libc::timeval {
+        tv_sec: 0,
+        tv_usec: 0,
+    };
+    let mut size = size_of::<libc::timeval>();
+    // SAFETY: the name ends in a NUL, and the kernel writes at most `size`
+    // bytes into `at`, which is a timeval as kern.boottime is
+    let got = unsafe {
+        libc::sysctlbyname(
+            c"kern.boottime".as_ptr(),
+            (&raw mut at).cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    (got == 0 && at.tv_sec > 0).then(|| at.tv_sec * 1000 + i64::from(at.tv_usec) / 1000)
+}
+
 fn presses(of: CGEventType) -> u32 {
     CGEventSource::counter_for_event_type(SESSION, of)
 }

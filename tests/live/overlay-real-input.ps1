@@ -26,7 +26,7 @@ data\overlay-cmd and the panel's log. The look (blink, slide, wipe) is for the
 screen copies, read by eye.
 
 A step whose keys are the global hotkeys of the user's own overlay (Ctrl+Alt+
-Shift+D, the console hotkey) is skipped: the live overlay owns them.
+Shift+D) is skipped: the live overlay owns them.
 #>
 param([string[]]$Only, [switch]$List, [string]$Exe, [int]$HoverSeconds = 60)
 $ErrorActionPreference = 'Stop'
@@ -182,7 +182,7 @@ function New-RealRig {
     $sb = New-LiveSandbox $Name
     if ($Prep) { & $Prep $sb }
     # none: a rig with a tray never takes the live overlay's next-chat chord
-    $cfg = @{ characterSize = 100; nextHotkey = 'none' }
+    $cfg = @{ characterSize = 100; hudSize = 150; nextHotkey = 'none' }
     if ($Config) { foreach ($k in $Config.Keys) { $cfg[$k] = $Config[$k] } }
     $wr = @{ Rows = @($Rows); Config = $cfg }
     if ($Header) { $wr.Header = $Header }
@@ -425,7 +425,7 @@ $sc['quest-tracker.1'] = @{ What = 'quest-tracker.1: the real pointer rests on t
             $A = New-CardModel -Project alpha -Title 'quest one' -Tool Bash -What 'build' -Todos @((New-CardTodo 'Reach the relay tower' 'doing'), (New-CardTodo 'Find the key' 'todo'))
             $B = New-CardModel -Project alpha -Title 'quest one' -Tool Bash -What 'build' -Todos @((New-CardTodo 'Reach the relay tower' 'done'), (New-CardTodo 'Find the key' 'doing'), (New-CardTodo 'Open the door' 'todo'))
             foreach ($mode in 'on', 'off') {
-                $ov = New-RealRig "tracker-$mode" @($row) -Config @{ characterSize = 100; animations = $mode }
+                $ov = New-RealRig "tracker-$mode" @($row) -Config @{ characterSize = 100; hudSize = 150; animations = $mode }
                 $p = Get-RealQuestRow $ov 0
                 Move-RealPointer 300 700 -Overlay $ov
                 # negative: the pointer off the row - no card, no green
@@ -611,11 +611,13 @@ $sc['card-hover.1'] = @{ What = 'card-hover.1: Character view - the real pointer
         } finally { Finish-Real }
     } }
 
-# a Character view chat card's key, its centre: the keys row at the card window's foot (read off card-hover.1's row-f0, 517x566 at 1.25)
+# a Character view chat card's key, its disc's middle: the keys column at the card window's left, the last
+# level with its foot (card::keys: 27 units apart, the last 13 over the foot, the discs 75 in, past ARCHIVE's name)
 function Get-RealCardKey {
     param($Card, [ValidateSet('open', 'read', 'archive', 'delete')][string]$Key)
-    $dx = @{ open = 32; read = 138; archive = 270; delete = 407 }[$Key]
-    @([int]($Card.X + $dx), [int]($Card.Y + $Card.H - 19))
+    $px = [RealIn]::Dpi($Card.Hwnd) / 96.0
+    $up = @{ open = 3; read = 2; archive = 1; delete = 0 }[$Key]
+    @([int]($Card.X + 75 * $px), [int]($Card.Y + $Card.H - (13 + 27 * $up) * $px))
 }
 
 # A test window under the whole card while a key is clicked or held: the card's window lets the
@@ -1089,7 +1091,7 @@ $sc['fold.real'] = @{ What = 'hover-card.7: a real click on the fold chip of a b
                 } else {
                     $ov = New-RealRig 'fold-char' @($row, $row2)
                     $card = Show-RealCharCard $ov 0 $row.key $m
-                    $chipAt = @(150, 104)
+                    $chipAt = @(268, 104) # right of the keys column (118 px)
                 }
                 Check 'hover-card.7' ([bool]$card) "$view view : the busy chat's card is up ($($card.W)x$($card.H) at $($card.X),$($card.Y))"
                 if (-not $card) { Stop-RealRig $ov; continue }
@@ -1297,7 +1299,7 @@ $sc['letters.real'] = @{ What = 'character-card-keys.13 (the gauge''s F: with th
         if (Test-RealSkip $id) { return }
         try {
             $c = New-RealCast
-            $cfg = @{ hotkey = 'Ctrl+Alt+Shift+F11'; consoleHotkey = 'Ctrl+Alt+Shift+F10' }
+            $cfg = @{ hotkey = 'Ctrl+Alt+Shift+F11' }
             $ov = New-RealRig 'letters' @($c.Values) -Tray -Config $cfg -Header @{ usage = @((New-CardUsage -Percent 42)) }
             $f = New-RealForm @(80, 760, 360, 140) 'typing target'
             $front = Set-RealFront $f.Handle
@@ -1744,8 +1746,8 @@ $sc['panel-drag.real'] = @{ What = 'Panel view by real press and keys - panel-wi
             $cmds = @(Get-HostCmds $ov -NoCard | Where-Object { $_ -match '^delete' })
             Check 'panel-swipe-delete.1' ($cmds.Count -eq 0) "negative: no delete sent by the swipes alone ($($cmds -join ' | '))"
             Remove-RealForms
-            # panel-tiles.2: the bottom edge dragged 80 px follows the pointer (the snapshot has Recent lines to take; the host stand-in only records the verb)
-            Write-LiveSnap $ov.Sandbox -Recent @(foreach ($i in 1..8) { New-LiveRow -Title "recent $i" -Status idle -Project "rc$i" }) -Config @{ recent = 2 }
+            # panel-tiles.2: the bottom edge dragged 100 px follows the pointer (more chats open than rows shown; the host stand-in only records the verb)
+            Write-LiveSnap $ov.Sandbox -Rows @(foreach ($i in 1..10) { New-LiveRow -Title "open $i" -Status idle -Project "rc$i" }) -Config @{ maxRows = 3 }
             & $away
             Wait-RealMs 1500 $ov
             $n0 = @(Get-HostCmds $ov -NoCard).Count
@@ -1757,12 +1759,12 @@ $sc['panel-drag.real'] = @{ What = 'Panel view by real press and keys - panel-wi
             $null = Save-RealScreen @(560, ($by - 200), 260, 260) 'edge-drag-before'
             $track = New-Object System.Collections.ArrayList
             $look = { $w = & $panelNow; $c = Get-RealCursor; if ($w) { $null = $track.Add("$($c[1] - $by):$($w.H - $p0.H)") } }
-            Invoke-RealDrag 685 $by 685 ($by + 80) -Steps 8 -StepMs 60 -Overlay $ov -Tick $look
+            Invoke-RealDrag 685 $by 685 ($by + 100) -Steps 8 -StepMs 60 -Overlay $ov -Tick $look
             Wait-RealMs 800 $ov
             $p1 = & $panelNow
             $cmds = @(Get-HostCmds $ov -NoCard | Select-Object -Skip $n0)
             Write-Host "INFO panel-tiles.2 : pointer:height change during the drag: $(@($track | Select-Object -Unique) -join ' '); verbs: $($cmds -join ' | ')"
-            Check 'panel-tiles.2' ($p1.H -gt $p0.H + 40 -and $p1.Y -eq $p0.Y) "the bottom edge dragged 80 px down by the real mouse: the panel $($p0.H) -> $($p1.H) px tall, its top kept ($($p0.Y) -> $($p1.Y))"
+            Check 'panel-tiles.2' ($p1.H -gt $p0.H + 40 -and $p1.Y -eq $p0.Y) "the bottom edge dragged 100 px down by the real mouse: the panel $($p0.H) -> $($p1.H) px tall, its top kept ($($p0.Y) -> $($p1.Y))"
             & $away
             $p0 = & $panelNow
             $p = Get-RealPanelRowH $ov 0
@@ -1829,7 +1831,7 @@ $sc['char.real'] = @{ What = 'Character view by the real mouse - character-lock-
         try {
             $c = New-RealCast
             # the tray: its keys (RegisterHotKey) are the hub's Esc; hotkeys not the live overlay's
-            $ov = New-RealRig 'char' @($c.Values) -Tray -Config @{ hotkey = 'Ctrl+Alt+Shift+F11'; consoleHotkey = 'Ctrl+Alt+Shift+F10' } -Header @{ usage = @((New-CardUsage -Percent 42)) } -State @{ locked = $true; stageLocked = $true; hidden = $false; collapsed = $false }
+            $ov = New-RealRig 'char' @($c.Values) -Tray -Config @{ hotkey = 'Ctrl+Alt+Shift+F11' } -Header @{ usage = @((New-CardUsage -Percent 42)) } -State @{ locked = $true; stageLocked = $true; hidden = $false; collapsed = $false }
             $stage = @(Get-RealWins $ov | Where-Object { $_.X -lt 1000 -and $_.H -gt 300 }) | Select-Object -First 1
             $stageNow = { @(Get-RealWins $ov | Where-Object { $_.Hwnd -eq $stage.Hwnd }) | Select-Object -First 1 }
             # the character's middle: the stage's own region, found by WindowFromPoint
@@ -2493,7 +2495,7 @@ function Open-RealConsole {
     $script:ConsoleName = 'console-real'
     $script:ConsoleExe = $script:Exe
     $null = New-ConsoleSandbox $Box
-    $script:CS.Config = @{ characterSize = 100 }
+    $script:CS.Config = @{ characterSize = 100; hudSize = 150 }
     for ($i = 1; $i -le $Chats; $i++) { $null = New-ConsoleChat -Title "chat $i" }
     Write-ConsoleSnap
     # no drive: the header's move loop is not started while a drive file is read (console/window.rs bar_move)

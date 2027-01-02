@@ -363,6 +363,7 @@ fn character() -> Picture {
             still: true,
             new_at: None,
             opening: None,
+            folded: &Default::default(),
         },
         &m,
     );

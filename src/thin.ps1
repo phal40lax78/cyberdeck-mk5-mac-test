@@ -359,8 +359,9 @@ function chatq {
     chatq <n> opens queued prompt n in the editor instead, and chatq alone shows
     the cheat sheet and the queue.
 
-    chatq -New <folder> queues it for a new Claude chat in that folder instead:
-    its first run makes the chat, which then takes prompts like any other.
+    chatq -New <folder> queues it for a new chat in that folder instead, a
+    Claude one unless -Provider says codex, antigravity or copilotcli: its
+    first run makes the chat, which then takes prompts like any other.
     .PARAMETER Target
     Part or all of a chat title, or a session id. Tab completes titles. With
     -New, the new chat's name - left out, the prompt's first line names it.
@@ -369,7 +370,9 @@ function chatq {
     an existing chat. Its first run is claude -p with an id chosen now, so
     afterwards chatq <first 8 of that id> writes to it and claude --resume
     opens it; VS Code's chat list does not show chats started that way.
-    With -Provider antigravity it is an agy chat instead: its first run is
+    With -Provider codex it is a Codex chat instead: its first run is codex
+    exec, and the job takes the id Codex names. It takes -Sandbox, not -Mode.
+    With -Provider antigravity it is an agy chat: its first run is
     agy -p with no --conversation, and the job takes the id agy names. With
     -Provider copilotcli it is a Copilot CLI chat, its id chosen now as a
     Claude one's.
@@ -660,16 +663,15 @@ function chatconsole {
     on the side with more room; the panel stays. It is the queue: a search box
     over one list under its projects - the jobs, VS Code's tasks and the chats
     cut off by the limit (Continue, or Continue all - ahead of the prompts
-    waiting). A search looks in every chat too; a chat picked opens its card
-    on the panel, to write to it there. A project's + queues a prompt into a
-    new chat. A job's box has its outcome, a waiting job's When (Now, Next in
+    waiting) - and the chats closed lately under Recent. A search looks in
+    every chat too. A chat clicked opens; its pencil opens its card on the
+    panel, to write to it there. Its + queues a prompt into a new
+    chat. A job's box has its outcome, a waiting job's When (Now, Next in
     line, In turn), Cancel and Requeue; a bin on its row removes it.
-    It closes with what opened it: the queue button on the panel's bar, the
-    tray menu, or Ctrl+Alt+Shift+Q with the column in front (behind another
-    window the key brings it forward). Alt+F4 closes it too. Esc never does:
-    it shuts the open box, else clears the search. Open or closed is
-    remembered, and folding Panel view or hiding the panel takes the column
-    with it.
+    Its x closes it, as do the queue button on the panel's bar, the tray
+    menu and Alt+F4. Esc never does: it shuts the open box, else clears the
+    search. Open or closed is remembered, and folding Panel view or hiding
+    the panel takes the column with it.
     This starts the overlay if it is not running. Windows only.
     #>
     Invoke-ChatCli chatconsole
@@ -1518,9 +1520,7 @@ function cyberdeck {
     .PARAMETER Recent
     How many of the newest chats not open are listed under the open ones: 0 to 20, 5 by default; 0 is no Recent list.
     .PARAMETER Console
-    Open the console: the queue, as a column beside the overlay's panel, which stays. Search it and every chat, change or send a job, start a new chat from a project's +; a chat picked opens its card on the panel, to write to it there. The queue button on the panel's bar closes it, as it opened it; Esc only shuts the open box or clears the search. Open or closed is remembered. Starts the overlay if it is not running. Windows only.
-    .PARAMETER ConsoleHotkey
-    The key that opens the console: Ctrl+Alt+Shift+Q by default, none for no key. With the console in front it closes it; behind another window it brings it forward.
+    Open the console: the queue, as a column beside the overlay's panel, which stays. Search it and every chat, change or send a job, start a new chat with its +; a chat clicked opens, and its pencil opens its card on the panel, to write to it there. Its x closes it, as does the queue button on the panel's bar; Esc only shuts the open box or clears the search. Open or closed is remembered. Starts the overlay if it is not running. Windows only.
     .PARAMETER NextHotkey
     The key that opens the next chat that needs you - waiting, then cut off, then finished and unread; press again for the one after: Ctrl+Alt+Shift+U by default, none for no key. Windows only.
     .PARAMETER UsageView
@@ -1556,7 +1556,6 @@ function cyberdeck {
         [switch]$Collapse, [switch]$Expand, [switch]$Refresh, [switch]$Console,
         [ValidateSet('on', 'off', 'vscode')][string]$AutoStart,
         [string]$Hotkey,
-        [string]$ConsoleHotkey,
         [string]$NextHotkey,
         [ValidateSet('on', 'off')][string]$LiveUsage,
         [ValidateSet('dark', 'light', 'system', 'vscode')][string]$Theme,

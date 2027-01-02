@@ -41,6 +41,7 @@ constexpr uint32_t kFootMs = 3000;   // a refusal is news for this long
 constexpr uint32_t kCableMs = 500;
 constexpr uint32_t kPhoneMs = 300000;  // the hotspot, from when it was opened
 constexpr uint32_t kJoinedMs = 6000;   // that it worked is said for this long, on the phone too
+constexpr uint32_t kTalkMs = 400;      // BOOT held for this long is to talk
 constexpr float kSwipe = 60;         // a pull this long on Pair goes back
 // one "last use" time serves both the dimming and a wake
 static_assert(rest::kWakeMs == rest::kDimAfterMs, "a wake needs a time of its own");
@@ -87,6 +88,9 @@ int g_plugged = -1;      // a cable is in; -1 before the first look
 // the screen was dark when it went in, and is lit to say so
 enum class Lit : uint8_t { No, Dark, Off };  // Off: PWR had turned the clock face off
 Lit g_lit = Lit::No;
+uint32_t g_keyAt = 0;      // listen(): BOOT went down then, 0: it is not down
+bool g_keyWoke = false;    // and lit the screen, which is all a short press does then
+bool g_keyTalks = false;
 uint32_t g_refusals = 0;
 uint32_t g_refusedAt = 0;  // 0: no refusal on show
 
@@ -94,6 +98,9 @@ lv_obj_t* g_pair = nullptr;
 struct {
   lv_obj_t* scr;
   lv_obj_t *question, *yes, *no;  // the last two are the buttons' labels
+#if CHATQ_PANEL
+  lv_obj_t* card;
+#endif
 } g_confirm;
 
 // the last word on the glass before the board stops
@@ -245,12 +252,32 @@ void onDebug() {
   cqlink::tcp::noWifi(false);
   if (hud::demoing()) restart();
 }
-void onRestart() { restart(); }
-void onPowerOff() {
-  dlog::line("switched off from Settings");
+void powerOff() {
   farewell("Power off");
   hw::powerOff();
   ESP.restart();  // the power chip did not do it
+}
+
+// The character's last words stand this long: a line is typed out, then read.
+constexpr uint32_t kLastWordsMs = 3500;
+void (*g_end)() = nullptr;  // what comes after them
+uint32_t g_endFrom = 0;
+
+void endWith(void (*end)(), const char* what) {
+#if !CHATQ_PANEL  // Panel view has no character
+  if (hud::lastWords(what)) {
+    g_end = end;
+    g_endFrom = millis();
+    return;
+  }
+#endif
+  end();
+}
+
+void onRestart() { endWith(restart, "reboot"); }
+void onPowerOff() {
+  dlog::line("switched off from Settings");
+  endWith(powerOff, "off");
 }
 
 // ---- the screens
@@ -259,9 +286,23 @@ void build() {
   g_pair = joining::build(onPairTouch);
 
   g_confirm.scr = kit::screen();
+#if CHATQ_PANEL
+  g_confirm.card = kit::bare(g_confirm.scr);
+  lv_obj_set_size(g_confirm.card, 344, 260);
+  lv_obj_center(g_confirm.card);
+  lv_obj_set_style_radius(g_confirm.card, 26, 0);
+  lv_obj_set_style_bg_opa(g_confirm.card, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_width(g_confirm.card, 1, 0);
+  g_confirm.question = kit::label(g_confirm.scr, &font_text, kit::kText, -48, 296);
+  g_confirm.no = kit::button(g_confirm.scr, "Decline", -78, 80, 144, 62, onNo);
+  g_confirm.yes = kit::button(g_confirm.scr, "Accept", 78, 80, 144, 62, onYes);
+  for (lv_obj_t* o : {g_confirm.yes, g_confirm.no}) lv_obj_set_style_radius(lv_obj_get_parent(o), 16, 0);
+  lv_obj_set_style_border_width(lv_obj_get_parent(g_confirm.no), 2, 0);
+#else
   g_confirm.question = kit::label(g_confirm.scr, &font_title, kit::kText, -70, 330);
   g_confirm.no = kit::button(g_confirm.scr, "Decline", -84, 75, 150, 80, onNo);
   g_confirm.yes = kit::button(g_confirm.scr, "Accept", 84, 75, 150, 80, onYes);
+#endif
 
   if (!hud::build({onPairOrWifi, onForgetAsk, onRestart, onPowerOff, onDebug})) Serial.println("hud: no memory");
 }
@@ -276,10 +317,16 @@ void theme() {
   const hud::panel::Hue& h = hud::panel::hue;
   lv_obj_set_style_bg_color(g_confirm.scr, lv_color_hex(h.frame), 0);
   lv_obj_set_style_text_color(g_confirm.question, lv_color_hex(h.text), 0);
-  for (lv_obj_t* o : {g_confirm.yes, g_confirm.no}) {
-    lv_obj_set_style_text_color(o, lv_color_hex(o == g_confirm.yes ? h.accent : h.text), 0);
-    lv_obj_set_style_bg_color(lv_obj_get_parent(o), lv_color_hex(hud::panel::blend(h.frame, h.text, 0.1f)), 0);
-  }
+  // the settings' card, the one button filled and the other an outline
+  const lv_color_t ground = lv_color_hex(hud::panel::blend(h.frame, h.text, 0.07f));
+  lv_obj_set_style_bg_color(g_confirm.card, ground, 0);
+  lv_obj_set_style_border_color(g_confirm.card, lv_color_hex(h.edge.rgb), 0);
+  lv_obj_set_style_border_opa(g_confirm.card, h.edge.o, 0);
+  lv_obj_set_style_bg_color(lv_obj_get_parent(g_confirm.yes), lv_color_hex(h.accent), 0);
+  lv_obj_set_style_text_color(g_confirm.yes, lv_color_hex(h.frame), 0);
+  lv_obj_set_style_bg_color(lv_obj_get_parent(g_confirm.no), ground, 0);
+  lv_obj_set_style_border_color(lv_obj_get_parent(g_confirm.no), lv_color_hex(h.faint), 0);
+  lv_obj_set_style_text_color(g_confirm.no, lv_color_hex(h.text), 0);
   joining::recolour();
 }
 #endif
@@ -458,6 +505,7 @@ void prune(uint32_t* closed, int count) {
 void ring() {
   if (g_view.mute) return;
 #if !CHATQ_PANEL
+  if (hud::pcSpeaks()) return;
   if (hud::speaks()) {
     if (!g_ringAt) g_ringAt = max<uint32_t>(millis(), 1);
     return;
@@ -618,6 +666,25 @@ void light() {
   hw::brightness(percent);  // writes the panel only on a change
 }
 
+// BOOT, since listen() took it
+void tendKey() {
+  if (!g_keyAt) return;
+  if (g_on != Scr::Hud) {  // another screen came, and hud::show() has called it off
+    g_keyAt = 0;
+    return;
+  }
+  const uint32_t held = millis() - g_keyAt;
+  const bool down = hw::bootDown();
+  if (held < sound::kListenMost * 1000) used();  // one that is stuck is no use of it
+  if (down) {
+    if (!g_keyTalks && held >= kTalkMs) g_keyTalks = true, hud::listenKeep();
+    return;
+  }
+  g_keyAt = 0;
+  hud::listenLet();
+  if (!g_keyTalks && !g_keyWoke) boot();
+}
+
 // `cfg` may name the PC anew: keep it for Replace and for the time before it
 void keepHost() {
   if (!g_view.up || !g_view.host[0]) return;
@@ -643,6 +710,7 @@ void tick() {
   tcp::view(g_view);
   if (g_view.forgets) forget();
   if (ota::restartDue()) restart();
+  if (g_end && millis() - g_endFrom >= kLastWordsMs) g_end();
   keepHost();
   skin::player::wear(g_view.skin);
 #if CHATQ_PANEL
@@ -656,6 +724,7 @@ void tick() {
   // lit again by PWR, BOOT or a touch that LVGL never saw: that is use
   if (g_dark && !ui::dark()) used();
   g_dark = ui::dark();
+  tendKey();
   takeSnapshot();
   takeCards();
   trace::mark("news");
@@ -700,6 +769,16 @@ void boot() {
     return;
   }
   back();
+}
+
+bool listen() {
+  if (!g_ready || g_chart || g_on != Scr::Hud || !hud::listenReady()) return false;
+  g_keyWoke = ui::dark() || hud::resting();
+  g_keyTalks = false;
+  g_keyAt = max<uint32_t>(millis(), 1);
+  wake();
+  hud::listenBegin();
+  return true;
 }
 
 void chart() {

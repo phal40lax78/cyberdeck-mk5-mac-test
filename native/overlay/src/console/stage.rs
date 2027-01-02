@@ -357,7 +357,7 @@ impl Shell {
             self.stage_files(&files);
         } else {
             self.say(
-                "press a project's + first: a file goes with a new chat's prompt",
+                "press + first: a file goes with a new chat's prompt",
                 "warn",
             );
         }

@@ -20,6 +20,21 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <title>chatq reply</title>
 <style>
+/* loot-shape: written by native/overlay/src/card/loot/shape.rs; change it there */
+:root {
+    --l-card-w: 280; --l-pad: 12; --l-band-h: 30; --l-cut-top: 9; --l-cut-foot: 11; --l-strip: 6;
+    --l-grid-x: 22; --l-grid-y: 13; --l-stat-in: 18; --l-title-y: 21; --l-title-size: 15; --l-usage-y: 46;
+    --l-usage-size: 12; --l-age-size: 11; --l-stat-y: 66; --l-stat-pitch: 25; --l-stat-size: 12; --l-pct-size: 13;
+    --l-bar-y: 5; --l-bar-h: 4; --l-bar-parts: 5; --l-bar-gap: 2; --l-rule-y: 17; --l-reset-y: 18;
+    --l-reset-size: 13; --l-stat-foot: 11; --l-bar-foot: 19; --l-tier-size: 13.5; --l-tier-h: 18; --l-ammo-h: 32;
+    --l-ammo-big: 27; --l-ammo-small: 19; --l-ammo-cap: 7; --l-ammo-y: 28; --l-ammo-gap: 7; --l-ammo-cells: 40;
+    --l-head-h: 21; --l-head-size: 12; --l-row-h: 23; --l-row-gap: 4; --l-row-cut: 8; --l-row-size: 13;
+    --l-end-size: 12; --l-tab: 5; --l-slot-w: 25; --l-count-w: 12; --l-count-h: 14; --l-plain: #d8d2c8;
+    --l-label: #c9c1b8; --l-bar-off: #2c2a30; --l-ground: #0b0b14; --l-tab-file: #f2c14e; --l-cyan: #5ef2f8; --l-on-cyan: #0a1418;
+    --l-red: #ff5d54; --l-frame: #0e0e17; --l-trim: #f75049; --l-edge: #682525; --l-amber: #f0b537; --l-bad: #f75049;
+    --l-text: #5ef6ff; --l-dim: #4cb4bd; --l-faint: #8a5c61;
+}
+/* /loot-shape */
 :root {
     --bg: #f4f5f7; --card: #ffffff; --fg: #15171c; --muted: #6a717d; --line: #d5d9e0;
     --accent: #2459d6; --accent-fg: #ffffff; --ok: #177a3b; --warn: #a65b00; --bad: #c0262d;
@@ -392,6 +407,112 @@ a.linkish[hidden] { display: none; }
 .usage progress[data-tone="warn"]::-moz-progress-bar { background: var(--amber); }
 .usage progress[data-tone="bad"]::-webkit-progress-value { background: var(--bad); }
 .usage progress[data-tone="bad"]::-moz-progress-bar { background: var(--bad); }
+/* The item screens' parts, as the PC's card has them: their sizes (--l-*) and
+   the dark look's colours are card/loot/shape.rs's. A provider's usage is a
+   weapon's stats, a chat's model and context its tier line and ammo counter,
+   what is queued for it a container's rows. The Panel look has none of them:
+   there the usage is the plain table above */
+:root {
+    --c-ground: var(--card); --c-trim: var(--bad); --c-edge: var(--line); --c-amber: var(--warn); --c-red: var(--bad);
+    --c-text: var(--fg); --c-plain: var(--fg); --c-name: var(--muted); --c-faint: var(--muted); --c-off: var(--bar);
+    --c-row: var(--card); --c-tab: var(--accent); --c-dim: var(--muted);
+}
+@media (prefers-color-scheme: dark) {
+    :root {
+        --c-ground: var(--l-frame); --c-trim: var(--l-trim); --c-edge: var(--l-edge); --c-amber: var(--l-amber); --c-red: var(--l-red);
+        --c-text: var(--l-text); --c-plain: var(--l-plain); --c-name: var(--l-label); --c-faint: var(--l-faint); --c-off: var(--l-bar-off);
+        --c-row: var(--l-ground); --c-tab: var(--l-cyan); --c-dim: var(--l-dim);
+    }
+}
+.ucard { display: contents; }
+.uword, .uage, .ureset, .gear, .cont { display: none; }
+html:not([data-look="panel"]) #bUsage { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; align-items: start; font-family: var(--hud); }
+/* the outline is the box in the trim's colour with the ground 1px in, both cut alike;
+   dense, for a row's number comes after its bar and belongs beside its name */
+html:not([data-look="panel"]) .ucard {
+    --a: calc(var(--l-cut-top) * 1px); --b: calc(var(--l-cut-foot) * 1px);
+    --cut2: polygon(0 0, calc(100% - var(--a)) 0, 100% var(--a), 100% calc(100% - var(--b)), calc(100% - var(--b)) 100%, 0 100%);
+    position: relative; isolation: isolate; display: grid; grid-template-columns: 1fr auto; grid-auto-flow: dense; align-items: baseline; gap: 0 8px;
+    padding: 0 calc(var(--l-stat-in) * 1px - 4px) calc(var(--l-stat-foot) * 1px) calc(var(--l-stat-in) * 1px);
+    background: var(--c-trim); clip-path: var(--cut2);
+}
+html:not([data-look="panel"]) .ucard::before { content: ""; position: absolute; inset: 1px; z-index: -1; background: var(--c-ground); clip-path: var(--cut2); }
+/* the strip down the left, under the band */
+html:not([data-look="panel"]) .ucard::after { content: ""; position: absolute; z-index: -1; left: 2px; top: calc(var(--l-band-h) * 1px + 1px); bottom: 2px; width: calc(var(--l-strip) * 1px); background: var(--c-trim); opacity: .35; }
+html:not([data-look="panel"]) .ucard > .un {
+    position: relative; grid-column: 1 / -1; margin: 0 calc(4px - var(--l-stat-in) * 1px) 0 calc(var(--l-stat-in) * -1px);
+    height: calc(var(--l-band-h) * 1px); border-bottom: 1px solid var(--c-trim); color: var(--c-trim);
+    font-size: calc(var(--l-title-size) * 1px); font-weight: 400; line-height: calc(var(--l-band-h) * 1px); text-align: center; text-transform: uppercase;
+}
+/* the band's faint grid */
+html:not([data-look="panel"]) .ucard > .un::before {
+    content: ""; position: absolute; inset: 0; opacity: .2;
+    background: repeating-linear-gradient(90deg, transparent 0 calc(var(--l-grid-x) * 1px - 1px), var(--c-trim) 0 calc(var(--l-grid-x) * 1px)),
+        repeating-linear-gradient(transparent 0 calc(var(--l-grid-y) * 1px - 1px), var(--c-trim) 0 calc(var(--l-grid-y) * 1px));
+}
+html:not([data-look="panel"]) .ucard > .un.no { display: none; }
+html:not([data-look="panel"]) .ucard > .un.stale { color: var(--c-faint); opacity: 1; }
+html:not([data-look="panel"]) .uword { display: block; margin-top: 5px; color: var(--c-amber); font-size: calc(var(--l-usage-size) * 1px); }
+html:not([data-look="panel"]) .uage { display: block; color: var(--c-faint); font-size: calc(var(--l-age-size) * 1px); text-align: right; }
+html:not([data-look="panel"]) .ucard > .uw { text-transform: uppercase; color: var(--c-name); font-size: calc(var(--l-stat-size) * 1px); }
+html:not([data-look="panel"]) .ucard > .ur { display: flex; flex-direction: row-reverse; align-items: baseline; gap: 6px; color: var(--c-plain); font-size: calc(var(--l-pct-size) * 1px); }
+html:not([data-look="panel"]) .ucard > .ur[data-tone="warn"] { color: var(--c-amber); }
+html:not([data-look="panel"]) .ucard > .ur[data-tone="bad"] { color: var(--bad); }
+html:not([data-look="panel"]) .ul { color: var(--c-faint); font-size: calc(var(--l-age-size) * 1px); }
+/* when the figures are from stands over the rows here */
+html:not([data-look="panel"]) .uas { display: none; }
+/* in parts: the gaps are masked out of one bar */
+html:not([data-look="panel"]) .ucard > progress, .gbar {
+    --g: calc(var(--l-bar-gap) * 1px); --p: calc((100% + var(--g)) / var(--l-bar-parts));
+    -webkit-mask: repeating-linear-gradient(90deg, #000 0 calc(var(--p) - var(--g)), transparent 0 var(--p));
+    mask: repeating-linear-gradient(90deg, #000 0 calc(var(--p) - var(--g)), transparent 0 var(--p));
+}
+html:not([data-look="panel"]) .ucard > progress { grid-column: 1 / -1; height: calc(var(--l-bar-h) * 1px); margin: 1px 0 4px; border-radius: 0; background: var(--c-off); color: var(--c-plain); }
+html:not([data-look="panel"]) .ucard > progress::-webkit-progress-bar { background: var(--c-off); border-radius: 0; }
+html:not([data-look="panel"]) .ucard > progress::-webkit-progress-value { background: var(--c-plain); border-radius: 0; }
+html:not([data-look="panel"]) .ucard > progress::-moz-progress-bar { background: var(--c-plain); border-radius: 0; }
+html:not([data-look="panel"]) .ucard > progress[data-tone="warn"]::-webkit-progress-value { background: var(--c-amber); }
+html:not([data-look="panel"]) .ucard > progress[data-tone="warn"]::-moz-progress-bar { background: var(--c-amber); }
+html:not([data-look="panel"]) .ucard > progress[data-tone="bad"]::-webkit-progress-value { background: var(--bad); }
+html:not([data-look="panel"]) .ucard > progress[data-tone="bad"]::-moz-progress-bar { background: var(--bad); }
+html:not([data-look="panel"]) .ureset { display: block; grid-column: 1 / -1; margin: 4px 0 0; padding-top: 4px; border-top: 1px solid var(--c-edge); color: var(--c-text); font-size: calc(var(--l-reset-size) * 1px); }
+html:not([data-look="panel"]) .ureset[data-tone="bad"] { color: var(--bad); }
+/* a chat's model and mode over its branch, the context at the right over its bar */
+html:not([data-look="panel"]) .gear { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 3px 12px; font-family: var(--hud); }
+.gl { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.gt { color: var(--c-amber); font-size: calc(var(--l-tier-size) * 1px); text-transform: uppercase; }
+.gt [data-loose] { color: var(--bad); }
+.gb { display: flex; align-items: center; gap: 5px; color: var(--c-red); font-size: 13px; }
+.gb b { min-width: 0; overflow: hidden; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+.gb i { color: var(--c-faint); font-size: 11px; font-style: normal; }
+.gb::before {
+    content: ""; flex: 0 0 auto; width: 11px; height: 13px; background: currentColor;
+    --m: url(data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%2011%2013%27%3E%3Cpath%20fill%3D%27none%27%20stroke%3D%27black%27%20d%3D%27M5.5%20.6L10.4%203.5V9.5L5.5%2012.4L.6%209.5V3.5ZM3%209L8%204M5.5%206V9%27%2F%3E%3C%2Fsvg%3E);
+    -webkit-mask: var(--m) center / 100% 100% no-repeat; mask: var(--m) center / 100% 100% no-repeat;
+}
+.ga { color: var(--c-text); font-size: calc(var(--l-ammo-big) * 1px); font-weight: 650; line-height: 1; white-space: nowrap; }
+.ga[data-tone] { color: var(--c-amber); }
+.ga small { display: block; margin-bottom: 1px; font-size: 9px; font-weight: 400; letter-spacing: .08em; text-align: right; }
+.ga i { margin-left: calc(var(--l-ammo-gap) * 1px); color: var(--c-red); font-size: calc(var(--l-ammo-small) * 1px); font-style: normal; font-weight: 500; }
+.gbar { --p: calc((100% + var(--g)) / var(--l-ammo-cells)); grid-column: 1 / -1; height: 5px; background: linear-gradient(90deg, var(--c-dim) var(--used), var(--c-off) 0); }
+.gbar[data-tone="warning"] { background: linear-gradient(90deg, var(--c-amber) var(--used), var(--c-off) 0); }
+.gbar[data-tone="critical"] { background: linear-gradient(90deg, var(--bad) var(--used), var(--c-off) 0); }
+/* the mode is in the tier line then */
+html:not([data-look="panel"]) .cline[data-gear] #cMode { display: none; }
+html:not([data-look="panel"]) .cont { display: block; color: var(--c-red); font-family: var(--hud); }
+.cont .ch { margin: 0 0 calc(var(--l-row-gap) * 1px); border-bottom: 1px solid var(--c-red); font-size: calc(var(--l-head-size) * 1px); }
+.cont .cr {
+    --b: calc(var(--l-row-cut) * 1px); --cut2: polygon(0 0, 100% 0, 100% calc(100% - var(--b)), calc(100% - var(--b)) 100%, 0 100%);
+    position: relative; isolation: isolate; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    min-height: calc(var(--l-row-h) * 1px); margin-top: calc(var(--l-row-gap) * 1px); padding: 3px 14px;
+    background: var(--c-red); clip-path: var(--cut2); font-size: calc(var(--l-row-size) * 1px);
+}
+.cont .cr::before {
+    content: ""; position: absolute; inset: 1px; z-index: -1; clip-path: var(--cut2);
+    background: linear-gradient(90deg, var(--c-tab) calc(var(--l-tab) * 1px), transparent 0),
+        linear-gradient(90deg, var(--c-row) 40%, transparent), repeating-linear-gradient(45deg, var(--c-row) 0 3px, color-mix(in srgb, var(--c-amber) 35%, var(--c-row)) 0 4px);
+}
+.cont .cr span:last-child { padding: 0 4px; background: var(--c-row); color: var(--hud-cyan, var(--accent)); font-size: calc(var(--l-end-size) * 1px); text-align: right; text-transform: uppercase; }
 .bnote { margin: 0; padding: 7px 10px; border-radius: 0; background: var(--warn-bg); color: var(--fg); font-size: 13px; }
 .search {
     width: 100%; min-height: 40px; padding: 8px 12px; border-radius: 0; border: 1px solid var(--line);
@@ -571,14 +692,43 @@ html:not([data-look="panel"]) .rs .ic + span { color: var(--c, var(--muted)); }
 .who { margin: 0 0 4px; font: 700 10.5px/1.1 var(--hud); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
 .who.you { align-self: flex-end; text-align: right; margin-bottom: -4px; }
 /* what this page just sent, at the talk's foot: how it went under it */
-.sentbox { display: flex; flex-direction: column; }
-.sentbox > * { animation: sentin .2s; }
+/* (its own clip, with room over it for the slide's rise: a bubble on its way
+   in must not make the talk's scroll taller) */
+.sentbox { display: flex; flex-direction: column; margin-top: -8px; padding-top: 8px; overflow: hidden; }
 .sstate { display: block; margin-top: 2px; font-size: 11px; text-align: right; opacity: .8; }
-@keyframes sentin { from { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .sentbox > * { animation: none; } }
+/* A message new to the talk slides up from under its place, passes it and
+   settles, as on the PC's card (SLIDE, native/overlay/src/card/phone.rs) */
+.sentbox > *, .abody > .came { animation: msgin .23s linear; }
+.abody:has(> .came) { overflow: hidden; }
+@keyframes msgin {
+    0% { transform: translateY(41px); opacity: .61; }
+    14% { transform: translateY(13px); opacity: .82; }
+    29% { transform: translateY(-3px); opacity: .92; }
+    43% { transform: translateY(-8px); opacity: .95; }
+    57% { transform: translateY(-8px); opacity: .98; }
+    71% { transform: translateY(-4px); opacity: .99; }
+    86% { transform: translateY(-1px); }
+}
+/* what was picked is on its way as a message: the choices go, their room kept */
+.talk[data-sending] > .more > * { visibility: hidden; }
+/* "Claude is typing", the last message of a chat at work: three dots that
+   rise one after the other, timed as the PC's (dot_lift there) */
+.typing { display: flex; align-items: baseline; gap: 2px; font-size: 13px; }
+.typing i { width: 3px; height: 3px; border-radius: 50%; background: currentColor; animation: dotup 1s ease-in-out infinite; }
+.typing i:nth-of-type(2) { animation-delay: .1s; }
+.typing i:nth-of-type(3) { animation-delay: .2s; }
+@keyframes dotup { 0%, 36%, 100% { transform: none; } 10%, 23% { transform: translateY(-4px); } }
+@media (prefers-reduced-motion: reduce) { .sentbox > *, .abody > .came, .typing i { animation: none; } }
 /* the bubble says it was sent: the log need not */
 #app:has(#aSent:not([hidden])) .log { display: none; }
 .cprompt { align-self: flex-end; margin: 0 0 8px; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* a new chat's AI, where the PC has more than one */
+.ais { display: flex; flex-wrap: wrap; gap: 6px; }
+.ais button {
+    flex: 1 1 auto; min-height: 44px; padding: 4px 12px; border: 1px solid var(--opt-edge, var(--line)); border-radius: 0;
+    background: var(--opt, var(--card)); color: var(--opt-ink, var(--fg)); font: 600 14px/1.2 var(--hud); font-stretch: condensed; white-space: nowrap;
+}
+.ais button[aria-checked="true"] { border-color: var(--send); box-shadow: inset 0 0 0 1px var(--send); }
 .name { width: 100%; min-height: 44px; padding: 8px 12px; border-radius: 0; border: 1px solid var(--line); background: var(--card); color: var(--fg); font: inherit; font-size: 16px; }
 .chat .compose { min-height: 7rem; }
 #bStatusText, #cStatusText { white-space: pre-line; }
@@ -821,7 +971,7 @@ html:has(#app:not([hidden]) #aEarlier:not([hidden])) { overscroll-behavior-y: co
     .chat .qline, .chat .qline .title { min-width: 0; }
     /* data-keep: the line that says a message is not the answer the chat
        waits for, and a new chat's mode - said nowhere else on the page */
-    .tools, #cTip { display: none; }
+    .tools, #cTip, #cGear, #cRows { display: none !important; }
     .chat .cline:not([data-keep]), #app .top .meta, #hint:not([data-keep]), #cHint { display: none; }
     .chat .cline[data-keep="state"] #cMeta, .chat .cline[data-keep="state"] #cMode { display: none; }
     .chat textarea { height: 2.9rem; }
@@ -889,7 +1039,7 @@ html:has(#app:not([hidden]) #aEarlier:not([hidden])) { overscroll-behavior-y: co
    or VS Code's own; here are its shapes alone - round corners, nothing cut,
    a row an outline in its state's colour over a wash of it, the state a round
    dot, plain heads, the system's face (--hud is set to it). */
-html[data-look="panel"] :is(.ghost, .search, .name, .bcard, .prow .pick, .big, .warn, .bfoot .newchat, .bfilter button, .bnote, .code, .tools button, .aopt, .atext, .skel,
+html[data-look="panel"] :is(.ghost, .search, .name, .bcard, .prow .pick, .big, .warn, .bfoot .newchat, .bfilter button, .bnote, .code, .tools button, .ais button, .aopt, .atext, .skel,
     .chat .answer, .chat .ask, .chat .talk, .chat .status, .chat .status button, .chat .astate button) {
     clip-path: none; border-radius: 8px; background-image: none;
 }
@@ -951,9 +1101,12 @@ html[data-look="panel"] .msg { padding-bottom: 7px; }
     </section>
     <div id="aTalk" class="talk" data-who="Claude">
         <div id="aEarlier" class="earlier" hidden><button id="aMore" class="linkish emore" type="button"></button><div id="aPages"></div></div>
+        <p id="aWho" class="who you" hidden>YOU</p>
+        <p id="aPrompt" class="cprompt msg sent" hidden></p>
         <div id="ask" class="ask" hidden></div>
         <div id="answer" class="answer" hidden></div>
         <div id="aSent" class="sentbox" hidden></div>
+        <p id="aTyping" class="msg typing" hidden></p>
         <div id="more" class="more" hidden></div>
     </div>
     <p id="about" class="about" hidden></p>
@@ -1041,7 +1194,9 @@ html[data-look="panel"] .msg { padding-bottom: 7px; }
     <div class="chead"><button id="cBack" class="linkish back" type="button">&larr; Board</button><span id="cProj" class="rj" hidden></span><a id="cTunnel" class="linkish" target="_blank" rel="noopener noreferrer" hidden>Open in VS Code</a></div>
     <p id="cKicker" class="kicker" hidden></p>
     <div id="cHead" class="row qhead"><span class="rm"><span class="qline"><span id="cBadge" class="qb" hidden></span><h1 id="cTitle" class="title"></h1></span></span></div>
+    <div id="cGear" class="gear" hidden></div>
     <p id="cLine" class="cline"><span id="cMeta"></span><span id="cMode" class="mchip"></span><span id="cState"></span></p>
+    <div id="cRows" class="cont" hidden></div>
     <div id="cTools" class="tools" role="group" aria-label="This chat at the PC" hidden></div>
     <p id="cTip" class="why" role="status" hidden></p>
     <div id="cTalk" class="talk" data-who="Claude">
@@ -1051,12 +1206,14 @@ html[data-look="panel"] .msg { padding-bottom: 7px; }
         <div id="cAsk" class="ask" hidden></div>
         <div id="cAnswer" class="answer" hidden></div>
         <div id="cSent" class="sentbox" hidden></div>
+        <p id="cTyping" class="msg typing" hidden></p>
         <div id="cActs" class="more" hidden></div>
     </div>
     <label for="cSearch" class="sr">Search folders</label>
     <input id="cSearch" class="search" type="search" placeholder="Search folders" autocomplete="off" hidden>
     <div id="cList" class="blist" hidden></div>
     <div id="cCompose" class="compose">
+        <div id="cAis" class="ais" role="radiogroup" aria-label="Which AI" hidden></div>
         <label for="cName" class="sr">Name</label>
         <input id="cName" class="name" type="text" maxlength="60" placeholder="Named from the first line if left empty" autocomplete="off" hidden>
         <label for="cText" class="sr">Message to the chat</label>
@@ -1933,6 +2090,9 @@ var ChatqPage = (function () {
 var ChatqBoard = (function () {
     'use strict';
     var C = ChatqCrypto;
+/* loot-words: written by native/overlay/src/card/loot/shape.rs; change them there */
+var LOOT = { USAGE: "USAGE", CONTEXT: "CONTEXT: MAIN", CONTEXT_FULL: "CONTEXT: NEARLY FULL", FILES: "FILES", QUEUED: "QUEUED", RESETS: "Resets" };
+/* /loot-words */
     var ABC = 'abcdefghijklmnopqrstuvwxyz234567';
     // an answer inflates to 4 MB at most, so a small deflate bomb stops
     // there; an attachment is read to 2 MB, ntfy.sh's own limit
@@ -1975,7 +2135,9 @@ var ChatqBoard = (function () {
     function fieldsFor(act, x) {
         x = x || {};
         if (act === 'send') return [['h', x.h], ['id', x.id], ['text', x.text]];
-        if (act === 'new') return [['h', x.h], ['name', x.name || ''], ['text', x.text]];
+        // ai: only for one that is not Claude, so a PC from before it takes
+        // every other new chat as it did
+        if (act === 'new') return [['h', x.h], ['name', x.name || ''], ['text', x.text]].concat(x.ai ? [['ai', x.ai]] : []);
         if (['now', 'skip', 'stop', 'retry', 'allow'].indexOf(act) >= 0) return [['h', x.h], ['n', x.n]];
         if (act === 'read' || act === 'continue') return [['h', x.h]];
         if (act === 'earlier') return [['h', x.h], ['from', x.from]];
@@ -2331,7 +2493,7 @@ var ChatqBoard = (function () {
     function rowView(type, r, nowMs) {
         var sub = [], chips = [], proj = r.f || '', cut = '';
         // gone quiet, on an open chat's row and on a run's in the queue
-        if ((type === 'open' || type === 'queue') && r.quiet) chips.push({ text: 'quiet ' + ageText(r.quiet, nowMs), tone: 'waiting' });
+        if ((type === 'open' || type === 'queue') && r.quiet) chips.push({ text: 'no response ' + ageText(r.quiet, nowMs), tone: 'waiting' });
         if (type === 'queue') {
             if (r.p) sub.push(r.p);
             if (r.k === 'continue') sub.push('continue');
@@ -2384,6 +2546,19 @@ var ChatqBoard = (function () {
         for (var i = 0; i < all.length; i++) if (all[i].id8 === j.id8) return all[i];
         return null;
     }
+    // Where the board has the chat of this id now: { sec, type, row }, or null
+    function chatNow(b, id8) {
+        var all = [];
+        projects(b, '').forEach(function (g) { all = all.concat(g.rows); });
+        ((b && b.recent) || []).forEach(function (r) { all.push({ sec: 'recent', type: 'recent', row: r }); });
+        return all.filter(function (c) { return !!id8 && c.row.id8 === id8; })[0] || null;
+    }
+    // Is the row's newest prompt, which the PC may have cut short, this text
+    function isPrompt(prompt, text) {
+        var flat = function (x) { return String(x || '').replace(/\s+/g, ' ').trim(); };
+        var p = flat(prompt).replace(/(\u2026|\.\.\.)$/, '').trim();
+        return !!p && flat(text).indexOf(p) === 0;
+    }
     // What the chat view offers, one act each, bound to a handle from the
     // board: a job's Send now, Skip (Don't continue for a continue),
     // Stop, Continue, Allow edits & continue (Claude's alone), Retry; a cut
@@ -2424,9 +2599,17 @@ var ChatqBoard = (function () {
         if (!b || !b.compose || !chat || !chat.h || !Array.isArray(chat.acts)) return [];
         return chat.acts.filter(function (a) { return Object.prototype.hasOwnProperty.call(TOOLS, a); }).map(function (a) { return Object.assign({ act: a }, TOOLS[a]); });
     }
+    var AFTER = 'a message goes after what is queued';
+    // what is queued for a chat, a row each: its number, and when it sends
+    function queuedRows(type, row) {
+        if (type === 'queue' || !row) return [];
+        return (row.jobs || []).filter(function (j) { return j.s === 'queued'; })
+            .map(function (j) { return { name: '#' + j.n, end: sendsText(j.k, j.e) }; });
+    }
     // The second line under the chat view's title: what a message does, and
-    // when. Where the chat runs is the first line's to say
-    function stateLine(type, row) {
+    // when. Where the chat runs is the first line's to say. rows: what is
+    // queued for it is said by rows of their own (queuedRows), not here
+    function stateLine(type, row, rows) {
         if (type === 'older') {
             if (row.ni) return '#' + row.ni + ' needs input - a message does not answer it; its row in the queue does';
             if (row.live === 'waiting') return 'waits on you at the PC - a message goes once that is answered there';
@@ -2438,7 +2621,8 @@ var ChatqBoard = (function () {
         var ni = jobs.filter(function (j) { return j.s === 'needs-input'; })[0];
         var run = jobs.filter(function (j) { return j.s === 'running'; })[0];
         var q = jobs.filter(function (j) { return j.s === 'queued'; })[0];
-        var queued = q ? '#' + q.n + ' is queued - ' + sendsText(q.k, q.e) : '';
+        if (rows && type === 'queue') rows = false;
+        var queued = q && !rows ? '#' + q.n + ' is queued - ' + sendsText(q.k, q.e) : '';
         var also = queued ? '; ' + queued : '';
         if (ni) return '#' + ni.n + ' needs input - a message does not answer it; Continue or Allow does';
         if (run) return '#' + run.n + ' is running now - a message goes after it';
@@ -2447,13 +2631,13 @@ var ChatqBoard = (function () {
         if (type === 'open' && row.p && row.p !== 'claude') {
             if (row.state === 'waiting') return 'waits on you at the PC - a message goes once that is answered there' + also;
             if (row.state === 'busy') return 'working now - a message goes into it' + also;
-            return q ? queued : 'a message goes next';
+            return q ? queued || AFTER : 'a message goes next';
         }
         // a print-mode run no job of chatq's is (someone's claude -p)
         if (type === 'open' && row.where === 'run') return 'a queued prompt is running in it - a message goes after it' + also;
         if (type === 'open' && row.state === 'waiting') return 'waits on you at the PC - a message goes once that is answered there' + also;
         if (type === 'open' && row.state === 'busy') return 'working now - a message goes when this turn ends' + also;
-        if (q) return queued;
+        if (q) return queued || AFTER;
         // what auto-continue does with it, in full, when the PC says (al)
         if (type === 'cut') return (row.al || row.d || 'cut off') + ' - a message goes after the reset';
         if (type === 'open') return 'goes in now, closes its tab';
@@ -2464,8 +2648,8 @@ var ChatqBoard = (function () {
     // name), and the rest of the line. Any other state has no mark. A cut off
     // row's reset or reason stays after the mark, and so does what the PC
     // says auto-continue does with it (al: "cut off - resets 13:00" and more)
-    function stateMark(type, row) {
-        var line = stateLine(type, row);
+    function stateMark(type, row, rows) {
+        var line = stateLine(type, row, rows);
         var m = /^(working now - a message |cut off - a message |cut off - )/.exec(line);
         if (!m) return { mark: '', words: '', text: line };
         return { mark: m[1].charAt(0) === 'w' ? 'run' : 'cut', words: m[1].replace(/[ -]+$/, ''), text: line.slice(m[1].length) };
@@ -2477,11 +2661,13 @@ var ChatqBoard = (function () {
     // a chat not open at the PC - says what the job itself runs in, its m:
     // for Codex its sandbox, not a permission mode. The PC brings it down
     // to the cap as the view's Retry would (mc), so the chip never names
-    // one the phone's own action will not run
+    // one the phone's own action will not run. A new chat's row is its AI's
+    // (newAis), with what the PC says it runs in
     function modeText(b, isNew, row, job) {
         if (isNew) {
-            var m = (b && b.newMode) || 'default';
-            return m === 'default' ? 'default - anything that would ask is denied' : m;
+            var m = (row && row.m) || (b && b.newMode) || 'default';
+            // Antigravity's default is what its user has set there
+            return m === 'default' && !(row && row.p === 'antigravity') ? 'default - anything that would ask is denied' : m;
         }
         if (row && row.known && row.m) return row.m + (row.mc ? ' (phone\'s limit)' : '');
         if (!row && job && job.m) return job.m + (job.mc ? ' (phone\'s limit)' : '');
@@ -2489,6 +2675,21 @@ var ChatqBoard = (function () {
         // cap; none (a body built without one) is keep, as the PC reads it
         var cap = (b && b.cap) || 'keep';
         return cap === 'keep' ? 'the chat\'s own mode' : 'at most ' + cap;
+    }
+    // The AIs a new chat can be of, as the PC has them installed: none from a
+    // PC that sends no list, whose new chat is Claude's. The one picked last
+    // (want), else the first
+    function newAis(b) {
+        return ((b && b.ais) || []).filter(function (a) { return a && Object.prototype.hasOwnProperty.call(WHO, a.p); });
+    }
+    function newAi(b, want) {
+        var all = newAis(b);
+        return all.filter(function (a) { return a.p === want; })[0] || all[0] || null;
+    }
+    // that mode in a chat's tier line, its words apart; '' where the PC did
+    // not read the chat's own
+    function tierMode(row) {
+        return row && row.known && row.m ? modeText(null, false, row).replace(/([a-z])([A-Z])/g, '$1 $2') : '';
     }
     function listenText(b) {
         if (!b) return '';
@@ -2549,6 +2750,28 @@ var ChatqBoard = (function () {
         if (m >= 1440) return Math.floor(m / 1440) + 'd' + Math.floor(m / 60) % 24 + 'h';
         return m >= 60 ? Math.floor(m / 60) + 'h' + m % 60 + 'm' : m + 'm';
     }
+    // 13:00 on the same date, Tue 13:00 any other
+    function dayTime(at, nowMs) {
+        var today = at.toDateString() === new Date(nowMs).toDateString();
+        return (today ? '' : ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][at.getDay()] + ' ') + pad(at.getHours()) + ':' + pad(at.getMinutes());
+    }
+    // A provider's next reset in the words of the PC's card (shape.rs resets),
+    // by the PC's rule (clock.rs reset_window): of the windows at their limit
+    // the one that is back last, else the 5 hours'; null with none ahead
+    function usageReset(u, nowMs) {
+        var now = nowMs || Date.now(), best = null, five = null;
+        ((u && u.parts) || []).forEach(function (p) {
+            var at = when(p.reset), it = { p: p, at: at };
+            if (!at || at.getTime() <= now) return;
+            if (p.limited && (!best || at > best.at)) best = it;
+            if (!five && /^5h$/i.test(p.w)) five = it;
+        });
+        var it = best || five;
+        if (!it) return null;
+        var name = String(it.p.w).trim(), t = dayTime(it.at, now);
+        var whose = /^5h$/i.test(name) ? LOOT.RESETS : name.replace(/(.) week$/i, '$1').toUpperCase() + ' ' + LOOT.RESETS.toLowerCase();
+        return { text: whose + (t.indexOf(' ') < 0 ? ' at ' : ' ') + t, limited: !!it.p.limited };
+    }
     // The usage lines: one per window, the provider named on its first, the
     // time left until it resets, "limited" when the percent does not say so,
     // "as of" when the figure is 10 minutes old, with the day if not today's
@@ -2557,14 +2780,11 @@ var ChatqBoard = (function () {
         (usage || []).forEach(function (u) {
             (u.parts || []).forEach(function (p, i) {
                 var left = leftText(p.reset, now), at = i === 0 && u.stale ? when(u.asof) : null;
-                var right = [
-                    p.limited && !(+p.pct >= 100) ? 'limited' : '',
-                    left ? '(' + left + ')' : '',
-                    at ? 'as of ' + (at.toDateString() === new Date(now).toDateString() ? '' : ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][at.getDay()] + ' ') + hhmm(u.asof) : ''
-                ].filter(Boolean).join(' ');
+                var more = [p.limited && !(+p.pct >= 100) ? 'limited' : '', left ? '(' + left + ')' : ''].filter(Boolean).join(' ');
+                var asof = at ? 'as of ' + dayTime(at, now) : '';
                 out.push({
                     name: i === 0 ? String(u.p || '') : '', w: String(p.w || ''), pct: Math.max(0, Math.min(100, +p.pct || 0)),
-                    tone: p.limited ? 'bad' : p.sev === 'critical' ? 'bad' : p.sev === 'warning' ? 'warn' : 'ok', right: right, stale: !!u.stale
+                    tone: p.limited ? 'bad' : p.sev === 'critical' ? 'bad' : p.sev === 'warning' ? 'warn' : 'ok', more: more, asof: asof, right: [more, asof].filter(Boolean).join(' '), stale: !!u.stale
                 });
             });
         });
@@ -2894,8 +3114,8 @@ var ChatqBoard = (function () {
         sameBytes: sameBytes, inflateRaw: inflateRaw, canInflate: canInflate, openDown: openDown, pollUrl: pollUrl, keptAnswer: keptAnswer, isKept: isKept, parseFeed: parseFeed,
         attachmentCheck: attachmentCheck, inlineSpans: inlineSpans, mdBlocks: mdBlocks, answerModel: answerModel, bubbleModel: bubbleModel, answerText: answerText,
         hhmm: hhmm, ageText: ageText, sections: sections, projects: projects, olderRows: olderRows, rowSign: rowSign, turnOf: turnOf, needCount: needCount, rowView: rowView, whereText: whereText, norm: norm, filterRows: filterRows,
-        chatOfJob: chatOfJob, chatActions: chatActions, chatTools: chatTools, stateLine: stateLine, stateMark: stateMark, modeText: modeText, listenText: listenText, listenShort: listenShort, tunnelUrl: tunnelUrl, tunnelFolderUrl: tunnelFolderUrl, rowDir: rowDir,
-        usageLines: usageLines, notices: notices, cardText: cardText, answerHead: answerHead, whoOf: whoOf, hasTalk: hasTalk, cutText: cutText, askView: askView, ASK_SETTLED: ASK_SETTLED,
+        chatOfJob: chatOfJob, chatActions: chatActions, chatTools: chatTools, stateLine: stateLine, stateMark: stateMark, queuedRows: queuedRows, tierMode: tierMode, usageReset: usageReset, ageText: ageText, LOOT: LOOT, modeText: modeText, newAis: newAis, newAi: newAi, listenText: listenText, listenShort: listenShort, tunnelUrl: tunnelUrl, tunnelFolderUrl: tunnelFolderUrl, rowDir: rowDir,
+        usageLines: usageLines, notices: notices, cardText: cardText, answerHead: answerHead, whoOf: whoOf, hasTalk: hasTalk, cutText: cutText, chatNow: chatNow, isPrompt: isPrompt, askView: askView, ASK_SETTLED: ASK_SETTLED,
         EARLIER: EARLIER, earlierModel: earlierModel, pullWanted: pullWanted, PULL_PX: PULL_PX,
         whyText: whyText, answerState: answerState, answerDraft: answerDraft, pickOption: pickOption, pickOther: pickOther, typeOther: typeOther,
         unanswered: unanswered, answerWire: answerWire, answerForm: answerForm, cleanOther: cleanOther, pageLook: pageLook
@@ -4011,8 +4231,10 @@ var ChatqBoard = (function () {
         b.appendChild(st);
         box.appendChild(b);
         box.hidden = false;
+        t.setAttribute('data-sending', '');
         t.scrollTop = t.scrollHeight;
         return function (ok) {
+            t.removeAttribute('data-sending');
             if (ok) { drawSaid(st, 'sent'); return; }
             if (Array.prototype.indexOf.call(box.children, b) >= 0) box.removeChild(b);
             box.hidden = !box.children.length;
@@ -4023,8 +4245,10 @@ var ChatqBoard = (function () {
         var p = pending;
         if (!p) return;
         setBusy(true, p.btn);
-        // only under a talk: an alert with none has its log line
-        var bubble = p.b.act === 'prompt' && !($('answer').hidden && $('ask').hidden) ? sentBubble(SURF.alert, p.text) : null;
+        // only under a talk: an alert with none has its log line. An act is
+        // its name; an answer stays in its card, and Status is no reply
+        var bubble = p.b.act !== 'answer' && p.btn !== $('stat') && !($('answer').hidden && $('ask').hidden) ?
+            sentBubble(SURF.alert, p.b.act === 'prompt' ? p.text : p.b.label) : null;
         show('wait', 'Sending\u2026', false);
         var host = P.hostOf(phone.server);
         var r = await postPatient(P.postUrl(phone), p.message, function (tried) { show('wait', P.limitWaitText(host, tried), false); });
@@ -4043,6 +4267,8 @@ var ChatqBoard = (function () {
             saveDraft();
         }
         if (p.b.act === 'answer') askSent('ask', p.rid);
+        // these set the chat going
+        if (['prompt', 'answer', 'retry', 'allow'].indexOf(p.b.act) >= 0) wentTo(SURF.alert, p.b.act === 'prompt' ? p.text : '');
         // what was sent is not sent again by the next tap on Send: the pick
         // goes back to the default, not to the same act (Status, tapped
         // apart from the choices, leaves the pick alone)
@@ -4459,6 +4685,8 @@ var ChatqBoard = (function () {
     // ntfy.sh's 250 messages a day. Nothing opened is kept but here.
     var POLL_MS = 4000, STORE_MS = 1000, FULL_MS = 5000, WAIT_MS = 45000, REFRESH_MS = 30000, REFRESH_FOR_MS = 600000;
     var CDRAFT = 'chatq-cdraft:';
+    // the AI picked last for a new chat
+    var NEWAI = 'chatq-newai';
     // said: a refusal that sent the chat view back here, shown with the notes;
     // report: a Status answer is up, and stays until it is closed; did: how
     // many chats were archived or deleted here, so that a board asked for
@@ -4613,8 +4841,9 @@ var ChatqBoard = (function () {
             if (!live()) return;
             bd.asking = false;
             $('bRefresh').disabled = false;
-            if (failed) return;
             var p = res && res.payload;
+            if (!p || p.kind !== 'board') unfollow();
+            if (failed) return;
             if (p && p.kind === 'board' && did !== bd.did) return askBoard();
             if (p && p.kind === 'board') {
                 bd.b = p;
@@ -4622,6 +4851,7 @@ var ChatqBoard = (function () {
                 if (!bd.report) bHide();
                 keepLook(p);
                 if (mode === 'board') drawBoard();
+                follow(p);
                 scheduleRefresh();
             } else if (p && p.kind === 'ack') {
                 if (mode === 'board') say('bad', p.say || 'The PC refused.', false);
@@ -4632,15 +4862,17 @@ var ChatqBoard = (function () {
             }
         }, null, ['board']);
     }
-    // every 30 s while the board is in view, for 10 minutes; hidden, it
-    // waits for the page to be seen again
+    // every 30 s while the board is in view, or a chat it follows (followed),
+    // for 10 minutes; hidden, it waits for the page to be seen again
     function scheduleRefresh() {
         clearTimeout(bd.refresh);
         var my = bd.gen;
         bd.refresh = setTimeout(function () {
-            if (my !== bd.gen || mode !== 'board') return;
-            if (Date.now() - bd.started > REFRESH_FOR_MS) { bd.paused = true; drawNotes(); return; }
+            if (my !== bd.gen || (mode !== 'board' && !followed())) return;
+            if (Date.now() - bd.started > REFRESH_FOR_MS) { bd.paused = true; drawNotes(); unfollow(); return; }
             if (hiddenPage()) { bd.waitVisible = true; return; }
+            // the view's own send comes first (follow would not take the board)
+            if (followed() && followed().busy()) return scheduleRefresh();
             askBoard();
         }, REFRESH_MS);
     }
@@ -4688,23 +4920,45 @@ var ChatqBoard = (function () {
         t.textContent = bd.b && bd.b.ts ? B.hhmm(new Date(bd.b.ts).toISOString()) + (bd.paused ? ' - paused' : '') : '';
         if (bd.paused) t.setAttribute('data-paused', ''); else t.removeAttribute('data-paused');
     }
+    // A provider each: a card of stats, or in the Panel look, where the card is
+    // no box of its own, its lines of the one table. What only the card says
+    // (USAGE, the figures' age, the next reset) is hidden there, and by CSS, so
+    // the look may change with the board drawn.
     function drawUsage(usage) {
-        var u = $('bUsage');
+        var u = $('bUsage'), now = Date.now(), any = false;
         u.textContent = '';
-        var lines = B.usageLines(usage);
-        u.hidden = !lines.length;
-        lines.forEach(function (l) {
-            var st = l.stale ? ' stale' : '';
-            u.appendChild(el('span', 'un' + st, l.name || '\u00a0'));
-            u.appendChild(el('span', 'uw' + st, l.w));
-            var bar = document.createElement('progress');
-            bar.setAttribute('max', '100');
-            bar.setAttribute('value', String(l.pct));
-            bar.setAttribute('data-tone', l.tone);
-            bar.textContent = l.pct + '%';
-            u.appendChild(bar);
-            u.appendChild(el('span', 'ur' + st, l.pct + '%' + (l.right ? '  ' + l.right : '')));
+        (usage || []).forEach(function (p) {
+            var lines = B.usageLines([p], now), card = el('div', 'ucard'), back = B.usageReset(p, now), age = B.ageText(p.asof, now);
+            lines.forEach(function (l, i) {
+                var st = l.stale ? ' stale' : '';
+                card.appendChild(el('span', 'un' + st + (i ? ' no' : ''), l.name || '\u00a0'));
+                if (!i) {
+                    card.appendChild(el('span', 'uword', B.LOOT.USAGE));
+                    card.appendChild(el('span', 'uage', age && age !== 'now' ? age + ' ago' : age));
+                }
+                card.appendChild(el('span', 'uw' + st, l.w));
+                var bar = document.createElement('progress');
+                bar.setAttribute('max', '100');
+                bar.setAttribute('value', String(l.pct));
+                bar.setAttribute('data-tone', l.tone);
+                bar.textContent = l.pct + '%';
+                var r = el('span', 'ur' + st, l.pct + '%');
+                r.setAttribute('data-tone', l.tone);
+                if (l.more) r.appendChild(el('span', 'ul', '  ' + l.more));
+                if (l.asof) r.appendChild(el('span', 'uas', '  ' + l.asof));
+                card.appendChild(bar);
+                card.appendChild(r);
+            });
+            if (back) {
+                var reset = el('p', 'ureset', back.text);
+                if (back.limited) reset.setAttribute('data-tone', 'bad');
+                card.appendChild(reset);
+            }
+            if (!lines.length) return;
+            any = true;
+            u.appendChild(card);
         });
+        u.hidden = !any;
     }
     // the foot: the wifi icon, with the time it listens until where there is
     // one. The whole box is named, so the time is not read twice
@@ -4927,6 +5181,8 @@ var ChatqBoard = (function () {
         $('cSend').classList.toggle('lone', false);
         $('cSent').textContent = '';
         $('cSent').hidden = true;
+        $('cTalk').removeAttribute('data-sending');
+        $('cTyping').hidden = true;
         mode = 'chat';
         clearTimeout(bd.refresh);
         views('chat');
@@ -4946,10 +5202,13 @@ var ChatqBoard = (function () {
         $('cSearch').hidden = true;
         $('cList').hidden = true;
         $('cName').hidden = true;
+        $('cAis').hidden = true;
         $('cActs').hidden = true;
         $('cActs').textContent = '';
         drawTools();
         $('cMode').hidden = false;
+        drawGear(null);
+        drawQueued([]);
         $('cLine').removeAttribute('data-keep');
         $('cSend').hidden = false;
         $('cCompose').hidden = false;
@@ -4969,11 +5228,76 @@ var ChatqBoard = (function () {
         if (/does not answer|waits on you/.test(said.text)) $('cLine').setAttribute('data-keep', 'state'); else $('cLine').removeAttribute('data-keep');
     }
     function openChat(type, row, sec) {
-        var b = bd.b;
-        var chat = type === 'queue' ? B.chatOfJob(b, row) : row;
-        chatView({ type: type, row: row, chat: chat });
+        chatView({ type: type, row: row, chat: type === 'queue' ? B.chatOfJob(bd.b, row) : row });
         document.title = (row.t || 'chat') + ' - chatq';
         $('cTitle').textContent = type === 'queue' ? '#' + row.n + ' ' + (row.t || '') : (row.t || '');
+        if (type === 'open' && row.prompt) { $('cPrompt').textContent = row.prompt; $('cPrompt').hidden = false; $('cWho').hidden = false; }
+        drawChat(sec);
+        // the last answer is asked for as the chat opens, as the PC card shows it
+        readNow(SURF.chat);
+        if (cv.canSend) $('cText').value = readDraftC();
+        refreshC();
+        if (cv.working) startFollow();
+        keepFoot('cAnswer');
+    }
+    function hudLook() { return document.documentElement ? document.documentElement.getAttribute('data-look') !== 'panel' : true; }
+    // What the chat works with, as its card on the PC heads it: the model and
+    // the mode, the branch, and the context used over where it ends. Of an
+    // older PC's chat, nothing: the mode then stands in the line under it
+    function drawGear(chat) {
+        var box = $('cGear'), g = (chat && chat.gear) || null, mode = g ? B.tierMode(chat) : '', c = g && g.ctx;
+        box.textContent = '';
+        box.hidden = !g;
+        if (mode) $('cLine').setAttribute('data-gear', ''); else $('cLine').removeAttribute('data-gear');
+        if (!g) return;
+        var left = el('div', 'gl');
+        if (g.m || mode) {
+            var tier = el('span', 'gt', (g.m || '') + (g.m && mode ? ' / ' : ''));
+            var m = el('span', '', mode);
+            if (g.loose) m.setAttribute('data-loose', '');
+            tier.appendChild(m);
+            left.appendChild(tier);
+        }
+        if (g.b) {
+            var branch = el('span', 'gb');
+            branch.appendChild(el('b', '', g.b));
+            if (g.det) branch.appendChild(el('i', '', 'detached'));
+            left.appendChild(branch);
+        }
+        box.appendChild(left);
+        if (!c) return;
+        var count = el('div', 'ga');
+        if (c.tone) count.setAttribute('data-tone', c.tone);
+        count.appendChild(el('small', '', c.tone === 'critical' ? B.LOOT.CONTEXT_FULL : B.LOOT.CONTEXT));
+        count.appendChild(el('span', '', String(c.u || '').toUpperCase()));
+        if (c.of) count.appendChild(el('i', '', String(c.of).toUpperCase()));
+        box.appendChild(count);
+        if (typeof c.pct !== 'number') return;
+        var bar = el('div', 'gbar');
+        bar.setAttribute('role', 'img');
+        bar.setAttribute('aria-label', c.pct + '% of its context used' + (c.c ? '; it compacts at the end' : ''));
+        bar.setAttribute('style', '--used: ' + Math.max(0, Math.min(100, c.pct)) + '%');
+        if (c.tone) bar.setAttribute('data-tone', c.tone);
+        box.appendChild(bar);
+    }
+    function drawQueued(rows) {
+        var box = $('cRows');
+        box.textContent = '';
+        box.hidden = !rows.length;
+        if (!rows.length) return;
+        box.appendChild(el('p', 'ch', B.LOOT.QUEUED));
+        rows.forEach(function (r) {
+            var row = el('div', 'cr');
+            row.appendChild(el('span', '', r.name));
+            row.appendChild(el('span', '', r.end));
+            box.appendChild(row);
+        });
+    }
+    // the chat as its row (cv.row) has it: all but its title, its talk and
+    // the text being typed
+    function drawChat(sec) {
+        var b = bd.b, type = cv.type, row = cv.row, chat = cv.chat;
+        cv.working = type === 'open' && row.state === 'busy';
         // headed as its quest row on the board: the badge, the project line
         if (sec) {
             var badge = $('cBadge'), sign = B.rowSign(sec);
@@ -4989,20 +5313,16 @@ var ChatqBoard = (function () {
         if (type !== 'queue' && B.whereText(row.where)) meta.push(B.whereText(row.where));
         $('cMeta').textContent = meta.join(' \u00b7 ');
         $('cMode').textContent = B.modeText(b, false, chat, type === 'queue' ? row : null);
-        stateC(B.stateMark(type, row));
+        drawGear(chat);
+        stateC(B.stateMark(type, row, hudLook()));
+        drawQueued(hudLook() ? B.queuedRows(type, row) : []);
         // the chat's folder in VS Code, where the PC named a tunnel and
         // the board says the folder
         var tu = B.tunnelFolderUrl(b, B.rowDir(b, chat));
         if (tu) { $('cTunnel').href = tu; $('cTunnel').hidden = false; }
-        if (type === 'open' && row.prompt) { $('cPrompt').textContent = row.prompt; $('cPrompt').hidden = false; $('cWho').hidden = false; }
         drawTools();
-        // the question it waits on, every option with its description
-        if (type === 'open' && row.state === 'waiting') drawAsk('cAsk', row.ask);
-        var acts = B.chatActions(type, row, b);
-        // Status and Read the last answer are not choices here: the last
-        // answer is asked for as the chat opens, as the PC card shows it
-        cv.acts = acts.filter(function (a) { return a.act !== 'status' && a.act !== 'read'; });
-        acts.forEach(function (a) { if (a.act === 'read') readChat(a.h); });
+        // Status and Read the last answer are not choices here
+        cv.acts = B.chatActions(type, row, b).filter(function (a) { return a.act !== 'status' && a.act !== 'read'; });
         // a message needs a chat to go to: a queue row whose chat the board
         // does not show offers only its job's acts
         var canSend = !!(chat && chat.h && b.compose);
@@ -5010,9 +5330,91 @@ var ChatqBoard = (function () {
         $('cCompose').hidden = !canSend;
         $('cHint').textContent = canSend ? 'goes into this chat as a queued prompt' : '';
         $('cText').placeholder = 'Next prompt for this chat';
-        if (canSend) $('cText').value = readDraftC();
+        // the question it waits on, every option with its description
+        drawAsk('cAsk', type === 'open' && row.state === 'waiting' ? row.ask : null);
         drawPicksC();
-        keepFoot('cAnswer');
+    }
+    function readNow(s, turn) {
+        var st = s.st();
+        B.chatActions(st.type, st.row, bd.b).forEach(function (a) { if (a.act === 'read') readChat(s, a.h, turn); });
+    }
+
+    // --- a chat, followed ----------------------------------------------------------
+    // While a chat works, or has something sent from here to work on, its view
+    // is on the board's clock (scheduleRefresh), so that the talk moves on as
+    // it does on the PC: "Claude is typing" while it works, and its new
+    // messages once it stops. Kept in the view's state (cv, or av of an
+    // alert's page, which follows only once something was sent from it):
+    // working: at work, by the last board; went: { text } of what was sent
+    // and not seen taken yet, '' for an act. A job's view, headed by its
+    // number, is not followed.
+    function followed() {
+        var s = mode === 'chat' ? SURF.chat : mode === 'alert' ? SURF.alert : null, st = s && s.st();
+        return st && s.id8() && (st.working || st.went) ? s : null;
+    }
+    function startFollow() {
+        var s = followed();
+        if (!s) return;
+        bd.started = Date.now();
+        bd.paused = false;
+        if (!bd.asking) scheduleRefresh();
+        drawTyping(s);
+    }
+    // the PC is not asked any more, so nothing says it still works
+    function unfollow() {
+        var s = followed();
+        if (!s) return;
+        s.st().working = false;
+        s.st().went = null;
+        drawTyping(s);
+    }
+    function drawTyping(s) {
+        var box = $(s.typing), on = followed() === s && s.st().working;
+        if (on === !box.hidden) return;
+        box.textContent = '';
+        box.hidden = !on;
+        if (!on) return;
+        box.appendChild(el('span', '', B.whoOf(s.who()).split(' ')[0] + ' is typing'));
+        for (var i = 0; i < 3; i++) box.appendChild(el('i'));
+        keepFoot(s.answer);
+    }
+    function wentTo(s, text) {
+        s.st().went = { text: text };
+        startFollow();
+    }
+    function rowMark(type, r) { return [type, r.state, r.prompt, r.age].join('\n'); }
+    // A new board, with the chat of this view followed. Still at work, or not
+    // begun yet: nothing to draw. Else the view takes its new row, and where
+    // the chat has stopped its answer is read, the new messages sliding in.
+    function follow(b) {
+        var s = followed();
+        // a send that is out keeps its choices: the next board does it
+        if (!s || s.busy()) return;
+        var st = s.st(), now = B.chatNow(b, s.id8());
+        if (!now) return unfollow();
+        var row = now.row, out = st.went, was = st.working, works = now.type === 'open' && row.state === 'busy';
+        // an alert's page has no row before its first board: it has begun only
+        // if it works, or what was sent is its newest prompt
+        var same = st.row ? rowMark(now.type, row) === rowMark(st.type, st.row) : !(out && out.text && B.isPrompt(row.prompt, out.text));
+        if (!st.row) { st.type = now.type; st.row = row; }
+        if (works ? was : !was && same) return;
+        st.type = now.type;
+        st.row = row;
+        st.working = works;
+        if (s === SURF.chat) { cv.chat = row; drawChat(now.sec); }
+        if (!works) {
+            var waits = (row.jobs || []).some(function (j) { return j.s === 'queued' || j.s === 'running'; });
+            var taken = !!out && (!out.text || (row.prompt ? B.isPrompt(row.prompt, out.text) : !waits));
+            if (taken) st.went = null;
+            readNow(s, function () {
+                // the prompt this answer is to stands over it, no more under it
+                var said = taken && out.text ? out.text : row.prompt;
+                if (said) { put(s.prompt, said); $(s.you).hidden = false; }
+                if (taken) { $(s.sent).textContent = ''; $(s.sent).hidden = true; }
+            });
+        }
+        drawTyping(s);
+        keepFoot(s.answer);
     }
     function openFolders() {
         var b = bd.b;
@@ -5020,7 +5422,7 @@ var ChatqBoard = (function () {
         document.title = 'New chat - chatq';
         $('cTitle').textContent = 'New chat';
         $('cMeta').textContent = 'In a folder chatq already knows';
-        $('cMode').textContent = B.modeText(b, true);
+        $('cMode').textContent = B.modeText(b, true, B.newAi(b, lget(NEWAI)));
         $('cState').textContent = '';
         $('cCompose').hidden = true;
         $('cSend').hidden = true;
@@ -5053,7 +5455,7 @@ var ChatqBoard = (function () {
         document.title = 'New chat - chatq';
         $('cTitle').textContent = 'New chat in ' + f.n;
         $('cMeta').textContent = f.w || '';
-        $('cMode').textContent = B.modeText(bd.b, true);
+        drawAis();
         $('cState').textContent = 'starts as a queued prompt, when the PC is free';
         $('cLine').setAttribute('data-keep', 'mode');
         $('cName').value = '';
@@ -5063,6 +5465,29 @@ var ChatqBoard = (function () {
         $('cText').value = readDraftC();
         cv.canSend = true;
         drawPicksC();
+    }
+    // whose the new chat is: a choice only where the PC has more than one AI
+    function drawAis() {
+        var box = $('cAis'), all = B.newAis(bd.b), on = B.newAi(bd.b, lget(NEWAI));
+        cv.ai = on;
+        $('cMode').textContent = B.modeText(bd.b, true, on);
+        box.textContent = '';
+        box.hidden = all.length < 2;
+        all.forEach(function (a) {
+            var btn = el('button', '', B.whoOf(a.p));
+            btn.type = 'button';
+            btn.setAttribute('role', 'radio');
+            btn.setAttribute('aria-checked', a === on ? 'true' : 'false');
+            btn.addEventListener('click', function () {
+                if (cv.busy) return;
+                lset(NEWAI, a.p);
+                // what was sealed for Try again names the AI before
+                cv.pending = null;
+                drawAis();
+                refreshC();
+            });
+            box.appendChild(btn);
+        });
     }
     function readDraftC() {
         var k = draftKeyC();
@@ -5074,7 +5499,10 @@ var ChatqBoard = (function () {
     }
     function cPayload() {
         var text = $('cText').value.trim();
-        if (cv.type === 'new') return { act: 'new', x: { h: cv.folder.h, name: $('cName').value.trim().slice(0, 60), text: text } };
+        if (cv.type === 'new') {
+            var ai = cv.ai && cv.ai.p !== 'claude' ? cv.ai.p : '';
+            return { act: 'new', x: { h: cv.folder.h, name: $('cName').value.trim().slice(0, 60), text: text, ai: ai } };
+        }
         return { act: 'send', x: { h: cv.chat.h, id: cv.chat.id8, text: text } };
     }
     // What the chat's one Send can send now, as the alert's choiceList: the
@@ -5196,8 +5624,10 @@ var ChatqBoard = (function () {
         what.sealed = await sendAct(p.act, p.x, cShow, function () { return cv && cv.gen === my; }, function (res, sealed, failed) {
             if (!cv || cv.gen !== my) return;
             what.sealed = sealed;
-            bubble(!failed && !!(res && res.payload && res.payload.ok));
+            var ok = !failed && !!(res && res.payload && res.payload.ok);
+            bubble(ok);
             onAckC(res, sealed, failed, what);
+            if (ok && p.act === 'send') wentTo(SURF.chat, p.x.text);
         }, keep);
         // nothing sealed (this browser's crypto): said already, and not busy
         if (!what.sealed && cv && cv.gen === my) { bubble(false); setBusyC(false); }
@@ -5215,14 +5645,20 @@ var ChatqBoard = (function () {
         if (!cv || cv.busy) return;
         var my = cv.gen;
         setBusyC(true);
+        // under a talk it is a message, by its name; a job alone has none
+        var bubble = $('cPrompt').hidden && $('cAnswer').hidden && $('cAsk').hidden ? function () { } : sentBubble(SURF.chat, a.label);
         var went = await sendAct(a.act, { h: a.h, n: a.n }, cShow, function () { return cv && cv.gen === my; }, function (res, sealed, failed) {
             if (!cv || cv.gen !== my) return;
+            var ok = !failed && !!(res && res.payload && res.payload.ok);
+            bubble(ok);
             onAckC(res, sealed, failed, null);
             // sent: the pick goes back to the default, not to the same act
             if (!failed && cv && cv.gen === my) drawPicksC();
+            // these set the chat going
+            if (ok && ['now', 'retry', 'allow'].indexOf(a.act) >= 0) wentTo(SURF.chat, '');
         });
         // nothing sealed (this browser's crypto): said already, and not busy
-        if (!went && cv && cv.gen === my) setBusyC(false);
+        if (!went && cv && cv.gen === my) { bubble(false); setBusyC(false); }
     }
 
     // --- the chat itself at the PC: open, read, archive, delete ---------------------
@@ -5236,7 +5672,7 @@ var ChatqBoard = (function () {
         box.textContent = '';
         box.hidden = !list.length;
         tip('');
-        var hold = document.documentElement ? document.documentElement.getAttribute('data-look') !== 'panel' : true;
+        var hold = hudLook();
         list.forEach(function (t) {
             // the icon alone; "Sure?" takes its place once armed
             var btn = el('button');
@@ -5366,26 +5802,35 @@ var ChatqBoard = (function () {
         cShow('ok', say || 'Done.');
         drawTools();
     }
-    // a chat's last answer, asked for by its handle
-    async function readChat(h) {
-        var id = 'cAnswer', p = panel(id), my = ++p.gen;
-        p.payload = null;
-        p.full = false;
+    // a chat's last answer, asked for by its handle. turn: the chat has
+    // stopped with its view open (follow) - the answer shown stays until the
+    // new one is here, and stays if none comes; turn() is called as it is drawn
+    async function readChat(s, h, turn) {
+        var id = s.answer, p = panel(id), my = ++p.gen, keep = !!turn && !!p.payload, st = s.st();
+        if (!keep) { p.payload = null; p.full = false; }
         if (!B.canInflate()) return drawPanel(id, 'nodecomp');
-        drawPanel(id, 'loading');
-        var live = function () { return panel(id).gen === my && mode === 'chat'; };
-        var quiet = function (kind, text) { if (kind === 'bad') drawPanel(id, 'none', { text: text }); };
+        if (!keep) drawPanel(id, 'loading');
+        var live = function () { return panel(id).gen === my && mode === s.mode && s.st() === st; };
+        var quiet = function (kind, text) { if (kind === 'bad' && !keep) drawPanel(id, 'none', { text: text }); };
         await sendAct('read', { h: h }, quiet, live, function (res, sealed, failed) {
             if (!live() || failed) return;
+            var is = !!(res && res.payload && res.payload.kind === 'reply');
+            if (keep && !is) return;
+            if (turn && is) turn();
+            p.came = keep;
             // a chat's answer says where its turn began: from there the
             // talk can be read further back, a page at a time
             var pl = res && res.payload;
-            if (cv && pl && pl.kind === 'reply' && typeof pl.from === 'number' && isFinite(pl.from) && pl.from >= 0) {
-                cv.earlier = { h: h, from: pl.from, top: pl.from === 0, state: pl.from === 0 ? 'top' : 'idle', say: '', loading: false, pages: [] };
-                drawEarlier(SURF.chat);
-                if (res.kept) aheadEarlier(SURF.chat);
+            // (the same turn, further on: the pages over it stay)
+            if (st && pl && pl.kind === 'reply' && typeof pl.from === 'number' && isFinite(pl.from) && pl.from >= 0 && !(keep && st.earlier && st.earlier.turn === pl.from)) {
+                st.earlier = { h: h, turn: pl.from, from: pl.from, top: pl.from === 0, state: pl.from === 0 ? 'top' : 'idle', say: '', loading: false, pages: [] };
+                drawEarlier(s);
+                if (res.kept) aheadEarlier(s);
             }
-            settlePanel(id, res, null);
+            // what the chat asks now is another question than the alert's: no
+            // answer sealed for that alert is one to it
+            if (s === SURF.alert && is && pl.ask) pl.ask = Object.assign({}, pl.ask, { can: undefined });
+            settlePanel(id, res, null, null, s === SURF.alert);
         }, null, ['reply', 'ack']);
     }
 
@@ -5399,10 +5844,11 @@ var ChatqBoard = (function () {
     // a failure leaves from alone, so trying again asks the same page.
     // The chat view and the alert page do it alike, each by its surface: the
     // ids of its talk and its line, the view holding it, the mode it is shown
-    // in and the state that keeps it (cv, av).
+    // in and the state that keeps it (cv, av). follow() too: id8 is the chat
+    // it follows, null for none, busy a send of its own that is out.
     var SURF = {
-        chat: { talk: 'cTalk', sent: 'cSent', box: 'cEarlier', more: 'cMore', pages: 'cPages', view: 'chat', mode: 'chat', st: function () { return cv; }, who: function () { return cv && cv.chat && cv.chat.p; }, pull: null },
-        alert: { talk: 'aTalk', sent: 'aSent', box: 'aEarlier', more: 'aMore', pages: 'aPages', view: 'app', mode: 'alert', st: function () { return av; }, who: function () { return f && f.provider; }, pull: null }
+        chat: { talk: 'cTalk', answer: 'cAnswer', typing: 'cTyping', prompt: 'cPrompt', you: 'cWho', busy: function () { return cv.busy; }, id8: function () { return cv && cv.type !== 'queue' && cv.chat ? cv.chat.id8 : null; }, sent: 'cSent', box: 'cEarlier', more: 'cMore', pages: 'cPages', view: 'chat', mode: 'chat', st: function () { return cv; }, who: function () { return cv && cv.chat && cv.chat.p; }, pull: null },
+        alert: { talk: 'aTalk', answer: 'answer', typing: 'aTyping', prompt: 'aPrompt', you: 'aWho', busy: function () { return busy; }, id8: function () { return av && av.id8; }, sent: 'aSent', box: 'aEarlier', more: 'aMore', pages: 'aPages', view: 'app', mode: 'alert', st: function () { return av; }, who: function () { return f && f.provider; }, pull: null }
     };
     // the provider of the talk a surface shows, and its name on the heading
     function surfOf(id) { return id === 'cAnswer' ? SURF.chat : id === 'answer' ? SURF.alert : null; }
@@ -5539,6 +5985,9 @@ var ChatqBoard = (function () {
     function drawPanel(id, state, extra) {
         var p = panel(id), box = $(id), s = surfOf(id), who = s ? markWho(s) : '';
         extra = extra || {};
+        // the messages there before one came (p.came), by their words
+        var had = p.came ? bubblesIn(box).map(function (m) { return m.textContent; }) : null;
+        p.came = false;
         box.hidden = false;
         box.textContent = '';
         box.setAttribute('data-state', state);
@@ -5558,6 +6007,10 @@ var ChatqBoard = (function () {
             // a fence is one line in both views, as the PC's card shows it
             drawBubbles(body, pl, { codeShort: true, who: who });
             box.appendChild(body);
+            // what was not there slides in; one whose words grew stands still
+            if (had) bubblesIn(box).forEach(function (m) {
+                if (!had.some(function (t) { return !!t && m.textContent.indexOf(t) === 0; })) m.className += ' came';
+            });
             // at the end of the answer, where the reading ends
             var tail = el('div', 'acopy'), copy = el('button', 'linkish', 'Copy');
             copy.type = 'button';
@@ -5576,6 +6029,12 @@ var ChatqBoard = (function () {
         st.appendChild(el('span', '', extra.text || B.PANEL[state] || ''));
         box.appendChild(st);
         keepFoot(id, extra.stay);
+    }
+    // the agent's messages in a panel, top to bottom
+    function bubblesIn(box) {
+        var kids = function (e) { return Array.prototype.slice.call(e.children); };
+        var body = kids(box).filter(function (k) { return k.className === 'abody'; })[0];
+        return body ? kids(body).filter(function (k) { return /^msg/.test(k.className); }) : [];
     }
     // The agent's turn as the game's phone shows it: a small "CLAUDE - time"
     // (opts.who: the chat's provider, named by B.whoOf)
@@ -5748,7 +6207,7 @@ var ChatqBoard = (function () {
         else { host.removeAttribute('data-asking'); $(id).removeAttribute('data-open'); }
         // "waits on you at the PC" is not so while it can be answered here
         // - and is again once it is sent, or its time is up
-        if (id === 'cAsk' && cv && cv.row) stateC(st && !st.sent ? { text: 'Asks you - answer below' } : B.stateMark(cv.type, cv.row));
+        if (id === 'cAsk' && cv && cv.row) stateC(st && !st.sent ? { text: 'Asks you - answer below' } : B.stateMark(cv.type, cv.row, hudLook()));
         if (id === 'cAsk') { if (cv) drawPicksC(); }
         else if (spec) drawPicks();
     }
@@ -5884,6 +6343,7 @@ var ChatqBoard = (function () {
             if (p && p.ok) askSent(id, rid);
             onAckC(res, sealed, failed, null);
             if (asks[id] === st) askSync(st);
+            if (p && p.ok) wentTo(SURF.chat, '');
         }, keep);
         // nothing sealed (this browser's crypto): said already, and not busy
         if (!went && cv && cv.gen === my) { setBusyC(false); askSync(st); }
@@ -5902,6 +6362,8 @@ var ChatqBoard = (function () {
         if (pl && pl.kind === 'reply') {
             p.payload = pl;
             p.note = '';
+            // the alert's chat, by the id its board row has (a PC before this says none)
+            if (id === 'answer' && av && typeof pl.id8 === 'string') av.id8 = pl.id8;
             // a chat view drew its row's question already: an answer read
             // without one leaves it be
             if (pl.ask || fresh) drawAsk(askBoxOf(id), pl.ask || null);
@@ -5925,11 +6387,15 @@ var ChatqBoard = (function () {
         p.note = '';
         p.asked = false;
         // each alert opened starts at the foot of its talk with no earlier pages
-        av = { gen: ++avSeq, foot: true, earlier: null };
+        av = { gen: ++avSeq, foot: true, earlier: null, id8: null, working: false, went: null, type: '', row: null };
         clearEarlier(SURF.alert);
         openCode = {};
         $('aSent').textContent = '';
         $('aSent').hidden = true;
+        $('aTyping').hidden = true;
+        $('aPrompt').hidden = true;
+        $('aWho').hidden = true;
+        $('aTalk').removeAttribute('data-sending');
         $('aTalk').scrollTop = 0;
         $(id).hidden = true;
         drawAsk('ask', null);
@@ -5965,7 +6431,8 @@ var ChatqBoard = (function () {
         drawEarlier(SURF.alert);
     }
     // act read, bound to the alert: the PC sends the whole answer again.
-    // The page's one send without a tap, and the only one: asked for once
+    // The page's one send without a tap until something is sent from it
+    // (follow): asked for once
     // per alert opened (p.asked - answerInit, or settlePanel when the wait
     // found nothing), never again from here, and it changes nothing on the
     // PC. Every end of it leaves askMode called, so an early data-asking
@@ -6162,7 +6629,7 @@ var ChatqBoard = (function () {
     if (typeof document.addEventListener === 'function') {
         // a board waiting for the page to be seen again asks once it is
         document.addEventListener('visibilitychange', function () {
-            if (!hiddenPage() && mode === 'board' && bd.waitVisible) { bd.waitVisible = false; askBoard(); }
+            if (!hiddenPage() && (mode === 'board' || followed()) && bd.waitVisible) { bd.waitVisible = false; askBoard(); }
             if (!hiddenPage() && settledWatch && settledWatch.waitVisible) { settledWatch.waitVisible = false; lookSettled(settledWatch); }
         });
     }

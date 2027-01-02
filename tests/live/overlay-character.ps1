@@ -574,7 +574,7 @@ $sc['hud-demo.1'] = @{ What = 'the demo patch brings the 5 h reset in 6 s and th
         Check 'hud-demo.1' (-not (Test-LiveDiffers $base $stable)) 'at rest the gauge window is steady (two frames alike)'
         $null = Send-LiveScene $ov 'patch {"usage":[{"provider":"Claude","window":"5h","resetsIn":0.1}]}' -SettleMs 200
         # the reset comes in 6 s; the badge punches and flips about it, floods 2.4 s after
-        # it (bars::level_at) and has ended 7.6 s after; frames at those marks
+        # it (bars::level_at) and has ended 9.8 s after; frames at those marks
         $t0 = [Diagnostics.Stopwatch]::StartNew()
         $marks = [ordered]@{ pre = 3.5; punch = 7.0; flood = 10.0; done = 20.0; done2 = 21.0 }
         $f = @{}
@@ -692,7 +692,7 @@ $sc['panel-character-view.3'] = @{ What = 'the tray menu opens in Character view
             $bm = Save-LiveCapture $menu.Hwnd (Join-Path $sb.Shots 'tray-menu.png')
             Check $id (-not (Test-LiveBlank $bm)) "the menu draws: $(Format-CharRect $menu), $((Get-LivePixelStats $bm).Distinct) colours"
             $bm.Dispose()
-        } else { Check $id $false 'no menu window found at drawn.pos[13..]' }
+        } else { Check $id $false 'no menu window found at drawn.pos[16..]' }
         $null = Send-LiveDrive $ov 'menu-close' -SettleMs 500
         $u = Get-LiveUi $ov
         Check $id (-not [bool]$u.drawn.menu.open) 'the menu shuts'
@@ -991,6 +991,13 @@ $sc['character-click-through.1'] = @{ What = 'the windows pass what is not drawn
         $noactivate = 0x08000000
         Check $id ([bool]$quests -and ($quests.ExStyle -band $transparent) -ne 0 -and ($quests.ExStyle -band $noactivate) -ne 0) "the quest window is click-through and never activated (ex 0x$('{0:x}' -f $quests.ExStyle))"
         Check $id ([bool]$gauge -and ($gauge.ExStyle -band $transparent) -ne 0) "the gauge window is click-through (ex 0x$('{0:x}' -f $gauge.ExStyle))"
+        # the mode key passes clicks too, until the pointer has rested on it
+        $modeEx = { $w = Get-CharWin $ov (Get-LiveUi $ov) 14; if ($w) { $w.ExStyle -band $transparent } else { -1 } }
+        Check $id ((& $modeEx) -eq $transparent) 'the mode key is click-through with the pointer off it'
+        $null = Send-LiveDrive $ov 'hover mode' -SettleMs 1200
+        Check $id ((& $modeEx) -eq 0) 'rested on, the mode key takes the click'
+        $null = Send-LiveDrive $ov 'hover -' -SettleMs 600
+        Check $id ((& $modeEx) -eq $transparent) 'the pointer gone, it is click-through again'
         # a rest on a quest row: its chip and card
         $null = Send-LiveDrive $ov "hover $($rows[1].key)" -SettleMs 600
         $rk = $rows[1].key
@@ -1072,7 +1079,7 @@ $sc['character-lock-removed.1'] = @{ What = 'old locked/stageLocked keys ignored
         Hand $id 'the move cursor over the character and the no-padlock look; cyberdeck -Unlock / -Lock change nothing (tests\sections\overlay.ps1 "not running: -Unlock and -Lock", Tier 0) - the real command is not run here, it would touch the real data'
         $null = Stop-LiveOverlay $ov } }
 
-$sc['hud-quests-gauges.1'] = @{ What = 'gauge cards and quest list in Character view, ASK, swipe delete and IN USE, the list folded to titles, gone in Panel view / hidden'; Run = {
+$sc['hud-quests-gauges.1'] = @{ What = 'gauge cards and quest list in Character view, ASK, swipe delete and IN USE, all of it gone but the character when collapsed, in Panel view / hidden'; Run = {
         $id = 'hud-quests-gauges.1'
         $sb = New-LiveSandbox 'quests1'
         $idle = New-LiveRow -Title 'throwaway idle' -Status 'idle' -Project 'alpha'
@@ -1127,7 +1134,7 @@ $sc['hud-quests-gauges.1'] = @{ What = 'gauge cards and quest list in Character 
         # visibility: folded, hidden, Panel view
         $null = Send-LiveDrive $ov 'click fold' -SettleMs 1000
         $u = Get-LiveUi $ov
-        Check $id ([bool]$u.drawn.collapsed -and [bool]$u.drawn.visible[6] -and [bool]$u.drawn.visible[7] -and @($u.drawn.quests).Count -eq 0) 'folded: the gauges stay, the quest list is its titles alone'
+        Check $id ([bool]$u.drawn.collapsed -and [bool]$u.drawn.visible[0] -and [bool]$u.drawn.visible[15] -and -not [bool]$u.drawn.visible[6] -and -not [bool]$u.drawn.visible[7]) 'collapsed: the character and the strip beside it stay, the gauges and the quest list go'
         $null = Send-LiveDrive $ov 'click fold' -SettleMs 1000
         $u = Get-LiveUi $ov
         Check $id ([bool]$u.drawn.visible[6] -and [bool]$u.drawn.visible[7] -and @($u.drawn.quests).Count -gt 0) 'opened again: the rows back'

@@ -220,6 +220,7 @@ else {
     Copy-Item -LiteralPath $nvPnOv -Destination (Join-Path $nvPnOut 'chatq-overlay.exe')
     [IO.File]::WriteAllText((Join-Path $nvPnOut 'THIRD-PARTY-NOTICES.html'), 'notices')
     New-NvCliStandIn (Join-Path $nvPnOut 'chatq-cli.exe') $nvPnVer
+    [IO.File]::WriteAllText((Join-Path $nvPnOut 'chatq-speech.exe'), 'speech')
     $nvPnPs = (Get-Process -Id $PID).Path
     $nvPnStage = Join-Path $root 'native\stage.ps1'
     $nvPnRun = { param([string[]]$More) $ErrorActionPreference = 'Continue'; $o = @(& $nvPnPs -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $nvPnStage -NoBuild -Root $nvPnRoot -TargetDir $nvPnT @More 2>&1 | ForEach-Object { "$_" }); [pscustomobject]@{ Code = $LASTEXITCODE; Out = $o -join ' | ' } }
@@ -234,6 +235,7 @@ else {
         $nvPnBoth = @(foreach ($d in $nvPnCur, [IO.Path]::Combine($nvPnRoot, 'bin', $nvPnVer, 'x86_64-pc-windows-msvc')) {
                 foreach ($n in 'chatqd.exe', 'chatq-overlay.exe') { $x = Join-Path $d $n; if ((Test-Path -LiteralPath $x) -and (Get-FileHash -LiteralPath $x).Hash -eq $nvPnWant) { $x } }
             }).Count
+        $nvPnSpeech = @(foreach ($d in $nvPnVer, 'current') { Test-Path -LiteralPath ([IO.Path]::Combine($nvPnRoot, 'bin', $d, 'x86_64-pc-windows-msvc', 'chatq-speech.exe')) }) -join ','
         $nvPn2 = & $nvPnRun @()
         $nvPnNo = & $nvPnRun @('-NoOverlay')
         # a stale panel copy that runs (open, delete shared) is renamed aside and replaced; the next run deletes the aside
@@ -258,6 +260,7 @@ else {
         $nvPn5Ov = (Get-Item -LiteralPath (Join-Path $nvPnCur 'chatq-overlay.exe')).Length
         $nvPn6 = & $nvPnRun @()
         Check 'native/stage.ps1 stages the panel''s build under both names, chatqd.exe byte for byte chatq-overlay.exe, in bin/<version> and bin/current' ($nvPnBoth -eq 4) "$nvPnBoth of 4: $($nvPn1.Out)"
+        Check 'native/stage.ps1 stages chatq-speech.exe in bin/<version> and not in bin/current' ($nvPnSpeech -eq 'True,False') "$nvPnSpeech; $($nvPn1.Out)"
         Check 'native/stage.ps1 leaves the file chatqd.exe was hard linked to as it was' ((Get-Item -LiteralPath $nvPnOwn).Length -eq 5) "$((Get-Item -LiteralPath $nvPnOwn).Length) bytes"
         Check 'native/stage.ps1 copies chatq-overlay to the stable bin/current/x86_64-pc-windows-msvc/ too, says it is already staged, and -NoOverlay leaves the panel out' ($nvPn1.Out -like '*staged *\bin\current\x86_64-pc-windows-msvc\chatq-overlay.exe*' -and $nvPn1Has -and
             $nvPn2.Code -eq 0 -and $nvPn2.Out -like '*already staged: *\bin\current\x86_64-pc-windows-msvc\chatq-overlay.exe*' -and $nvPn2.Out -like "*chatq-overlay $nvPnVer was already staged*" -and

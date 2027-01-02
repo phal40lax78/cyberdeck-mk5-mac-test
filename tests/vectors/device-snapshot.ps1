@@ -160,6 +160,21 @@ function Get-NvDeviceSnapBack($Windows, [long]$At) {
     return $five
 }
 
+function Get-NvDeviceSnapReset($Windows, [long]$At) {
+    # that reset in words: the 5 hours' needs no name, any other has its own,
+    # a model's week the model's. The vectors' zone is UTC
+    $place = Get-NvDeviceSnapBack $Windows $At
+    if ($null -eq $place) { return '' }
+    $x = @($Windows)[$place]
+    $t = [DateTimeOffset]::FromUnixTimeMilliseconds((Get-NvDeviceSnapMs $x 'resetsAt')).UtcDateTime
+    $today = $t.Date -eq [DateTimeOffset]::FromUnixTimeMilliseconds($At).UtcDateTime.Date
+    $when = $t.ToString($(if ($today) { "'at 'HH:mm" } else { 'ddd HH:mm' }), [Globalization.CultureInfo]::InvariantCulture)
+    $name = Get-NvDeviceSnapText (Get-NvDeviceSnapProp $x 'label')
+    if ($name -eq '5h') { return "Resets $when" }
+    if ($name -like '* week') { $name = $name.Trim() -replace ' week$', '' }
+    return Format-NvDeviceSnapCut "$($name.ToUpperInvariant()) resets $when" 32
+}
+
 function Get-NvDeviceSnapSay($Ask, [long]$At) {
     # the ask in one sentence: why the chats were cut off, and how many. The
     # vectors' zone is UTC, so they are the same on every machine
@@ -290,6 +305,7 @@ function New-NvDeviceSnap($File, [bool]$Stale, [string]$Mood) {
                 asof = Get-NvDeviceSnapMs $u 'at'
                 exp  = Get-NvDeviceSnapExp $u $windows $at
                 back = Get-NvDeviceSnapBack @($windows | Select-Object -First 3) $at
+                say  = Get-NvDeviceSnapReset @($windows | Select-Object -First 3) $at
                 w    = $w.ToArray()
             })
     }

@@ -758,10 +758,10 @@ const fragOf = (q) => '#' + Object.keys(q).filter((n) => q[n] !== undefined).map
         named.length > 0 && localActs.length === 1 && /var MESSAGE = \{ act: 'message', label: 'Send' \};/.test(html) &&
         named.filter((a) => a !== 'message').every((a) => ['prompt', 'retry', 'allow', 'skip', 'stop', 'status', 'ping', 'wake', 'permit', 'refuse', 'answer'].concat(boardActs).includes(a)) &&
         !/(sendAct|seal|compose|buildPayload)\([^)]*'message'/.test(html), named.join());
-    check('the key is kept in IndexedDB chatq / phone, imported as a key that will not export; localStorage chatq-phone only without it, beside the 429 count (a number), the page\'s look and which pairing has notifications on',
+    check('the key is kept in IndexedDB chatq / phone, imported as a key that will not export; localStorage chatq-phone only without it, beside the 429 count (a number), the page\'s look, a new chat\'s AI and which pairing has notifications on',
         /var DB = 'chatq', DB_STORE = 'phone'/.test(html) && /indexedDB\.open\(DB, 1\)/.test(html) &&
         /importKey\('raw', d, \{ name: 'HMAC', hash: 'SHA-256' \}, false, \['sign'\]\)/.test(html) && !/importKey\('raw'[^)]*\btrue\b/.test(html) &&
-        /'chatq-phone'/.test(html) && (html.match(/localStorage\.setItem\(/g) || []).length === 5 && /localStorage\.setItem\(PUSH, JSON\.stringify\(\{ p: pushId\(ph\), h: ph\.host \|\| '' \}\)\)/.test(html) && [...html.matchAll(/\blset\((?!k, v)(\w+)/g)].every((m) => m[1] === 'LOOK' || m[1] === 'LOOK_PC') && /localStorage\.setItem\(PHONE, P.phoneRecord/.test(html) &&
+        /'chatq-phone'/.test(html) && (html.match(/localStorage\.setItem\(/g) || []).length === 5 && /localStorage\.setItem\(PUSH, JSON\.stringify\(\{ p: pushId\(ph\), h: ph\.host \|\| '' \}\)\)/.test(html) && [...html.matchAll(/\blset\((?!k, v)(\w+)/g)].every((m) => m[1] === 'LOOK' || m[1] === 'LOOK_PC' || m[1] === 'NEWAI') && /localStorage\.setItem\(PHONE, P.phoneRecord/.test(html) &&
         /localStorage\.setItem\(LIMITED, String\(n\)\)/.test(html));
     check('no request event is told preventDefault inside a transaction: a failed write aborts, never completes as kept',
         !/tx\.onerror[^\n]*preventDefault/.test(html));
@@ -832,7 +832,7 @@ const fragOf = (q) => '#' + Object.keys(q).filter((n) => q[n] !== undefined).map
             bare.filter((t) => !/function askAlertRead/.test(t)).length === 1 && /settlePanel\(id, res, askAlertRead, 'none'\)/.test(js), bare.join(' | '));
         check('and once per alert at most: the auto-ask runs under the panel\'s asked flag, set before it goes, in both ways in',
             /if \(autoAsk && !p\.asked\) \{ p\.asked = true; return autoAsk\(\); \}/.test(js) && /if \(!f\.full\) \{ p\.asked = true; return askAlertRead\(\); \}/.test(js) &&
-            (js.match(/settlePanel\(/g) || []).length === 4 && /settlePanel\(id, res, null\)/.test(js) && /'noanswer', true\)/.test(js));
+            (js.match(/settlePanel\(/g) || []).length === 4 && /settlePanel\(id, res, null, null, s === SURF\.alert\)/.test(js) && /'noanswer', true\)/.test(js));
         // the answer's own wording: no button asks the PC for it, no second tap
         check('no "Ask the PC for it" button, no .asend, no "Tap again to ..." line for an act - the second tap is Forget\'s, Deny\'s and a replacing Pair\'s alone',
             !/\.asend|Ask the PC for it|Tap again to (skip|stop|allow)|Tap again - it will not continue|\.more button\[data-armed/.test(html) &&

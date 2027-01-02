@@ -24,6 +24,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use chatq_core::provider::Cli;
+use chatq_overlay_collect::new_ai;
 use chrono::Local;
 use serde_json::Value;
 use slint::{Model, ModelRc, SharedString, VecModel};
@@ -51,6 +53,51 @@ pub const MODES: [&str; 5] = [
 pub const MODELS: [&str; 3] = ["opus", "sonnet", "haiku"];
 pub const SANDBOXES: [&str; 3] = ["read-only", "workspace-write", "danger-full-access"];
 
+/// The modes a new chat of `cli` can be given: for Codex, its sandboxes.
+fn modes_of(cli: Cli) -> Vec<&'static str> {
+    match cli {
+        Cli::Claude => MODES.to_vec(),
+        _ => cli.provider().modes.iter().map(|(w, _)| *w).collect(),
+    }
+}
+
+/// The one of [modes_of] a new chat runs in with none picked.
+fn usual(cli: Cli) -> &'static str {
+    if cli == Cli::Codex {
+        "workspace-write"
+    } else {
+        "default"
+    }
+}
+
+/// What the form calls an AI's [modes_of].
+fn mode_name(cli: Cli) -> &'static str {
+    if cli == Cli::Codex { "Sandbox" } else { "Mode" }
+}
+
+/// An AI as the form names it.
+fn ai_label(cli: Cli) -> &'static str {
+    match cli {
+        Cli::Claude => "Claude",
+        Cli::Codex => "Codex",
+        Cli::Antigravity => "Antigravity",
+        Cli::CopilotCli => "Copilot",
+    }
+}
+
+/// The AIs whose program is on this PC.
+#[cfg(not(test))]
+fn programs() -> Vec<Cli> {
+    let found = new_ai::installed().into_iter();
+    found.filter(|a| a.terminal).map(|a| a.cli).collect()
+}
+
+/// All four: a test's form is not this PC's.
+#[cfg(test)]
+fn programs() -> Vec<Cli> {
+    new_ai::ALL.to_vec()
+}
+
 /// How long a change waits before the draft is written.
 const DRAFT_WAIT: Duration = Duration::from_secs(1);
 
@@ -69,6 +116,19 @@ pub(super) const WHEN: [(&str, &str); 3] = [
     ("turn", "In turn"),
     ("in", "After a delay"),
 ];
+
+/// The choices behind the form's gear that are not the usual ones, which the
+/// form names beside the gear while it is shut; "" for none.
+fn chosen(when: &str, after: &str, mode: &str, model: &str) -> String {
+    let place = match when {
+        "in" => format!("in {}", after.trim()),
+        "turn" => "in turn".into(),
+        _ => String::new(),
+    };
+    let all = [place.as_str(), mode, model];
+    let set: Vec<&str> = all.into_iter().filter(|w| !w.is_empty()).collect();
+    set.join(", ")
+}
 
 /// What the folder dialog answers in a test: `dialog <path>` (that folder),
 /// `dialog cancel` (Cancel) or `dialog hold` (it stays up); each stays until
@@ -99,6 +159,11 @@ pub(super) struct ComposeState {
     pub when: String,
     pub mode: String,
     pub model: String,
+    /// whose the new chat is, and the AIs there are to pick from, looked for
+    /// as the form opens
+    pub ai: Cli,
+    ais: Vec<Cli>,
+    ai_opts: Rc<VecModel<Opt>>,
     /// the draft changed at this time, and has not been written
     pub dirty: Option<Instant>,
     /// the drafts written, for a test to count
@@ -122,6 +187,9 @@ impl ComposeState {
             when: "next".into(),
             mode: String::new(),
             model: String::new(),
+            ai: Cli::Claude,
+            ais: Vec::new(),
+            ai_opts: Rc::new(VecModel::default()),
             dirty: None,
             saves: 0,
             dialog: None,
@@ -220,6 +288,30 @@ pub fn mode_hint_with(mode: &str, permit_on: bool) -> Option<&'static str> {
     }
 }
 
+/// What a mode picked for a Copilot CLI chat means: Claude's words name
+/// modes it has not, and there is no permit bridge to the phone.
+pub fn copilot_hint(mode: &str) -> &'static str {
+    match mode {
+        "default" => "anything that would ask is denied unattended - Bypass lets it act",
+        "plan" => "plan mode stops at a plan",
+        "bypassPermissions" => "bypassPermissions runs everything without asking",
+        _ => "",
+    }
+}
+
+/// What `mode` ("" is the usual one) means for a new chat of `cli`'s.
+fn new_hint(cli: Cli, mode: &str, permit_on: bool) -> &'static str {
+    let named = if mode.is_empty() { "default" } else { mode };
+    match cli {
+        Cli::Claude => mode_hint_with(named, permit_on).unwrap_or(""),
+        Cli::Codex => sandbox_hint(mode),
+        Cli::CopilotCli => copilot_hint(named),
+        // its default is what the user has set in Antigravity
+        Cli::Antigravity if mode == "plan" => copilot_hint(mode),
+        Cli::Antigravity => "",
+    }
+}
+
 /// config.json's `permit.on` (on
 /// only where it is true). The snapshot's config does not carry it, so it
 /// is read from the data folder as the hint is drawn.
@@ -267,6 +359,22 @@ fn folders_after(cwd: &str, old: Vec<String>) -> Vec<String> {
     folders
 }
 
+/// The form's folders ([Shell::form_folders]) of those used, newest first, and
+/// those open; two spellings of one folder are one.
+fn offered(used: Vec<String>, open: Vec<String>) -> Vec<String> {
+    let mut used = used.into_iter();
+    let last = used.next();
+    let mut out: Vec<String> = Vec::new();
+    for f in last.into_iter().chain(open).chain(used) {
+        let key = folder_key(&f);
+        if !key.is_empty() && out.iter().all(|o| folder_key(o) != key) {
+            out.push(f);
+        }
+    }
+    out.truncate(6);
+    out
+}
+
 /// One row of a model written only where it changed, so a redraw each second
 /// does not rebuild the chips under the pointer.
 pub(super) fn fill<T: Clone + PartialEq + 'static>(model: &VecModel<T>, rows: Vec<T>) {
@@ -299,6 +407,7 @@ impl Shell {
             self.ui
                 .set_model_vals(ModelRc::from(c.model_opts.vals.clone()));
             self.ui.set_recent_folders(ModelRc::from(c.recent.clone()));
+            self.ui.set_ais(ModelRc::from(c.ai_opts.clone()));
         }
         self.ui
             .on_prompt_edited(|| with_shell(|s| s.draft_changed()));
@@ -308,8 +417,6 @@ impl Shell {
         self.ui
             .on_folder_edited(|| with_shell(|s| s.folder_edited()));
         self.ui.on_when_edited(|| with_shell(|s| s.when_edited()));
-        self.ui
-            .on_same_folder(|a, b| folder_key(&a) == folder_key(&b));
     }
 
     /// The draft read out of the
@@ -320,31 +427,41 @@ impl Shell {
         // the staging is looked after with a draft or without one: the folders
         // no draft names are swept either way
         self.stage_restore(draft.as_ref().map_or(&Value::Null, |d| &d.files));
+        let ai = Cli::of(&s(&self.state.borrow(), "newAi"));
+        self.compose.borrow_mut().ai = ai;
         let Some(d) = draft else {
             return;
         };
         {
             let mut c = self.compose.borrow_mut();
             c.when = d.when.clone();
-            c.mode = d.mode.clone();
-            c.model = d.model.clone();
+            if d.mode.is_empty() || modes_of(ai).contains(&d.mode.as_str()) {
+                c.mode = d.mode.clone();
+            }
+            if ai == Cli::Claude {
+                c.model = d.model.clone();
+            }
         }
         self.ui.set_prompt(d.text.as_str().into());
         self.ui.set_folder(d.new_cwd.as_str().into());
         self.ui.set_chat_name(d.new_name.as_str().into());
         self.ui.set_when(d.when_value.as_str().into());
-        self.ui
-            .set_is_new(d.target.is_some_and(|t| t.kind == "new"));
+        let is_new = d.target.is_some_and(|t| t.kind == "new");
+        self.ui.set_is_new(is_new);
+        if is_new {
+            self.find_ais();
+        }
         self.compose_now();
     }
 
     /// What the draft is now.
     fn draft_now(&self) -> Draft {
         let cwd = self.ui.get_folder().to_string();
+        let ai = self.compose.borrow().ai;
         let target = self.ui.get_is_new().then(|| DraftTarget {
             kind: "new".into(),
             id: None,
-            provider: Some("claude".into()),
+            provider: Some(ai.name().into()),
             title: None,
             project: None,
             cwd: Some(cwd.clone()),
@@ -412,16 +529,17 @@ impl Shell {
             "folderchip" => self.folder_chip(key),
             "when" => self.when_pick(key),
             "when-step" => self.when_step(key),
+            "ai" => self.ai_pick(key),
             "mode" | "model" => self.option_pick(what, key),
             "send" => self.send_button(),
             _ => return None,
         })
     }
 
-    /// New chat under the + of a project's heading: the form for a new Claude chat (K58: no
-    /// Codex) in `cwd`, the prompt with the keys; "" (the + where nothing is
-    /// queued) is the folder box's folder, else the last one used. Pressed
-    /// again for the same folder it closes, what is in it kept.
+    /// New chat of the window's +: the form for a new chat in `cwd`, the
+    /// prompt with the keys; "" (the + itself, which asks
+    /// no folder) is the folder box's folder, else the first the form offers.
+    /// Pressed again for the same folder it closes, what is in it kept.
     fn new_chat(&self, cwd: &str) -> Answered {
         let boxed = self.ui.get_folder().to_string();
         if self.ui.get_is_new() && (cwd.is_empty() || folder_key(&boxed) == folder_key(cwd)) {
@@ -433,17 +551,21 @@ impl Shell {
         } else if !boxed.is_empty() {
             boxed
         } else {
-            self.recent_folders().into_iter().next().unwrap_or_default()
+            self.form_folders().into_iter().next().unwrap_or_default()
         };
         self.ui.set_folder(to.as_str().into());
         self.form_open();
         self.ui.invoke_focus_at(if to.is_empty() { 1 } else { 0 });
-        selflog::line("console: + of a project, the form is open");
+        selflog::line("console: +, the form is open");
         Answered::Shown
     }
 
-    /// The new chat's form shown.
+    /// The new chat's form shown, its gear shut unless it was up already.
     pub(super) fn form_open(&self) {
+        if !self.ui.get_is_new() {
+            self.ui.set_gear_open(false);
+            self.find_ais();
+        }
         self.ui.set_is_new(true);
         self.draft_changed();
         self.compose_now();
@@ -478,12 +600,22 @@ impl Shell {
             .unwrap_or_default()
     }
 
-    /// A recent folder's chip: its folder into the box.
+    /// The folders the form offers as chips: the last one used, those open in
+    /// VS Code, then the others used before, six at most.
+    fn form_folders(&self) -> Vec<String> {
+        let open = self.windows_open().unwrap_or_default();
+        offered(
+            self.recent_folders(),
+            open.into_iter().map(|(_, cwd)| cwd).collect(),
+        )
+    }
+
+    /// A folder's chip: its folder into the box.
     fn folder_chip(&self, n: &str) -> Answered {
         let Some(f) = n
             .parse::<usize>()
             .ok()
-            .and_then(|n| self.recent_folders().get(n).cloned())
+            .and_then(|n| self.form_folders().get(n).cloned())
         else {
             return self.answer(&format!("no recent folder {n}"), "warn");
         };
@@ -526,9 +658,52 @@ impl Shell {
         }
     }
 
+    /// The AIs whose program is here, which a queued job runs; the one picked
+    /// last stays picked while it is one of them.
+    fn find_ais(&self) {
+        let ais = programs();
+        let now = self.compose.borrow().ai;
+        let first = ais.first().copied().filter(|_| !ais.contains(&now));
+        self.compose.borrow_mut().ais = ais;
+        if let Some(ai) = first {
+            self.ai_set(ai);
+        }
+    }
+
+    /// The new chat is `ai`'s, in that AI's usual mode: no other's words fit.
+    fn ai_set(&self, ai: Cli) {
+        {
+            let mut c = self.compose.borrow_mut();
+            if c.ai == ai {
+                return;
+            }
+            c.ai = ai;
+            c.mode = String::new();
+            c.model = String::new();
+        }
+        let name = serde_json::json!(ai.name());
+        state::put(&mut self.state.borrow_mut(), "newAi", name);
+    }
+
+    /// An AI's chip.
+    fn ai_pick(&self, v: &str) -> Answered {
+        let Some(ai) = Cli::named(v).filter(|ai| self.compose.borrow().ais.contains(ai)) else {
+            return self.answer(&format!("{v} is not installed here"), "warn");
+        };
+        self.ai_set(ai);
+        self.draft_changed();
+        self.compose_now();
+        Answered::Shown
+    }
+
     /// A mode or a model: "" is the default.
     fn option_pick(&self, what: &str, v: &str) -> Answered {
-        let known: &[&str] = if what == "mode" { &MODES } else { &MODELS };
+        let ai = self.compose.borrow().ai;
+        let known = match what {
+            "mode" => modes_of(ai),
+            _ if ai == Cli::Claude => MODELS.to_vec(),
+            _ => Vec::new(),
+        };
         if !v.is_empty() && !known.contains(&v) {
             return self.answer(&format!("no {what} {v}"), "warn");
         }
@@ -756,47 +931,66 @@ impl Shell {
     /// sentence that says what Send will do.
     pub(super) fn compose_now(&self) {
         let is_new = self.ui.get_is_new();
-        let (when, mode, model) = {
+        let (when, mode, model, ai) = {
             let c = self.compose.borrow();
-            (c.when.clone(), c.mode.clone(), c.model.clone())
+            (c.when.clone(), c.mode.clone(), c.model.clone(), c.ai)
         };
         let when_rows: Vec<(&str, &str, &str)> = WHEN
             .iter()
             .zip(WHEN_TIPS)
             .map(|((v, l), tip)| (*v, *l, tip))
             .collect();
-        // the mode called default is what a new chat has with none picked:
+        // the mode a new chat has with none picked and that mode by its name:
         // one row for the two
-        fn with_default(words: &[&'static str]) -> Vec<(&'static str, &'static str, &'static str)> {
-            let named = words.iter().filter(|w| **w != "default");
-            std::iter::once(("", "default", ""))
+        fn with_usual(
+            words: &[&'static str],
+            usual: &'static str,
+        ) -> Vec<(&'static str, &'static str, &'static str)> {
+            let named = words.iter().filter(|w| **w != usual);
+            std::iter::once(("", usual, ""))
                 .chain(named.map(|w| (*w, *w, "")))
                 .collect()
         }
-        let mode_on = if mode == "default" { "" } else { &mode };
+        let usual = usual(ai);
+        let mode_on = if mode == usual { "" } else { &mode };
         // what the mode means for a run with nobody there to answer
-        let m = if mode.is_empty() { "default" } else { &mode };
-        let hint = mode_hint_with(m, permit_on(&self.data)).unwrap_or("");
+        let hint = new_hint(ai, &mode, permit_on(&self.data));
         let (preview, warn) = self.preview_now(&when);
         let mut c = self.compose.borrow_mut();
         self.ui
             .set_when_sum(c.when_opts.set(opts(&when_rows, &when)));
-        self.ui
-            .set_mode_sum(c.mode_opts.set(opts(&with_default(&MODES), mode_on)));
-        self.ui
-            .set_model_sum(c.model_opts.set(opts(&with_default(&MODELS), &model)));
-        let recent = self
-            .recent_folders()
-            .into_iter()
-            .take(if is_new { 6 } else { 0 })
-            .map(|p| FolderChip {
-                label: leaf(&p).into(),
-                path: p.into(),
-            })
-            .collect();
-        fill(&c.recent, recent);
+        self.ui.set_mode_sum(
+            c.mode_opts
+                .set(opts(&with_usual(&modes_of(ai), usual), mode_on)),
+        );
+        self.ui.set_mode_name(mode_name(ai).into());
+        // only Claude's models are offered by name
+        let models = if ai == Cli::Claude {
+            opts(&with_usual(&MODELS, "default"), &model)
+        } else {
+            Vec::new()
+        };
+        self.ui.set_model_sum(c.model_opts.set(models));
+        let ais: Vec<(&str, &str, &str)> =
+            c.ais.iter().map(|a| (a.name(), ai_label(*a), "")).collect();
+        fill(&c.ai_opts, opts(&ais, ai.name()));
+        let folders = if is_new {
+            self.form_folders()
+        } else {
+            Vec::new()
+        };
+        let chips = folders.into_iter().map(|p| FolderChip {
+            label: leaf(&p).into(),
+            path: p.into(),
+        });
+        fill(&c.recent, chips.collect());
         self.ui.set_when_choice(when.as_str().into());
         self.ui.set_hint(hint.into());
+        self.ui.set_chosen(
+            chosen(&when, &self.ui.get_when(), mode_on, &model)
+                .as_str()
+                .into(),
+        );
         self.ui.set_preview(preview.as_str().into());
         self.ui.set_preview_warn(warn);
         self.ui
@@ -809,7 +1003,7 @@ impl Shell {
     /// What Send will do, and whether it is a warning.
     fn preview_now(&self, when: &str) -> (String, bool) {
         let plan = convert_from_when(when, &self.ui.get_when(), Local::now().naive_local());
-        let provider = "claude";
+        let provider = self.compose.borrow().ai.name();
         let (ahead, running, blocks, slots) = self.queue_view(provider);
         let feed = self.feed.borrow();
         let raw = feed.raw();
@@ -863,9 +1057,10 @@ impl Shell {
     }
 
     /// What `text <id>` says of the form: `compose` (`none` while it is
-    /// closed, else new, claude, When, mode, model, tab-separated), `name`,
+    /// closed, else new, the AI, When, mode, model, tab-separated), `name`,
+    /// `ais` (the AIs to pick from),
     /// `chips` (a line a row: its label, the value in force, the labels),
-    /// `hints`, `preview`,
+    /// `hints`, `preview`, `chosen` (the choices named beside a shut gear),
     /// `preview-tone`, `send-label`, `folders` (the recent chips' folders),
     /// `draft` (what would be saved now), `draft-saves` and `dialog`
     /// (`none`, or `up held|real` and the lines waiting for it).
@@ -874,25 +1069,31 @@ impl Shell {
         Some(match id {
             "compose" => {
                 if self.ui.get_is_new() {
-                    format!("new\tclaude\t{}\t{}\t{}", c.when, c.mode, c.model)
+                    let ai = c.ai.name();
+                    format!("new\t{ai}\t{}\t{}\t{}", c.when, c.mode, c.model)
                 } else {
                     "none".to_string()
                 }
             }
             "name" => self.ui.get_chat_name().to_string(),
+            "ais" => {
+                let ais: Vec<&str> = c.ais.iter().map(|a| a.name()).collect();
+                ais.join("|")
+            }
             "chips" => {
                 let row = |label: &str, now: &str, m: &Dd| {
                     format!("{label}\t{now}\t{}", m.labels().join("|"))
                 };
                 [
                     row("When", &c.when, &c.when_opts),
-                    row("Mode", &c.mode, &c.mode_opts),
+                    row(mode_name(c.ai), &c.mode, &c.mode_opts),
                     row("Model", &c.model, &c.model_opts),
                 ]
                 .join("\n")
             }
             "hints" => c.hint.to_string(),
             "preview" => c.preview.clone(),
+            "chosen" => self.ui.get_chosen().to_string(),
             "preview-tone" => if c.warn { "warn" } else { "dim" }.to_string(),
             "send-label" => self.ui.get_send_label().to_string(),
             "folders" => c
@@ -935,6 +1136,31 @@ mod tests {
     }
 
     #[test]
+    fn the_form_offers_the_last_folder_then_the_open_ones_then_the_others() {
+        let of = |f: &[&str]| f.iter().map(|f| f.to_string()).collect::<Vec<_>>();
+        let used = of(&[r"C:\w\web", r"C:\w\old", r"C:\w\api"]);
+        let open = of(&[r"c:/w/API/", r"C:\w\notes", "", r"C:\w\web"]);
+        assert_eq!(
+            offered(used, open.clone()),
+            [r"C:\w\web", r"c:/w/API/", r"C:\w\notes", r"C:\w\old"]
+        );
+        assert_eq!(offered(Vec::new(), open)[0], r"c:/w/API/");
+        let many = (0..9).map(|i| format!("C:\\f{i}")).collect();
+        assert_eq!(offered(many, Vec::new()).len(), 6);
+    }
+
+    #[test]
+    fn a_shut_gear_names_only_the_choices_that_are_not_the_usual_ones() {
+        assert_eq!(chosen("next", "90m", "", ""), "");
+        assert_eq!(chosen("turn", "90m", "", ""), "in turn");
+        assert_eq!(chosen("in", " 90m ", "plan", "opus"), "in 90m, plan, opus");
+        assert_eq!(
+            chosen("next", "", "bypassPermissions", ""),
+            "bypassPermissions"
+        );
+    }
+
+    #[test]
     fn a_chips_one_in_force_is_the_only_one_on() {
         let rows = opts(&[("", "as it ran", ""), ("plan", "plan", "")], "plan");
         assert_eq!(rows.iter().map(|o| o.on).collect::<Vec<_>>(), [false, true]);
@@ -955,6 +1181,30 @@ mod tests {
         assert!(mode_hint("default").unwrap().contains("denied unattended"));
         assert_eq!(mode_hint("acceptEdits"), None);
         assert_eq!(mode_hint(""), None);
+    }
+
+    #[test]
+    fn a_new_chat_of_each_ai_has_its_own_modes_and_what_they_mean() {
+        assert_eq!(modes_of(Cli::Claude), MODES);
+        assert_eq!(modes_of(Cli::Codex), SANDBOXES);
+        assert_eq!(
+            modes_of(Cli::Antigravity),
+            ["default", "plan", "acceptEdits"]
+        );
+        assert_eq!(
+            modes_of(Cli::CopilotCli),
+            ["default", "plan", "bypassPermissions"]
+        );
+        for ai in new_ai::ALL {
+            assert!(modes_of(ai).contains(&usual(ai)), "{ai:?}");
+        }
+        assert!(new_hint(Cli::Claude, "", false).contains("denied unattended"));
+        assert!(new_hint(Cli::CopilotCli, "", true).contains("Bypass"));
+        assert_eq!(new_hint(Cli::Codex, "", false), "");
+        assert!(new_hint(Cli::Codex, "read-only", false).starts_with("read-only can"));
+        // no word of Claude's modes, which Antigravity has not
+        assert_eq!(new_hint(Cli::Antigravity, "", false), "");
+        assert!(!new_hint(Cli::Antigravity, "plan", false).contains("auto"));
     }
 
     #[test]

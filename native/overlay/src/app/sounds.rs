@@ -80,6 +80,10 @@ impl App {
             sounds = v.into();
         }
         self.sounds.set(&sounds, volume.unwrap_or(50) as i32);
+        // whatever is worn, Panel view's too
+        let pack = s(self.cfg(), "soundPack");
+        self.sounds
+            .choose(crate::sidepacks::sound_dir(&self.data, &pack));
     }
 
     /// The question's end while it is up, epoch ms. A value picked in
@@ -297,5 +301,30 @@ mod tests {
         let bad = json!({ "say": "{chat}?", "opts": ["Yes"] });
         assert_eq!(words(Some(&bad)), engine);
         assert_eq!(words(Some(&json!("Noise?"))), engine);
+    }
+
+    /// The chosen sound pack is heard whatever is worn, in Panel view too;
+    /// one that is gone leaves the built-in sounds.
+    #[test]
+    fn a_chosen_sound_pack_is_heard_and_a_gone_one_is_not() {
+        let mut a = test_app("sounds-pack");
+        a.shown = true;
+        a.disguise("on");
+        assert!(a.st.disguise.is_some(), "Panel view");
+        heard(&mut a);
+        a.snap = json!({ "config": { "sounds": "on", "soundPack": "mine" } }).into();
+        a.sounds_set();
+        // slots with none built in: heard only where the pack has them
+        a.sound(Slot::Hover);
+        assert!(heard(&mut a).is_empty(), "no pack is there");
+        a.sounds_set();
+        crate::sidepacks::tests::write_sound(&a.data, "mine", "Mine", &["tick", "hold"]);
+        a.sound(Slot::Tick);
+        assert_eq!(heard(&mut a), ["tick"]);
+        // heard() starts a player anew
+        a.sounds_set();
+        std::fs::remove_dir_all(a.data.join("sound-packs/mine")).unwrap();
+        a.sound(Slot::Hold);
+        assert!(heard(&mut a).is_empty());
     }
 }

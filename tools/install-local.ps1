@@ -225,8 +225,8 @@ function Remove-OldBins([string]$Folder, [string]$Keep, [string[]]$Running = @()
 }
 
 function Get-RunningExes {
-    # name and path of every running chatq-overlay.exe, chatqd.exe and chatq-cli.exe
-    @(Get-CimInstance Win32_Process -Filter "Name='chatq-overlay.exe' OR Name='chatqd.exe' OR Name='chatq-cli.exe'" -EA SilentlyContinue |
+    # name and path of every running chatq-overlay.exe, chatqd.exe, chatq-cli.exe and chatq-speech.exe
+    @(Get-CimInstance Win32_Process -Filter "Name='chatq-overlay.exe' OR Name='chatqd.exe' OR Name='chatq-cli.exe' OR Name='chatq-speech.exe'" -EA SilentlyContinue |
         ForEach-Object { [pscustomobject]@{ Name = $_.Name; Path = $_.ExecutablePath } })
 }
 

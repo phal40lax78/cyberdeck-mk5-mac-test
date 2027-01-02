@@ -24,7 +24,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, w};
 
-use super::{Art, CONSOLE, DISGUISE, Ev, MAIN, NEXT, brand, picture};
+use super::{Art, DISGUISE, Ev, MAIN, NEXT, brand, picture};
 use crate::model;
 
 const WM_TRAY: u32 = WM_APP + 1;
@@ -225,7 +225,7 @@ impl Tray {
         unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) }.as_bool()
     }
 
-    /// `k` under `id` (MAIN, CONSOLE, DISGUISE or NEXT), held with
+    /// `k` under `id` (MAIN, DISGUISE or NEXT), held with
     /// MOD_NOREPEAT: false when another program holds those keys.
     pub fn register(&mut self, id: i32, k: &model::Hotkey) -> bool {
         self.unregister(id);
@@ -264,7 +264,7 @@ impl Drop for Tray {
         if !self.icon.0.is_null() {
             let _ = unsafe { DestroyIcon(self.icon) };
         }
-        for id in [MAIN, CONSOLE, DISGUISE, NEXT] {
+        for id in [MAIN, DISGUISE, NEXT] {
             self.unregister(id);
         }
         let _ = unsafe { DestroyWindow(self.hwnd) };

@@ -19,12 +19,14 @@
 #include "../src/sys/rounds.h"
 #include "../src/sys/voice.h"
 #include "../src/ui/pace.h"
+#include "../src/ui/phone.h"
 #include "vectors_answer.h"
 #include "vectors_link.h"
 #include "vectors_pack.h"
 #include "vectors_voice.h"
 
 using namespace cqlink;
+namespace phone = hud::phone;
 
 namespace {
 
@@ -361,8 +363,8 @@ void dumpSnap(const Snapshot& s, char* out, size_t cap) {
       (int)c.needsInput, (int)c.cutOff, (int)c.unread);
   for (int i = 0; i < s.usageCount; i++) {
     const Usage& u = s.usage[i];
-    add("usage %s %d %lld %lld %lld %d\n", u.provider, (int)u.old, (long long)u.asof, (long long)u.expReset,
-        (long long)u.expLen, u.back);
+    add("usage %s %d %lld %lld %lld %d %s\n", u.provider, (int)u.old, (long long)u.asof, (long long)u.expReset,
+        (long long)u.expLen, u.back, u.say);
     for (int k = 0; k < u.windowCount; k++) {
       const UsageWindow& w = u.windows[k];
       add("w %s|%d|%lld|%s|%d\n", w.label, (int)w.pct, (long long)w.reset, w.sev, (int)w.limited);
@@ -450,7 +452,8 @@ const char* talkCase(const TalkCase& c) {
   NEED(isMsg(c.json, Msg::Talk, doc));
   const Talk& t = *g_talk;
   NEED(readTalk(doc.as<JsonObjectConst>(), *g_talk));
-  size_t at = snprintf(g_dump, kText, "talk %lld %d %s %s|%s\n", (long long)t.n, t.lit, t.mood, t.name, t.text);
+  size_t at = snprintf(g_dump, kText, "talk %lld %d %lld %s %s|%s\n", (long long)t.n, t.lit, (long long)t.say, t.mood,
+                       t.name, t.text);
   for (int i = 0; i < t.rowCount; i++) {
     at += snprintf(g_dump + at, kText - at, "row %d %s\n", (int)t.rows[i].main, t.rows[i].text);
   }
@@ -488,7 +491,7 @@ const char* talkOutCase(const TalkOutCase& c) {
 
 const char* speakCase(const SpeakCase& c) {
   char out[96];
-  NEED(writeSpeak(c.id, out, sizeof(out)));
+  NEED(writeSpeak(c.id, c.text, out, sizeof(out)));
   NEED(!strcmp(out, c.json));
   return nullptr;
 }
@@ -510,6 +513,57 @@ const char* soundEndCase(const SoundEndCase& c) {
   NEED(isMsg(c.json, Msg::SoundEnd, doc));
   int64_t id = 0;
   NEED(readSoundEnd(doc.as<JsonObjectConst>(), id) && id == c.id);
+  return nullptr;
+}
+
+const char* micCase(const MicCase& c) {
+  char out[96];
+  NEED(writeMic(c.id, c.pcm, c.n, out, sizeof(out)) == strlen(c.json));
+  NEED(!strcmp(out, c.json));
+  return nullptr;
+}
+
+const char* micEndCase(const MicEndCase& c) {
+  char out[96];
+  NEED(writeMicEnd(c.id, c.drop, out, sizeof(out)));
+  NEED(!strcmp(out, c.json));
+  return nullptr;
+}
+
+const char* heardCase(const HeardCase& c) {
+  JsonDocument doc(psramAllocator());
+  NEED(isMsg(c.json, Msg::Heard, doc));
+  Heard h;
+  NEED(readHeard(doc.as<JsonObjectConst>(), h));
+  NEED(h.id == c.id && h.end == c.end && h.first && !strcmp(h.text, c.text) && !strcmp(h.why, c.why));
+  return nullptr;
+}
+
+// a whole `mic` fits what is kept for it and the sender, one sample more is refused; of
+// many words the last stay, whole characters of them
+const char* listenCaps() {
+  constexpr size_t kMost = kSoundMax / 2;
+  char* body = static_cast<char*>(psAlloc(kMicBody));
+  memset(g_pcm, 0xFF, kSoundMax);
+  const size_t n = writeMic(INT64_MAX, g_pcm, kMost, body, kMicBody);
+  NEED(n && n == strlen(body) && n <= kBodyDevMax);
+  NEED(!writeMic(1, g_pcm, kMost + 1, body, kMicBody) && !writeMic(1, g_pcm, 0, body, kMicBody));
+  NEED(!writeMic(1, g_pcm, kMost, body, 5000));
+  psFree(body);
+  JsonDocument doc(psramAllocator());
+  String text;
+  for (size_t i = 0; i < kHeardChars; i++) text += "\xEA\xB0\x80";
+  doc["id"] = 1;
+  doc["text"] = String("ab") + text;
+  Heard h;
+  NEED(readHeard(doc.as<JsonObjectConst>(), h) && !h.first && !h.end && text == h.text);
+  doc["text"] = text;
+  NEED(readHeard(doc.as<JsonObjectConst>(), h) && h.first && text == h.text);
+  doc.remove("text");
+  NEED(!readHeard(doc.as<JsonObjectConst>(), h));
+  doc["text"] = "a";
+  doc["id"] = "1";
+  NEED(!readHeard(doc.as<JsonObjectConst>(), h));
   return nullptr;
 }
 
@@ -631,11 +685,11 @@ const char* messages() {
   NEED(ev.type == EventType::Message && msgType(ev.msg) == Msg::Time);
   NEED(readTime(ev.msg, t) && t.utc == 1765843200000LL && t.tz == -540);
 
-  ev = feedSealed(s, k.d.pc, kKindJson, 1, "{\"t\":\"cfg\",\"rest\":0,\"skin\":\"ink-2\",\"host\":\"DESK\"}", 0);
+  ev = feedSealed(s, k.d.pc, kKindJson, 1, "{\"t\":\"cfg\",\"rest\":0,\"skin\":\"ink-2\",\"host\":\"DESK\",\"speech\":true,\"pc\":true}", 0);
   Cfg c;
   NEED(ev.type == EventType::Message && msgType(ev.msg) == Msg::Cfg);
   readCfg(ev.msg, c);
-  NEED(c.rest == 0 && !strcmp(c.skin, "ink-2") && !strcmp(c.host, "DESK"));
+  NEED(c.rest == 0 && !strcmp(c.skin, "ink-2") && !strcmp(c.host, "DESK") && c.speech && c.pc);
 
   ev = feedSealed(s, k.d.pc, kKindJson, 2, "{\"t\":\"later\",\"x\":[1]}", 0);
   NEED(ev.type == EventType::Message && msgType(ev.msg) == Msg::Unknown && s.ready());
@@ -701,7 +755,7 @@ const char* oldUsage() {
   JsonDocument doc(psramAllocator());
   NEED(parseBody(bytes(json), strlen(json), doc));
   readSnap(doc.as<JsonObjectConst>(), *g_snap);
-  NEED(g_snap->usage[0].back == -1);
+  NEED(g_snap->usage[0].back == -1 && !*g_snap->usage[0].say);
   NEED(g_snap->ask.count == 2 && !*g_snap->ask.say);
   return nullptr;
 }
@@ -922,8 +976,62 @@ const char* cardOld() {
        !strcmp(c->ask.why, "Answer it in the terminal.") && !c->ask.at;
   ask["at"] = 1797413400000LL;
   ok = ok && readCard(doc.as<JsonObjectConst>(), *c) && c->ask.at == 1797413400000LL;
+  ok = ok && !*c->who && !c->daemonCount;  // nor these
+  doc["who"] = "Codex";
+  doc["daemons"]["n"] = 9;
+  JsonArray runs = doc["daemons"]["list"].to<JsonArray>();
+  for (int i = 0; i < kDaemons + 1; i++) runs.add<JsonObject>()["c"] = "SN";
+  ok = ok && readCard(doc.as<JsonObjectConst>(), *c) && !strcmp(c->who, "Codex") && c->daemonCount == kDaemons &&
+       c->daemonsAll == 9 && !strcmp(c->daemons[0].code, "SN") && !phone::typing(*c);
+  strlcpy(c->tone, "busy", sizeof(c->tone));
+  ok = ok && phone::typing(*c);
+  ok = ok && !*c->gear.model && !*c->gear.branch && !*c->gear.used && c->gear.pct == -1;  // nor its gear
+  doc["gear"]["m"] = "Opus 5.6";
+  doc["gear"]["w"] = "Bypass";
+  doc["gear"]["loose"] = true;
+  doc["gear"]["b"] = "main";
+  doc["gear"]["ctx"]["u"] = "190k";
+  doc["gear"]["ctx"]["of"] = "250k";
+  doc["gear"]["ctx"]["pct"] = 76;
+  doc["gear"]["ctx"]["tone"] = "warning";
+  ok = ok && readCard(doc.as<JsonObjectConst>(), *c) && !strcmp(c->gear.model, "Opus 5.6") &&
+       !strcmp(c->gear.mode, "Bypass") && c->gear.loose && !strcmp(c->gear.branch, "main") && !c->gear.detached &&
+       !strcmp(c->gear.used, "190k") && !strcmp(c->gear.limit, "250k") && c->gear.pct == 76 &&
+       !strcmp(c->gear.tone, "warning") && !c->gear.compacts;
   free(c);
-  return ok ? nullptr : "the card's old or ask";
+  return ok ? nullptr : "the card's old, ask or daemons";
+}
+
+// what came to a card's talk while it was open, and how it moves (ui/phone.h)
+const char* cardArrivals() {
+  auto* c = static_cast<Card*>(psAlloc(sizeof(Card)));
+  if (!c) return "no memory";
+  static phone::Arrivals a;
+  const auto put = [&](const char* who, const char* text) {
+    Turn& t = c->turns[c->turnCount++];
+    strlcpy(t.who, who, sizeof(t.who));
+    strlcpy(t.text, text, sizeof(t.text));
+  };
+  memset(c, 0, sizeof(*c));
+  put("me", "Go.");
+  put("ai", "I look");
+  bool ok = a.take(*c) == 2;  // what it opens with stands still
+  strlcpy(c->turns[1].text, "I looked.", sizeof(c->turns[1].text));
+  put("tool", "Read a.ts");
+  put("ai", "Done.");
+  ok = ok && a.take(*c) == 2 && a.take(*c) == 4;  // after the one that grew; and once
+  c->turnCount = 0;
+  put("me", "Another stretch");
+  ok = ok && a.take(*c) == 1;
+  a.forget();
+  c->turnCount = 0;
+  ok = ok && a.take(*c) == 0;
+  put("me", "The first");
+  ok = ok && a.take(*c) == 0;
+  ok = ok && phone::slideAt(0).up > 1 && phone::slideAt(100).up < 0 && phone::slideAt(234).up == 0;
+  ok = ok && phone::dotAt(150, 0) == 1 && phone::dotAt(50, 1) == 0 && phone::dotAt(500, 2) == 0;
+  free(c);
+  return ok ? nullptr : "the messages that came";
 }
 
 // ---- the rounds over the kept networks (sys/rounds.h)
@@ -1197,7 +1305,11 @@ void runAll() {
   run(kSpeak, "speak", speakCase);
   run(kSound, "sound", soundCase);
   run(kSoundEnd, "sound-end", soundEndCase);
+  run(kMic, "mic", micCase);
+  run(kMicEnd, "mic-end", micEndCase);
+  run(kHeard, "heard", heardCase);
   result("sound: the most and malformed", soundCaps());
+  result("mic and heard: the most and malformed", listenCaps());
   result("talk: caps and malformed", talkCaps());
 
   result("end: unpaired closes after hello", unpaired());
@@ -1214,6 +1326,7 @@ void runAll() {
   result("snap: notes with no word", oldNotes());
   result("snap: usage and an ask from before back and say", oldUsage());
   result("card: how far back it goes", cardOld());
+  result("card: the messages that come", cardArrivals());
   result("write: stat", statCase());
   result("rounds: one network", roundOne());
   result("rounds: three networks", roundThree());

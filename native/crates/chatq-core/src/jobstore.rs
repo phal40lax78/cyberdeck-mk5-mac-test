@@ -23,6 +23,7 @@ use crate::json::{self, get, to_ps_string, truthy};
 use crate::live::transcript::slug_in;
 use crate::log::add_log_line_in;
 use crate::paths::Paths;
+use crate::provider::Cli;
 use crate::time::{Flavour, Instant, Zone, date_of_in, stamp_in, stamp_utc};
 use crate::title::format_title;
 use crate::transcript::last_turn;
@@ -835,8 +836,8 @@ pub fn remove_job(
 
 // ---- + New chat's Send -----------------------------------------------------
 //
-// A job of kind `new` with a folder: a brand-new Claude chat in it, its
-// session id chosen now. Here: the folder's row and info [new_chat_target],
+// A job of kind `new` with a folder: a brand-new chat in it, its session id
+// chosen now where the AI takes one. Here: the folder's row and info [new_chat_target],
 // its title [new_chat_title] (over `title::format_title`), the prompt's first
 // line (`board::prompt_stats`), the folder's slug
 // (`live::transcript::slug_in`), and [write_held_mark] for a new job `set`
@@ -876,10 +877,12 @@ pub fn remove_job(
 // by its chat's id). Only which 200 are kept would differ, and a file of 200
 // marks is refused above.
 
-/// What a new chat's Send is given besides the job: where, and under whose
-/// home. The job's own fields come in the `template` of [create_new_chat_job].
+/// What a new chat's Send is given besides the job: whose chat, where, and
+/// under which home. The job's own fields come in the `template` of
+/// [create_new_chat_job].
 #[derive(Clone, Copy, Debug)]
 pub struct NewChat<'a> {
+    pub cli: Cli,
     /// `-Cwd` as typed
     pub cwd: &'a str,
     /// `-Title`; empty names the chat after the prompt's first line
@@ -887,8 +890,9 @@ pub struct NewChat<'a> {
     /// the folder a relative `cwd` is made absolute against: the process's
     /// own, which for the console's Send is the user's home
     pub base: &'a Path,
-    /// `$script:ChatClaudeHome`: where the chat's transcript will be
-    pub claude_home: &'a str,
+    /// `cli`'s own home, where the chat's transcript will be; read for Claude
+    /// and Copilot CLI, whose chat's file is known from the start
+    pub home: &'a str,
 }
 
 /// Why a new chat was not written here.
@@ -1008,20 +1012,22 @@ fn folder_refused(there: fsx::Folder, cwd: &str) -> Option<NewChatErr> {
     }
 }
 
-/// The row and info of a new chat in `cwd`, its session id chosen now (a
-/// transcript's path is known from the start:
-/// <claude home>/projects/<slug>/<sid>.jsonl). `cwd` made absolute against
-/// `base`, a drive's root as it is (`C:\`) and any other folder with its
-/// trailing separators cut; it must be a folder that is there. `title`, else
-/// the prompt's first line. Writes nothing. Claude's row only: an
-/// Antigravity one (no id until the first run) is not made.
-/// Deferred: DEFERRED.md "A new Antigravity chat from the console or the phone"
+/// The row and info of a new chat of `cli`'s in `cwd`. Claude and Copilot CLI
+/// take a session id chosen now, so the transcript's path is known from the
+/// start (<home>/projects/<slug>/<sid>.jsonl,
+/// <home>/session-state/<sid>/events.jsonl); Codex and Antigravity name the
+/// chat themselves in the first run, and both stay empty until then
+/// ([crate::runlive::adopt_codex_chat], [crate::runlive::adopt_agy_chat]).
+/// `cwd` made absolute against `base`, a drive's root as it is (`C:\`) and any
+/// other folder with its trailing separators cut; it must be a folder that is
+/// there. `title`, else the prompt's first line. Writes nothing.
 pub fn new_chat_target(
+    cli: Cli,
     cwd: &str,
     title: &str,
     prompt: &str,
     base: &Path,
-    claude_home: &str,
+    home: &str,
     fl: Flavour,
 ) -> Result<(NewRow, Info), NewChatErr> {
     let Some(mut dir) = full_path(cwd, base) else {
@@ -1034,29 +1040,43 @@ pub fn new_chat_target(
     if let Some(e) = folder_refused(fsx::folder_there(Path::new(&dir), fsx::FOLDER_WAIT), cwd) {
         return Err(e);
     }
-    let sid = new_guid();
-    let slug = slug_in(&dir, fl);
     let title = if title.is_empty() {
         new_chat_title(prompt, fl).map_err(NewChatErr::Step)?
     } else {
         title.to_string()
     };
-    let path = crate::paths::join(
-        &crate::paths::join(&crate::paths::join(claude_home, "projects"), &slug),
-        &format!("{sid}.jsonl"),
-    );
+    let join = crate::paths::join;
+    let leaf = || {
+        let name = dir.rsplit(['\\', '/']).next().unwrap_or_default();
+        name.to_string()
+    };
+    let (id, group, path) = match cli {
+        Cli::Claude => {
+            let (sid, slug) = (new_guid(), slug_in(&dir, fl));
+            let under = join(&join(home, "projects"), &slug);
+            let path = join(&under, &format!("{sid}.jsonl"));
+            (sid, slug, path)
+        }
+        Cli::CopilotCli => {
+            let sid = new_guid();
+            let under = join(&join(home, "session-state"), &sid);
+            (sid, leaf(), join(&under, "events.jsonl"))
+        }
+        Cli::Codex | Cli::Antigravity => (String::new(), leaf(), String::new()),
+    };
     let row = NewRow {
-        provider: "claude".into(),
-        id: sid,
+        provider: cli.name().into(),
+        id,
         title,
         titled: String::new(),
-        group: slug,
+        group,
         path,
         when: None,
     };
     let info = Info {
+        // a Codex chat has a sandbox, and no mode
+        mode: (cli != Cli::Codex).then(|| "default".into()),
         cwd: dir,
-        mode: Some("default".into()),
         ..Info::default()
     };
     Ok((row, info))
@@ -1247,20 +1267,21 @@ fn read_new_chat(
         })
         .map(NewChatErr::Refused)
     };
-    // the model's name alone: a chat that is Claude's, a prompt, no mode
+    // the model's name alone: a chat of the AI's, a prompt, no mode
     let ghost = NewRow {
-        provider: "claude".into(),
+        provider: nc.cli.name().into(),
         ..NewRow::default()
     };
     if let Some(e) = refused(&ghost, &Info::default(), "x") {
         return Err(e);
     }
     let (row, info) = new_chat_target(
+        nc.cli,
         nc.cwd,
         nc.title,
         template.prompt,
         nc.base,
-        nc.claude_home,
+        nc.home,
         fl,
     )?;
     if let Some(e) = refused(&row, &info, template.prompt) {
@@ -1399,7 +1420,8 @@ mod new_chat_tests {
         let home = format!(r"{r}\claude");
         fs::create_dir_all(root.join(r"work\proj")).unwrap();
         let mk = |cwd: &str, title: &str, prompt: &str| {
-            new_chat_target(cwd, title, prompt, &root.join("work"), &home, Flavour::Core)
+            let base = root.join("work");
+            new_chat_target(Cli::Claude, cwd, title, prompt, &base, &home, Flavour::Core)
         };
         let (row, info) = mk(&format!(r"{r}\work\proj\\"), "", "Fix the build\nmore").unwrap();
         assert_eq!(info.cwd, format!(r"{r}\work\proj"));
@@ -1442,7 +1464,7 @@ mod new_chat_tests {
             );
         }
         // a relative folder is the base's, so another base is another answer
-        let other = new_chat_target("proj", "", "x", &root, &home, Flavour::Core);
+        let other = new_chat_target(Cli::Claude, "proj", "", "x", &root, &home, Flavour::Core);
         assert_eq!(
             other.unwrap_err(),
             NewChatErr::Refused("no such folder: proj".into())
@@ -1458,6 +1480,29 @@ mod new_chat_tests {
             mk(r"\\no-such-host.invalid\x", "", "x").unwrap_err(),
             NewChatErr::Refused(r"no such folder: \\no-such-host.invalid\x".into())
         );
+    }
+
+    /// Only Claude and Copilot CLI take an id made here; the other two name
+    /// their chat themselves, so a path made up here would be a wrong one.
+    #[test]
+    fn another_ais_new_chat_has_an_id_and_a_file_only_where_that_ai_takes_one() {
+        let root = scratch("others");
+        fs::create_dir_all(root.join("proj")).unwrap();
+        let mk = |cli| new_chat_target(cli, "proj", "", "Hi", &root, "H", Flavour::Core).unwrap();
+        for cli in [Cli::Codex, Cli::Antigravity] {
+            let (row, info) = mk(cli);
+            assert_eq!(row.provider, cli.name());
+            assert_eq!((row.id.as_str(), row.path.as_str()), ("", ""));
+            assert_eq!((row.group.as_str(), row.title.as_str()), ("proj", "Hi"));
+            let mode = (cli == Cli::Antigravity).then_some("default");
+            assert_eq!(info.mode.as_deref(), mode);
+        }
+        let (row, info) = mk(Cli::CopilotCli);
+        let path = crate::paths::join("H", "session-state");
+        let path = crate::paths::join(&crate::paths::join(&path, &row.id), "events.jsonl");
+        assert_eq!((row.id.len(), row.path), (36, path));
+        assert_eq!(row.group, "proj");
+        assert_eq!(info.mode.as_deref(), Some("default"));
     }
 
     #[cfg(not(windows))]
@@ -1487,10 +1532,11 @@ mod new_chat_tests {
         let mut t = template(&ghost, &none, "Fix the build\nplease");
         t.set = vec![("sendNow".into(), json!(true))];
         let nc = NewChat {
+            cli: Cli::Claude,
             cwd: &format!(r"{r}\proj\"),
             title: "",
             base: &root,
-            claude_home: &home,
+            home: &home,
         };
         let made = create_new_chat_job(
             &p,
@@ -1564,10 +1610,11 @@ mod new_chat_tests {
         let (ghost, none) = (NewRow::default(), Info::default());
         let t = template(&ghost, &none, "![x](nul)");
         let nc = NewChat {
+            cli: Cli::Claude,
             cwd: &format!(r"{r}\proj"),
             title: "",
             base: &root,
-            claude_home: r,
+            home: r,
         };
         let got = create_new_chat_job(&p, &nc, &t, &att, Flavour::Core, Zone::Local, at(NOW));
         assert!(matches!(got, Err(NewChatErr::Step(_))), "{:?}", got.err());
@@ -1589,10 +1636,11 @@ mod new_chat_tests {
             t.mode = mode;
             t.model = model;
             let nc = NewChat {
+                cli: Cli::Claude,
                 cwd,
                 title: "",
                 base: &root,
-                claude_home: r,
+                home: r,
             };
             let att = Attach::default();
             create_new_chat_job(&p, &nc, &t, &att, Flavour::Core, Zone::Local, at(NOW)).unwrap_err()
@@ -1642,10 +1690,11 @@ mod new_chat_tests {
         let mut t = template(&ghost, &none, "A phone chat");
         t.set = vec![("titleHeld".into(), json!(true))];
         let nc = NewChat {
+            cli: Cli::Claude,
             cwd: &format!(r"{r}\proj"),
             title: "",
             base: &root,
-            claude_home: r,
+            home: r,
         };
         let att = Attach::default();
         let go = |p: &Paths, fl: Flavour| {

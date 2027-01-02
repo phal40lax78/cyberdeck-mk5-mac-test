@@ -157,7 +157,8 @@ def dump(s):
         assert len(u["w"]) <= 3
         exp = u["exp"] or {"reset": 0, "len": 0}
         back = -1 if u["back"] is None else u["back"]
-        lines.append("usage %s %d %d %d %d %d" % (u["p"], u["old"], u["asof"] or 0, exp["reset"], exp["len"], back))
+        lines.append("usage %s %d %d %d %d %d %s" % (
+            u["p"], u["old"], u["asof"] or 0, exp["reset"], exp["len"], back, u["say"]))
         for w in u["w"]:
             lines.append("w %s|%d|%d|%s|%d" % (w["l"], w["pct"], w["reset"] or 0, w["sev"], w["lim"]))
     for r in s["rows"]:
@@ -239,7 +240,7 @@ def talk(out):
     menu = []
     for c in v["talk"]:
         w = c["want"]
-        dump = "talk %d %d %s %s|%s\n" % (w["n"], w["lit"], w["mood"], w["name"], w["text"])
+        dump = "talk %d %d %d %s %s|%s\n" % (w["n"], w["lit"], w.get("say", 0), w["mood"], w["name"], w["text"])
         menu.append([lit(c["body"]), lit(dump + "".join("row %d %s\n" % (r["main"], r["t"]) for r in w["rows"]))])
     text = "const char*"
     table(out, "SayCase", [(text, "json"), (text, "dump")], "kSay", say)
@@ -249,13 +250,21 @@ def talk(out):
     table(out, "TalkEndCase", [(text, "json")], "kTalkEnd", [[lit(c["body"])] for c in v["talkEnd"]])
     table(out, "SaidCase", [("int64_t", "id"), (text, "how"), (text, "json")], "kSaid",
           [["%dLL" % c["id"], lit(c["how"]), lit(c["body"])] for c in v["said"]])
-    table(out, "SpeakCase", [("int64_t", "id"), (text, "json")], "kSpeak",
-          [["%dLL" % c["id"], lit(c["body"])] for c in v["speak"]])
+    table(out, "SpeakCase", [("int64_t", "id"), (text, "text"), (text, "json")], "kSpeak",
+          [["%dLL" % c["id"], lit(c.get("text", "")), lit(c["body"])] for c in v["speak"]])
     table(out, "SoundCase", [(text, "json"), ("int64_t", "id"), ("size_t", "n"), ("int16_t", "pcm[8]")], "kSound",
           [[lit(c["body"]), "%dLL" % c["id"], str(len(c["pcm"])), "{%s}" % ", ".join(map(str, c["pcm"]))]
            for c in v["sound"]])
     table(out, "SoundEndCase", [(text, "json"), ("int64_t", "id")], "kSoundEnd",
           [[lit(c["body"]), "%dLL" % c["id"]] for c in v["soundEnd"]])
+    table(out, "MicCase", [("int64_t", "id"), ("size_t", "n"), ("int16_t", "pcm[8]"), (text, "json")], "kMic",
+          [["%dLL" % c["id"], str(len(c["pcm"])), "{%s}" % ", ".join(map(str, c["pcm"])), lit(c["body"])]
+           for c in v["mic"]])
+    table(out, "MicEndCase", [("int64_t", "id"), ("bool", "drop"), (text, "json")], "kMicEnd",
+          [["%dLL" % c["id"], flag(c["drop"]), lit(c["body"])] for c in v["micEnd"]])
+    table(out, "HeardCase", [(text, "json"), ("int64_t", "id"), (text, "text"), ("bool", "end"), (text, "why")],
+          "kHeard", [[lit(c["body"]), "%dLL" % c["id"], lit(c["text"]), flag(c["end"]), lit(c.get("why", ""))]
+                     for c in v["heard"]])
     table(out, "TalkOutCase", [(text, "what"), ("int64_t", "n"), ("int", "row"), (text, "json")], "kTalkOut",
           [[lit(c["do"]), "%dLL" % c.get("n", -1), str(c.get("row", -1)), lit(c["body"])] for c in v["talkOut"]])
 

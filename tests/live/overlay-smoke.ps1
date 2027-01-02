@@ -66,7 +66,7 @@ $sc['smoke.1'] = @{ What = 'a cloaked overlay: Panel view, Character view and ba
             (New-LiveRow -Title 'smoke busy' -Status 'busy' -Project 'beta' -Prompt 'building the thing'),
             (New-LiveRow -Title 'smoke waiting' -Status 'waiting' -Project 'gamma'),
             (New-LiveRow -Title 'smoke cutoff' -Status 'cutoff' -Project 'delta'))
-        Write-LiveSnap $sb -Rows $rows -Config @{ characterSize = 100 }
+        Write-LiveSnap $sb -Rows $rows -Config @{ characterSize = 100; hudSize = 150 }
         $ov = Start-LiveOverlay -Sandbox $sb -Exe $script:Exe
         Check 'smoke.1' (-not $ov.Process.HasExited) "started: pid $($ov.Pid), drawn, ui $($ov.UiFile)"
         $u = Get-LiveUi $ov

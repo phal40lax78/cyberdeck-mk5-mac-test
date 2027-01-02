@@ -8,7 +8,7 @@
 # release: build.rs refuses to build when they differ.
 [package]
 name = "chatq-overlay"
-version = "1.7.0"
+version = "1.8.0"
 edition = "2024"
 publish = false
 
@@ -114,6 +114,8 @@ windows = { version = "0.62.2", features = [
     "Win32_System_Services",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
+    # whether Windows Update waits for a restart (src/win32.rs)
+    "Win32_System_UpdateAgent",
     "Win32_System_WindowsProgramming",
     "Win32_UI_Accessibility",
     "Win32_UI_Controls",
@@ -121,6 +123,8 @@ windows = { version = "0.62.2", features = [
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
+    # whether the PC plays on headphones (src/device/pcsound.rs)
+    "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_WindowsAndMessaging",
 ] }
 

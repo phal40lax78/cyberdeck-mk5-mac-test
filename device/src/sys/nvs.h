@@ -12,7 +12,7 @@
 namespace store {
 
 // forget() leaves `minfw`, `skin`, `look`, `bright`, `anim`, `night`,
-// `rest`, `chime`, `face`, `voice` and `voicevol`.
+// `rest`, `chime`, `face`, `voice`, `voicevol` and `listen`.
 struct Config {
   char id[11];  // "" when not paired
   uint8_t key[32];
@@ -57,10 +57,12 @@ enum class Num : uint8_t {
   Face,     // the clock in place of a dark screen: one of the three below. kNever
   Voice,    // which lines the skin says aloud: one of the three below. kSilent
   VoiceVolume,  // how loud, in percent. 50
+  Listen,   // when the microphone is on: one of the two below. kDeaf
 };
 constexpr int kAuto = 0, kWifi = 1, kBle = 2;
 constexpr int kNever = 0, kPlugged = 1, kAlways = 2;
 constexpr int kSilent = 0, kUrgent = 1, kEvery = 2;
+constexpr int kDeaf = 0, kHeld = 1;  // kHeld: while BOOT is held
 int num(Num which);
 bool saveNum(Num which, int value);
 // The pack last worn, for the time before the PC is there; "" before one.

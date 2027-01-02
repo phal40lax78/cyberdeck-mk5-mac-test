@@ -211,6 +211,9 @@ pub struct Manifest {
     /// the part of a frame the desk device shows, [x, y, w, h] in its
     /// pixels: `device.crop`; the whole of it without one
     pub device: Option<[u32; 4]>,
+    /// how solid the character's darkest parts are over a background pack on
+    /// the desk device, 0 to 1: `device.solid`; 1 without one
+    pub device_solid: f64,
     /// how the desk device says the lines: `device.voice` as the device's
     /// pack carries it, its kind and the numbers the pack sets
     pub device_voice: Option<Value>,
@@ -870,7 +873,11 @@ fn read_pack(root: &Root, folder: &str) -> Result<Skin, SkinError> {
     let (device_voice, device_speech) = (voice_of(voiced)?, speech_of(voiced)?);
     let device = match m.get("device") {
         None => None,
-        Some(Value::Object(d)) if d.contains_key("voice") && !d.contains_key("crop") => None,
+        Some(Value::Object(d))
+            if !d.contains_key("crop") && (d.contains_key("voice") || d.contains_key("solid")) =>
+        {
+            None
+        }
         Some(Value::Object(d)) => {
             let crop = crop_of(d, "device")?;
             let [x, y, cw, ch] = crop.map(u64::from);
@@ -887,6 +894,13 @@ fn read_pack(root: &Root, folder: &str) -> Result<Skin, SkinError> {
             Some(crop)
         }
         Some(_) => return Err(err(SKIN, "device must be an object")),
+    };
+    let device_solid = match m.get("device").and_then(|d| d.get("solid")) {
+        None => 1.0,
+        Some(v) => v
+            .as_f64()
+            .filter(|n| (0.0..=1.0).contains(n))
+            .ok_or_else(|| err(SKIN, "device.solid must be a number from 0 to 1"))?,
     };
     let tray = match m.get("tray") {
         None => None,
@@ -959,6 +973,7 @@ fn read_pack(root: &Root, folder: &str) -> Result<Skin, SkinError> {
             .unwrap_or_default(),
         tray,
         device,
+        device_solid,
         device_voice,
         device_speech,
         moods,
@@ -1078,8 +1093,19 @@ fn read_pack(root: &Root, folder: &str) -> Result<Skin, SkinError> {
 /// moods/<name>.json and .png, held to the mascot and the budget: a mood's
 /// atlas (`name` its id) or the swap's ([SWAP]), the same rules for both.
 fn atlas(root: &Root, name: &str, mascot: &Mascot) -> Result<Atlas, SkinError> {
-    let jf = format!("moods/{name}.json");
-    let pf = format!("moods/{name}.png");
+    sheet_of(root, &format!("moods/{name}"), Some(mascot))
+}
+
+/// A background pack's loop.json and loop.png in `dir`, to a mood atlas's
+/// rules but for its frame's size, which is any (sidepacks.rs).
+pub(crate) fn loop_atlas(dir: &Path) -> Result<Atlas, SkinError> {
+    sheet_of(&Root::Dir(dir), "loop", None)
+}
+
+/// `<base>.json` and `<base>.png`; with `mascot` the frame is held to it.
+fn sheet_of(root: &Root, base: &str, mascot: Option<&Mascot>) -> Result<Atlas, SkinError> {
+    let jf = format!("{base}.json");
+    let pf = format!("{base}.png");
     let j = root
         .bytes(&jf)
         .map_err(|e| err(&jf, e))?
@@ -1092,7 +1118,7 @@ fn atlas(root: &Root, name: &str, mascot: &Mascot) -> Result<Atlas, SkinError> {
     // the swap's `play` is accepted whatever it says and ignored: it always
     // plays once, forward
     let play = match j.get("play").map(|p| p.as_str()) {
-        _ if name == SWAP => Play::Loop,
+        _ if base.ends_with(SWAP) => Play::Loop,
         None | Some(Some("loop")) => Play::Loop,
         Some(Some("pingpong")) => Play::Pingpong,
         Some(_) => return Err(err(&jf, "play must be loop or pingpong")),
@@ -1100,15 +1126,17 @@ fn atlas(root: &Root, name: &str, mascot: &Mascot) -> Result<Atlas, SkinError> {
     if u64::from(frames) > MAX_FRAMES {
         return Err(err(&jf, format!("{frames} frames, over {MAX_FRAMES}")));
     }
-    for (side, px, of) in [("w", w, mascot.w), ("h", h, mascot.h)] {
-        if px % mascot.scale != 0 || px / mascot.scale != of {
-            return Err(err(
-                &jf,
-                format!(
-                    "{side} / scale must be mascot.{side}: {px} / {} is not {of}",
-                    mascot.scale
-                ),
-            ));
+    if let Some(mascot) = mascot {
+        for (side, px, of) in [("w", w, mascot.w), ("h", h, mascot.h)] {
+            if px % mascot.scale != 0 || px / mascot.scale != of {
+                return Err(err(
+                    &jf,
+                    format!(
+                        "{side} / scale must be mascot.{side}: {px} / {} is not {of}",
+                        mascot.scale
+                    ),
+                ));
+            }
         }
     }
     let rows = frames.div_ceil(cols);

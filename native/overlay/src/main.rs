@@ -70,6 +70,12 @@
 //   --skin-device DATA ID OUT.CQS
 //                      the pack ID as the desk device's, one JSON line; 0
 //                      done, 1 refused, 2 usage (device/pack.rs)
+//   --pack-import DATA KIND ZIP [--replace] | --pick
+//   --pack-export DATA KIND ID ZIP | --pick
+//   --pack-remove DATA KIND ID --pick
+//   --pack-list DATA KIND
+//                      the same for a sound or a background pack, KIND being
+//                      sound or background (docs/side-packs-spec.md)
 //   --show-it --root DIR --sid SID [--cwd DIR] [--home DIR] [--judge-only]
 //             [--grace N] [--host-pid N] [--started-before TEXT]
 //                      the extension's Show it, no window: one JSON verdict
@@ -207,6 +213,7 @@ mod look;
 #[cfg(windows)]
 mod maint;
 mod menu;
+mod modekey;
 mod model;
 mod mood;
 #[cfg(windows)]
@@ -240,12 +247,14 @@ mod selflog;
 #[cfg(windows)]
 mod settings;
 mod showcli;
+mod sidepacks;
 mod skin;
 mod snapshot;
 mod sound;
 mod speech;
 #[cfg(windows)]
 mod startmenu;
+mod sysev;
 mod talk;
 #[cfg_attr(not(windows), path = "mac/terminal.rs")]
 mod terminal;
@@ -472,8 +481,9 @@ fn overlay() {
         terminal::look(&std::env::args().nth(2).unwrap_or_default());
         return;
     }
-    // `--skin-import`, `--skin-export`, `--skin-list`: skin packs as .zip
-    // files, one JSON line and an exit code, no Slint (packcli.rs)
+    // `--skin-import`, `--skin-export`, `--skin-list` and the `--pack-*`
+    // words: packs as .zip files, one JSON line and an exit code, no Slint
+    // (packcli.rs)
     let argv: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     // `setup`, `backup`, `hook`: Maintenance's verbs for programs, on piped
     // stdio, before packcli and any Slint (maint/cli.rs)
@@ -629,6 +639,7 @@ fn overlay() {
     // taskbar, a drop target. Every other mode keeps the overlay's three.
     let console = args.console_spike;
     let active = console && !args.auto;
+    let drops = console || args.data.is_some();
     win32::backend()
         .with_winit_window_attributes_hook(move |attrs| {
             selflog::line(&format!(
@@ -638,11 +649,13 @@ fn overlay() {
             // active=false: winit's set_visible then shows with SW_SHOWNOACTIVATE
             // every time; with the default (true) it uses SW_SHOW, which
             // activates (winit window_state.rs, WindowFlags::apply_diff).
-            // No drag and drop: skips winit's OleInitialize and RegisterDragDrop.
+            // Files can be dropped on the panel's windows (App::compose_file)
+            // and on the console spike's: winit's OleInitialize and
+            // RegisterDragDrop, which every other mode skips.
             // skip_taskbar: otherwise winit calls ITaskbarList::AddTab on create
             // and again whenever Explorer restarts (TaskbarCreated), whatever
             // the window's styles say (winit window.rs, InitData::on_create).
-            win32::window_attributes(attrs.with_active(active), console, console)
+            win32::window_attributes(attrs.with_active(active), drops, console)
         })
         .select()
         .expect("winit backend with the software renderer");

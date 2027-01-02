@@ -189,6 +189,13 @@ if ($env:OS -eq 'Windows_NT') {
                 Write-Host '    run the installer again to try again' -ForegroundColor DarkGray
             }
         }
+        # the program that makes a skin's spoken lines for the desk device, which
+        # the overlay starts from beside its own exe. A release before it has none
+        $speech = Join-Path $out 'chatq-speech.exe'
+        if (-not $why -and [IO.File]::Exists($speech)) {
+            try { & $put $speech "$Root\bin\$v\$target\chatq-speech.exe" }
+            catch { Write-Host "  could not put chatq-speech.exe, so the desk device says no words: $($_.Exception.Message)" -ForegroundColor Yellow }
+        }
         # each started once, so one Windows blocks (they are not signed) is
         # said here and not at the first command
         foreach ($name in 'chatq-cli', 'chatq-overlay') {

@@ -5,7 +5,7 @@
 //
 // The zip's central directory is the source of truth, and each local
 // header is checked against it. An entry name is never turned into a
-// path: it is compared, as bytes, with the 49 names a pack may hold
+// path: it is compared, as bytes, with the 50 names a pack may hold
 // ([PACK_FILES]) and written under that name. Nothing else in the zip
 // reaches the disk. Every refusal is a [Fail::Refused] whose text is
 // shown to the user as it is; a text built from the zip's own words goes
@@ -15,6 +15,10 @@
 // loader (skin::load_dir), then renames it into data/skins/<id>/. An old
 // pack with that id is asked about first, and then kept in
 // data/skins/.replaced/, never deleted.
+//
+// A sound pack and a background pack (docs/side-packs-spec.md) come and go by
+// the same code: a [Kind] says their folder, their root file, their names and
+// how one is checked (sidepacks.rs).
 
 use std::borrow::Cow;
 use std::fs::{File, OpenOptions};
@@ -27,12 +31,13 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 
 use crate::mood::Phrases;
+use crate::sidepacks::{self, Kind};
 use crate::skin;
 use crate::sound;
 
-/// The 49 names a pack holds, in the order export writes them: the last 25
+/// The 50 names a pack holds, in the order export writes them: the last 26
 /// are its sounds, one for each of [sound::Slot::ALL].
-pub const PACK_FILES: [&str; 49] = [
+pub const PACK_FILES: [&str; 50] = [
     "skin.json",
     "lines.json",
     "moodmap.json",
@@ -82,6 +87,7 @@ pub const PACK_FILES: [&str; 49] = [
     "sounds/quest-new.wav",
     "sounds/quest-failed.wav",
     "sounds/flatlined.wav",
+    "sounds/level-up.wav",
 ];
 
 /// The .zip's size, its entries, its list of entries, and an id's length.
@@ -210,8 +216,10 @@ fn bad_list() -> Fail {
     damaged("its entry list does not read")
 }
 
-fn zip64() -> Fail {
-    help("This .zip is ZIP64, made for archives over 4 GB; a skin pack is far smaller. Zip the pack folder alone.".into())
+fn zip64(noun: &str) -> Fail {
+    help(format!(
+        "This .zip is ZIP64, made for archives over 4 GB; a {noun} is far smaller. Zip the pack folder alone."
+    ))
 }
 
 fn split() -> Fail {
@@ -289,11 +297,11 @@ fn retry<T>(
     }
 }
 
-/// The lock on data/skins/, held for as long as the file lives. It makes
+/// The lock on a kind's folder, data/skins/ or another, held for as long as the file lives. It makes
 /// skins/ first (a fresh install has none, and chatq_core::fsx::try_lock
 /// makes no folder), and tries again only while another process has the
 /// lock.
-fn lock(skins: &Path) -> Result<File, Fail> {
+fn lock(skins: &Path, noun: &str) -> Result<File, Fail> {
     std::fs::create_dir_all(skins).map_err(|e| write_fail(skins, &e))?;
     // 32 is Windows' sharing violation; WouldBlock is the same on unix
     let busy =
@@ -301,7 +309,9 @@ fn lock(skins: &Path) -> Result<File, Fail> {
     let path = skins.join(".lock");
     retry(|| chatq_core::fsx::try_lock(&path), busy).map_err(|e| {
         if busy(&e) {
-            no("Another skin pack import or export is running. Try again when it ends.".into())
+            no(format!(
+                "Another {noun} import or export is running. Try again when it ends."
+            ))
         } else {
             write_fail(skins, &e)
         }
@@ -337,12 +347,11 @@ fn le32(b: &[u8], at: usize) -> u32 {
 /// is no zip we read: too big, no end record, split, ZIP64, too many
 /// entries, a list that does not read.
 // Deferred: DEFERRED.md "Skin pack zips: Deflate64, ZIP64 and split archives"
-fn entries(f: &mut File, len: u64) -> Result<(Vec<Entry>, u64), Fail> {
+fn entries(f: &mut File, len: u64, noun: &str) -> Result<(Vec<Entry>, u64), Fail> {
     if len > MAX_ZIP {
-        return Err(help(
-            "The .zip is over 100 MB; a skin pack is far smaller. Zip the pack folder alone."
-                .into(),
-        ));
+        return Err(help(format!(
+            "The .zip is over 100 MB; a {noun} is far smaller. Zip the pack folder alone."
+        )));
     }
     if len < 22 {
         return Err(not_zip());
@@ -371,7 +380,7 @@ fn entries(f: &mut File, len: u64) -> Result<(Vec<Entry>, u64), Fail> {
         || cd_off == u32::MAX
         || (i >= 20 && tail[i - 20..i - 16] == *b"PK\x06\x07")
     {
-        return Err(zip64());
+        return Err(zip64(noun));
     }
     if u64::from(total) > MAX_ENTRIES {
         return Err(help(
@@ -407,7 +416,7 @@ fn entries(f: &mut File, len: u64) -> Result<(Vec<Entry>, u64), Fail> {
         }
         let (csize, size, offset) = (le32(&cd, at + 20), le32(&cd, at + 24), le32(&cd, at + 42));
         if [csize, size, offset].contains(&u32::MAX) {
-            return Err(zip64());
+            return Err(zip64(noun));
         }
         if le16(&cd, at + 34) != 0 {
             return Err(split());
@@ -487,11 +496,11 @@ fn put(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
     f.sync_all()
 }
 
-/// What a pack folder holds that a pack does not (a link, a `.git`, a
+/// What a pack folder of `kind` holds that a pack does not (a link, a `.git`, a
 /// draft, a video, a README): the paths, joined by this system's separator,
 /// a folder shown with a trailing one and not walked. Only the top-level
-/// moods, stills and sounds are walked; links are never followed.
-fn extras(dir: &Path, rel: &str, out: &mut Vec<String>) -> io::Result<()> {
+/// moods, stills and sounds of a skin are walked; links are never followed.
+fn extras_of(kind: Kind, dir: &Path, rel: &str, out: &mut Vec<String>) -> io::Result<()> {
     let mut names = std::fs::read_dir(dir)?
         .map(|e| e.map(|e| e.file_name()))
         .collect::<io::Result<Vec<_>>>()?;
@@ -504,17 +513,23 @@ fn extras(dir: &Path, rel: &str, out: &mut Vec<String>) -> io::Result<()> {
             out.push(shown);
         } else if md.is_dir() {
             if rel.is_empty()
+                && kind == Kind::Skin
                 && ["moods", "stills", "sounds"]
                     .iter()
                     .any(|f| name.eq_ignore_ascii_case(f))
             {
-                extras(&dir.join(&n), &format!("{shown}{MAIN_SEPARATOR}"), out)?;
+                extras_of(
+                    kind,
+                    &dir.join(&n),
+                    &format!("{shown}{MAIN_SEPARATOR}"),
+                    out,
+                )?;
             } else {
                 out.push(format!("{shown}{MAIN_SEPARATOR}"));
             }
         } else {
             let key = shown.replace('\\', "/");
-            let ours = PACK_FILES.iter().any(|p| p.eq_ignore_ascii_case(&key))
+            let ours = kind.files().iter().any(|p| p.eq_ignore_ascii_case(&key))
                 || name.eq_ignore_ascii_case("Thumbs.db")
                 || name.eq_ignore_ascii_case("desktop.ini");
             if !ours {
@@ -523,6 +538,12 @@ fn extras(dir: &Path, rel: &str, out: &mut Vec<String>) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// [extras_of] a skin pack's folder.
+#[cfg(test)]
+fn extras(dir: &Path, rel: &str, out: &mut Vec<String>) -> io::Result<()> {
+    extras_of(Kind::Skin, dir, rel, out)
 }
 
 /// What [swap] did.
@@ -569,12 +590,18 @@ fn backup_name(kept: &Path, id: &str, now: DateTime<Utc>) -> String {
     backup
 }
 
-/// Takes the pack in the folder `id` out of `<data>/skins/`, one that does
+/// [remove_of] for a skin pack.
+#[cfg(test)]
+pub fn remove(data: &Path, id: &str, now: DateTime<Utc>) -> Result<String, Fail> {
+    remove_of(data, Kind::Skin, id, now)
+}
+
+/// Takes the pack in the folder `id` out of its kind's folder, one that does
 /// not load too: its folder moves to `.replaced/<backup>`, which is returned,
 /// and nothing is deleted. `id` is a folder's name as skin::scan lists it.
 // Deferred: DEFERRED.md "Skin pack zips: replaced packs kept with no pruning"
-pub fn remove(data: &Path, id: &str, now: DateTime<Utc>) -> Result<String, Fail> {
-    let skins = data.join("skins");
+pub fn remove_of(data: &Path, kind: Kind, id: &str, now: DateTime<Utc>) -> Result<String, Fail> {
+    let skins = data.join(kind.folder());
     let target = skins.join(id);
     // one plain name: no path out of skins/, none of its dot folders
     let plain = !id.starts_with('.') && Path::new(id).file_name().is_some_and(|n| n == id);
@@ -584,7 +611,7 @@ pub fn remove(data: &Path, id: &str, now: DateTime<Utc>) -> Result<String, Fail>
             clean(id, 120)
         )));
     }
-    let _lock = lock(&skins)?;
+    let _lock = lock(&skins, kind.noun())?;
     let kept = skins.join(".replaced");
     let backup = backup_name(&kept, id, now);
     std::fs::create_dir_all(&kept)
@@ -609,26 +636,156 @@ fn make_staging(path: &Path) -> io::Result<()> {
     std::fs::create_dir(path)
 }
 
-/// Takes the pack in `zip` into `<data>/skins/<id>/`, where `id` is
-/// skin.json's. Every check passes before anything is asked, and nothing
-/// reaches skins/ until the staged pack has loaded. If a pack with that
-/// id is there and looks like a pack, `ask` decides; the old one goes to
-/// `skins/.replaced/`.
+/// [import_of] for a skin pack.
 pub fn import(
     data: &Path,
     zip: &Path,
     ask: &mut dyn FnMut(&Exists) -> bool,
     now: DateTime<Utc>,
 ) -> Result<Imported, Fail> {
+    import_of(data, Kind::Skin, zip, ask, now)
+}
+
+/// A staged pack that passed its checks.
+struct Checked {
+    id: String,
+    name: String,
+    version: String,
+    notes: Vec<String>,
+}
+
+/// The id, then the loader's own say, on the skin pack staged in `dir`.
+fn checked_skin(skins: &Path, dir: &Path) -> Result<Checked, Fail> {
+    let skin_json = std::fs::read(dir.join("skin.json")).map_err(|e| write_fail(skins, &e))?;
+    let manifest =
+        skin::object(&skin_json).map_err(|rule| load_fail(&format!("skin.json: {rule}")))?;
+    if let Some((major, _)) = skin::format_of(&manifest)
+        && major > skin::FORMAT.0
+    {
+        return Err(help(newer_format(major)));
+    }
+    let id = match manifest.get("id").and_then(Value::as_str) {
+        Some(id) if skin::valid_id(id) => id.to_string(),
+        _ => return Err(load_fail("skin.json: id must be [a-z0-9-]+")),
+    };
+    if id == skin::DEFAULT {
+        return Err(help("This pack has the built-in skin's id. To start a pack of your own, export Sparky as a new pack (Settings > Skin > Export pack in the overlay, or \"Skin pack: export as a .zip...\" in VS Code).".into()));
+    }
+    fits(&id, "skin.json")?;
+    let loaded = skin::load_dir(dir, &id).map_err(|e| load_fail(&e.to_string()))?;
+    let mut notes = loaded.notes.clone();
+    notes.extend(Phrases::compile(&id, &loaded.moodmap).1);
+    Ok(Checked {
+        name: clean(&loaded.manifest.name, 120),
+        version: clean(&loaded.manifest.version, 120),
+        id,
+        notes,
+    })
+}
+
+/// The same for a sound or a background pack.
+fn checked_side(skins: &Path, kind: Kind, dir: &Path) -> Result<Checked, Fail> {
+    let json = std::fs::read(dir.join(kind.root())).map_err(|e| write_fail(skins, &e))?;
+    let manifest = skin::object(&json).map_err(|rule| load_fail(&format!("pack.json {rule}")))?;
+    let id = manifest
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if id == sidepacks::CHARACTER || id == sidepacks::NONE {
+        return Err(help(format!(
+            "pack.json's id {id} is a word the settings use. Pick another id."
+        )));
+    }
+    if !skin::valid_id(id) {
+        // a pack of another kind says so first
+        if let Err(sidepacks::Broken::Other(t)) = sidepacks::check(kind, dir, id) {
+            return Err(help(t.into()));
+        }
+        return Err(load_fail("pack.json: id must be [a-z0-9-]+"));
+    }
+    fits(id, "pack.json")?;
+    let (m, notes) = sidepacks::check(kind, dir, id).map_err(|e| match e {
+        sidepacks::Broken::Other(t) => help(t.into()),
+        sidepacks::Broken::Rule(r) => load_fail(&r),
+    })?;
+    Ok(Checked {
+        id: m.id,
+        name: clean(&m.name, 120),
+        version: clean(&m.version, 120),
+        notes,
+    })
+}
+
+/// An id's length, and the names Windows keeps.
+fn fits(id: &str, file: &str) -> Result<(), Fail> {
+    if id.len() > MAX_ID {
+        return Err(help(format!(
+            "{file}'s id is longer than {MAX_ID} characters; import takes ids of up to {MAX_ID}."
+        )));
+    }
+    if DEVICES.contains(&id) {
+        return Err(help(format!(
+            "{file}'s id {id} is a name Windows keeps for devices. Pick another id."
+        )));
+    }
+    Ok(())
+}
+
+/// The name and version of the pack in `dir` that a replace would move away.
+fn old_of(kind: Kind, dir: &Path, id: &str) -> (String, String) {
+    let found = match kind {
+        Kind::Skin => skin::load_dir(dir, id)
+            .ok()
+            .map(|s| (s.manifest.name, s.manifest.version)),
+        _ => sidepacks::check(kind, dir, id)
+            .ok()
+            .map(|(m, _)| (m.name, m.version)),
+    };
+    match found {
+        Some((name, version)) => (clean(&name, 120), clean(&version, 120)),
+        None => (id.to_string(), String::new()),
+    }
+}
+
+/// Why a .zip has no root file of `kind`.
+fn no_root(kind: Kind, skin_json: bool) -> Fail {
+    let sep = MAIN_SEPARATOR;
+    help(match kind {
+        Kind::Skin => format!(
+            "No skin.json in this .zip. A pack's .zip holds skin.json, with moods{sep} beside it."
+        ),
+        _ if skin_json => sidepacks::SKIN_PLACE.into(),
+        Kind::Sound => {
+            "No pack.json in this .zip. A sound pack's .zip holds pack.json, with its .wav files beside it.".into()
+        }
+        Kind::Background => {
+            "No pack.json in this .zip. A background pack's .zip holds pack.json, with loop.json and loop.png beside it.".into()
+        }
+    })
+}
+
+/// Takes the pack in `zip` into its kind's folder as `<id>/`, where `id` is
+/// skin.json's. Every check passes before anything is asked, and nothing
+/// reaches skins/ until the staged pack has loaded. If a pack with that
+/// id is there and looks like a pack, `ask` decides; the old one goes to
+/// `skins/.replaced/`.
+pub fn import_of(
+    data: &Path,
+    kind: Kind,
+    zip: &Path,
+    ask: &mut dyn FnMut(&Exists) -> bool,
+    now: DateTime<Utc>,
+) -> Result<Imported, Fail> {
+    let files = kind.files();
     if !data.is_dir() {
         return Err(no(format!(
             "No data folder at {}. Set up Chat Manager first.",
             show(data)
         )));
     }
-    let skins = data.join("skins");
+    let skins = data.join(kind.folder());
     let skins_shown = show(&skins);
-    let _lock = lock(&skins)?;
+    let _lock = lock(&skins, kind.noun())?;
 
     // Only the lock holder stages, so any staging folder here is a crash's
     // leftover.
@@ -644,9 +801,9 @@ pub fn import(
     let read_fail = |e: io::Error| no(format!("Could not read {}: {e}", show(zip)));
     let mut f = File::open(zip).map_err(read_fail)?;
     let len = f.metadata().map_err(read_fail)?.len();
-    let (mut all, cd_off) = entries(&mut f, len)?;
+    let (mut all, cd_off) = entries(&mut f, len, kind.noun())?;
 
-    // Which entries are junk, folders, the pack's skin.json, or other.
+    // Which entries are junk, folders, the pack's root file, or other.
     let norms: Vec<Vec<u8>> = all
         .iter()
         .map(|e| {
@@ -662,6 +819,7 @@ pub fn import(
         .collect();
     let mut cleaned_junk = vec![false; all.len()];
     let mut roots: Vec<(usize, &[&[u8]])> = Vec::new();
+    let mut skin_json = false;
     for (i, s) in segs.iter().enumerate() {
         let junk = s.is_empty()
             || s.iter()
@@ -671,20 +829,18 @@ pub fn import(
             })
             || norms[i].ends_with(b"/");
         cleaned_junk[i] = junk;
-        if !junk
-            && s.last()
-                .is_some_and(|x| x.eq_ignore_ascii_case(b"skin.json"))
-        {
+        let named = |n: &str| {
+            s.last()
+                .is_some_and(|x| x.eq_ignore_ascii_case(n.as_bytes()))
+        };
+        skin_json |= !junk && named("skin.json");
+        if !junk && named(kind.root()) {
             roots.push((i, &s[..s.len() - 1]));
         }
     }
     let shown = |i: usize| clean(&lossy(&norms[i]), 120);
     let root = match roots.as_slice() {
-        [] => {
-            return Err(help(format!(
-                "No skin.json in this .zip. A pack's .zip holds skin.json, with moods{MAIN_SEPARATOR} beside it."
-            )));
-        }
+        [] => return Err(no_root(kind, skin_json)),
         [(_, root)] => *root,
         [(a, _), (b, _), ..] => {
             return Err(help(format!(
@@ -697,7 +853,7 @@ pub fn import(
 
     // Taken: under the root and a pack file. Left out: every other file.
     let mut taken: Vec<(usize, usize)> = Vec::new();
-    let mut seen = [false; PACK_FILES.len()];
+    let mut seen = vec![false; files.len()];
     let mut skipped = Vec::new();
     let mut skipped_count = 0;
     for i in 0..all.len() {
@@ -708,16 +864,16 @@ pub fn import(
         let rest =
             (s.len() > root.len() && s[..root.len()] == *root).then(|| s[root.len()..].join(&b'/'));
         let slot = rest.and_then(|r| {
-            PACK_FILES
+            files
                 .iter()
                 .position(|p| p.as_bytes().eq_ignore_ascii_case(&r))
         });
         match slot {
             Some(k) => {
                 if std::mem::replace(&mut seen[k], true) {
-                    return Err(help(format!("The .zip holds {} twice.", PACK_FILES[k])));
+                    return Err(help(format!("The .zip holds {} twice.", files[k])));
                 }
-                all[i].label = PACK_FILES[k].to_string();
+                all[i].label = files[k].to_string();
                 taken.push((i, k));
             }
             None => {
@@ -733,7 +889,7 @@ pub fn import(
     // What each taken entry says of itself.
     for &(i, k) in &taken {
         let e = &all[i];
-        let name = PACK_FILES[k];
+        let name = files[k];
         if e.flags & (0x0001 | 0x0040 | 0x2000) != 0 {
             return Err(help(format!(
                 "{name} is password-protected. Zip the pack again without a password."
@@ -750,8 +906,8 @@ pub fn import(
                 e.method
             )));
         }
-        let kind = (e.attrs >> 16) & 0o170000;
-        if e.made_by >> 8 == 3 && kind != 0 && kind != 0o100000 {
+        let mode = (e.attrs >> 16) & 0o170000;
+        if e.made_by >> 8 == 3 && mode != 0 && mode != 0o100000 {
             return Err(help(format!(
                 "{name} is a link, not a file. Zip the pack's real files."
             )));
@@ -811,9 +967,10 @@ pub fn import(
     make_staging(&staging.0).map_err(|e| write_fail(&skins, &e))?;
     let mut unheard = Vec::new();
     for &(i, k) in &taken {
-        let name = PACK_FILES[k];
+        let name = files[k];
         let bytes = read_entry(&mut f, &all[i], cap(name))?;
-        if name.ends_with(".wav")
+        if kind == Kind::Skin
+            && name.ends_with(".wav")
             && let Some(why) = sound::fault(&bytes)
         {
             unheard.push((name, why));
@@ -821,40 +978,17 @@ pub fn import(
         put(&staging.0, name, &bytes).map_err(|e| write_fail(&skins, &e))?;
     }
 
-    // The id, then the loader's own say.
-    let skin_json =
-        std::fs::read(staging.0.join("skin.json")).map_err(|e| write_fail(&skins, &e))?;
-    let manifest =
-        skin::object(&skin_json).map_err(|rule| load_fail(&format!("skin.json: {rule}")))?;
-    if let Some((major, _)) = skin::format_of(&manifest)
-        && major > skin::FORMAT.0
-    {
-        return Err(help(newer_format(major)));
-    }
-    let id = match manifest.get("id").and_then(Value::as_str) {
-        Some(id) if skin::valid_id(id) => id.to_string(),
-        _ => return Err(load_fail("skin.json: id must be [a-z0-9-]+")),
+    let Checked {
+        id,
+        name,
+        version,
+        mut notes,
+    } = match kind {
+        Kind::Skin => checked_skin(&skins, &staging.0)?,
+        _ => checked_side(&skins, kind, &staging.0)?,
     };
-    if id == skin::DEFAULT {
-        return Err(help("This pack has the built-in skin's id. To start a pack of your own, export Sparky as a new pack (Settings > Skin > Export pack in the overlay, or \"Skin pack: export as a .zip...\" in VS Code).".into()));
-    }
-    if id.len() > MAX_ID {
-        return Err(help(format!(
-            "skin.json's id is longer than {MAX_ID} characters; import takes ids of up to {MAX_ID}."
-        )));
-    }
-    if DEVICES.contains(&id.as_str()) {
-        return Err(help(format!(
-            "skin.json's id {id} is a name Windows keeps for devices. Pick another id."
-        )));
-    }
-    let loaded = skin::load_dir(&staging.0, &id).map_err(|e| load_fail(&e.to_string()))?;
-    let mut notes = loaded.notes.clone();
-    notes.extend(Phrases::compile(&id, &loaded.moodmap).1);
     let unheard = unheard.iter();
     notes.extend(unheard.map(|(name, why)| format!("skin {id}: {name}: {why}; not played")));
-    let name = clean(&loaded.manifest.name, 120);
-    let version = clean(&loaded.manifest.version, 120);
 
     // Where it goes. A folder here that is no pack is an author's working
     // copy: never replaced.
@@ -874,7 +1008,7 @@ pub fn import(
     };
     if exists {
         let mut found = Vec::new();
-        extras(&target, "", &mut found).map_err(|e| write_fail(&skins, &e))?;
+        extras_of(kind, &target, "", &mut found).map_err(|e| write_fail(&skins, &e))?;
         if !found.is_empty() {
             let mut what = found
                 .iter()
@@ -887,13 +1021,7 @@ pub fn import(
             }
             return Err(working(&target_shown, &what));
         }
-        let (old_name, old_version) = match skin::load_dir(&target, &id) {
-            Ok(s) => (
-                clean(&s.manifest.name, 120),
-                clean(&s.manifest.version, 120),
-            ),
-            Err(_) => (id.clone(), String::new()),
-        };
+        let (old_name, old_version) = old_of(kind, &target, &id);
         let found = Exists {
             id: id.clone(),
             name: name.clone(),
@@ -1071,13 +1199,19 @@ pub fn write_zip(out: &mut impl Write, files: &[(String, Cow<'_, [u8]>)]) -> io:
     out.write_all(&end)
 }
 
-/// Saves the pack `id` as a .zip at `zip`: the pack's files in a `<id>/`
-/// folder, in [PACK_FILES] order. Default saves as a starter, a new pack
+/// [export_of] for a skin pack.
+#[cfg(test)]
+pub fn export(data: &Path, id: &str, zip: &Path) -> Result<Exported, Fail> {
+    export_of(data, Kind::Skin, id, zip)
+}
+
+/// Saves the pack `id` of `kind` as a .zip at `zip`: the pack's files in a
+/// `<id>/` folder, in its [Kind::files] order. A skin pack's Default saves as a starter, a new pack
 /// of its own whose id and name come from the file's name. Nothing is
 /// followed through a link and nothing over a cap is read, so what is
 /// saved imports again.
 // Deferred: DEFERRED.md "Skin pack zips: only Default exports as a new pack"
-pub fn export(data: &Path, id: &str, zip: &Path) -> Result<Exported, Fail> {
+pub fn export_of(data: &Path, kind: Kind, id: &str, zip: &Path) -> Result<Exported, Fail> {
     if !data.is_dir() {
         return Err(no(format!(
             "No data folder at {}. Set up Chat Manager first.",
@@ -1100,12 +1234,13 @@ pub fn export(data: &Path, id: &str, zip: &Path) -> Result<Exported, Fail> {
     }
     if id.len() > MAX_ID {
         return Err(no(format!(
-            "The pack id {} is longer than {MAX_ID} characters, so an import would refuse it. Rename the folder and its skin.json id, then export again.",
-            clean(id, 120)
+            "The pack id {} is longer than {MAX_ID} characters, so an import would refuse it. Rename the folder and its {} id, then export again.",
+            clean(id, 120),
+            kind.root()
         )));
     }
-    let skins = data.join("skins");
-    let _lock = lock(&skins)?;
+    let skins = data.join(kind.folder());
+    let _lock = lock(&skins, kind.noun())?;
     if let (Ok(d), Ok(s)) = (dir.canonicalize(), skins.canonicalize())
         && d.starts_with(&s)
     {
@@ -1116,7 +1251,7 @@ pub fn export(data: &Path, id: &str, zip: &Path) -> Result<Exported, Fail> {
     }
 
     let mut files: Vec<(String, Cow<[u8]>)> = Vec::new();
-    let (wrapper, name, version, starter) = if id == skin::DEFAULT {
+    let (wrapper, name, version, starter) = if kind == Kind::Skin && id == skin::DEFAULT {
         let stem = Path::new(&file)
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
@@ -1145,23 +1280,29 @@ pub fn export(data: &Path, id: &str, zip: &Path) -> Result<Exported, Fail> {
         }
         (new_id, new_name, "0.1.0".to_string(), true)
     } else {
-        let loaded = skin::load(data, id).map_err(|e| {
-            if e.rule == "not found" {
-                no(format!(
-                    "There is no skin pack {} in {}.",
-                    clean(id, 120),
-                    show(&skins)
-                ))
-            } else {
-                no(format!(
-                    "{} does not load, so it is not exported: {}",
-                    clean(id, 120),
-                    clean(&e.to_string(), 300)
-                ))
+        let (name, version) = match kind {
+            Kind::Skin => {
+                let loaded = skin::load(data, id).map_err(|e| {
+                    if e.rule == "not found" {
+                        missing(kind, id, &skins)
+                    } else {
+                        unloaded(id, &e.to_string())
+                    }
+                })?;
+                (loaded.manifest.name, loaded.manifest.version)
             }
-        })?;
+            _ => {
+                let dir = skins.join(id);
+                if !sidepacks::valid(id) || !dir.is_dir() {
+                    return Err(missing(kind, id, &skins));
+                }
+                let (m, _) =
+                    sidepacks::check(kind, &dir, id).map_err(|e| unloaded(id, &e.words()))?;
+                (m.name, m.version)
+            }
+        };
         let root = skins.join(id);
-        for n in PACK_FILES {
+        for &n in kind.files() {
             let p = root.join(n);
             // a moods, stills or sounds folder that is a link would lead the read away
             if let Some((folder, _)) = n.split_once('/')
@@ -1203,8 +1344,8 @@ pub fn export(data: &Path, id: &str, zip: &Path) -> Result<Exported, Fail> {
         }
         (
             id.to_string(),
-            clean(&loaded.manifest.name, 120),
-            clean(&loaded.manifest.version, 120),
+            clean(&name, 120),
+            clean(&version, 120),
             false,
         )
     };
@@ -1235,6 +1376,23 @@ pub fn export(data: &Path, id: &str, zip: &Path) -> Result<Exported, Fail> {
         files: files.len(),
         starter,
     })
+}
+
+fn missing(kind: Kind, id: &str, folder: &Path) -> Fail {
+    no(format!(
+        "There is no {} {} in {}.",
+        kind.noun(),
+        clean(id, 120),
+        show(folder)
+    ))
+}
+
+fn unloaded(id: &str, why: &str) -> Fail {
+    no(format!(
+        "{} does not load, so it is not exported: {}",
+        clean(id, 120),
+        clean(why, 300)
+    ))
 }
 
 #[cfg(test)]
@@ -2667,5 +2825,89 @@ mod tests {
             text.starts_with(&format!("Could not read {}: ", show(&root.join("a.zip")))),
             "{text}"
         );
+    }
+
+    /// The files of a folder by name, with their bytes.
+    fn files_of(dir: &Path) -> Vec<(String, Vec<u8>)> {
+        names_in(dir)
+            .into_iter()
+            .map(|n| (n.clone(), std::fs::read(dir.join(n)).unwrap()))
+            .collect()
+    }
+
+    fn side_in(data: &Path, kind: Kind, zip: &Path, replace: bool) -> Result<Imported, Fail> {
+        import_of(data, kind, zip, &mut |_| replace, now())
+    }
+
+    #[test]
+    fn a_sound_and_a_background_pack_go_out_and_in_file_for_file() {
+        use crate::sidepacks::tests::{write_background, write_sound};
+        for (kind, id) in [(Kind::Sound, "mine"), (Kind::Background, "city")] {
+            let root = scratch(&format!("side-out-in-{id}"));
+            let (from, to) = (root.join("from"), root.join("to"));
+            std::fs::create_dir_all(&to).unwrap();
+            let dir = match kind {
+                Kind::Sound => write_sound(&from, id, "Mine", &["press", "ask", "hover"]),
+                _ => write_background(&from, id, "City", [9, 8, 7, 255]),
+            };
+            std::fs::write(dir.join("LICENSE"), "mine").unwrap();
+            let zip = root.join("out.zip");
+            export_of(&from, kind, id, &zip).unwrap();
+            let got = side_in(&to, kind, &zip, false).unwrap();
+            assert_eq!((got.id.as_str(), got.replaced.as_str()), (id, ""));
+            assert!(got.notes.is_empty(), "{:?}", got.notes);
+            let there = to.join(kind.folder()).join(id);
+            assert_eq!(files_of(&there), files_of(&dir));
+
+            // the same id again: asked, and the old one kept
+            assert!(matches!(
+                side_in(&to, kind, &zip, false),
+                Err(Fail::Kept(_))
+            ));
+            let got = side_in(&to, kind, &zip, true).unwrap();
+            assert_eq!(got.replaced, format!(".replaced/{id}-20261102T030405Z"));
+            assert_eq!(
+                files_of(&to.join(kind.folder()).join(&got.replaced)),
+                files_of(&dir)
+            );
+            let kept = remove_of(&to, kind, id, now()).unwrap();
+            assert_eq!(kept, format!(".replaced/{id}-20261102T030405Z-2"));
+            assert!(!there.exists());
+            assert_eq!(files_of(&to.join(kind.folder()).join(kept)), files_of(&dir));
+        }
+    }
+
+    #[test]
+    fn the_other_kind_a_skin_and_a_reserved_id_are_refused() {
+        use crate::sidepacks::tests::{pack_json, wav, write_background, write_sound};
+        use crate::sidepacks::{Kind as Side, SKIN_PLACE};
+        let root = scratch("side-refused");
+        let data = root.join("data");
+        write_sound(&data, "mine", "Mine", &["press"]);
+        write_background(&data, "city", "City", [1, 1, 1, 255]);
+        let (sound, background) = (root.join("s.zip"), root.join("b.zip"));
+        export_of(&data, Side::Sound, "mine", &sound).unwrap();
+        export_of(&data, Side::Background, "city", &background).unwrap();
+        let skin = root.join("k.zip");
+        std::fs::write(&skin, pack_zip("", "mini", "0.1.0", 0, &[])).unwrap();
+        let text = |kind, zip: &Path| refused(side_in(&data, kind, zip, true)).0;
+        assert!(text(Side::Sound, &background).contains("This is a background pack"));
+        assert!(text(Side::Background, &sound).contains("This is a sound pack"));
+        assert!(text(Side::Sound, &skin).contains(SKIN_PLACE));
+        assert!(text(Side::Skin, &sound).starts_with("No skin.json"));
+        for id in ["character", "none"] {
+            let zip = build(
+                &[
+                    Ent::new(b"pack.json", pack_json(Side::Sound, id, "X").as_bytes(), 0),
+                    Ent::new(b"press.wav", &wav(10), 0),
+                ],
+                &Tweak::default(),
+            );
+            let path = root.join("r.zip");
+            std::fs::write(&path, zip).unwrap();
+            let said = text(Side::Sound, &path);
+            assert!(said.contains("is a word the settings use"), "{said}");
+        }
+        assert_eq!(names_in(&data.join("sound-packs")), [".lock", "mine"]);
     }
 }

@@ -6,6 +6,10 @@
 // paths it asked for itself. All zip work stays out of the long-running
 // panel this way.
 //
+// Sound and background packs (docs/side-packs-spec.md) come and go the same
+// way, by `--pack-import`, `--pack-export`, `--pack-remove` and `--pack-list`
+// with their kind as a word after the data folder, and `kind` in the answer.
+//
 // The words of the answer that came from a zip are cut and cleaned here
 // once more ([packzip::clean]) before they are printed.
 
@@ -18,6 +22,7 @@ use serde_json::{Value, json};
 use crate::device::pack;
 use crate::packget::{self, Offer};
 use crate::packzip::{self, Exists, Exported, Fail, Imported, clean};
+use crate::sidepacks::{self, Kind};
 use crate::skin;
 
 /// The page that says what a pack holds, offered with a refusal that help
@@ -26,13 +31,17 @@ pub const FORMAT_URL: &str =
     "https://github.com/phal40lax78/cyberdeck-mk5/blob/main/docs/skin-pack.md";
 
 // Deferred: DEFERRED.md "Skin pack zips: no validate-only run"
-pub const USAGE: &str = "usage: chatq-overlay --skin-import <data> (<zip> [--replace] | --pick) | --skin-export <data> <id> (<zip> | --pick) | --skin-get <data> <id> | --skin-remove <data> <id> --pick | --skin-list <data> | --skin-device <data> <id> <out.cqs>";
+pub const USAGE: &str = "usage: chatq-overlay --skin-import <data> (<zip> [--replace] | --pick) | --skin-export <data> <id> (<zip> | --pick) | --skin-get <data> <id> | --skin-remove <data> <id> --pick | --skin-list <data> | --skin-device <data> <id> <out.cqs> | --pack-import <data> <sound|background> (<zip> [--replace] | --pick) | --pack-export <data> <sound|background> <id> (<zip> | --pick) | --pack-remove <data> <sound|background> <id> --pick | --pack-list <data> <sound|background>";
 
-const IMPORT_REFUSED: &str = "Mk.5 - skin pack not imported";
-const EXPORT_REFUSED: &str = "Mk.5 - skin pack not exported";
-const REPLACE_TITLE: &str = "Mk.5 - replace a skin pack";
-const REMOVE_TITLE: &str = "Mk.5 - remove a skin pack";
-const REMOVE_REFUSED: &str = "Mk.5 - skin pack not removed";
+/// A refusal's title: `what` is imported, exported or removed.
+fn not(kind: Kind, what: &str) -> String {
+    format!("Mk.5 - {} not {what}", kind.noun())
+}
+
+/// A question's title: `what` is replace or remove.
+fn asks(kind: Kind, what: &str) -> String {
+    format!("Mk.5 - {what} a {}", kind.noun())
+}
 
 /// Whatever asks the user in a `--pick` run: the two pickers and two boxes
 /// ([picker::Picker](picker.rs)).
@@ -76,6 +85,10 @@ pub fn wants(argv: &[OsString]) -> bool {
                 | "--skin-remove"
                 | "--skin-list"
                 | "--skin-device"
+                | "--pack-import"
+                | "--pack-export"
+                | "--pack-remove"
+                | "--pack-list"
         )
     )
 }
@@ -86,25 +99,54 @@ pub fn wants(argv: &[OsString]) -> bool {
 pub fn run(argv: &[OsString], ui: &mut dyn Ui, now: DateTime<Utc>) -> (Value, i32) {
     let words: Vec<Option<&str>> = argv.iter().map(|a| a.to_str()).collect();
     let path = |i: usize| Path::new(&argv[i]);
+    let skin = Kind::Skin;
     match words.as_slice() {
-        [Some("--skin-import"), _, Some("--pick")] => import(path(1), None, false, ui, now),
-        [Some("--skin-import"), _, _] => import(path(1), Some(path(2)), false, ui, now),
+        [Some("--skin-import"), _, Some("--pick")] => import(path(1), skin, None, false, ui, now),
+        [Some("--skin-import"), _, _] => import(path(1), skin, Some(path(2)), false, ui, now),
         [Some("--skin-import"), _, _, Some("--replace")] => {
-            import(path(1), Some(path(2)), true, ui, now)
+            import(path(1), skin, Some(path(2)), true, ui, now)
         }
-        [Some("--skin-export"), _, Some(id), Some("--pick")] => export(path(1), id, None, ui),
-        [Some("--skin-export"), _, Some(id), _] => export(path(1), id, Some(path(3)), ui),
+        [Some("--skin-export"), _, Some(id), Some("--pick")] => export(path(1), skin, id, None, ui),
+        [Some("--skin-export"), _, Some(id), _] => export(path(1), skin, id, Some(path(3)), ui),
         [Some("--skin-get"), _, Some(id)] if packget::offer(id).is_some() => {
             get(path(1), packget::offer(id).unwrap(), now)
         }
-        [Some("--skin-remove"), _, Some(id), Some("--pick")] => remove(path(1), id, ui, now),
+        [Some("--skin-remove"), _, Some(id), Some("--pick")] => remove(path(1), skin, id, ui, now),
         [Some("--skin-list"), _] => list(path(1)),
         [Some("--skin-device"), _, Some(id), _] => device(path(1), id, path(3)),
-        _ => (
-            json!({"ok": false, "op": "usage", "outcome": "usage", "error": USAGE}),
-            2,
-        ),
+        [Some("--pack-list"), _, Some(kind)] => match Kind::of(kind) {
+            Some(kind) => side_list(path(1), kind),
+            None => usage(),
+        },
+        [Some(word), _, Some(kind), rest @ ..] if word.starts_with("--pack-") => {
+            let Some(kind) = Kind::of(kind) else {
+                return usage();
+            };
+            let (mut answer, code) = match (*word, rest) {
+                ("--pack-import", [Some("--pick")]) => import(path(1), kind, None, false, ui, now),
+                ("--pack-import", [_]) => import(path(1), kind, Some(path(3)), false, ui, now),
+                ("--pack-import", [_, Some("--replace")]) => {
+                    import(path(1), kind, Some(path(3)), true, ui, now)
+                }
+                ("--pack-export", [Some(id), Some("--pick")]) => {
+                    export(path(1), kind, id, None, ui)
+                }
+                ("--pack-export", [Some(id), _]) => export(path(1), kind, id, Some(path(4)), ui),
+                ("--pack-remove", [Some(id), Some("--pick")]) => remove(path(1), kind, id, ui, now),
+                _ => return usage(),
+            };
+            answer["kind"] = kind.word().into();
+            (answer, code)
+        }
+        _ => usage(),
     }
+}
+
+fn usage() -> (Value, i32) {
+    (
+        json!({"ok": false, "op": "usage", "outcome": "usage", "error": USAGE}),
+        2,
+    )
 }
 
 /// `run` for the real exe: the pickers when `--pick` is the last word,
@@ -113,7 +155,11 @@ pub fn main(argv: &[OsString]) -> i32 {
     let pick = argv.len() >= 3 && argv.last().is_some_and(|a| a == "--pick");
     let now = Utc::now();
     let (answer, code) = if pick {
-        run(argv, &mut crate::picker::Picker::new(), now)
+        let mut picker = crate::picker::Picker::new();
+        if argv[0].to_str().is_some_and(|a| a.starts_with("--pack-")) {
+            picker.any_pack();
+        }
+        run(argv, &mut picker, now)
     } else {
         run(argv, &mut NoUi, now)
     };
@@ -159,7 +205,7 @@ fn window_failed(op: &str, window: &str, code: &str) -> (Value, i32) {
 }
 
 /// The replace box's words (Exists wears the zip's text, cleaned again).
-fn replace_text(e: &Exists, skins: &str) -> String {
+fn replace_text(kind: Kind, e: &Exists, skins: &str) -> String {
     let version = |v: &str| {
         if v.is_empty() {
             "(no version)".to_string()
@@ -173,7 +219,8 @@ fn replace_text(e: &Exists, skins: &str) -> String {
         ""
     };
     format!(
-        "A skin pack with the id \"{}\" is there already. Replace it?\n\nNow: \"{}\" {}\nZip: \"{}\" {}{}\n\nThe one there now is kept in {skins}{MAIN_SEPARATOR}.replaced{MAIN_SEPARATOR}.",
+        "A {} with the id \"{}\" is there already. Replace it?\n\nNow: \"{}\" {}\nZip: \"{}\" {}{}\n\nThe one there now is kept in {skins}{MAIN_SEPARATOR}.replaced{MAIN_SEPARATOR}.",
+        kind.noun(),
         clean(&e.id, 120),
         clean(&e.old_name, 120),
         version(&e.old_version),
@@ -215,6 +262,7 @@ fn exported_json(x: &Exported, from: &str, zip: &Path) -> Value {
 
 fn import(
     data: &Path,
+    kind: Kind,
     zip: Option<&Path>,
     replace: bool,
     ui: &mut dyn Ui,
@@ -223,23 +271,24 @@ fn import(
     let pick = zip.is_none();
     let zip = match zip {
         Some(z) => z.to_path_buf(),
-        None => match ui.open("Import a skin pack") {
+        None => match ui.open(&format!("Import a {}", kind.noun())) {
             Ok(Some(z)) => z,
             Ok(None) => return cancelled("import"),
             Err(code) => return window_failed("import", "Open", &code),
         },
     };
-    let skins = shown(&data.join("skins"));
+    let skins = shown(&data.join(kind.folder()));
     let mut ask = |e: &Exists| {
         if pick {
-            ui.ask(REPLACE_TITLE, &replace_text(e, &skins))
+            ui.ask(&asks(kind, "replace"), &replace_text(kind, e, &skins))
         } else {
             replace
         }
     };
-    match packzip::import(data, &zip, &mut ask, now) {
+    match packzip::import_of(data, kind, &zip, &mut ask, now) {
         Ok(i) => {
-            let overlay = if pick {
+            // an import picks no sound or background pack
+            let overlay = if pick || kind != Kind::Skin {
                 "none"
             } else {
                 tell_overlay(data, &i.id, now)
@@ -261,7 +310,8 @@ fn import(
         ),
         Err(Fail::Refused { text, help }) => {
             if pick {
-                ui.tell(IMPORT_REFUSED, &text, help);
+                // the format page is the skin pack's
+                ui.tell(&not(kind, "imported"), &text, help && kind == Kind::Skin);
             }
             refused("import", &text, help, pick)
         }
@@ -291,21 +341,27 @@ fn get(data: &Path, o: &Offer, now: DateTime<Utc>) -> (Value, i32) {
 }
 
 /// The pack `id` out of data/skins/ on a Yes, kept in `.replaced`.
-fn remove(data: &Path, id: &str, ui: &mut dyn Ui, now: DateTime<Utc>) -> (Value, i32) {
-    let name = skin::scan(data)
-        .into_iter()
-        .find(|p| p.id == id && id != skin::DEFAULT)
-        .map(|p| clean(&p.name, 120));
+fn remove(data: &Path, kind: Kind, id: &str, ui: &mut dyn Ui, now: DateTime<Utc>) -> (Value, i32) {
+    let name = match kind {
+        Kind::Skin => skin::scan(data)
+            .into_iter()
+            .find(|p| p.id == id && id != skin::DEFAULT)
+            .map(|p| clean(&p.name, 120)),
+        _ => sidepacks::scan(data, kind)
+            .into_iter()
+            .find(|p| p.id == id)
+            .map(|p| clean(&p.name, 120)),
+    };
     // one that is not there is refused below, with nothing asked
     if let Some(name) = &name {
-        let kept = shown(&data.join("skins").join(".replaced"));
+        let kept = shown(&data.join(kind.folder()).join(".replaced"));
         let text = format!("Remove \"{name}\"?\n\nIts folder moves to {kept}{MAIN_SEPARATOR}.");
-        if !ui.ask(REMOVE_TITLE, &text) {
+        if !ui.ask(&asks(kind, "remove"), &text) {
             return cancelled("remove");
         }
     }
     let done = match &name {
-        Some(_) => packzip::remove(data, id, now),
+        Some(_) => packzip::remove_of(data, kind, id, now),
         None => Err(Fail::Refused {
             text: format!("There is no pack \"{}\" to remove.", clean(id, 120)),
             help: false,
@@ -322,26 +378,36 @@ fn remove(data: &Path, id: &str, ui: &mut dyn Ui, now: DateTime<Utc>) -> (Value,
         // remove never asks about another pack, so this is not reached
         Err(Fail::Kept(_)) => cancelled("remove"),
         Err(Fail::Refused { text, help }) => {
-            ui.tell(REMOVE_REFUSED, &text, help);
+            ui.tell(&not(kind, "removed"), &text, help);
             refused("remove", &text, help, true)
         }
     }
 }
 
-fn export(data: &Path, id: &str, zip: Option<&Path>, ui: &mut dyn Ui) -> (Value, i32) {
+fn export(data: &Path, kind: Kind, id: &str, zip: Option<&Path>, ui: &mut dyn Ui) -> (Value, i32) {
     let pick = zip.is_none();
     let zip = match zip {
         Some(z) => z.to_path_buf(),
         None => {
-            let (title, name) = if id == skin::DEFAULT {
+            let found = match kind {
+                Kind::Skin => skin::scan(data)
+                    .into_iter()
+                    .find(|p| p.id == id)
+                    .map(|p| (p.id, p.name, p.version)),
+                _ => sidepacks::scan(data, kind)
+                    .into_iter()
+                    .find(|p| p.id == id)
+                    .map(|p| (p.id, p.name, p.version)),
+            };
+            let (title, name) = if kind == Kind::Skin && id == skin::DEFAULT {
                 (
                     "Export Sparky as a new pack".to_string(),
                     "my-pack.zip".to_string(),
                 )
-            } else if let Some(p) = skin::scan(data).into_iter().find(|p| p.id == id) {
+            } else if let Some((id, name, version)) = found {
                 (
-                    format!("Export {} as a .zip", clean(&p.name, 120)),
-                    packzip::save_name(&p.id, &p.version),
+                    format!("Export {} as a .zip", clean(&name, 120)),
+                    packzip::save_name(&id, &version),
                 )
             } else {
                 // export says there is no such pack once a place is picked
@@ -358,13 +424,13 @@ fn export(data: &Path, id: &str, zip: Option<&Path>, ui: &mut dyn Ui) -> (Value,
             }
         }
     };
-    match packzip::export(data, id, &zip) {
+    match packzip::export_of(data, kind, id, &zip) {
         Ok(x) => (exported_json(&x, id, &zip), 0),
         // export never asks, so this is not reached
         Err(Fail::Kept(_)) => cancelled("export"),
         Err(Fail::Refused { text, help }) => {
             if pick {
-                ui.tell(EXPORT_REFUSED, &text, help);
+                ui.tell(&not(kind, "exported"), &text, help);
             }
             refused("export", &text, help, pick)
         }
@@ -418,6 +484,26 @@ fn list(data: &Path) -> (Value, i32) {
         .collect();
     (
         json!({"ok": true, "op": "list", "outcome": "listed", "packs": packs}),
+        0,
+    )
+}
+
+/// The sound or background packs, by name.
+fn side_list(data: &Path, kind: Kind) -> (Value, i32) {
+    let packs: Vec<Value> = sidepacks::scan(data, kind)
+        .iter()
+        .map(|p| {
+            json!({
+                "id": clean(&p.id, 120),
+                "name": p.name,
+                "version": p.version,
+                "broken": p.broken.as_deref().map(|e| clean(e, 300)).unwrap_or_default(),
+                "file": packzip::save_name(&p.id, &p.version),
+            })
+        })
+        .collect();
+    (
+        json!({"ok": true, "op": "list", "outcome": "listed", "kind": kind.word(), "packs": packs}),
         0,
     )
 }
@@ -1098,10 +1184,60 @@ mod tests {
             old_version: "1.0".into(),
         };
         assert_eq!(
-            replace_text(&e, r"C:\d\skins"),
+            replace_text(Kind::Skin, &e, r"C:\d\skins"),
             format!(
                 "A skin pack with the id \"my-pack\" is there already. Replace it?\n\nNow: \"Old?One\" 1.0\nZip: \"New\" (no version)\n\nThe one there now is kept in C:\\d\\skins{MAIN_SEPARATOR}.replaced{MAIN_SEPARATOR}."
             )
         );
+    }
+
+    #[test]
+    fn a_side_pack_is_imported_listed_exported_and_removed() {
+        use crate::sidepacks::tests::write_sound;
+        let root = scratch("side");
+        let (data, from) = (root.join("data"), root.join("from"));
+        std::fs::create_dir_all(&data).unwrap();
+        write_sound(&from, "mine", "Mine", &["press"]);
+        let zip = root.join("mine.zip");
+        let (v, code) = cli(&["--pack-export", s(&from), "sound", "mine", s(&zip)]);
+        assert_eq!((code, v["kind"].as_str()), (0, Some("sound")), "{v}");
+        // the other kind's import
+        let (v, code) = cli(&["--pack-import", s(&data), "background", s(&zip)]);
+        assert_eq!((code, v["outcome"].as_str()), (1, Some("refused")), "{v}");
+        let (v, code) = cli(&["--pack-import", s(&data), "sound", s(&zip)]);
+        assert_eq!((code, v["outcome"].as_str()), (0, Some("imported")), "{v}");
+        assert_eq!(
+            (v["id"].as_str(), v["overlay"].as_str()),
+            (Some("mine"), Some("none"))
+        );
+        let (v, code) = cli(&["--pack-import", s(&data), "sound", s(&zip)]);
+        assert_eq!((code, v["outcome"].as_str()), (3, Some("exists")), "{v}");
+        let (v, code) = cli(&["--pack-list", s(&data), "sound"]);
+        assert_eq!(code, 0, "{v}");
+        assert_eq!(v["kind"], "sound");
+        assert_eq!(v["packs"][0]["id"], "mine");
+        assert_eq!(v["packs"][0]["name"], "Mine");
+        let mut ui = Script {
+            yes: true,
+            ..Script::default()
+        };
+        let remove = argv(&["--pack-remove", s(&data), "sound", "mine", "--pick"]);
+        let (v, code) = run(&remove, &mut ui, now());
+        assert_eq!((code, v["outcome"].as_str()), (0, Some("removed")), "{v}");
+        assert_eq!(ui.asked[0].0, "Mk.5 - remove a sound pack");
+        assert!(!data.join("sound-packs/mine").exists());
+
+        for a in [
+            &["--pack-import", "d", "sound"][..],
+            &["--pack-import", "d", "skin", "z"],
+            &["--pack-export", "d", "sound", "x"],
+            &["--pack-remove", "d", "background", "x"],
+            &["--pack-list", "d"],
+            &["--pack-list", "d", "skin"],
+        ] {
+            assert!(wants(&argv(a)), "{a:?}");
+            let (v, code) = cli(a);
+            assert_eq!((code, v["error"].as_str()), (2, Some(USAGE)), "{a:?}");
+        }
     }
 }

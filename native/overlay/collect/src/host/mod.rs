@@ -50,13 +50,12 @@
 //! ([console]): whether it is open is the panel's to say, so it is started,
 //! brought up or shut by the panel's `queue-show`, `queue-quiet` and
 //! `queue-hide`, and a console asked for from outside - `console`,
-//! `console-key`, `console-back`, `--open console` - is handed to the panel
-//! as `queue on`, `queue key`, `queue off`, as the hotkey is handed on. One
-//! whose process ends untold, or will not start, is a `queue off` too. The
-//! close hides it, `reload` follows the config, and its word is read back
-//! each pass: whether it shows and its window (`ui.console`,
-//! `ui.consoleWin`), its news the host's, and under way as the panel's word
-//! is.
+//! `console-back`, `--open console` - is handed to the panel as `queue on`,
+//! `queue off`, as the hotkey is handed on. One whose process ends untold,
+//! or will not start, is a `queue off` too. The close hides it, `reload`
+//! follows the config, and its word is read back each pass: whether it shows
+//! and its window (`ui.console`, `ui.consoleWin`), its news the host's, and
+//! under way as the panel's word is.
 //! `phone` starts the phone setup dialog ([console::phone]).
 //!
 //! Usage's asks ([usage]): Claude's endpoint, codex app-server and gh asked
@@ -785,7 +784,6 @@ fn live<S: PanelSpawn>(
             "crash-off",
             "phone",
             "console",
-            "console-key",
             "console-back",
             "console-ui",
             "queue-show",
@@ -947,7 +945,7 @@ fn live<S: PanelSpawn>(
             // unlock the panel just brought back; a console verb then goes
             // on to what it does. Nothing else is taken.
             if shut.on() {
-                if !["show", "hotkey", "console", "console-key"]
+                if !["show", "hotkey", "console"]
                     .iter()
                     .any(|w| verbs::same(v, w))
                 {
@@ -994,7 +992,6 @@ fn live<S: PanelSpawn>(
             // handed to it, as the shell's hotkey is
             let to_panel = match verbs::fold(v).as_str() {
                 "console" => Some("queue on"),
-                "console-key" => Some("queue key"),
                 "console-back" => Some("queue off"),
                 "hotkey" => Some("hotkey"),
                 _ => None,
@@ -5341,22 +5338,16 @@ mod tests {
         let r = close_rig(
             &s,
             None,
-            &[
-                "console",
-                "console-key",
-                "console-back",
-                "hotkey",
-                "console-ui",
-            ],
+            &["console", "console-back", "hotkey", "console-ui"],
             8,
         );
         assert_eq!(host(&s.data.to_string_lossy(), "0.11.22", r), Why::Max);
         // one command each, in the order asked
-        let ids: Vec<i64> = ["queue on", "queue key", "queue off", "hotkey"]
+        let ids: Vec<i64> = ["queue on", "queue off", "hotkey"]
             .iter()
             .flat_map(|v| queued_commands(&s.paths, v))
             .collect();
-        assert_eq!(ids, [1, 2, 3, 4]);
+        assert_eq!(ids, [1, 2, 3]);
         // the panel starts it, not the host
         assert!(s.console.rec.borrow().spawns.is_empty());
         assert!(!log(&s).contains("not taken"));

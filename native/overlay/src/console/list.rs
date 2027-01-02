@@ -34,7 +34,8 @@ const SYNC_MAX: Duration = Duration::from_secs(600);
 
 /// What the shell keeps of the list, the index and the pick. `built` holds the
 /// list as made, with a search or without one; `model` only what a search
-/// finds, the chats cut off being rows of the queue ([Shell::cuts_now]).
+/// finds, the chats cut off and the closed ones being rows of the queue
+/// ([Shell::chat_rows_now]).
 pub(super) struct ListState {
     pub model: Rc<VecModel<ChatRow>>,
     pub built: Built,
@@ -85,7 +86,7 @@ impl Shell {
         self.ui.on_search_edited(|| with_shell(|s| s.search_now()));
         self.ui.on_pick_line(|k| {
             let k = k.to_string();
-            with_shell(move |s| s.answered("pick", s.pick(&k)));
+            with_shell(move |s| s.answered("open", s.open_row(&k)));
         });
         self.ui.on_chat_move(|d| with_shell(|s| s.chat_move(d)));
         self.ui.on_chat_enter(|| with_shell(|s| s.chat_enter()));
@@ -117,14 +118,14 @@ impl Shell {
         }
     }
 
-    /// Enter or Space on the chat list: the line under the cursor is picked,
-    /// as a click on it picks it.
+    /// Enter or Space on the chat list: the chat under the cursor is opened,
+    /// as a click on its line opens it.
     pub(super) fn chat_enter(&self) {
         let key = self.list.borrow().cursor.clone();
         if key.is_empty() {
             return;
         }
-        self.answered("pick", self.pick(&key));
+        self.answered("open", self.open_row(&key));
     }
 
     /// Once a second: the index looked at, and the list made again - its
@@ -148,10 +149,12 @@ impl Shell {
         let search = self.ui.get_search().to_string();
         let feed = self.feed.borrow();
         let raw = feed.raw();
-        let rows: &[Value] = raw
-            .and_then(|r| get(r, "rows"))
-            .and_then(Value::as_array)
-            .map_or(&[], Vec::as_slice);
+        let list = |k: &str| -> &[Value] {
+            raw.and_then(|r| get(r, k))
+                .and_then(Value::as_array)
+                .map_or(&[], Vec::as_slice)
+        };
+        let closed = [list("recent"), list("recentMore")].concat();
         let ask = raw
             .and_then(|r| get(r, "header"))
             .and_then(|h| get(h, "ask"))
@@ -164,44 +167,46 @@ impl Shell {
         let loading = st.pool.is_empty() && (st.reading || !st.parsed);
         let built = chats::build(
             &Ctx {
-                rows,
+                rows: list("rows"),
+                closed: &closed,
                 ask,
                 rows_off,
                 pool: &st.pool,
                 search: &search,
                 now_ms: ui::epoch_ms(),
                 loading,
-                cut_only: search.is_empty(),
+                unsearched: search.is_empty(),
                 slots: self.queue_slots(),
             },
             &clock::local_wall,
         );
         drop(feed);
-        // with no search the chats cut off are the queue's own rows, and their
-        // header's buttons stand by the search box
-        let cut = search.is_empty().then(|| {
-            let rows: Vec<_> = built
-                .entries
-                .iter()
-                .filter(|e| e.kind == Kind::Chat)
-                .map(|e| {
-                    let cwd = e.item.and_then(|i| built.items[i].cwd.as_deref());
-                    super::queue::cut_row(e, cwd.unwrap_or_default())
-                })
-                .collect();
+        // with no search the chats cut off and the closed ones are the queue's
+        // own rows, and the Cut off header's buttons stand on a line over them
+        let own = search.is_empty().then(|| {
+            let of = |kind: Kind| -> Vec<_> {
+                let lines = built.entries.iter().filter(|e| e.kind == kind);
+                lines
+                    .filter_map(|e| Some((e, &built.items[e.item?])))
+                    .map(|(e, i)| {
+                        super::queue::chat_row(e, &i.id, i.cwd.as_deref().unwrap_or_default())
+                    })
+                    .collect()
+            };
             let (all, leave) = built
                 .entries
                 .iter()
-                .find(|e| e.kind == Kind::Head)
+                .find(|e| e.key == "head:cutoff")
                 .map(|h| (h.tip.clone(), h.leave.clone()))
                 .unwrap_or_default();
-            (rows, all, leave)
+            let says = built.cut_says.clone();
+            (of(Kind::Chat), of(Kind::Recent), [says, all, leave])
         });
         let cursor = st.cursor.clone();
         let lines = built
             .entries
             .iter()
-            .filter(|_| cut.is_none())
+            .filter(|_| own.is_none())
             .map(|e| ChatRow {
                 cursor: !cursor.is_empty() && e.key == cursor,
                 ..ChatRow::from(e)
@@ -210,15 +215,18 @@ impl Shell {
         chats::fill(&st.model, lines);
         st.built = built;
         drop(st);
-        if let Some((rows, all, leave)) = cut {
+        if let Some((cuts, closed, [says, all, leave])) = own {
             let ui = &self.ui;
+            if ui.get_cut_says() != says.as_str() {
+                ui.set_cut_says(says.into());
+            }
             if ui.get_cut_all_tip() != all.as_str() {
                 ui.set_cut_all_tip(all.into());
             }
             if ui.get_cut_leave_tip() != leave.as_str() {
                 ui.set_cut_leave_tip(leave.into());
             }
-            self.cuts_now(rows);
+            self.chat_rows_now(cuts, closed);
         }
     }
 
@@ -244,8 +252,9 @@ impl Shell {
         }
     }
 
-    /// A pick: by the list line's key, a snapshot row's own key or the
-    /// chat's id. The chat's card is asked for ([Shell::card_ask]).
+    /// A line's pencil, and a pick of the drive's: by the list line's key, a
+    /// snapshot row's own key or the chat's id. The chat's card, where its
+    /// message box is, is asked for ([Shell::card_ask]).
     pub(super) fn pick(&self, arg: &str) -> Answered {
         let target = {
             let st = self.list.borrow();

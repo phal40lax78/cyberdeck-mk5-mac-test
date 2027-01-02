@@ -326,9 +326,10 @@ offered):
   `the same reply is already queued as #22`. The same words after the first
   finished queue as before. After a Send, while the box still holds the
   words just sent, Send is off, an outline: the page does not
-  send the same words twice. Under an answer, the message sent shows as one
-  in the talk, with an hourglass while it goes and then a check; one that
-  failed leaves again.
+  send the same words twice. Under an answer, what you send slides into the
+  talk as a message - an act by its name, such as **Continue** - with an
+  hourglass while it goes and then a check. The other choices are out of sight
+  while it goes; one that failed leaves again, and they are back.
   Changing the words, or picking another act,
   turns it on again. A send that failed was not sent: the button shows a
   round arrow, and a tap on it tries again.
@@ -542,7 +543,9 @@ to Home screen** - on the paired phone, and it is the overlay, phone-sized,
 under the PC's name. Where an icon stands for words here, a tooltip and a
 screen reader give the words.
 - usage, a line and a bar per window, with the time left until it resets
-  (`42% (2h10m)`) and `as of` when the figure is 10 minutes old or more;
+  (`42% (2h10m)`) and `as of` when the figure is 10 minutes old or more. In
+  the HUD look it is a card per provider, as the PC's gauge has: how old the
+  figures are, the same lines, and the next reset;
 - a header per project (the chat's folder, else `OTHER`) with its chats
   under it, the project with the most urgent chat first and a project's
   waiting chats before its working, cut off and idle ones, then one line,
@@ -553,8 +556,8 @@ screen reader give the words.
   one with a tick for a recent one, a dim empty one for the rest - the
   chat's folder as a small yellow line of capitals above its title, where
   it runs (VS Code or a terminal), its newest prompt, its age, the
-  dot of a turn not seen yet, `quiet 14m` on one at work that has
-  [gone quiet](guide-overlay.md#a-chat-gone-quiet), and the jobs riding on it; a job's
+  dot of a turn not seen yet, `no response 14m` on one at work that gives
+  [none](guide-overlay.md#a-chat-with-no-response), and the jobs riding on it; a job's
   number and when it sends, as `chatqlist` has it less the word `sends`
   before `after #13`; a job that needs input has the waiting mark beside its
   number, and a cut-off row has the cut mark before the time it comes back.
@@ -587,7 +590,10 @@ whose mode the PC could not read, `at most <cap>` under a cap and `the
 chat's own mode` with none, the default - then, on the next line, what a
 message would do (`a message goes next`; for a chat that is working, the run
 mark and `goes when this turn ends`; for one cut off, the cut mark and its
-reset or reason, with what auto-continue does), its newest prompt, a box with **Send** beside it -
+reset or reason, with what auto-continue does). In the HUD look the chat's
+model and mode, its branch and its context stand over those as on
+[the PC's card](guide-overlay.md#the-overlay), and each message that waits
+has a row under **QUEUED**. Then its newest prompt, a box with **Send** beside it -
 the text queued as that chat's next prompt, as `chatq` would - and, at the
 foot of the **Messages** frame, a bubble for what fits its state:
 **Send now** (as `chatqrun <n> -Now`), **Skip**, **Stop**,
@@ -600,10 +606,15 @@ tap. A job that needs input is left alone by a message: only Continue or
 Allow answers it. **+ New chat** lists the folders Cyberdeck already knows -
 the board's chats', the console's, the queue's - never a path typed on the
 phone; pick one, name it or not - unnamed, it goes by `phone chat 14:02`
-until Claude titles it, and its alerts from then on by Claude's title -
+until Claude titles it, and its alerts from then on by Claude's title
+(another AI's keeps the name) -
 and it starts in `reply.newMode`
 (`default`: anything that would ask is denied), brought down to
-`reply.maxMode` once one is set. Each answer comes back on the page, and
+`reply.maxMode` once one is set. Where the PC has more than one AI's program, a
+row of them picks whose chat it is, and the page keeps the pick. Another AI's
+runs in its nearest mode that allows no more than `reply.newMode` does: a Codex
+chat in `read-only`, or in `workspace-write` from `acceptEdits` up, and never
+with full access. Each answer comes back on the page, and
 anything that changed the queue also as the usual 💬 `reply` push -
 a new chat's naming neither its title nor its folder, which the phone sent sealed.
 A Send, a new chat or a continue queued gets that push with no link.
@@ -640,6 +651,19 @@ and an hour takes 10 archives and deletes at most. A Codex, Antigravity or
 Copilot CLI chat has **Archive** and **Delete** once it is closed, under
 **Recent** or **Older chats**; Codex's has **Archive** while it is open and idle
 too.
+
+**An open chat moves on by itself.** While it works its talk ends in a message
+bubble, `Claude is typing` and three bouncing dots (`Codex`, `Copilot`,
+`Antigravity` for theirs).
+When it stops, its new messages slide in, and what you sent stands over the
+answer to it. The page asks the PC for this every 30 s, for 10 minutes from
+when you opened the chat or last sent to it, and not in the background. After
+that, or when the PC does not answer, the typing bubble goes: open the chat
+again to go on. An alert's page does the same from when you send something from
+it: a reply, **Continue** or a permission's answer. A question the chat asks
+after that is shown there, and is answered from the board or its own alert.
+A queued job's own view does not follow the chat.
+Where the phone asks for less motion, nothing slides or bounces.
 
 In the talk a code block is one line, `[code, 12 lines]`: a tap opens it, with
 a **Copy code** of its own. **Copy**, at the end of the answer, takes all of it.
@@ -1561,7 +1585,7 @@ Pick Package, then Install, then Publish, and each starts when the one
 before it has ended well. While a task runs, the status bar shows **Queue a
 task**; click it, or run **Chat Manager: Queue a task...** from the command
 palette. On Windows a tile's menu on [the overlay](guide-overlay.md) has it
-too, and so has [the console](guide-console.md), under the + of a project's heading. The list stays open for the next pick, and Esc closes it. With
+too, and so has [the console](guide-console.md), under its +. The list stays open for the next pick, and Esc closes it. With
 nothing running, the first pick starts at once.
 
 - **What is queued** is on the status bar item (**Then Install, Publish**)

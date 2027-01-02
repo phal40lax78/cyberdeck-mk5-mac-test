@@ -1,5 +1,6 @@
 // The chats as a flat run of lines (K17, K18, K19, K23, K24, K27): the list a
-// search shows, and with none the chats cut off, which the queue has as rows;
+// search shows, and with none the chats cut off and the closed ones, which the
+// queue has as rows;
 // the WPF console's `Update-ChatConsoleChats` sections - Cut off, Open in VS
 // Code, Recent, each with its header, or one faint line where there is
 // nothing - made from [model::chat_list]'s items and given to the window as
@@ -75,16 +76,16 @@ pub struct Entry {
     pub unread: bool,
     /// which of `Built::items` it is, for a chat's line
     pub item: Option<usize>,
-    /// the line's buttons by their words, "" for none: Continue or Don't
-    /// continue (a cut-off chat's), Open or Watch; none deletes a chat
+    /// a cut-off chat's button by its words, "" for none: Continue or Don't
+    /// continue; none deletes a chat
     pub go: &'static str,
-    pub open: &'static str,
     /// what Continue queues, for the tooltip (K54); a header's is Continue
     /// all's, "" where the header has none
     pub tip: String,
     /// a Cut off header's Leave them tooltip, "" where there is no ask
     pub leave: String,
-    /// Don't continue's tooltip, Open's or Watch's (K54)
+    /// Don't continue's tooltip (K54), and the title's: what a click opens or
+    /// watches, "" for a chat that does not open
     pub dont_tip: String,
     pub open_tip: &'static str,
 }
@@ -104,7 +105,6 @@ impl Entry {
             unread: false,
             item: None,
             go: "",
-            open: "",
             tip: String::new(),
             leave: String::new(),
             dont_tip: String::new(),
@@ -125,11 +125,17 @@ pub struct Built {
     /// the row of each item, the snapshot's or the one made for it: what an
     /// open acts on
     pub rows: Vec<Value>,
+    /// the queue's line over the chats cut off: how many, and when their limit
+    /// is over; "" for none
+    pub cut_says: String,
 }
 
 /// What the list is made from.
 pub struct Ctx<'a> {
     pub rows: &'a [Value],
+    /// the snapshot's closed chats, of every AI and with their folders:
+    /// `recent`, then `recentMore`
+    pub closed: &'a [Value],
     /// `header.ask`, none for no ask
     pub ask: Option<&'a Value>,
     /// `overlay.cutOff` is off: the rows are not in the snapshot
@@ -139,8 +145,9 @@ pub struct Ctx<'a> {
     pub now_ms: i64,
     /// the index is not read yet: an empty list says so
     pub loading: bool,
-    /// nothing is searched for: only the Cut off chats, and no line for none
-    pub cut_only: bool,
+    /// nothing is searched for: the Cut off chats and the snapshot's closed
+    /// ones alone, and no line for none
+    pub unsearched: bool,
     /// the N the watcher runs with (state.json's `slots`), 1 when unknown
     pub slots: u32,
 }
@@ -181,12 +188,14 @@ fn row_short(row: &Value, words: &str) -> Short {
     let status = s(row, "status").to_ascii_lowercase();
     let mut text = words.to_string();
     let mark = if status == "cutoff" {
-        text = words
-            .strip_prefix("cut off - ")
-            .unwrap_or(words)
-            .to_string();
+        let t = words.strip_prefix("cut off - ").unwrap_or(words);
+        // the time alone: the mark says whether it is only back then, or goes on
+        let at = ["resets ", "continues "]
+            .iter()
+            .find_map(|p| t.strip_prefix(p));
+        text = at.unwrap_or(t).to_string();
         let queued = get(row, "auto").is_some_and(|a| is_in(&s(a, "state"), &["armed", "due"]));
-        if queued { "again" } else { "cut" }
+        if queued { "resume" } else { "cut" }
     } else {
         let job = get(row, "job").filter(|j| j.is_object());
         let (seq, state, eta) = job.map_or_else(Default::default, |j| {
@@ -265,9 +274,7 @@ fn chat_entry(i: usize, item: &Item, row: &Value, c: &Ctx) -> Entry {
     if row_openable(row) {
         let running = get(row, "job").is_some_and(|j| eq(&s(j, "state"), "running"));
         let ended = !nv::row_watch_job(row).is_empty();
-        e.open = if running || ended { "Watch" } else { "Open" };
         e.open_tip = if !nv::row_terminal_pids(row).is_empty() {
-            e.open = "Open";
             nv::TERMINAL_OPEN_TIP
         } else if running {
             tips::WATCH
@@ -329,8 +336,53 @@ fn ask_chats(ask: Option<&Value>) -> Vec<Value> {
         .collect()
 }
 
+/// The closed chats of the snapshot as items, each chat that `listed` does not
+/// have.
+fn closed_items(closed: &[Value], listed: &[&Item]) -> Vec<Item> {
+    closed
+        .iter()
+        .filter(|r| {
+            let id = s(r, "sessionId");
+            !id.is_empty() && !listed.iter().any(|i| eq(&i.id, &id))
+        })
+        .map(|r| Item {
+            key: format!("recent:{}", s(r, "sessionId")),
+            kind: "recent",
+            provider: s(r, "provider"),
+            id: s(r, "sessionId"),
+            title: s(r, "title"),
+            project: s(r, "project"),
+            cwd: Some(s(r, "cwd")),
+            path: get(r, "path").and_then(Value::as_str).map(str::to_string),
+            state: s(r, "stateText"),
+            status: "recent".into(),
+            live: None,
+            row: ItemRow::Snapshot,
+        })
+        .collect()
+}
+
+/// The queue's line over its chats cut off: `2 cut off, back 14:30` where they
+/// all come back at one time, or what the ask says once the limit is over.
+fn cut_says(rows: &[Value], ask: Option<&Value>, now_ms: i64, wall: Wall) -> String {
+    let Some(first) = rows.first() else {
+        return String::new();
+    };
+    let back = |r: &Value| clock::reset_at(clock::ms_of(get(r, "resetsAt")), now_ms, wall);
+    let at = back(first);
+    let more = if let Some(a) = ask.filter(|a| clock::truthy(Some(a))) {
+        format!(", {}", ask_words(a, now_ms, wall).0)
+    } else if !at.is_empty() && rows.iter().all(|r| back(r) == at) {
+        format!(", back {at}")
+    } else {
+        String::new()
+    };
+    format!("{} cut off{more}", rows.len())
+}
+
 /// The list: Cut off, Open in VS Code, Recent, as Update-ChatConsoleChats
-/// puts them, or Cut off alone while nothing is searched for. The search keeps the snapshot's chats by title and project
+/// puts them, or Cut off and the snapshot's closed chats while nothing is
+/// searched for. The search keeps the snapshot's chats by title and project
 /// (K17, [select_chats]) and the index's by title ([chat_list]).
 pub fn build(c: &Ctx, wall: Wall) -> Built {
     let ask_items = if c.rows_off {
@@ -367,11 +419,20 @@ pub fn build(c: &Ctx, wall: Wall) -> Built {
     };
     let cut = keep(list.cut_off);
     let open = keep(list.open);
-    let recent = list.recent;
+    // the snapshot's closed chats first: they have a folder, the index's none
+    let listed: Vec<&Item> = cut.iter().chain(&open).collect();
+    let mut recent = keep(closed_items(c.closed, &listed));
+    if !c.unsearched {
+        let old = list.recent.into_iter();
+        let old: Vec<Item> = old
+            .filter(|i| !recent.iter().any(|r| eq(&r.id, &i.id)))
+            .collect();
+        recent.extend(old);
+    }
 
     // a snapshot item's row, by the key chat_list gave it: "<kind>:<session id>"
     let mut by_key: std::collections::HashMap<String, &Value> = std::collections::HashMap::new();
-    for r in c.rows {
+    for r in c.rows.iter().chain(c.closed) {
         by_key
             .entry(format!("{}:{}", s(r, "kind"), s(r, "sessionId")))
             .or_insert(r);
@@ -423,10 +484,11 @@ pub fn build(c: &Ctx, wall: Wall) -> Built {
     };
     let says = ask_says(c.ask, auto, c.now_ms, wall);
     section(&mut b, "head:cutoff", "Cut off", &says, cut);
-    if !c.cut_only {
+    b.cut_says = cut_says(&b.rows, c.ask, c.now_ms, wall);
+    if !c.unsearched {
         section(&mut b, "head:open", "Open in VS Code", "", open);
-        section(&mut b, "head:recent", "Recent", "", recent);
     }
+    section(&mut b, "head:recent", "Recent", "", recent);
     // Continue all, and beside it Leave them while the ask is pending
     if let Some(h) = b.entries.iter_mut().find(|e| e.key == "head:cutoff") {
         let runs = if c.slots >= chatq_core::board::NO_CAP {
@@ -448,7 +510,7 @@ pub fn build(c: &Ctx, wall: Wall) -> Built {
             h.leave = leave_tip(a).to_string();
         }
     }
-    if b.items.is_empty() && !c.cut_only {
+    if b.items.is_empty() && !c.unsearched {
         b.entries.push(Entry::line(
             "empty",
             Kind::Empty,
@@ -460,20 +522,30 @@ pub fn build(c: &Ctx, wall: Wall) -> Built {
 
 impl From<&Entry> for ChatRow {
     fn from(e: &Entry) -> ChatRow {
+        // an open chat whose state has no words: how long it has stood in it
+        let clock = e.clock.trim();
+        let (figure, words) = if e.words.is_empty() && !clock.is_empty() {
+            (clock, format!("{} {clock}", e.status))
+        } else {
+            (e.short.figure(&e.words), e.words.clone())
+        };
         ChatRow {
             key: e.key.as_str().into(),
             kind: e.kind.word().into(),
             title: e.title.as_str().into(),
             project: e.project.as_str().into(),
-            words: e.words.as_str().into(),
-            tone: e.tone.into(),
+            figure: figure.into(),
+            words: words.into(),
+            // the mark's colour: the state's own where the words have none
+            tone: if e.tone == "dim" {
+                e.status.as_str()
+            } else {
+                e.tone
+            }
+            .into(),
             mark: e.short.mark.into(),
-            short: e.short.text.as_str().into(),
-            clock: e.clock.as_str().into(),
-            status: e.status.as_str().into(),
             unread: e.unread,
             go_label: e.go.into(),
-            open_label: e.open.into(),
             // the header's: Continue all has a tip, Leave them one with the ask
             head_all: e.kind == Kind::Head && !e.tip.is_empty(),
             head_leave: !e.leave.is_empty(),
@@ -551,13 +623,14 @@ mod tests {
         build(
             &Ctx {
                 rows,
+                closed: &[],
                 ask: None,
                 rows_off: false,
                 pool,
                 search,
                 now_ms: NOW,
                 loading,
-                cut_only: false,
+                unsearched: false,
                 slots: 1,
             },
             &utc,
@@ -602,6 +675,15 @@ mod tests {
         assert_eq!((chat.kind, chat.clock.as_str()), (Kind::Chat, " 0h01"));
         assert_eq!((chat.words.as_str(), chat.tone), ("waits", "dim"));
         assert!(chat.unread);
+        // the window's row: its words, or with none how long it has been so
+        assert_eq!(ChatRow::from(chat).figure.as_str(), "waits");
+        let mut quiet = chat.clone();
+        quiet.words = String::new();
+        let quiet = ChatRow::from(&quiet);
+        assert_eq!(
+            (quiet.figure.as_str(), quiet.words.as_str()),
+            ("0h01", "idle 0h01")
+        );
         let recent = &b.entries[3];
         assert_eq!((recent.kind, recent.clock.as_str()), (Kind::Recent, ""));
         assert_eq!(
@@ -636,20 +718,22 @@ mod tests {
     }
 
     /// With nothing searched for the queue has the room: the Cut off chats
-    /// stand over it, and no line at all where there is none.
+    /// stand over it and the closed ones of the snapshot under it, none of the
+    /// index's, and no line at all where there is none.
     #[test]
-    fn with_no_search_only_the_cut_off_chats_are_listed() {
-        let cut_only = |rows: &[Value]| {
+    fn with_no_search_the_cut_off_and_the_closed_chats_are_listed() {
+        let list = |rows: &[Value], closed: &[Value]| {
             build(
                 &Ctx {
                     rows,
+                    closed,
                     ask: None,
                     rows_off: false,
                     pool: &pool(2),
                     search: "",
                     now_ms: NOW,
                     loading: true,
-                    cut_only: true,
+                    unsearched: true,
                     slots: 1,
                 },
                 &utc,
@@ -661,8 +745,61 @@ mod tests {
         };
         let open = row("session", "a", "idle", "alpha", "p");
         let cut = row("cutoff", "b", "cutoff", "beta", "p");
-        assert_eq!(cut_only(&[open.clone(), cut]), ["head:cutoff", "cutoff:b"]);
-        assert!(cut_only(&[open]).is_empty());
+        let rows = [open.clone(), cut];
+        assert_eq!(list(&rows, &[]), ["head:cutoff", "cutoff:b"]);
+        assert!(list(&[open], &[]).is_empty());
+        // one that is listed already is not there twice
+        let shut = |id: &str| row("recent", id, "recent", "gamma", "p");
+        assert_eq!(
+            list(&rows, &[shut("c"), shut("B"), shut("a")]),
+            ["head:cutoff", "cutoff:b", "head:recent", "recent:c"]
+        );
+    }
+
+    /// A closed chat of the snapshot keeps its folder and its own key, which
+    /// an open needs, and the index's line of the same chat is not there too.
+    #[test]
+    fn a_closed_chat_opens_and_stands_once_in_a_search() {
+        let mut shut = row("recent", GUID, "recent", "old chat 1", "proj");
+        shut["provider"] = json!("claude");
+        shut["key"] = json!(format!("recent:{GUID}"));
+        let mut index = pool(3);
+        index[1].id = GUID.into();
+        let b = build(
+            &Ctx {
+                rows: &[],
+                closed: &[shut],
+                ask: None,
+                rows_off: false,
+                pool: &index,
+                search: "old",
+                now_ms: NOW,
+                loading: false,
+                unsearched: false,
+                slots: 1,
+            },
+            &utc,
+        );
+        let keys: Vec<&str> = b.items.iter().map(|i| i.key.as_str()).collect();
+        let key = format!("recent:{GUID}");
+        assert_eq!(keys, [key.as_str(), "recent:r0", "recent:r2"]);
+        assert_eq!(b.row_keys[0], key);
+        assert!(row_openable(&b.rows[0]));
+        assert_eq!(line(&b, &key).kind, Kind::Recent);
+        assert_eq!(line(&b, &key).open_tip, tips::OPEN);
+    }
+
+    #[test]
+    fn the_cut_off_line_says_how_many_and_when_they_are_back() {
+        let at = |ms: i64| json!({ "resetsAt": NOW + ms });
+        let says = |rows: &[Value], ask: Option<&Value>| cut_says(rows, ask, NOW, &utc);
+        assert_eq!(says(&[], None), "");
+        let two = [at(3_600_000), at(3_600_000)];
+        assert_eq!(says(&two, None), "2 cut off, back 09:00");
+        assert_eq!(says(&[at(3_600_000), at(7_200_000)], None), "2 cut off");
+        assert_eq!(says(&[at(-1)], None), "1 cut off");
+        let ask = json!({ "count": 1, "resetsAt": null, "restart": 0, "keys": ["a"] });
+        assert_eq!(says(&[at(-1)], Some(&ask)), "1 cut off, limit over");
     }
 
     /// Continue all's tip says how they go: one after another at one slot,
@@ -674,13 +811,14 @@ mod tests {
             build(
                 &Ctx {
                     rows: &rows,
+                    closed: &[],
                     ask: None,
                     rows_off: false,
                     pool: &[],
                     search: "",
                     now_ms: NOW,
                     loading: false,
-                    cut_only: false,
+                    unsearched: false,
                     slots,
                 },
                 &utc,
@@ -713,13 +851,14 @@ mod tests {
         let got = build(
             &Ctx {
                 rows: &rows,
+                closed: &[],
                 ask: Some(&ask),
                 rows_off: false,
                 pool: &[],
                 search: "",
                 now_ms: NOW,
                 loading: false,
-                cut_only: false,
+                unsearched: false,
                 slots: 1,
             },
             &utc,
@@ -771,12 +910,12 @@ mod tests {
         let mut cut = claude("cutoff", "a", "cutoff");
         assert_eq!(
             of(cut.clone(), "cut off - resets 14:30"),
-            said("cut", "resets 14:30")
+            said("cut", "14:30")
         );
         cut["auto"] = json!({ "state": "armed" });
         assert_eq!(
             of(cut, "cut off - continues 14:30"),
-            said("again", "continues 14:30")
+            said("resume", "14:30")
         );
         let mut r = claude("open", "a", "idle");
         r["job"] = json!({ "seq": 3, "state": "queued", "eta": "14:05" });
@@ -826,13 +965,14 @@ mod tests {
         let with = build(
             &Ctx {
                 rows: &rows,
+                closed: &[],
                 ask: Some(&ask),
                 rows_off: false,
                 pool: &[],
                 search: "",
                 now_ms: NOW,
                 loading: false,
-                cut_only: false,
+                unsearched: false,
                 slots: 1,
             },
             &utc,
@@ -858,11 +998,11 @@ mod tests {
         w["key"] = json!("s:w");
         w["job"] = json!({ "state": "running" });
         let b = built(&[a, w], &[], "", false);
-        assert_eq!(b.entries[1].open, "Open");
-        assert_eq!(b.entries[2].open, "Watch");
+        assert_eq!(b.entries[1].open_tip, tips::OPEN);
+        assert_eq!(b.entries[2].open_tip, tips::WATCH);
         // the test's plain rows are no GUID: nothing to open
         let plain = built(&[row("session", "x", "idle", "t", "p")], &[], "", false);
-        assert_eq!(plain.entries[1].open, "");
+        assert_eq!(plain.entries[1].open_tip, "");
     }
 
     #[test]
@@ -878,9 +1018,9 @@ mod tests {
         there["key"] = json!(format!("s:{other}"));
         let b = built(&[here, there], &[], "", false);
         let here = line(&b, &format!("session:{GUID}"));
-        assert_eq!((here.open, here.open_tip), ("Open", nv::TERMINAL_OPEN_TIP));
+        assert_eq!(here.open_tip, nv::TERMINAL_OPEN_TIP);
         let there = line(&b, &format!("session:{other}"));
-        assert_eq!((there.open, there.open_tip), ("Open", nv::CODEX_OPEN_TIP));
+        assert_eq!(there.open_tip, nv::CODEX_OPEN_TIP);
     }
 
     /// K54: a line's buttons carry their tips into the window's row - the
@@ -924,13 +1064,14 @@ mod tests {
         let got = build(
             &Ctx {
                 rows: &[row("session", "open1", "busy", "an open one", "Mk5")],
+                closed: &[],
                 ask: Some(&ask),
                 rows_off: true,
                 pool: &[],
                 search: "",
                 now_ms: NOW,
                 loading: false,
-                cut_only: false,
+                unsearched: false,
                 slots: 1,
             },
             &utc,
@@ -954,7 +1095,11 @@ mod tests {
             "past the five titles"
         );
         assert_eq!(line(&got, "cutoff:aaa-1").go, "Continue");
-        assert_eq!(line(&got, "cutoff:aaa-1").open, "", "no folder, no Open");
+        assert_eq!(
+            line(&got, "cutoff:aaa-1").open_tip,
+            "",
+            "no folder, no open"
+        );
         assert!(line(&got, "cutoff:aaa-1").words.contains("cut off"));
         let head = line(&got, "head:cutoff");
         assert!(!head.leave.is_empty(), "Leave them");
@@ -970,12 +1115,13 @@ mod tests {
             &Ctx {
                 rows_off: false,
                 rows: &[],
+                closed: &[],
                 ask: Some(&ask),
                 pool: &[],
                 search: "",
                 now_ms: NOW,
                 loading: false,
-                cut_only: false,
+                unsearched: false,
                 slots: 1,
             },
             &utc,

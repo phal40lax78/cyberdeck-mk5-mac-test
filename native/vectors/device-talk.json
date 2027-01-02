@@ -1,5 +1,5 @@
 {
-  "about": "The desk device's lines and question menu (docs/desk-device-spec.md 6.4, 9.5, 9.6), bodies both sides share: the PC's say, say-end, sound, sound-end, talk and talk-end with what a reader of each should get, and the device's said, speak and talk. pcm is samples, 16 bits, little-endian in the body. Each body is JSON text. In talkOut, a key left out of the case is left out of the body.",
+  "about": "The desk device's lines and question menu (docs/desk-device-spec.md 6.4, 9.5, 9.6), bodies both sides share: the PC's say, say-end, sound, sound-end, heard, talk and talk-end with what a reader of each should get, and the device's said, speak, mic, mic-end and talk. pcm is samples, 16 bits, little-endian in the body. Each body is JSON text. In talkOut, a key left out of the case is left out of the body; a talk's say and a speak's text are the same.",
   "say": [
     {
       "body": "{\"t\":\"say\",\"id\":7,\"mood\":\"pleased\",\"name\":\"OVERLAY\",\"pri\":\"P2\",\"holdMs\":5000,\"endMs\":9340,\"boxes\":[\"web-app is done.\",\"Nice.\"]}",
@@ -37,6 +37,10 @@
     {
       "body": "{\"t\":\"talk\",\"n\":6,\"mood\":\"smug\",\"name\":\"SKIPPY\",\"text\":\"Let me tell you about your usage.\",\"rows\":[],\"lit\":-1}",
       "want": {"n": 6, "mood": "smug", "name": "SKIPPY", "text": "Let me tell you about your usage.", "rows": [], "lit": -1}
+    },
+    {
+      "body": "{\"t\":\"talk\",\"n\":7,\"mood\":\"smug\",\"name\":\"SKIPPY\",\"text\":\"It is fine.\",\"rows\":[],\"lit\":-1,\"say\":12}",
+      "want": {"n": 7, "mood": "smug", "name": "SKIPPY", "text": "It is fine.", "rows": [], "lit": -1, "say": 12}
     }
   ],
   "talkEnd": [
@@ -47,7 +51,9 @@
     {"id": 8, "how": "dismissed", "body": "{\"t\":\"said\",\"id\":8,\"how\":\"dismissed\"}"}
   ],
   "speak": [
-    {"id": 7, "body": "{\"t\":\"speak\",\"id\":7}"}
+    {"id": 7, "body": "{\"t\":\"speak\",\"id\":7}"},
+    {"id": 0, "body": "{\"t\":\"speak\",\"id\":0}"},
+    {"id": -2, "text": "All \"quiet\".", "body": "{\"t\":\"speak\",\"id\":-2,\"text\":\"All \\\"quiet\\\".\"}"}
   ],
   "sound": [
     {"id": 7, "pcm": [0, 1, -1, 32767, -32768], "body": "{\"t\":\"sound\",\"id\":7,\"pcm\":\"AAABAP___38AgA\"}"},
@@ -56,10 +62,27 @@
   "soundEnd": [
     {"id": 7, "body": "{\"t\":\"sound-end\",\"id\":7}"}
   ],
+  "mic": [
+    {"id": 3, "pcm": [0, 1, -1, 32767, -32768], "body": "{\"t\":\"mic\",\"id\":3,\"pcm\":\"AAABAP___38AgA\"}"}
+  ],
+  "micEnd": [
+    {"id": 3, "drop": false, "body": "{\"t\":\"mic-end\",\"id\":3}"},
+    {"id": 4, "drop": true, "body": "{\"t\":\"mic-end\",\"id\":4,\"drop\":true}"}
+  ],
+  "heard": [
+    {"id": 3, "text": "What needs \"me\"?", "end": false, "body": "{\"t\":\"heard\",\"id\":3,\"text\":\"What needs \\\"me\\\"?\",\"end\":false}"},
+    {"id": 3, "text": "", "end": true, "body": "{\"t\":\"heard\",\"id\":3,\"text\":\"\",\"end\":true}"},
+    {"id": 5, "text": "", "end": true, "why": "This PC could not make words of it.", "body": "{\"t\":\"heard\",\"id\":5,\"text\":\"\",\"end\":true,\"why\":\"This PC could not make words of it.\"}"}
+  ],
   "talkOut": [
     {"do": "open", "body": "{\"t\":\"talk\",\"do\":\"open\"}"},
     {"do": "pick", "n": 3, "row": 0, "body": "{\"t\":\"talk\",\"do\":\"pick\",\"n\":3,\"row\":0}"},
     {"do": "next", "n": 4, "body": "{\"t\":\"talk\",\"do\":\"next\",\"n\":4}"},
-    {"do": "close", "body": "{\"t\":\"talk\",\"do\":\"close\"}"}
+    {"do": "close", "body": "{\"t\":\"talk\",\"do\":\"close\"}"},
+    {"do": "poke", "n": 5, "body": "{\"t\":\"talk\",\"do\":\"poke\",\"n\":5}"},
+    {"do": "swipe", "n": 1, "body": "{\"t\":\"talk\",\"do\":\"swipe\",\"n\":1}"},
+    {"do": "reboot", "n": 1, "body": "{\"t\":\"talk\",\"do\":\"reboot\",\"n\":1}"},
+    {"do": "off", "n": 1, "body": "{\"t\":\"talk\",\"do\":\"off\",\"n\":1}"},
+    {"do": "up", "body": "{\"t\":\"talk\",\"do\":\"up\"}"}
   ]
 }

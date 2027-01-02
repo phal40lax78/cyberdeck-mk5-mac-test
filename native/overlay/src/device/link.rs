@@ -47,9 +47,11 @@ use chrono::Utc;
 
 use super::act::Rate;
 use super::addr::{self, DialFail, Lookup, OtherAddr, Pace, Resolver};
-use super::config::{Carrier, DeviceCfg};
+use super::config::{Carrier, DeviceCfg, Speaks};
 use super::conn::Conn;
 use super::frame::{End, STALL};
+use super::hearer::Hearer;
+use super::pcsound::{Output, Pc};
 use super::relay::{self, Why};
 use super::snap::Fresh;
 use super::speaker::{self, Speaker};
@@ -57,7 +59,7 @@ use super::state::{LinkState, State};
 use super::talk::Lines;
 use super::tcp::Keys;
 use super::update::Ui;
-use super::{Stop, ble, config, req, session, tcp, transfer, update};
+use super::{Stop, ble, config, pack, req, session, tcp, transfer, update};
 use crate::look::Look;
 use crate::{mood, skin};
 
@@ -177,6 +179,10 @@ pub struct Opts {
     pub open: fn(ChipIn) -> Receiver<Step>,
     /// starts the speech program; None where there is none
     pub speech: Option<speaker::Start>,
+    /// this PC's sound
+    pub pc: Pc,
+    /// starts it to make words of a recording
+    pub hearing: Option<speaker::Start>,
 }
 
 /// What lives across sessions: the last good overlay.json (so a session that
@@ -191,6 +197,8 @@ pub struct Ctx<'a> {
     /// request changes
     pub carrier: Carrier,
     pub setting: String,
+    /// the background pack chosen, and its files as they were
+    pub background: (String, pack::Stamps),
     pub rest: u32,
     pub addr: Vec<OtherAddr>,
     pub logins: HashMap<String, String>,
@@ -212,6 +220,13 @@ pub struct Ctx<'a> {
     pub speaker: Speaker,
     /// the lines can be said aloud, as `cfg` says it
     pub speech: bool,
+    /// where, as set
+    pub speaks: Speaks,
+    /// and as it is now: on this PC, as `cfg` says it
+    pub on_pc: bool,
+    pub hearer: Hearer,
+    /// a recording can be made words of, as `cfg` says it
+    pub hear: bool,
     /// the overlay's Demo mode, laid over what is read
     pub demo: super::demo::Demo,
     /// the last `ev`'s id
@@ -289,6 +304,8 @@ impl Ctx<'_> {
             "skins": skins,
             "look": self.look.map(look_body),
             "speech": self.speech,
+            "pc": self.on_pc,
+            "hear": self.hear,
         })
         .to_string()
     }
@@ -352,11 +369,30 @@ impl Ctx<'_> {
         }
     }
 
-    /// Whether the worn skin's lines can be said aloud looked at again: true when
-    /// that changed. Not over Bluetooth, which does not carry sound this fast.
+    /// Whether the worn skin's lines can be said aloud, and where, looked at
+    /// again: true when that changed. Bluetooth does not carry sound this fast,
+    /// so over it they are said on this PC or not at all.
     pub fn respeak(&mut self) -> bool {
-        let can = !self.on_ble && self.speaker.can(self.lines.speech());
-        std::mem::replace(&mut self.speech, can) != can
+        let can = self.speaker.can(self.lines.speech());
+        let on_pc = can
+            && match self.speaks {
+                Speaks::Device => false,
+                Speaks::Pc => (self.opts.pc.output)() != Output::None,
+                Speaks::Auto => (self.opts.pc.output)() == Output::Worn,
+            };
+        let can = can && (on_pc || !self.on_ble);
+        if on_pc != self.on_pc {
+            self.speaker.route(on_pc.then(|| (self.opts.pc.player)()));
+        }
+        let was = (self.speech, self.on_pc);
+        (self.speech, self.on_pc) = (can, on_pc);
+        was != (can, on_pc)
+    }
+
+    /// The same for the user's voice made words of.
+    pub fn rehear(&mut self) -> bool {
+        let can = !self.on_ble && self.hearer.can();
+        std::mem::replace(&mut self.hear, can) != can
     }
 
     /// The packs to choose from looked at again: true when the list changed.
@@ -404,14 +440,22 @@ impl Ctx<'_> {
             return false;
         }
         let rested = new.rest != self.rest;
+        // one picked, or the chosen one's files put anew: every pack it
+        // makes is another one
+        let stamps = pack::stamps(&self.opts.paths.data(), &new.background);
+        let background = (new.background, stamps);
+        let backed = background != self.background;
+        self.background = background;
         self.lines.set_chatter(new.chatter);
         (self.carrier, self.setting, self.rest) = (new.carrier, new.skin, new.rest);
+        // the next look at it (respeak) tells the device
+        self.speaks = new.speaks;
         (self.addr, self.logins) = (new.addr, new.logins);
         // what kept a computer from being tried may be what was changed
         self.left.clear();
         self.state.set_tried(Vec::new());
         let worn = self.rewear();
-        self.rechoose() || worn || rested
+        self.rechoose() || worn || rested || backed
     }
 
     /// A `forget` request taken: what became of it is written before the
@@ -498,6 +542,10 @@ pub fn run(opts: Opts, stop: &Stop) -> State {
         rate: Rate::default(),
         carrier: opts.cfg.carrier,
         setting: opts.cfg.skin.clone(),
+        background: (
+            opts.cfg.background.clone(),
+            pack::stamps(&opts.paths.data(), &opts.cfg.background),
+        ),
         rest: opts.cfg.rest,
         addr: opts.cfg.addr.clone(),
         logins: opts.cfg.logins.clone(),
@@ -511,6 +559,10 @@ pub fn run(opts: Opts, stop: &Stop) -> State {
         lines,
         speaker: Speaker::new(opts.speech, opts.paths.data().join("speech")),
         speech: false,
+        speaks: opts.cfg.speaks,
+        on_pc: false,
+        hearer: Hearer::new(opts.hearing, opts.paths.data().join("speech")),
+        hear: false,
         demo: super::demo::Demo::default(),
         evs: 0,
         opening: Arc::default(),

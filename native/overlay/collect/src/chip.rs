@@ -1006,7 +1006,7 @@ pub fn show_watch(i: &ChipIn, s: &ChipSeams, wrote: &AtomicBool, tell: &dyn Fn(S
     r.end(o, "ended", None, &[], tell);
 }
 
-/// A new, empty chat tab in the window on `i.cwd` (extension.js
+/// A new, empty chat of `i.provider`'s in the window on `i.cwd` (extension.js
 /// `checkNewChat`); PowerShell has no twin of it. `i.sid` is empty and
 /// `i.title` unused. `wrote` is set just before the request is written, as in
 /// [show]. `code -n` runs whether or not a window is on the folder, since it
@@ -1032,7 +1032,10 @@ pub fn show_new(i: &ChipIn, s: &ChipSeams, wrote: &AtomicBool, tell: &dyn Fn(Ste
     let id = write_new(
         &i.data.join("open-request"),
         &i.data.join("signal.lock"),
-        &NewChat { cwd: &i.cwd },
+        &NewChat {
+            cli: Cli::of(&i.provider),
+            cwd: &i.cwd,
+        },
         (s.now)(),
         zone,
         fl,
@@ -1067,6 +1070,56 @@ pub fn show_new(i: &ChipIn, s: &ChipSeams, wrote: &AtomicBool, tell: &dyn Fn(Ste
     };
     r.lap("answer");
     r.end_new(o, &id, tell);
+}
+
+/// A new chat of `i.provider`'s in a console of its own, in `i.cwd`: its
+/// program with no chat named. Nothing is written and no window is asked;
+/// `wrote` is set all the same, as a console may be up when a panic comes.
+pub fn show_new_console(i: &ChipIn, s: &ChipSeams, wrote: &AtomicBool, tell: &dyn Fn(Step)) {
+    if i.cwd.is_empty() || !Path::new(&i.cwd).is_dir() {
+        tell(Step::Done(Outcome::Bad.code()));
+        return;
+    }
+    let mut r = Run {
+        i,
+        s,
+        total: Mono::now(),
+        lapped: Mono::now(),
+        laps: Vec::new(),
+    };
+    let cli = Cli::of(&i.provider);
+    let name = cli.name();
+    wrote.store(true, Ordering::SeqCst);
+    let started = s.console.as_ref().map(|console| {
+        console(&Launch {
+            cli,
+            sid: "",
+            cwd: &i.cwd,
+            title: "",
+            config_dir: &i.config_dir,
+        })
+    });
+    r.lap("console");
+    let (o, said) = match started {
+        Some(Started::Pid(p, from)) => (
+            Outcome::Console,
+            format!("{name} in a console, pid {p} (from {from})"),
+        ),
+        Some(Started::Failed(e)) => (
+            Outcome::ConsoleFailed,
+            format!("{name} not started in a console ({e})"),
+        ),
+        Some(Started::NoClaude) => (
+            Outcome::ConsoleFailed,
+            format!("no {name} program found to start in a console"),
+        ),
+        None => (
+            Outcome::ConsoleFailed,
+            "no console to open it in here".to_string(),
+        ),
+    };
+    note(i, s, &said);
+    r.end_new(o, name, tell);
 }
 
 #[cfg(test)]
@@ -2047,10 +2100,16 @@ mod tests {
 
     /// [run] for [show_new].
     fn run_new(i: &ChipIn, s: &ChipSeams) -> (Vec<Step>, bool) {
+        run_by(show_new, i, s)
+    }
+
+    type Work = fn(&ChipIn, &ChipSeams, &AtomicBool, &dyn Fn(Step));
+
+    fn run_by(work: Work, i: &ChipIn, s: &ChipSeams) -> (Vec<Step>, bool) {
         let wrote = AtomicBool::new(false);
         let steps = Mutex::new(Vec::new());
         let tell = |st: Step| steps.lock().unwrap().push(st);
-        if catch_unwind(AssertUnwindSafe(|| show_new(i, s, &wrote, &tell))).is_err() {
+        if catch_unwind(AssertUnwindSafe(|| work(i, s, &wrote, &tell))).is_err() {
             tell(if wrote.load(Ordering::SeqCst) {
                 Step::Done(1)
             } else {
@@ -2117,6 +2176,69 @@ mod tests {
         assert_eq!(v["cwd"].as_str(), Some(i.cwd.as_str()));
         assert!(v.get("sessionId").is_none(), "{t}");
         assert!(log_of(&i).contains("-> ok in "));
+    }
+
+    /// Another AI's is a kind of its own, which an older extension leaves,
+    /// and names its provider; Claude's is as it was.
+    #[test]
+    fn another_ais_new_chat_names_its_provider_under_a_kind_of_its_own() {
+        for (ai, kind) in [
+            ("", "newchat"),
+            ("claude", "newchat"),
+            ("codex", "newother"),
+            ("antigravity", "newother"),
+            ("copilotcli", "newother"),
+        ] {
+            let mut i = rig(&format!("chip-new-ai-{ai}"));
+            i.provider = ai.into();
+            run_new(&i, &waiting(0, 0));
+            let t = std::fs::read_to_string(i.data.join("open-request")).unwrap();
+            let v: Value = serde_json::from_str(&t).unwrap();
+            assert_eq!(v["kind"], kind, "{ai}");
+            let named = (kind == "newother").then_some(ai);
+            assert_eq!(v.get("provider").and_then(Value::as_str), named, "{ai}");
+        }
+    }
+
+    /// A new chat in a terminal: one console of the AI's own program with no
+    /// id, no request written and no window asked.
+    #[test]
+    fn a_new_chat_in_a_terminal_is_its_program_with_no_id() {
+        for ai in ["claude", "codex", "antigravity", "copilotcli"] {
+            let mut i = rig(&format!("chip-new-console-{ai}"));
+            i.provider = ai.into();
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let to = seen.clone();
+            let mut s = seams(|_| panic!("code"));
+            s.console = Some(Arc::new(move |l: &Launch<'_>| {
+                let args = (l.cli, l.sid.to_string(), l.cwd.to_string());
+                to.lock().unwrap().push(args);
+                Started::Pid(77, "PATH")
+            }));
+            let (steps, _) = run_by(show_new_console, &i, &s);
+            assert_eq!(steps, [Step::Done(29)], "{ai}");
+            let want = (Cli::of(ai), String::new(), i.cwd.clone());
+            assert_eq!(*seen.lock().unwrap(), [want]);
+            assert!(!i.data.join("open-request").exists());
+            let log = log_of(&i);
+            assert!(log.contains(&format!("{ai} in a console, pid 77")), "{log}");
+            assert!(log.contains("-> console in "), "{log}");
+            assert!(!log.contains(&i.cwd), "{log}");
+        }
+    }
+
+    #[test]
+    fn a_new_chats_console_that_does_not_start_is_31_and_a_folder_gone_50() {
+        let mut i = rig("chip-new-console-failed");
+        for st in [Started::NoClaude, Started::Failed("error 2".into())] {
+            let mut s = seams(|_| panic!("code"));
+            s.console = Some(Arc::new(move |_: &Launch<'_>| st.clone()));
+            assert_eq!(run_by(show_new_console, &i, &s).0, [Step::Done(31)]);
+        }
+        let none = seams(|_| panic!("code"));
+        assert_eq!(run_by(show_new_console, &i, &none).0, [Step::Done(31)]);
+        i.cwd = i.data.join("not-there").to_string_lossy().into_owned();
+        assert_eq!(run_by(show_new_console, &i, &none).0, [Step::Done(50)]);
     }
 
     #[test]

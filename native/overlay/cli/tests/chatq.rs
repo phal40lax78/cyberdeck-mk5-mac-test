@@ -640,8 +640,16 @@ fn a_new_chats_job_holds_what_was_given_and_says_how_to_reach_it() {
         ),
         (json!({"New": dir, "Continue": true}), "nothing to continue"),
         (
-            json!({"New": dir, "Prompt": "x", "Provider": ["codex"]}),
-            "a Claude chat",
+            json!({"New": dir, "Prompt": "x", "Provider": ["codex"], "Mode": "plan"}),
+            "a Codex chat runs in a sandbox, not a mode",
+        ),
+        (
+            json!({"New": dir, "Prompt": "x", "Sandbox": "read-only"}),
+            "give -Provider codex for a new one",
+        ),
+        (
+            json!({"New": dir, "Prompt": "x", "Provider": ["codex", "claude"]}),
+            "a new chat is one provider's",
         ),
         (json!({"New": dir, "Prompt": " "}), "empty prompt"),
         (
@@ -684,7 +692,7 @@ fn a_new_chat_with_no_prompt_is_written_in_the_editor() {
 }
 
 #[test]
-fn a_new_antigravity_or_copilot_chat() {
+fn a_new_codex_antigravity_or_copilot_chat() {
     let t = Root::new("agy");
     let dir = t.text("proj");
     let said = t.ok(
@@ -750,6 +758,24 @@ fn a_new_antigravity_or_copilot_chat() {
         spare,
         "-WhenSpare is for a Claude chat - Antigravity has its own limit; nothing queued",
     );
+
+    let said = t.ok(
+        json!({"New": dir, "Target": ["Codex new"], "Prompt": "x", "Provider": ["codex"],
+        "Sandbox": "read-only"}),
+    );
+    assert!(said.contains("codex resume <id>"), "{said}");
+    let job = t.titled("Codex new");
+    assert_eq!(
+        (&job["kind"], &job["provider"], &job["cwd"], &job["mode"]),
+        (
+            &json!("new"),
+            &json!("codex"),
+            &json!(dir),
+            &json!("read-only")
+        )
+    );
+    assert_eq!(job["sessionId"].as_str().unwrap_or(""), "", "{job}");
+    assert_eq!(job["path"].as_str().unwrap_or(""), "", "{job}");
 
     t.ok(json!({"New": dir, "Target": ["Copilot new"], "Prompt": "x", "Provider": ["copilotcli"]}));
     let job = t.titled("Copilot new");

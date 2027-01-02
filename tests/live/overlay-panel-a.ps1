@@ -3,7 +3,7 @@ Stands in for the by-hand panel steps of TESTING.md S23 items 2, 3, 5 and 16
 (the bar, the drag, collapse, rested-on buttons), S58.3 and S58.4 (the five
 windows in lockstep; a click on the body taken by the panel), S30 item 11 (the
 open chip on a chat a terminal claude holds) and S33 items 7, 8, 18, 22, 35
-and 39 (edge resize, the Rows step, the chip delay, maxRows against Recent,
+and 39 (edge resize, the Rows step, the chip delay, maxRows and recent kept,
 the delete chip, the open-tabs rows). No eyes, mouse or keyboard: the panel
 (chatq-overlay.exe) runs cloaked on a sandbox and is driven by its own
 CHATQ_PANEL_DRIVE seam; what it did is read back from overlay-ui.json (drawn),
@@ -30,7 +30,7 @@ panel-collapse      S23.5           fold, expand, collapsed kept over a restart
 panel-drag-lockstep S58.3           every window of the overlay moves together
 panel-click-through S58.4           the body takes clicks (styles, hit test)
 open-chip           S30.11          the chip on a terminal-held chat opens nothing
-panel-edge-resize   S33.7/8/22      edges, Rows, maxRows against Recent
+panel-edge-resize   S33.7/8/22      edges, Rows, maxRows and recent kept
 chip-delay          S33.18          the chip's rest and cyberdeck -ChipDelay
 delete-chip         S33.35          swipe, bin, IN USE refusal, the file gone
 open-tabs-rows      S33.39          open-tabs/<pid>.json fixtures to rows
@@ -570,6 +570,16 @@ function Get-PaRow {
     $null
 }
 
+# a closed chat's card, as the Queue view's pencil brings it: its row in console-write.json, then the drive's `write`.
+# The panel lists no closed chat, so there is no row to rest on.
+function Show-PaCard {
+    param($Rig, $Ov, [string]$SessionId)
+    $row = (Get-PaRow $Rig $SessionId).Row
+    [IO.File]::WriteAllText((Join-Path $Rig.Data 'console-write.json'), (ConvertTo-Json $row -Depth 12 -Compress))
+    $null = Send-LiveDrive $Ov 'write' -SettleMs 300
+    Wait-PaFor $Ov { (Get-LiveUi $Ov).drawn.chip -eq [string]$row.key } 8000 -NoSnap
+}
+
 # the row swiped open and its red block clicked (the delete)
 function Send-PaDelete {
     param($Ov, [string]$Key)
@@ -613,34 +623,28 @@ $sc['open-chip.1'] = @{ What = 'S30.11: the open chip on a chat a terminal claud
         Hand $id 'S30.11 by hand: with a real VS Code window the tray balloon is seen and no tab opens; the extension side is covered by extension-check.js (in a terminal cases)'
         Remove-PaRig $rig } }
 
-# S33.7, S33.22: the edges, Recent and maxRows
-$sc['panel-edge-resize.1'] = @{ What = 'S33.7/22: with no chat open the south edge drags only Recent, saved to config.json; up takes lines back'; Run = {
+# S33.7, S33.22: the edges and maxRows; closed chats are the Queue view's
+$sc['panel-edge-resize.1'] = @{ What = 'S33.7/22: with no chat open the panel draws no closed chat and a drag of the south edge changes neither recent nor maxRows'; Run = {
         $id = 'panel-edge-resize.1'
         $rig = New-PaRig 'edge-recent' @{ recent = 2; maxRows = 8 }
         foreach ($i in 1..8) { $null = New-PaChat $rig "recent chat $i" "proj$i" (20 + $i) }
         $ov = Start-PaHost $rig @{ disguise = $true }
-        $null = Wait-PaFor $ov { @((Get-PaSnap $rig).recent).Count -ge 2 -and (Get-LiveUi $ov).drawn.recent -ge 2 } 25000 -NoSnap
+        $listed = Wait-PaFor $ov { @((Get-PaSnap $rig).recent).Count -ge 2 } 25000 -NoSnap
+        $null = Wait-LiveMs $ov 1500
         $u = Get-LiveUi $ov
-        $r0 = [int]$u.drawn.recent
-        Check $id ($r0 -eq 2 -and [int]$u.drawn.rows -eq 0) "start: $($u.drawn.rows) open rows, $r0 Recent lines (config recent 2), maxRows $($u.drawn.maxRows)"
-        $null = Send-LiveDrive $ov 'edge s 130' -SettleMs 300
-        $ok = Wait-PaFor $ov { [int](Get-PaConfig $rig).overlay.recent -gt 2 } 8000 -NoSnap
-        $c = (Get-PaConfig $rig).overlay
-        Check $id $ok "edge s 130: config.json recent $($c.recent) (was 2)"
-        Check $id ($null -eq $c.maxRows -or [int]$c.maxRows -eq 8) "no chat open: maxRows untouched ($($c.maxRows))"
-        $more = $null
-        $ok = Wait-PaFor $ov { $x = Get-LiveUi $ov; [int]$x.drawn.recent -gt 2 } 8000 -NoSnap
-        $u = Get-LiveUi $ov
-        Check $id $ok "the panel shows $($u.drawn.recent) Recent lines now"
-        $was = [int]$c.recent
-        $null = Send-LiveDrive $ov 'edge s -500' -SettleMs 300
-        $ok = Wait-PaFor $ov { [int](Get-PaConfig $rig).overlay.recent -lt $was } 8000 -NoSnap
-        $c = (Get-PaConfig $rig).overlay
-        Check $id $ok "edge s -500: config.json recent $($c.recent) (was $was), maxRows $($c.maxRows)"
+        Check $id ($listed -and [int]$u.drawn.recent -eq 0 -and [int]$u.drawn.rows -eq 0) "start: the snapshot has $(@((Get-PaSnap $rig).recent).Count) closed chats (config recent 2), the panel draws $($u.drawn.recent) of them and $($u.drawn.rows) open rows"
+        foreach ($by in 130, -500) {
+            $null = Send-LiveDrive $ov "edge s $by" -SettleMs 300
+            # a change would be in config.json within a second or two
+            $null = Wait-LiveMs $ov 4000
+            $c = (Get-PaConfig $rig).overlay
+            Check $id ([int]$c.recent -eq 2 -and ($null -eq $c.maxRows -or [int]$c.maxRows -eq 8)) "edge s $($by): config.json recent $($c.recent), maxRows $($c.maxRows), as they were"
+            Check $id ([int](Get-LiveUi $ov).drawn.recent -eq 0) "edge s $($by): still no closed chat drawn"
+        }
         Hand $id 'S33.7 by hand: the arrow cursor and the blue line on a rested-on top or bottom edge (cursor glyphs are not drivable; the blue line is the goldens edges-hint-n.png and edges-hint-s-light.png of native/overlay scene tests), sides and corners doing nothing, and 150% on a real monitor'
         Remove-PaRig $rig } }
 
-$sc['panel-edge-resize.2'] = @{ What = 'S33.22: with chats open the south edge down never lowers maxRows; the Recent count takes the new lines'; Run = {
+$sc['panel-edge-resize.2'] = @{ What = 'S33.22: with chats open the south edge down never lowers maxRows and leaves recent'; Run = {
         $id = 'panel-edge-resize.2'
         $rig = New-PaRig 'edge-rows' @{ recent = 1; maxRows = 8 }
         $chats = @(foreach ($i in 1..3) { New-PaChat $rig "open chat $i" "open$i" (5 + $i) })
@@ -650,11 +654,11 @@ $sc['panel-edge-resize.2'] = @{ What = 'S33.22: with chats open the south edge d
         $ov = Start-PaHost $rig @{ disguise = $true }
         $null = Wait-PaFor $ov { [int](Get-LiveUi $ov).drawn.rows -ge 3 } 30000 -NoSnap
         $u = Get-LiveUi $ov
-        Check $id ([int]$u.drawn.rows -eq 3) "start: $($u.drawn.rows) open rows from the tabs file, $($u.drawn.recent) Recent, maxRows $($u.drawn.maxRows)"
+        Check $id ([int]$u.drawn.rows -eq 3) "start: $($u.drawn.rows) open rows from the tabs file, maxRows $($u.drawn.maxRows)"
         $null = Send-LiveDrive $ov 'edge s 160' -SettleMs 300
-        $ok = Wait-PaFor $ov { [int](Get-PaConfig $rig).overlay.recent -gt 1 -or [int](Get-PaConfig $rig).overlay.maxRows -ne 8 } 8000 -NoSnap
+        $null = Wait-LiveMs $ov 4000
         $c = (Get-PaConfig $rig).overlay
-        Check $id ($ok -and ($null -eq $c.maxRows -or [int]$c.maxRows -ge 8)) "edge s 160: config.json recent $($c.recent), maxRows $($c.maxRows) - never lowered below 8"
+        Check $id ([int]$c.recent -eq 1 -and ($null -eq $c.maxRows -or [int]$c.maxRows -ge 8)) "edge s 160: config.json recent $($c.recent), as it was, maxRows $($c.maxRows) - never lowered below 8"
         $mr = if ($null -ne $c.maxRows) { [int]$c.maxRows } else { 8 }
         Hand $id 'S33.22 by hand: the Settings window showing the kept Rows afterwards (drawn.maxRows is read below)'
         $u = Get-LiveUi $ov
@@ -761,7 +765,7 @@ $sc['chip-delay.2'] = @{ What = 'S33.18: cyberdeck -ChipDelay 1500 reaches confi
         Remove-PaRig $rig } }
 
 # S33.35: a chat deleted from the panel
-$sc['delete-chip.1'] = @{ What = 'S33.35: swiping a Recent row and its red block deletes the chat (file, tray words, log); a chat in use is refused with IN USE'; Run = {
+$sc['delete-chip.1'] = @{ What = 'S33.35: a closed chat''s card has a bin, which asks, then deletes the chat (file, tray words, log); a swiped chat in use is refused with IN USE'; Run = {
         $id = 'delete-chip.1'
         $rig = New-PaRig 'delete' @{ recent = 5 }
         $gone = New-PaChat $rig 'delete me' 'delme' 45
@@ -779,11 +783,14 @@ $sc['delete-chip.1'] = @{ What = 'S33.35: swiping a Recent row and its red block
         $u = Get-LiveUi $ov
         Check $id ($ok -and (Test-Path -LiteralPath $busy.Path)) "a working chat: the panel says '$($u.drawn.said)' and the transcript stays"
         $null = Send-LiveDrive $ov 'key key:esc' -SettleMs 100
-        # the idle one goes
-        $gkey = [string]$rg.Row.key
-        Send-PaDelete $ov $gkey
+        # the closed one goes, by its card's bin: the first click asks, a click while it asks deletes
+        $up = Show-PaCard $rig $ov $gone.Id
+        Check $id $up "the closed chat's card comes up, as the Queue view's pencil brings it (drawn.chip $((Get-LiveUi $ov).drawn.chip))"
+        $null = Send-LiveDrive $ov 'click away:delete' -SettleMs 1000
+        Check $id (Test-Path -LiteralPath $gone.Path) 'one click on its bin only asks: the transcript stays'
+        $null = Send-LiveDrive $ov 'click away:delete' -SettleMs 300
         $ok = Wait-PaFor $ov { -not (Test-Path -LiteralPath $gone.Path) } 20000 -NoSnap
-        Check $id $ok "swipe and the red block: the transcript is gone ($($gone.Path | Split-Path -Leaf))"
+        Check $id $ok "a second click while it asks: the transcript is gone ($($gone.Path | Split-Path -Leaf))"
         $ok = Wait-PaFor $ov { @((Get-PaSnap $rig).events | Where-Object { [string]$_.text -match 'Deleted' }).Count -gt 0 } 15000 -NoSnap
         $ev = @((Get-PaSnap $rig).events | Where-Object { [string]$_.text -match 'Deleted' } | Select-Object -Last 1)[0]
         Check $id $ok "the tray says '$($ev.text)'"
@@ -826,7 +833,7 @@ $sc['open-tabs-rows.1'] = @{ What = 'S33.39: open-tabs/<pid>.json fixtures becom
         $null = Write-PaTabs $rig $fake @($b)
         $t = [Diagnostics.Stopwatch]::StartNew()
         $ok = Wait-PaFor $ov { (Get-PaRow $rig $a.Id).List -ne 'rows' } 15000 -NoSnap
-        Check $id ($ok -and $t.ElapsedMilliseconds -le 6000) "a tab closed: its row left the open rows in $($t.ElapsedMilliseconds) ms (it is a Recent line now: $((Get-PaRow $rig $a.Id).List))"
+        Check $id ($ok -and $t.ElapsedMilliseconds -le 6000) "a tab closed: its row left the open rows in $($t.ElapsedMilliseconds) ms (it is in the snapshot's Recent now: $((Get-PaRow $rig $a.Id).List))"
         # the window quits: its file is skipped, the other row goes
         try { $fake.Kill() } catch {}
         $ok = Wait-PaFor $ov { (Get-PaRow $rig $b.Id).List -ne 'rows' } 25000 -NoSnap

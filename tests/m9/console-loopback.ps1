@@ -223,7 +223,7 @@ function Get-Ptr([string]$Kind, [double]$X, [double]$Y) { 'pointer {0} {1} {2}' 
 function Write-Utf8([string]$Path, [string]$Text) { [IO.File]::WriteAllText($Path, $Text, [Text.UTF8Encoding]::new($false)) }
 # the verbs the console has written to overlay-cmd, by their words
 function Get-Verbs([string]$Verb) { @((Get-Cmd) -split "`n" | Where-Object { $_ -match " $([regex]::Escape($Verb))\s*$" }).Count }
-# a pick: the chat handed to the panel in console-write.json and the host told `write`, the
+# a chat's pencil, or a pick: the chat handed to the panel in console-write.json and the host told `write`, the
 # console staying up beside the card. $Line is the drive line that asks
 function Send-Ask($P, [string]$Line) {
     Remove-Item -LiteralPath $writeFile -Force -ErrorAction SilentlyContinue
@@ -236,6 +236,14 @@ function Send-Ask($P, [string]$Line) {
 # $R (Send-Ask's) asked for the card of chat $Id, once, and stayed up
 function Test-Asked($R, [string]$Id) {
     [bool]($R.Stayed -and $R.Verbs -eq 1 -and $R.Ask.sessionId -eq $Id -and $R.Ask.kind -eq 'recent' -and $R.Ask.key -eq "recent:$Id" -and (Get-Log) -match "console: asked for the card of chat $([regex]::Escape($Id))")
+}
+# $Line opens chat $Id: one line more of it in the seam $File, the console staying up
+function Test-Opens($P, [string]$Line, [string]$Id, [string]$File) {
+    $count = { if (Test-Path -LiteralPath $File) { ([regex]::Matches([IO.File]::ReadAllText($File), "open -SessionId '$([regex]::Escape($Id))'")).Count } else { 0 } }
+    $before = & $count
+    Send-Drive $Line
+    $one = Wait-For { (& $count) -eq $before + 1 } 6000
+    [bool]($one -and -not $P.WaitForExit(700) -and (Get-Word).shown)
 }
 # the PowerShell functions the console's state and look are held to, taken
 # from their file by its syntax tree and defined here: the frozen copies in
@@ -477,11 +485,11 @@ try {
     Check 'no Maximize, theme chips, Back, slider or Log: none is a zone' (
         $zn -contains 'search' -and -not @($zn | Where-Object { @('max', 'theme', 'back', 'slider', 'log') -contains $_ }).Count) "zones $($zn -join ',')"
 
-    # --- K11: one list the window wide: no splitter; with no job's box up its pencil, plane and bin are nowhere
-    $box3 = @('pencil', 'plane', 'bin' | ForEach-Object { Get-Zone $_ })
-    Check 'there is no splitter, and with no job''s box up its pencil, plane and bin are nowhere' (
+    # --- K11: one list the window wide: no splitter; with no job's box up its Save, plane, bin and gear are nowhere
+    $box4 = @('save', 'plane', 'bin', 'gear' | ForEach-Object { Get-Zone $_ })
+    Check 'there is no splitter, and with no job''s box up its Save, plane, bin and gear are nowhere' (
         $zn -notcontains 'split-left' -and $zn -notcontains 'split-queue' -and $zn -notcontains 'sheetclose' -and $zn -notcontains 'newchat' -and
-        $box3.Count -eq 3 -and @($box3 | Where-Object { $_.W -ne 0 -or $_.H -ne 0 }).Count -eq 0 -and (Get-Text 'sheet') -eq '') "zones $($zn -join ',') box $($box3 | ConvertTo-Json -Compress) sheet $(Get-Text 'sheet')"
+        $box4.Count -eq 4 -and @($box4 | Where-Object { $_.W -ne 0 -or $_.H -ne 0 }).Count -eq 0 -and (Get-Text 'sheet') -eq '') "zones $($zn -join ',') box $($box4 | ConvertTo-Json -Compress) sheet $(Get-Text 'sheet')"
     Send-Line $p 'back'
     $null = $p.WaitForExit(10000)
     $kept = ConvertFrom-Json ([IO.File]::ReadAllText($stateFile))
@@ -600,6 +608,7 @@ try {
     # --- K16: the watcher word, from the snapshot
     $null = Wait-For { (Get-Text 'queue') -eq 'watcher stopped - jobs wait' } 6000
     $word0 = Get-Text 'queue'
+    $line0 = Get-Text 'foot-line'
     $script:snapHeader = @{ ask = @{ count = 1; resetsAt = $null; restart = 0; keys = @('cut1') }; watcher = 'running' }
     Write-Snap
     $null = Wait-For { (Get-Text 'queue') -eq 'watcher running' } 6000
@@ -610,6 +619,8 @@ try {
     $null = Wait-For { (Get-Text 'queue') -eq 'watcher idle' } 6000
     Check 'the watcher word comes from the snapshot: stopped with jobs, running, idle' (
         $word0 -eq 'watcher stopped - jobs wait' -and $word1 -eq 'watcher running' -and (Get-Text 'queue') -eq 'watcher idle') "words $word0 / $word1 / $(Get-Text 'queue')"
+    Check 'the line under the list is up for a watcher stopped with jobs, and not for one that is idle' (
+        $line0 -eq 'true' -and (Get-Text 'foot-line') -eq 'false') "line $line0 then $(Get-Text 'foot-line') status $(Get-Text 'status')"
 
     # --- K19 (4.1): with overlay.cutOff off the snapshot has no Cut off chats, and the ask's keys and titles make them
     $script:snapCustom = @($chatRows[1])
@@ -664,6 +675,10 @@ try {
     Start-Sleep -Milliseconds 700
     Check 'every action says what it did: error is a tone too, and a tone that is not one says nothing' (
         (Get-Text 'status') -eq 'the watcher did not start' -and (Get-Text 'status-tone') -eq 'error') "status $(Get-Text 'status') tone $(Get-Text 'status-tone')"
+    Send-Line $p 'say dim all is well'
+    $up = Wait-For { (Get-Text 'status') -eq 'all is well' -and (Get-Text 'foot-line') -eq 'true' } 4000
+    $gone = Wait-For { (Get-Text 'status') -eq '' -and (Get-Text 'foot-line') -eq 'false' } 12000
+    Check 'what was said goes by itself, and its line with it' ($up -and $gone) "up $up gone $gone status $(Get-Text 'status') line $(Get-Text 'foot-line')"
     Send-Drive 'set search the'
     $r = Send-Ask $p 'pick s:open1'
     Check 'a pick asks for the card: the chat goes to the panel in console-write.json, the host is told write, and the console stays up beside it' (
@@ -773,10 +788,10 @@ try {
     $acts = @{}
     foreach ($l in @((Get-Text 'row-acts') -split "`n" | Where-Object { $_ })) { $f = @($l -split "`t"); $acts[$f[0]] = $f }
     $head = @((Get-Text 'head-acts') -split "`n" | Where-Object { $_ } | ForEach-Object { , @($_ -split "`t") })
-    Check 'the buttons of each line: Continue or Don''t continue, Open, no Delete on any, and the header''s tips' (
-        $acts["cutoff:$($g[0])"][1] -eq 'Continue' -and $acts["cutoff:$($g[0])"][2] -eq 'Open' -and $acts["cutoff:$($g[0])"][3] -ne '' -and (Get-Text 'row-acts') -notlike '*Delete*' -and
+    Check 'the buttons of each line: Continue or Don''t continue, what a click opens, no Delete on any, and the header''s tips' (
+        $acts["cutoff:$($g[0])"][1] -eq 'Continue' -and $acts["cutoff:$($g[0])"][2] -like 'Open*' -and $acts["cutoff:$($g[0])"][3] -ne '' -and (Get-Text 'row-acts') -notlike '*Delete*' -and
         $acts["cutoff:$($g[1])"][1] -eq 'Don''t continue' -and $acts["session:$($g[2])"][1] -eq '' -and
-        $acts["session:$($g[4])"][2] -eq 'Open' -and
+        $acts["session:$($g[4])"][2] -like 'Open*' -and
         $head.Count -eq 1 -and $head[0][1] -ne '' -and $head[0][2] -ne '') "acts $(Get-Text 'row-acts') / head $(Get-Text 'head-acts')"
 
     # --- K20: Continue, Continue all
@@ -864,6 +879,8 @@ try {
     # the box's top line: number, title, state words, tone, the bin's words, id and tip
     function Get-Head { , @((Get-Text 'job-head') -split "`t") }
     function Select-Job([string]$Id) { Send-Drive "click job:$Id"; $null = Wait-For { (Get-Text 'job') -eq $Id } 4000 }
+    # the gear of the box or the form, opened where it is shut: each job's starts shut
+    function Open-Gear { if ((Get-Text 'gear') -eq 'shut') { Send-Drive 'click gear' } }
     # the words of the bin on a job's row: Remove, sure?, or none
     function Get-Bin([string]$Id) { $r = @(Get-Jobs | Where-Object { $_[0] -eq $Id }); if ($r.Count) { "$($r[0][7])" } else { 'no row' } }
     $sq = [guid]::NewGuid().ToString()
@@ -893,7 +910,7 @@ try {
         ) -join "`n")
     New-Job @{ id = 'jq-fail'; seq = 26; state = 'failed'; title = 'port the index reader'; provider = 'claude'; kind = 'followup'; cwd = $Data; endedAt = (Get-Ago 120); result = @{ reason = 'it broke' } }
     New-Job @{ id = 'jq-old'; seq = 27; state = 'done'; title = 'too old to list'; provider = 'claude'; kind = 'followup'; cwd = $Data; endedAt = (Get-Ago (3 * 24 * 60)) }
-    New-Job @{ id = 'jq-big'; seq = 28; state = 'done'; title = 'a very long run'; provider = 'claude'; kind = 'followup'; cwd = $Data; endedAt = (Get-Ago 60); result = @{ excerpt = 'kept' } }
+    New-Job @{ id = 'jq-big'; seq = 28; state = 'done'; title = 'a very long run'; provider = 'claude'; kind = 'followup'; cwd = $Data; endedAt = (Get-Ago 30); result = @{ excerpt = 'kept' } }
     $sw = [IO.StreamWriter]::new((Join-Path $logsDir 'jq-big.jsonl'), $false, [Text.UTF8Encoding]::new($false))
     for ($i = 1; $i -le 30000; $i++) { $sw.Write('{"type":"assistant","message":{"content":[{"type":"text","text":"line ' + $i.ToString('000000') + ' xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}]}}' + "`n") }
     $sw.Dispose()
@@ -922,10 +939,9 @@ try {
         -not ($jobs | Where-Object { $_[6] -eq '1' })) "jobs $(Get-Text 'jobs')"
     Check 'queue list: nothing is picked, and no sheet is up' ((Get-Text 'job') -eq '' -and (Get-Text 'sheet') -eq '' -and (Get-Text 'job-lines') -eq '') "job $(Get-Text 'job') sheet $(Get-Text 'sheet')"
 
-    $g1 = @((Get-Text 'groups') -split "`n" | Where-Object { $_ })
-    $gf = @("$($g1[0])" -split "`t")
-    Check 'queue list: the jobs stand under their project''s heading, which says its name, folder and how many' (
-        $g1.Count -eq 1 -and $gf[0] -ne '' -and $gf[1] -eq $Data -and $gf[2] -eq '7') "groups $(Get-Text 'groups')"
+    $leaf = Split-Path -Leaf $Data
+    Check 'queue list: each line says its own project' (
+        @($jobs | Where-Object { $_[8] -eq $leaf }).Count -eq 7) "jobs $(Get-Text 'jobs')"
 
     $dirPlus = Join-Path $Data 'claude'
     Send-Drive "click newin:$Data"
@@ -934,7 +950,7 @@ try {
     $plus2 = "$(Get-Text 'sheet')|$(Get-Text 'focus')|$(Get-Text 'folder')"
     Send-Drive "click newin:$dirPlus"
     $plus3 = Get-Text 'sheet'
-    Check 'a heading''s + opens the form for its folder, the prompt with the keys; another project''s + moves it; the same + again shuts it' (
+    Check 'a new chat asked for in a folder opens the form there, the prompt with the keys; another folder moves it; the same again shuts it' (
         $plus1 -eq "form|prompt|$Data" -and $plus2 -eq "form|prompt|$dirPlus" -and $plus3 -eq '') "first $plus1 second $plus2 third $plus3"
 
     Send-Drive "click newin:$Data"
@@ -947,20 +963,35 @@ try {
     Select-Job 'jq-wait'
     $null = Wait-For { (Get-Text 'edit-shown') -eq 'true' -and (Get-Text 'edit') -like 'Summarise*' } 6000
     $jl = Get-JobLines
+    $saveW = (Get-Zone 'save').W
+    Check 'details: with its gear shut a waiting job''s box has only what it waits for, the command and the run before it; Save is not there while nothing was changed' (
+        (Get-Text 'gear') -eq 'shut' -and (Get-Zone 'gear').W -gt 0 -and ($jl -join ' | ') -eq "dim`tthe command: npm run build | dim`twaits for #21, which is running in this chat" -and $saveW -eq 0) "gear $(Get-Text 'gear') save $saveW lines $($jl -join ' | ')"
+    Send-Drive 'set edit Summarise the build, changed'
+    $saveW = (Get-Zone 'save').W
+    Send-Drive "set edit Summarise the build for the changelog"
+    Send-Drive 'click editsave'
+    $null = Wait-For { (Get-Text 'status') -like '#22 prompt saved*' -and (Get-Zone 'save').W -eq 0 } 6000
+    Check 'details: Save comes with a change to the prompt, and goes once it is saved' (
+        $saveW -gt 0 -and (Get-Zone 'save').W -eq 0 -and (Get-Text 'status') -eq '#22 prompt saved') "save $saveW then $((Get-Zone 'save').W) status $(Get-Text 'status')"
+    Open-Gear
+    $jl = Get-JobLines
     $ja = Get-JobActs
     $hd = Get-Head
-    Check 'details: the top line has the number, title, state words and Remove; the lines the provider line and the command a background hold waits for' (
+    Check 'details: the top line has the number, title, state words and Remove; behind the gear the lines are the provider line and the command a background hold waits for' (
         $hd[0] -eq '#22' -and $hd[1] -eq 'write the notes' -and $hd[2] -like 'waits for a background command*' -and $hd[3] -eq 'queued' -and $hd[4] -eq 'Remove' -and $hd[5] -eq 'remove:jq-wait' -and
         $jl[0] -eq "faint`tclaude" -and ($jl -contains "dim`tthe command: npm run build")) "head $($hd -join ' | ') lines $($jl -join ' | ')"
-    Check 'details: a waiting job''s box holds its prompt, with the pencil, the plane and the bin, a When list on In turn; no Write to this chat, Try now, First, Remove, Log or Cancel button' (
-        (Get-Text 'edit-shown') -eq 'true' -and (Get-Text 'edit') -like 'Summarise the build*' -and (Get-Zone 'pencil').W -gt 0 -and (Get-Zone 'plane').W -gt 0 -and (Get-Zone 'bin').W -gt 0 -and
+    Check 'details: a waiting job''s box holds its prompt, with the plane and the bin, and behind the gear a When list on In turn; no Write to this chat, Try now, First, Remove, Log or Cancel button' (
+        (Get-Text 'edit-shown') -eq 'true' -and (Get-Text 'edit') -like 'Summarise the build*' -and (Get-Zone 'plane').W -gt 0 -and (Get-Zone 'bin').W -gt 0 -and
         ($jl -contains "chips`tWhen`tNow`tNext in line`t*In turn") -and (Get-Bin 'jq-wait') -eq 'Remove' -and
         -not $ja.ContainsKey('Write to this chat') -and -not $ja.ContainsKey('Try now') -and -not $ja.ContainsKey('First') -and -not $ja.ContainsKey('Remove') -and -not $ja.ContainsKey('Log') -and -not $ja.ContainsKey('Cancel')) "acts $(Get-Text 'job-acts') lines $($jl -join ' | ') bin $(Get-Bin 'jq-wait') edit [$(Get-Text 'edit')]"
     Select-Job 'jq-run'
+    $geared = Get-Text 'gear'
+    Open-Gear
     $ja = Get-JobActs
     $hd = Get-Head
-    Check 'details: a running job''s bin is Cancel, its box empty for a message with no pencil, no When list, no bin on its row' (
-        $hd[4] -eq 'Cancel' -and $hd[5] -eq 'cancel:jq-run' -and $hd[6] -like 'Stop the run*' -and (Get-Text 'edit-shown') -eq 'true' -and (Get-Text 'edit') -eq '' -and (Get-Zone 'pencil').W -eq 0 -and (Get-Zone 'plane').W -gt 0 -and
+    Check 'details: another job''s gear is shut again' ($geared -eq 'shut' -and (Get-Text 'gear') -eq 'open') "gear $geared then $(Get-Text 'gear')"
+    Check 'details: a running job''s bin is Cancel, its box empty for a message with no Save, no When list, no bin on its row' (
+        $hd[4] -eq 'Cancel' -and $hd[5] -eq 'cancel:jq-run' -and $hd[6] -like 'Stop the run*' -and (Get-Text 'edit-shown') -eq 'true' -and (Get-Text 'edit') -eq '' -and (Get-Zone 'save').W -eq 0 -and (Get-Zone 'plane').W -gt 0 -and
         -not $ja.ContainsKey('Cancel') -and -not (@(Get-JobLines) -like "chips`tWhen`t*") -and (Get-Bin 'jq-run') -eq '') "head $($hd -join ' | ') acts $(Get-Text 'job-acts') bin $(Get-Bin 'jq-run')"
     # K25 (D17): a Claude chat's run is watched from its details, by the same open as a list line's
     Check 'details: a running Claude job has Watch in VS Code, on, and no Open' (
@@ -982,7 +1013,7 @@ try {
     $jl = Get-JobLines
     $hd = Get-Head
     Check 'details: the auto-continue''s job says why its chat was cut off, and its bin is Don''t continue with the tip' (
-        @($jl -like "dim`t*529*").Count -ge 1 -and $hd[4] -eq 'Don''t continue' -and $hd[5] -eq 'dontjob:jq-auto' -and $hd[6] -like 'Not for this 529 - *' -and (Get-Bin 'jq-auto') -eq '') "lines $($jl -join ' | ') head $($hd -join ' | ')"
+        @($jl -like "dim`t*529*").Count -ge 1 -and $hd[4] -eq 'Don''t continue' -and $hd[5] -eq 'dontjob:jq-auto' -and $hd[6] -like 'Don''t continue for this 529 - *' -and (Get-Bin 'jq-auto') -eq '') "lines $($jl -join ' | ') head $($hd -join ' | ')"
     Send-Drive 'click dontjob:jq-auto'
     $null = Wait-For { -not (Test-Path -LiteralPath (Join-Path $queueDir 'jq-auto.json')) } 4000
     Check 'details: Don''t continue from the details removes the job and says so' (
@@ -991,6 +1022,11 @@ try {
     # K41, K49, K50: a job that is done: its reply, its attachments, the last six history rows
     Select-Job 'jq-done'
     $null = Wait-For { @(Get-JobLines | Where-Object { $_ -like "text`tAll done with the search box." }).Count -eq 1 } 8000
+    $shutLines = @(Get-JobLines)
+    $shutActs = Get-Text 'job-acts'
+    Check 'details: with its gear shut a finished job''s box has its reply alone, and no button' (
+        ($shutLines -join ' | ') -eq "text`tAll done with the search box." -and $shutActs -eq '') "lines $($shutLines -join ' | ') acts $shutActs"
+    Open-Gear
     $jl = Get-JobLines
     $ja = Get-JobActs
     $hd = Get-Head
@@ -1047,14 +1083,13 @@ try {
     $seen = Wait-For { @(Get-Jobs | Where-Object { $_[0] -eq 'jq-new' }).Count -eq 1 } 6000
     Check 'queue list: a job file that appears is on the list within a few seconds, by a read of its own' ($seen -and [int](Get-Text 'queue-reads') -gt $reads) "reads $reads -> $(Get-Text 'queue-reads')"
 
-    # an ended job of a project with no VS Code window is left out, unless searched; an open folder has a heading
+    # an ended job of a project with no VS Code window is left out, unless searched
     $dirWin = Join-Path $Data 'open-project'
     $script:snapWindows = @(@{ window = 'open-project'; cwd = $dirWin })
     Write-Snap
     $hid = Wait-For { (Get-Jobs).Count -eq 4 } 6000
-    $heads = @((Get-Text 'groups') -split "`n" | Where-Object { $_ } | ForEach-Object { $f = @($_ -split "`t"); "$($f[1])=$($f[2])" })
-    Check 'queue list: with VS Code''s windows named, ended jobs of a project with none are hidden and a folder open with no job has its heading' (
-        $hid -and -not (Get-Jobs | Where-Object { $_[0] -eq 'jq-done' }) -and $heads.Count -eq 2 -and $heads -contains "$Data=4" -and $heads -contains "$dirWin=0") "jobs $(Get-Text 'jobs') groups $(Get-Text 'groups')"
+    Check 'queue list: with VS Code''s windows named, ended jobs of a project with none are hidden and a folder open with no job has no line' (
+        $hid -and -not (Get-Jobs | Where-Object { $_[0] -eq 'jq-done' }) -and -not (Get-Jobs | Where-Object { $_[8] -eq 'open-project' })) "jobs $(Get-Text 'jobs')"
     Send-Drive 'set search search box'
     Check 'queue list: a search shows a matching job, hidden or not' (@(Get-Jobs | Where-Object { $_[0] -eq 'jq-done' }).Count -eq 1) "jobs $(Get-Text 'jobs')"
     Send-Drive 'set search'
@@ -1066,7 +1101,7 @@ try {
     $null = Wait-For { (Get-Text 'edit-shown') -eq 'true' } 4000
     $seen = @()
     foreach ($i in 1..8) { Send-Drive 'key tab'; $seen += (Get-Text 'focus') }
-    Check 'key tab: with a job''s box up, its text, the search box and the queue go round' ((@($seen | Sort-Object -Unique) -join ',') -eq 'edit,queue,search') "seen $($seen -join ',')"
+    Check 'key tab: with a job''s box up, its text, its gear, the search box and the queue go round' ((@($seen | Sort-Object -Unique) -join ',') -eq 'edit,gear,queue,search') "seen $($seen -join ',')"
     Send-Drive 'click sheetclose'
 
     # the job's box and the form: each is shut by the sheetclose act and by Esc, the console still there; Esc with neither up does nothing
@@ -1111,7 +1146,7 @@ try {
     }
     function Get-View([string]$Id) { $v = @((Get-Text $Id) -split ' '); , @($v | ForEach-Object { [double]::Parse($_, [Globalization.CultureInfo]::InvariantCulture) }) }
     # the stops with the form open and no search: the chat list's is there only while a search is typed
-    $ring = @('prompt', 'folder', 'when', 'send', 'search', 'queue')
+    $ring = @('prompt', 'folder', 'when', 'gear', 'send', 'search', 'queue')
 
     # the chats cut off are the queue's first rows, with no bin
     $rows = Get-Jobs
@@ -1126,8 +1161,8 @@ try {
     # K54: the tips of the window's own, and the ones a line carries
     $tl = @((Get-Text 'tips') -split "`n" | Where-Object { $_ } | ForEach-Object { , @($_ -split "`t") })
     Check 'tooltips: the window holds each tip of its own by its id, in the words of the WPF console' (
-        (($tl | ForEach-Object { $_[0] }) -join ',') -eq 'search,prompt,folder,send,browse,name,whenbox,edit,queuetask' -and
-        $tl[3][1] -eq 'Ctrl+Enter' -and $tl[0][1] -eq 'Search all chats: every word, in the title or the project. A chat clicked opens its card.' -and $tl[6][1] -eq 'how long from now: 90m, 2h, 1d' -and $tl[7][1] -eq 'Edits count until it sends' -and @($tl | Where-Object { -not $_[1] }).Count -eq 0) "tips $(Get-Text 'tips')"
+        (($tl | ForEach-Object { $_[0] }) -join ',') -eq 'search,prompt,folder,send,browse,name,whenbox,edit,queuetask,close,plus' -and
+        $tl[3][1] -eq 'Ctrl+Enter' -and $tl[0][1] -eq 'Search all chats: every word, in the title or the project. A chat clicked opens.' -and $tl[6][1] -eq 'how long from now: 90m, 2h, 1d' -and $tl[7][1] -eq 'Edits count until it sends' -and @($tl | Where-Object { -not $_[1] }).Count -eq 0) "tips $(Get-Text 'tips')"
     Send-Drive 'set search t'
     $rt = @{}
     foreach ($l in ((Get-Text 'row-tips') -split "`n" | Where-Object { $_ })) { $f = @($l -split "`t"); $rt[$f[0]] = $f }
@@ -1138,22 +1173,30 @@ try {
     Send-Drive 'set search'
 
     # K55: Tab goes round the ring in the order the spec gives, Shift+Tab the other way. The form's stops (prompt,
-    # folder, When, Send) are there only while + has it open: without it the search box and the queue go round
+    # folder, When once the gear is open, the gear, Send) are there only while + has it open: without it the search box and the queue go round
     $seen = @()
     foreach ($i in 1..7) { Send-Drive 'key tab'; $seen += (Get-Text 'focus') }
     Check 'key tab: with no form and no search, the search box and the queue go round' (
         (@($seen | Sort-Object -Unique) -join ',') -eq 'queue,search' -and $seen[2] -eq $seen[0] -and $seen[3] -eq $seen[1]) "seen $($seen -join ',')"
     Send-Drive "click newin:$Data"
     $seen = @()
+    foreach ($i in 1..7) { Send-Drive 'key tab'; $seen += (Get-Text 'focus') }
+    Check 'key tab: with the form''s gear shut, When is no stop' (
+        (Get-Text 'gear') -eq 'shut' -and (@($seen | Sort-Object -Unique) -join ',') -eq 'folder,gear,prompt,queue,search,send') "seen $($seen -join ',')"
+    # the gear's own key opens it
+    $null = Move-To 'gear'
+    Send-Drive 'key enter'
+    Check 'key enter on the gear opens it, the keys still on it' ((Get-Text 'gear') -eq 'open' -and (Get-Text 'focus') -eq 'gear') "gear $(Get-Text 'gear') focus $(Get-Text 'focus')"
+    $seen = @()
     foreach ($i in 1..9) { Send-Drive 'key tab'; $seen += (Get-Text 'focus') }
     $i0 = [array]::IndexOf($ring, $seen[0])
-    $want = @(0..8 | ForEach-Object { $ring[($i0 + $_) % 6] })
-    Check 'key tab: the keys go prompt, folder, When, Send, the search box, the queue, and round' (
-        $i0 -ge 0 -and ($seen -join ',') -eq ($want -join ',') -and @($seen[0..5] | Sort-Object -Unique).Count -eq 6) "seen $($seen -join ',')"
+    $want = @(0..8 | ForEach-Object { $ring[($i0 + $_) % 7] })
+    Check 'key tab: the keys go prompt, folder, When, the gear, Send, the search box, the queue, and round' (
+        $i0 -ge 0 -and ($seen -join ',') -eq ($want -join ',') -and @($seen[0..6] | Sort-Object -Unique).Count -eq 7) "seen $($seen -join ',')"
     $seen = @()
     foreach ($i in 1..9) { Send-Drive 'key shift+tab'; $seen += (Get-Text 'focus') }
     $j0 = [array]::IndexOf($ring, $seen[0])
-    $want = @(0..8 | ForEach-Object { $ring[(($j0 - $_) % 6 + 6) % 6] })
+    $want = @(0..8 | ForEach-Object { $ring[(($j0 - $_) % 7 + 7) % 7] })
     Check 'key shift+tab: the same ring the other way, and round' ($j0 -ge 0 -and ($seen -join ',') -eq ($want -join ',')) "seen $($seen -join ',')"
 
     # K55: Enter and Space press the stop that has the keys
@@ -1190,10 +1233,8 @@ try {
     $qdeep = Get-Text 'queue-cursor'
     $qat = [array]::IndexOf($jobIds, $qdeep)
     $qview = Get-View 'queue-view'
-    # its project's heading is the line above the first job
-    $qline = $qat + 1
     Check 'key down in the queue: the cursor''s line is scrolled into view' (
-        $qat -eq 30 -and $qview[0] -lt 0 -and $qline * 22 -ge -$qview[0] -and $qline * 22 + 22 -le -$qview[0] + $qview[1]) "cursor $qdeep at $qat view $($qview -join ' ')"
+        $qat -eq 30 -and $qview[0] -lt 0 -and $qat * 22 -ge -$qview[0] -and $qat * 22 + 22 -le -$qview[0] + $qview[1]) "cursor $qdeep at $qat view $($qview -join ' ')"
     Send-Drive 'key enter'
     $null = Wait-For { (Get-Text 'sheet') -eq 'details' } 4000
     Check 'key enter in the queue picks the job the cursor is on: its details show' ((Get-Text 'job') -eq $qdeep -and (Get-Text 'sheet') -eq 'details') "job $(Get-Text 'job') sheet $(Get-Text 'sheet') cursor $(Get-Text 'queue-cursor')"
@@ -1229,31 +1270,28 @@ try {
     $top = $row * $rowH
     Check 'key down in the chats: the cursor''s line is scrolled into view' (
         $deep -eq $ckeys[25] -and $view[1] -gt 100 -and $view[0] -lt 0 -and $top -ge -$view[0] - 1 -and $top + $rowH -le -$view[0] + $view[1] + 1) "cursor $deep row $row top $top view $($view -join ' ')"
-    $r = Send-Ask $p 'key enter'
-    Check 'key enter in the chats picks the line the cursor is on: its card is asked for and the console stays' (
+    $r = Send-Ask $p "click write:$deep"
+    Check 'a chat''s pencil asks for its card and the console stays' (
         (Test-Asked $r ($deep -replace '^[a-z]+:', ''))) "cursor $deep ask $(ConvertTo-Json $r.Ask -Compress) verbs $($r.Verbs) stayed $($r.Stayed)"
-    Stop-Console $p
-    $p = Start-Console 'show' -Extra $box
-    $null = Wait-Word $p
-    $null = Wait-For { (Get-Text 'rows') -eq '35' } 12000
-    Send-Drive 'set search t'
-    $null = Move-To 'chats'
-    Send-Drive ((1..27 | ForEach-Object { 'key down' }) -join "`n")
-    $at26 = Get-Text 'cursor'
-    $r = Send-Ask $p 'key space'
-    Check 'key space in the chats picks as Enter does' ($at26 -eq $ckeys[26] -and (Test-Asked $r ($ckeys[26] -replace '^[a-z]+:', ''))) "cursor $at26 ask $(ConvertTo-Json $r.Ask -Compress) verbs $($r.Verbs) stayed $($r.Stayed)"
+    Send-Drive ((1..25 | ForEach-Object { 'key up' }) -join "`n")
+    $top = Get-Text 'cursor'
+    $byEnter = Test-Opens $p 'key enter' ($top -replace '^[a-z]+:', '') $qOpen
+    $null = Wait-For { (Get-Text 'status') -like 'now tracking*' } 5000
+    $bySpace = Test-Opens $p 'key space' ($top -replace '^[a-z]+:', '') $qOpen
+    Check 'key enter and key space in the chats open the chat the cursor is on, and the console stays' (
+        $top -eq $ckeys[0] -and $byEnter -and $bySpace) "cursor $top enter $byEnter space $bySpace status $(Get-Text 'status')"
     Stop-Console $p
 
-    # K55: Enter on a cut row of the queue is a pick of that chat
+    # K55: Enter on a cut row of the queue opens that chat
     $p = Start-Console 'show' -Extra $box
     $null = Wait-Word $p
     $null = Wait-For { (Get-Jobs).Count -ge 43 } 12000
     $onQueue = Move-To 'queue'
     Send-Drive 'key down'
     $first = Get-Text 'queue-cursor'
-    $r = Send-Ask $p 'key enter'
-    Check 'key enter on a cut row asks for that chat''s card and the console stays' (
-        $onQueue -and $first -eq "cutoff:$($g[0])" -and (Test-Asked $r $g[0])) "cursor $first ask $(ConvertTo-Json $r.Ask -Compress) verbs $($r.Verbs) stayed $($r.Stayed)"
+    $opened = Test-Opens $p 'key enter' $g[0] $qOpen
+    Check 'key enter on a cut row opens that chat and the console stays' (
+        $onQueue -and $first -eq "cutoff:$($g[0])" -and $opened) "cursor $first opened $opened status $(Get-Text 'status')"
     Stop-Console $p
 
     Get-ChildItem -LiteralPath $queueDir -Force | Remove-Item -Recurse -Force
@@ -1429,8 +1467,8 @@ try {
     $null = Wait-Word $p
     $null = Wait-For { (Get-Text 'index') -match '^read 2 chats' } 8000
     Send-Drive 'click send'
-    Check 'no form: nothing is composed, no recent folder is offered, and Send says to press a project''s + first and sends nothing' (
-        (Get-Text 'compose') -eq 'none' -and (Get-Text 'folders') -eq '' -and (Get-Text 'status') -eq 'press a project''s + first: Send here starts a new chat' -and (Get-Text 'status-tone') -eq 'warn' -and (Get-Text 'send') -eq '') "compose $(Get-Text 'compose') status $(Get-Text 'status')"
+    Check 'no form: nothing is composed, no recent folder is offered, and Send says to press + first and sends nothing' (
+        (Get-Text 'compose') -eq 'none' -and (Get-Text 'folders') -eq '' -and (Get-Text 'status') -eq 'press + first: Send here starts a new chat' -and (Get-Text 'status-tone') -eq 'warn' -and (Get-Text 'send') -eq '') "compose $(Get-Text 'compose') status $(Get-Text 'status')"
 
     # K30, K58: a new chat, the folder left to the last one used
     Send-Drive 'click newin:'
@@ -1438,15 +1476,20 @@ try {
     Check 'the form focuses the prompt: a new Claude chat in the last folder used, no chat is picked' (
         (Get-Text 'focus') -eq 'prompt' -and (Get-Text 'compose') -eq "new`tclaude`tnext`t`t" -and (Get-Text 'folder') -eq $dirA -and (Get-Text 'picked') -eq '' -and
         $d.target.Kind -eq 'new' -and $d.target.Provider -eq 'claude' -and $null -eq $d.target.Id -and $d.target.Cwd -eq $dirA) "focus $(Get-Text 'focus') compose $(Get-Text 'compose') folder $(Get-Text 'folder') draft $(Get-Text 'draft')"
+    $nameShut = (Get-Zone 'name').W
+    $gearShut = Get-Text 'gear'
+    Open-Gear
+    Check 'the form starts with its gear shut and its name box out of sight; the gear brings it' (
+        $gearShut -eq 'shut' -and $nameShut -eq 0 -and (Get-Text 'gear') -eq 'open' -and (Get-Zone 'name').W -gt 0) "gear $gearShut then $(Get-Text 'gear') name $nameShut then $((Get-Zone 'name').W)"
     $ch = Get-Chips
-    Check 'a new chat is Claude only: When, Mode and Model rows, no Sandbox, and the hint of the mode it will start in' (
+    Check 'a new Claude chat: When, Mode and Model rows, no Sandbox, and the hint of the mode it will start in' (
         $ch.Count -eq 3 -and $ch[0] -eq "When`tnext`tNext in line|In turn|After a delay" -and $ch[1] -eq "Mode`t`tdefault|acceptEdits|auto|plan|bypassPermissions" -and $ch[2] -eq "Model`t`tdefault|opus|sonnet|haiku" -and
         (Get-Text 'hints') -eq 'anything that would ask is denied unattended - acceptEdits or auto lets it edit') "chips $(Get-Text 'chips') hints $(Get-Text 'hints')"
     Check 'the preview says what Send will do for a new chat, and Send is Send' (
         (Get-Text 'preview') -like 'sends within a few seconds - a new chat - a VS Code window on that folder is offered a reload to pick it up*' -and (Get-Text 'preview-tone') -eq 'dim' -and (Get-Text 'send-label') -eq 'Send') "preview $(Get-Text 'preview') tone $(Get-Text 'preview-tone') label $(Get-Text 'send-label')"
 
     # K31: the folder box, its recent folders, Name
-    Check 'the recent folders are the state''s, newest first' ((Get-Text 'folders') -eq "$dirA`n$dirB") "folders $(Get-Text 'folders')"
+    Check 'with no VS Code window open the folders offered are the state''s, newest first' ((Get-Text 'folders') -eq "$dirA`n$dirB") "folders $(Get-Text 'folders')"
     Send-Drive 'click folderchip:1'
     $viaChip = Get-Text 'folder'
     Send-Drive "set folder $dirT"
@@ -1642,7 +1685,7 @@ try {
     # a file needs the form; a folder dropped opens it
     Send-Drive "drop $attA"
     Check 'a file dropped with no form is turned away, in warn, and stages nothing' (
-        (Get-Text 'status') -eq 'press a project''s + first: a file goes with a new chat''s prompt' -and (Get-Text 'status-tone') -eq 'warn' -and (Get-Text 'staged') -eq '' -and (Get-Text 'compose') -eq 'none') "status $(Get-Text 'status') staged $(Get-Text 'staged')"
+        (Get-Text 'status') -eq 'press + first: a file goes with a new chat''s prompt' -and (Get-Text 'status-tone') -eq 'warn' -and (Get-Text 'staged') -eq '' -and (Get-Text 'compose') -eq 'none') "status $(Get-Text 'status') staged $(Get-Text 'staged')"
     Send-Drive "drop $attFolder"
     Check 'a folder dropped with no form opens it on that folder' ((Get-Text 'compose') -like "new`t*" -and (Get-Text 'folder') -eq $attFolder -and (Get-Text 'staged') -eq '') "compose $(Get-Text 'compose') folder $(Get-Text 'folder')"
     $null = Move-To 'prompt'
@@ -1851,8 +1894,8 @@ try {
     $null = Wait-Word $p
     $null = Wait-For { (Get-Text 'index') -match '^read 2 chats' } 8000
     Send-Drive 'click send'
-    Check 'Send with no form says to press a project''s + first, in warn, and sends nothing' (
-        (Get-Text 'status') -eq 'press a project''s + first: Send here starts a new chat' -and (Get-Text 'status-tone') -eq 'warn' -and @(Get-QueueJobs).Count -eq 0 -and (Get-Text 'send') -eq '') "status $(Get-Text 'status') send [$(Get-Text 'send')]"
+    Check 'Send with no form says to press + first, in warn, and sends nothing' (
+        (Get-Text 'status') -eq 'press + first: Send here starts a new chat' -and (Get-Text 'status-tone') -eq 'warn' -and @(Get-QueueJobs).Count -eq 0 -and (Get-Text 'send') -eq '') "status $(Get-Text 'status') send [$(Get-Text 'send')]"
 
     # K39: a new chat with no files and no link is written here, by the button
     $seam0 = (Get-Seam).Count
@@ -1959,7 +2002,7 @@ try {
     Get-ChildItem -LiteralPath $queueDir -Force | Remove-Item -Recurse -Force
 
     # --- the jobs (K42 to K48): the details - When (Now, Next in line, In turn), Cancel, Requeue, the run-as chips, the
-    # text box with its pencil and plane. The console answers each itself (the vectors overlay-consolejob*
+    # text box with its Save and plane. The console answers each itself (the vectors overlay-consolejob*
     # pin the words), writing the job's file, so what it reads after each is the effect. No job here is run: the sandbox's running one has no process
     Get-ChildItem -LiteralPath $queueDir -Force | Remove-Item -Recurse -Force
     $script:snapRows = 0
@@ -1982,6 +2025,7 @@ try {
 
     # K42: When's Now asks the watcher now, Next in line and In turn poke it; each says what it did, in the console's process
     Select-Job 'jw-wait'
+    Open-Gear
     Send-Drive 'click jobact:now:jw-wait'
     $null = Wait-For { (Get-Text 'status') -like '#31 tried now*' } 4000
     $seamNow = Get-Seam
@@ -2014,6 +2058,7 @@ try {
     Check 'a model chip says what it did too' (
         (Get-Text 'status') -eq '#31 runs on opus' -and (Get-JobFile 'jw-wait').runModel -eq 'opus') "status $(Get-Text 'status')"
     Select-Job 'jw-race'
+    Open-Gear
     $null = Wait-For { @(Get-JobLines | Where-Object { $_ -like "chips`t*" }).Count -ge 2 } 4000
     $raceFile = Join-Path $queueDir 'jw-race.json'
     $rj = [IO.File]::ReadAllText($raceFile) | ConvertFrom-Json
@@ -2042,6 +2087,7 @@ try {
     Select-Job 'jw-run'
     $null = Wait-For { (Get-Head)[4] -eq 'Cancel' -and (Get-Text 'edit-shown') -eq 'true' } 4000
     $empty = Get-Text 'edit'
+    Open-Gear
     Send-Drive 'click editsave'
     Check 'a running job''s box is empty, for a message: there is no prompt to save, and its bin is Cancel' (
         $empty -eq '' -and (Get-Head)[4] -eq 'Cancel' -and (Get-Text 'status') -eq 'no waiting prompt to save' -and (Get-Text 'status-tone') -eq 'warn') "edit [$empty] head $(Get-Text 'job-head') status $(Get-Text 'status')"

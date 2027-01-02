@@ -428,10 +428,11 @@ fn run(case: &Case, root: &Path, fl: Flavour) -> (Value, Option<String>) {
         fs::create_dir_all(&base).unwrap();
         let home = under("claude").to_str().unwrap().to_string();
         let nc = NewChat {
+            cli: chatq_core::provider::Cli::Claude,
             cwd: &cwd,
             title: text(nc_in, "title"),
             base: Path::new(&base),
-            claude_home: &home,
+            home: &home,
         };
         // the console's staged files move in
         let sources: Vec<String> = nc_in["sources"]

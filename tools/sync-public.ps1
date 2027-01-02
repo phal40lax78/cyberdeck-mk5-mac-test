@@ -329,10 +329,10 @@ try {
                 $null = New-Item -ItemType Directory -Path $dl
                 Copy-Item -LiteralPath $vsixPath -Destination (Join-Path $dl "chat-session-agent-mk5-$relVer.vsix")
                 $bin = Join-Path $work 'bin'
-                $names = 'chatq-overlay.exe', 'THIRD-PARTY-NOTICES.html'
+                $names = 'chatq-overlay.exe', 'chatq-cli.exe', 'chatq-speech.exe', 'THIRD-PARTY-NOTICES.html'
                 if ((Export-VsixBin $vsixPath $relVer $bin $names) -eq $names.Count) {
                     Compress-Archive -LiteralPath @($names | ForEach-Object { Join-Path $bin $_ }) -DestinationPath (Join-Path $dl "chatq-overlay-$relVer-x86_64-pc-windows-msvc.zip")
-                } else { "no chatq-overlay.exe with its notices in $vsixPath - the release has no zip of it" }
+                } else { "not all of $($names -join ', ') in $vsixPath - the release has no zip of it" }
                 if ($needsMac) {
                     $macBin = Join-Path $work 'macbin'
                     $why = Export-VsixMac $vsixPath $macBin

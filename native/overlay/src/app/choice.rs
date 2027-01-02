@@ -15,7 +15,7 @@ use chatq_core::time::Flavour;
 use chatq_overlay_collect::paths::OverlayPaths;
 use serde_json::Value;
 
-use super::{App, CARD};
+use super::{App, CARD, OVER_CHOICE};
 use crate::ask::{self, Choice, End};
 use crate::card::ask::{AskQ, AskView, Sent, answer_times, hit_bubble};
 use crate::model;
@@ -130,6 +130,7 @@ fn view_of(c: &Choice, picks: Vec<Vec<usize>>, held: f64, sent: Sent, why: Strin
         questions: c.questions.iter().map(ask_q).collect(),
         picks,
         held,
+        over: false,
         sent,
         why,
         at: c.at,
@@ -306,7 +307,10 @@ impl App {
         } else {
             Sent::No
         };
-        Some(view_of(&c, picks, held, state, why))
+        Some(AskView {
+            over: self.card.over == OVER_CHOICE,
+            ..view_of(&c, picks, held, state, why)
+        })
     }
 
     /// The answer of `row`'s chat Claude took, for the turn that holds it.
@@ -365,7 +369,7 @@ impl App {
     }
 
     /// The pointer is on the bubble of the card.
-    fn on_bubble(&self) -> bool {
+    pub(super) fn on_bubble(&self) -> bool {
         let (Some(at), Some((_, r, ..))) = (self.cursor(), self.choose.placed.as_ref()) else {
             return false;
         };

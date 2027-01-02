@@ -61,9 +61,20 @@ struct Live {
     text: String,
 }
 
+/// A box of the talk to be said aloud: its id, of the lines' own count, and its
+/// words.
+type Aloud = (i64, String);
+
 /// The talk under way.
 struct Open {
     talk: Talk,
+    /// the box on show, if the skin says it, until a row is picked
+    say: Option<Aloud>,
+    /// the one after it, or after the user's own words, so that its sound can be
+    /// made in time
+    ahead: Option<Aloud>,
+    /// the device asked for a box's sound: its Voice setting is on
+    aloud: bool,
     /// when the hub waiting on a pick gives up
     give_up: Option<i64>,
 }
@@ -90,6 +101,9 @@ pub struct Lines {
     shown: Option<(i64, u64)>,
     /// the scene and the fire of it last taken
     fired: (i64, u64),
+    /// the device's banners play until then: it shows no line under one, so
+    /// only a P1 is sent
+    hush: i64,
 }
 
 impl Lines {
@@ -112,6 +126,7 @@ impl Lines {
             scene: None,
             shown: None,
             fired: (0, 0),
+            hush: 0,
         }
     }
 
@@ -144,10 +159,56 @@ impl Lines {
         self.worn.as_ref()?.skin.manifest.device_speech.as_ref()
     }
 
-    /// The words of line `id` and when it is over, while it is on show.
+    /// The words of line `id`, or of the talk's box `id`, and when it is over,
+    /// while it is on show.
     pub fn words(&self, id: i64) -> Option<(&str, i64)> {
+        if let Some((_, text)) = self.say().filter(|s| s.0 == id) {
+            return Some((text, i64::MAX));
+        }
         let l = self.live.as_ref().filter(|l| l.id == id)?;
         Some((&l.text, l.end))
+    }
+
+    fn say(&self) -> Option<&Aloud> {
+        self.open.as_ref()?.say.as_ref()
+    }
+
+    /// The id of the talk's box on show, if it is one to be said.
+    pub fn box_id(&self) -> Option<i64> {
+        self.say().map(|s| s.0)
+    }
+
+    /// The box that comes after the talk's box `id`, if it is one to be said.
+    pub fn ahead(&self, id: i64) -> Option<&str> {
+        self.say().filter(|s| s.0 == id)?;
+        Some(&self.open.as_ref()?.ahead.as_ref()?.1)
+    }
+
+    /// The first box of the menu, should it be opened.
+    pub fn greeting(&self) -> Option<String> {
+        let worn = self.worn.as_ref()?;
+        Some(Talk::open(&worn.dialog, 0).turn().to_string())
+    }
+
+    /// The device asked for the sound of line or box `id`.
+    pub fn asked(&mut self, id: i64) {
+        if let Some(o) = &mut self.open {
+            o.aloud |= o.say.as_ref().is_some_and(|s| s.0 == id);
+        }
+    }
+
+    /// The box to come while the user's own words are on show, which the device
+    /// asks no sound for: [Lines::ahead] is for after one it asks for.
+    pub fn after_you(&self) -> Option<&str> {
+        let o = self.open.as_ref().filter(|o| o.aloud && o.say.is_none())?;
+        Some(&o.ahead.as_ref()?.1)
+    }
+
+    /// The talk's box is still being said: it stays until `t` at least.
+    pub fn stay(&mut self, t: i64) {
+        if let Some(o) = &mut self.open {
+            o.talk.stay(t);
+        }
     }
 
     /// `l` gone from the device: the engine told, if the line was its own.
@@ -234,12 +295,27 @@ impl Lines {
         }
         self.fed = now;
         let mut look = events::Look::of(snap);
+        self.watch.mark_old(&mut look, snap);
         let evs = self.watch.diff(&look, now);
         look.last_work = self.watch.last_work();
         let words = pick::Words::of(&worn.skin, &worn.phrases);
         // the weekly talk is the panel's
         for mut e in evs.into_iter().filter(|e| e.id != "weekly") {
             e.force |= force;
+            self.engine.emit(e, &words, &at);
+        }
+        // the PC's own news, the overlay's to tell; kept in the state, so a
+        // link started again says none of it twice
+        let heard = self.engine.st.sys.heard;
+        let (news, last) = super::ev::hear_system(&self.data, heard, now);
+        if last != heard {
+            self.engine.st.sys.heard = last;
+            self.engine.dirty = true;
+        }
+        for e in news.into_iter().filter(|_| !muted) {
+            if e.id == "reboot" {
+                self.engine.greeted(&at);
+            }
             self.engine.emit(e, &words, &at);
         }
         // the link cannot tell whether the user is there, so it says so
@@ -276,12 +352,99 @@ impl Lines {
             }
             self.engine.ended(&at);
         }
+        if self.open.is_none() && !muted && (now >= self.hush || self.engine.urgent()) {
+            self.put(&look, mood, now, &mut out);
+        }
+        self.save(now);
+        out
+    }
+
+    /// A banner's `ev` went to the device: the skin's line for it, if it has
+    /// one, and all but a P1 wait for the banner to go.
+    pub fn told(&mut self, ev: &super::ev::Ev, now: i64) {
+        self.hush = self.hush.max(now) + ev.banner_ms();
+        let muted = self.scene.as_ref().is_some_and(|s| !s.lines);
+        if let (Some(line), Some(worn), false) = (ev.line(), &self.worn, muted) {
+            let words = pick::Words::of(&worn.skin, &worn.phrases);
+            self.engine.emit(line, &words, &at(now));
+        }
+    }
+
+    /// The device's `poke` and `swipe`: its character tapped, or pulled at to
+    /// no end, `n` times in a row; `reboot` and `off`, its keys held, for the
+    /// last words; `up`, its first session since it started. Said at once or
+    /// not at all; with nothing said the device has words of its own.
+    pub fn hand(
+        &mut self,
+        body: &Value,
+        snap: &Value,
+        mood: &mut mood::State,
+        now: i64,
+    ) -> Vec<String> {
+        let mut out = Vec::new();
+        let n = body["n"].as_i64().unwrap_or(1);
+        let id = match (body["do"].as_str(), n) {
+            (Some("reboot"), _) => "devreboot",
+            (Some("off"), _) => "devoff",
+            (Some("up"), _) => "devup",
+            (Some("swipe"), ..3) => "swipe",
+            (Some("swipe"), _) => "swipe3",
+            (_, ..5) => "click3",
+            (_, ..10) => "click5",
+            _ => "click10",
+        };
+        let pri = |l: &Live| l.line.as_ref().map_or(Pri::Sys, |l| l.pri);
+        // the last words wait for nothing: the line on show goes with the device,
+        // and so did they, by the time it asks for anything more
+        let last = ["devreboot", "devoff"].contains(&id);
+        let went = |l: &Live| {
+            l.line
+                .as_ref()
+                .is_some_and(|l| ["devreboot", "devoff"].contains(&l.id))
+        };
+        let taken = !last
+            && self
+                .live
+                .as_ref()
+                .is_some_and(|l| !pri(l).small() && !went(l));
+        let muted = self.scene.as_ref().is_some_and(|s| !s.lines);
+        let Some(worn) = self.worn.as_ref().filter(|_| !taken && !muted) else {
+            return out;
+        };
+        let words = pick::Words::of(&worn.skin, &worn.phrases);
+        if let Some(l) = self.live.take_if(|l| went(l) || last && words.has(id)) {
+            self.gone = l.id;
+            out.push(say_end_body(l.id));
+            self.engine.ended(&at(now));
+        }
+        self.engine.emit(events::handled(id, n), &words, &at(now));
+        out.extend(self.close());
+        let mut look = events::Look::of(snap);
+        look.last_work = self.watch.last_work();
+        // the tap that counts took the banner away
+        self.hush = 0;
+        self.put(&look, mood, now, &mut out);
+        self.save(now);
+        out
+    }
+
+    /// The engine's next line, if there is one, said in place of the one on
+    /// show.
+    fn put(
+        &mut self,
+        look: &events::Look,
+        mood: &mut mood::State,
+        now: i64,
+        out: &mut Vec<String>,
+    ) {
+        let Some(worn) = &self.worn else {
+            return;
+        };
+        let at = at(now);
+        let words = pick::Words::of(&worn.skin, &worn.phrases);
         let pri = |l: &Live| l.line.as_ref().map_or(Pri::Sys, |l| l.pri);
         let live = self.live.as_ref().map(pri);
-        if self.open.is_none()
-            && !muted
-            && let Some(line) = self.engine.pump(&look, &words, live, &at)
-        {
+        if let Some(line) = self.engine.pump(look, &words, live, &at) {
             if let Some(old) = self.live.take() {
                 self.gone = old.id;
                 out.push(say_end_body(old.id));
@@ -311,8 +474,6 @@ impl Lines {
                 });
             }
         }
-        self.save(now);
-        out
     }
 
     /// Each wake: a line whose time is up, the talk's own clock.
@@ -372,6 +533,9 @@ impl Lines {
                 selflog::line("device: talk opened");
                 self.open = Some(Open {
                     talk,
+                    say: None,
+                    ahead: None,
+                    aloud: false,
                     give_up: None,
                 });
                 self.show(now).into_iter().collect()
@@ -438,6 +602,22 @@ impl Lines {
         open.give_up = t.wake().is_none().then_some(now + HUB_MS);
         self.n += 1;
         let blank = t.blank();
+        // what the user answers is not said, nor a box sent anew for its lit row
+        let ahead = open.ahead.take();
+        open.say = None;
+        if blank {
+            open.ahead = ahead;
+        } else if t.picked().is_none() {
+            let mut give = |text: String| {
+                self.said_id += 1;
+                (self.said_id, text)
+            };
+            if t.speaker().is_none() {
+                let told = ahead.filter(|a| a.1 == t.turn());
+                open.say = Some(told.unwrap_or_else(|| give(t.turn().to_string())));
+            }
+            open.ahead = t.next_turn(&worn.dialog).map(give);
+        }
         let name = t.speaker().unwrap_or(worn.skin.voice());
         let rows: Vec<(&str, bool)> = if t.rows_up() {
             t.replies
@@ -454,6 +634,7 @@ impl Lines {
             if blank { "" } else { t.turn() },
             &rows,
             t.picked().map_or(-1, |r| r as i64),
+            open.say.as_ref().map(|s| s.0),
         ))
     }
 
@@ -496,7 +677,7 @@ fn say_end_body(id: i64) -> String {
     json!({"t": "say-end", "id": id}).to_string()
 }
 
-/// `rows` as `(text, gold)`.
+/// `rows` as `(text, gold)`; `say` is the id to ask for the words' sound by.
 fn talk_body(
     n: u64,
     mood: &str,
@@ -504,14 +685,18 @@ fn talk_body(
     text: &str,
     rows: &[(&str, bool)],
     lit: i64,
+    say: Option<i64>,
 ) -> String {
     let rows: Vec<Value> = rows
         .iter()
         .map(|(t, main)| json!({"t": t, "main": main}))
         .collect();
-    json!({"t": "talk", "n": n, "mood": mood, "name": name, "text": text,
-           "rows": rows, "lit": lit})
-    .to_string()
+    let mut b = json!({"t": "talk", "n": n, "mood": mood, "name": name, "text": text,
+           "rows": rows, "lit": lit});
+    if let Some(id) = say {
+        b["say"] = id.into();
+    }
+    b.to_string()
 }
 
 #[cfg(test)]
@@ -791,6 +976,63 @@ mod tests {
         assert_eq!(b[0]["n"].as_u64().unwrap(), a[0]["n"].as_u64().unwrap() + 1);
     }
 
+    /// Each box of the skin's has an id to be said by, the one the box before it
+    /// told of; a blank box, a lit row and the user's own words have none.
+    #[test]
+    fn the_menus_boxes_can_be_said() {
+        let now = t0();
+        let mut l = lines("talk-aloud", now);
+        let d = json!({"you": "V", "say": "One.\nTwo.",
+            "rows": [{"t": "Go on.", "kind": "main", "go": "a"}],
+            "nodes": {"a": {"say": ["Three.", "Four."], "go": "b"}, "b": {"say": "Five."}}});
+        l.worn.as_mut().unwrap().dialog = talk::load(&d, "test").unwrap();
+        assert_eq!(l.greeting().as_deref(), Some("One."));
+        let mut all = talk(&mut l, json!({"t": "talk", "do": "open"}), now);
+        assert_eq!(l.words(1), Some(("One.", i64::MAX)));
+        assert_eq!(l.ahead(1), Some("Two."));
+        assert_eq!((l.words(2), l.ahead(2)), (None, None), "not on show yet");
+        // it is still being said
+        let due = l.wake().unwrap();
+        l.stay(due + 5_000);
+        assert!(l.clock(&Value::Null, due).is_empty());
+        let mut at = now;
+        while l.open.is_some() {
+            if let Some(t) = l.wake().filter(|t| *t < at + HUB_MS) {
+                at = t;
+                all.extend(parsed(&l.clock(&Value::Null, at)));
+            } else {
+                let pick = json!({"t": "talk", "do": "pick", "n": l.n, "row": 0});
+                all.extend(talk(&mut l, pick, at));
+                assert_eq!((l.box_id(), l.words(2)), (None, None), "cut off");
+            }
+            let you = all.last().is_some_and(|b| b["text"] == "Go on.");
+            if you {
+                assert_eq!(l.after_you(), None, "the device asked for none");
+                l.open.as_mut().unwrap().aloud = true;
+                assert_eq!(l.after_you(), Some("Three."));
+            }
+            if l.box_id() == Some(4) {
+                assert_eq!(l.ahead(4), Some("Five."), "the next node's");
+            }
+        }
+        let got: Vec<_> = all
+            .iter()
+            .map(|b| (b["text"].as_str().unwrap_or("end"), b["say"].as_i64()))
+            .filter(|(t, _)| !t.is_empty())
+            .collect();
+        let want = [
+            ("One.", Some(1)),
+            ("Two.", Some(2)),
+            ("Two.", None),
+            ("Go on.", None),
+            ("Three.", Some(3)),
+            ("Four.", Some(4)),
+            ("Five.", Some(5)),
+            ("end", None),
+        ];
+        assert_eq!(got, want);
+    }
+
     #[test]
     fn the_hub_gives_up_after_a_minute_and_a_skin_change_ends_it() {
         let now = t0();
@@ -856,6 +1098,92 @@ mod tests {
         assert_eq!(step(&mut l, &file, now + 602_000)[0]["t"], "say");
     }
 
+    /// Taps and slides on the device's character are answered at once by how
+    /// many there were, but never over a line that asks for the user.
+    #[test]
+    fn a_tap_too_many_and_a_slide_are_answered_at_once() {
+        let now = t0();
+        let mut l = lines("talk-hand", now);
+        let idle = snap("idle", now - 60_000);
+        step(&mut l, &idle, now);
+        let mut at = now;
+        for (what, n, mood) in [
+            ("poke", 3, "sad"),
+            ("poke", 5, "angry"),
+            ("poke", 10, "angry"),
+            ("swipe", 1, "ready"),
+            ("swipe", 4, "sad"),
+            ("off", 1, "sad"),
+            ("reboot", 1, "ready"),
+            ("up", 1, "pleased"),
+        ] {
+            at += 1000;
+            let body = json!({"t": "talk", "do": what, "n": n});
+            let got = parsed(&l.hand(&body, &idle, &mut mood::State::default(), at));
+            let say = got.last().expect("a line");
+            assert_eq!((&say["t"], &say["mood"]), (&json!("say"), &json!(mood)));
+        }
+        waiting(&mut l, at + 60_000);
+        let body = json!({"t": "talk", "do": "poke", "n": 3});
+        let got = l.hand(&body, &idle, &mut mood::State::default(), at + 62_000);
+        assert!(got.is_empty(), "{got:?}");
+        // its last words are said over that
+        let body = json!({"t": "talk", "do": "off", "n": 1});
+        let got = parsed(&l.hand(&body, &idle, &mut mood::State::default(), at + 62_000));
+        let kinds: Vec<&Value> = got.iter().map(|b| &b["t"]).collect();
+        assert_eq!(kinds, ["say-end", "say"]);
+    }
+
+    /// The PC's restart, told by the overlay, is said on the device too, once,
+    /// and not anew by a link started again.
+    #[test]
+    fn the_pcs_restart_is_said_on_the_device() {
+        let now = t0();
+        let mut l = lines("talk-system", now);
+        std::fs::write(l.data.join("device.json"), "{}").unwrap();
+        let idle = snap("idle", now - 60_000);
+        step(&mut l, &idle, now);
+        let news = [events::system("reboot", Some("2 hours".into()))];
+        crate::device::ev::tell_system(&l.data, &news, now);
+        let got = step(&mut l, &idle, now + 1000);
+        assert_eq!(got[0]["t"], "say", "{got:?}");
+        assert!(step(&mut l, &idle, now + 2000).is_empty());
+        let mut again = Lines::new(l.data.clone(), None, 7, now + 3000);
+        again.wear("default", now + 3000);
+        step(&mut again, &idle, now + 3000);
+        assert!(step(&mut again, &idle, now + 60_000).is_empty());
+    }
+
+    /// A banner hides what is said under it: a line waits for its end, and
+    /// one that asks for the user does not. A deleted chat's comes after it.
+    #[test]
+    fn a_line_waits_for_the_banner_to_go() {
+        use crate::device::ev;
+        let now = t0();
+        let gone = || {
+            let mut e = ev::Events::default();
+            e.step(&snap("idle", now), now);
+            e.tapped(true, "s:a", "Fix it", now);
+            e.step(&testkit::overlay(now, vec![]), now + 1000).remove(0)
+        };
+        let mut l = lines("talk-hush", now);
+        step(&mut l, &snap("idle", now - 60_000), now);
+        let ev = gone();
+        let over = now + 1000 + ev.banner_ms();
+        l.told(&ev, now + 1000);
+        let none = testkit::overlay(now, vec![]);
+        assert!(step(&mut l, &none, over - 1).is_empty());
+        let got = step(&mut l, &none, over);
+        assert_eq!(got[0]["t"], "say", "{got:?}");
+        assert!(got[0]["boxes"][0].as_str().unwrap().contains("Fix it"));
+
+        let mut l = lines("talk-hush-p1", now);
+        step(&mut l, &snap("busy", now), now);
+        l.told(&gone(), now + 1000);
+        let got = step(&mut l, &snap("waiting", now + 1100), now + 1100);
+        assert_eq!(got[0]["pri"], "P1", "{got:?}");
+    }
+
     #[test]
     fn the_chatter_is_the_devices_else_the_overlays() {
         let now = t0();
@@ -908,6 +1236,7 @@ mod tests {
                 &s(&w["text"]),
                 &rows,
                 w["lit"].as_i64().unwrap(),
+                w["say"].as_i64(),
             );
             assert_eq!(got, s(&c["body"]));
         }
@@ -918,9 +1247,9 @@ mod tests {
             assert_eq!(l.close(), Some(s(&c["body"])));
         }
         // the device's bodies: what this side reads of them
-        for c in cases("said").iter().chain(&cases("talkOut")) {
+        for c in [cases("said"), cases("talkOut"), cases("speak")].concat() {
             let b: Value = serde_json::from_str(&s(&c["body"])).unwrap();
-            for k in ["id", "how", "do", "n", "row"] {
+            for k in ["id", "how", "do", "n", "row", "text"] {
                 assert_eq!(b.get(k), c.get(k), "{b}");
             }
         }

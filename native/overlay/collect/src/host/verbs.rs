@@ -136,10 +136,14 @@ pub fn verb_arg(verb: &str, arg: &str) -> bool {
             }
             "maxRows" | "recent" => digits(rest, 2),
             "theme" => matches!(rest, "dark" | "light" | "system" | "vscode"),
-            "hudSize" | "characterSize" => matches!(rest, "50" | "100" | "150" | "200"),
+            "hudSize" | "characterSize" => matches!(
+                rest,
+                "25" | "50" | "75" | "100" | "125" | "150" | "175" | "200"
+            ),
             "animations" => matches!(rest, "on" | "off" | "windows"),
-            "panelLines" | "sounds" => matches!(rest, "on" | "off"),
+            "panelLines" | "toasts" | "sounds" => matches!(rest, "on" | "off"),
             "soundVolume" => digits(rest, 3),
+            "soundPack" => crate::config::pack_id(rest),
             _ => false,
         },
         _ => false,
@@ -195,13 +199,12 @@ impl Batch {
 }
 
 /// The headless host's own verbs, never its panel's (the pass takes them).
-const HOST_OWN: [&str; 12] = [
+const HOST_OWN: [&str; 11] = [
     "close",
     "phone",
     "crash-on",
     "crash-off",
     "console",
-    "console-key",
     "console-back",
     "console-ui",
     "queue-show",
@@ -496,6 +499,8 @@ mod tests {
         assert!(!verb_arg("config", "theme blue"));
         assert!(verb_arg("config", "theme vscode"));
         assert!(verb_arg("config", "panelLines on"));
+        assert!(verb_arg("config", "toasts off"));
+        assert!(!verb_arg("config", "toasts ask"));
         assert!(!verb_arg("config", "panelLines On"));
         assert!(!verb_arg("config", "panelLines yes"));
         assert!(!verb_arg("Config", "theme dark"));

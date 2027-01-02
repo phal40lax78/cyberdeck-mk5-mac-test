@@ -107,7 +107,7 @@ turn.
 
 </td>
 <td width="50%">
-  <img src="docs/demo-console.png" alt="The Queue view, the column beside the panel: the queue under its projects, a chat the limit cut off at its top, and the box of the job that runs at the foot" width="100%">
+  <img src="docs/demo-console.png" alt="The Queue view, the column beside the panel: a search box with a + beside it, the queue with a chat the limit cut off at its top, and the box of the job that runs at the foot" width="100%">
 </td>
 </tr>
 <tr>
@@ -357,12 +357,12 @@ what each server sees.
 | `chatclean [-Provider claude\|copilot\|codex] [-Force]` | delete ghost chats left behind by the VS Code list (`-Force`: no checkbox list, delete every ghost found); list again chats Claude Code hid |
 | `chatq <title\|id> [-Prompt s]` | queue a prompt for that chat; without `-Prompt` an editor tab opens |
 | `chatq <title> -Continue` | queue *"Continue from where you left off."* for a chat the limit cut off |
-| `chatq -New <folder> [<name>] [-Prompt s]` | queue a prompt for a [new chat](docs/guide-queue.md#a-new-chat) in that folder |
+| `chatq -New <folder> [<name>] [-Provider p] [-Prompt s]` | queue a prompt for a [new chat](docs/guide-queue.md#a-new-chat) in that folder: Claude's, or with `-Provider` codex's, antigravity's or copilotcli's |
 | `chatq -New <folder> [<name>] -Worktree [-Prompt s]` | the new chat works in a git worktree of its own, on a branch of its own, beside the repo ([a chat in a worktree](docs/guide-queue.md#a-chat-in-a-worktree)) |
 | `chatq -AutoContinue ask\|on\|off` | once the limit is over, ask to continue what it cut off (the default); [continue each by itself](docs/guide-queue.md#auto-continue); or only mark them |
 | `chatq -Reserve '5h=20,week=15'` / `off` | keep that much of each usage window free: queued jobs wait past it ([a usage reserve](docs/guide-queue.md#a-usage-reserve)) |
 | `chatq -Checkpoint 90` / `off` | near the usage limit, chats at work write a handoff note that the continue after the reset quotes ([a checkpoint before the limit](docs/guide-queue.md#a-checkpoint-before-the-limit)) |
-| `chatq -LiveIn all` / `none` / `codex,copilotcli` | which of Antigravity, Codex and Copilot CLI take a queued prompt into an open chat: all, until you say otherwise ([how](docs/guide-queue.md#into-another-chat-at-work)) |
+| `chatq -LiveIn all` / `none` / `codex,copilotcli` | which of Antigravity, Codex and Copilot CLI take a queued prompt into an open chat: all, until you say otherwise ([how](docs/guide-queue.md#into-another-chat-at-work)). Claude does only where it is named, as in `all,claude` ([why](docs/guide-queue.md#into-a-chat-at-work)) |
 | `chatq <title> -Prompt s -WhenSpare [30]` | run it only in the last 30 minutes (5 to 120) of the 5h window, while quota is left ([jobs for spare quota](docs/guide-queue.md#jobs-for-spare-quota)) |
 | `chatq <title> -Prompt s -Every 'weekdays 09:00'` | send the prompt again on a schedule: `2h`, `daily 09:00`, `mon,thu 09:00` ([a prompt that repeats](docs/guide-queue.md#a-prompt-that-repeats)) |
 | `chatq <title> -Use <name>` | queue a [saved prompt](docs/guide-queue.md#saved-prompts) by name, where `-Prompt` would go: `-New`, `-Every`, `-In` and `-At` too |
@@ -670,10 +670,10 @@ character of your own on it, see
 
 ## The console
 
-`chatconsole` - or the queue button on the overlay's bar, **Open queue** in
-the tray menu, or **Ctrl+Alt+Shift+Q** - opens Cyberdeck's console as a column
-beside the overlay's panel: the queue, cut-off chats, search and new chats
-(Windows).
+`chatconsole` - or the queue button on the overlay's bar, or **Open queue** in
+the tray menu - opens Cyberdeck's console as a column beside the overlay's
+panel: the queue, cut-off chats, the chats you closed lately, search and new
+chats (Windows).
 
 The full guide is [docs/guide-console.md](docs/guide-console.md).
 

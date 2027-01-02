@@ -10,9 +10,18 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::packcli::FORMAT_URL;
+use crate::sidepacks::Kind;
 
 /// Said to a second pick while a child is out.
 pub(crate) const BUSY_WORDS: &str = "Another skin pack job is open already.";
+/// The same, `op` a sound or a background pack's.
+pub(crate) fn busy_words(op: &Op) -> &'static str {
+    match op {
+        Op::Side(..) => "Another pack job is open already.",
+        _ => BUSY_WORDS,
+    }
+}
+
 /// An answer's words are cut here, with `...`.
 const BALLOON_CHARS: usize = 250;
 /// Where the notes of an import are: the panel's own log, in the data
@@ -34,11 +43,23 @@ pub(crate) enum Op {
     Get(String),
     /// the pack's id
     Remove(String),
+    /// an import, export or removal of a sound or a background pack
+    /// (docs/side-packs-spec.md)
+    Side(Kind, Box<Op>),
 }
 
 impl Op {
+    /// The kind of pack it is about.
+    pub(crate) fn kind(&self) -> Kind {
+        match self {
+            Op::Side(kind, _) => *kind,
+            _ => Kind::Skin,
+        }
+    }
+
     pub(crate) fn name(&self) -> &'static str {
         match self {
+            Op::Side(_, op) => op.name(),
             Op::Import => "import",
             Op::Export(_) => "export",
             Op::Get(_) => "download",
@@ -72,12 +93,20 @@ pub(crate) fn args(data: &Path, op: &Op) -> Vec<OsString> {
         Op::Export(_) => v.push("--skin-export".into()),
         Op::Get(_) => v.push("--skin-get".into()),
         Op::Remove(_) => v.push("--skin-remove".into()),
+        // `--skin-export <data>` is `--pack-export <data> <kind>`
+        Op::Side(kind, op) => {
+            let mut v = args(data, op);
+            v[0] = format!("--pack-{}", &v[0].to_string_lossy()["--skin-".len()..]).into();
+            v.insert(2, kind.word().into());
+            return v;
+        }
     }
     v.push(data.as_os_str().to_os_string());
     match op {
         Op::Import => v.push("--pick".into()),
         Op::Export(id) | Op::Remove(id) => v.extend([id.into(), "--pick".into()]),
         Op::Get(id) => v.push(id.into()),
+        Op::Side(..) => {}
     }
     v
 }
@@ -125,12 +154,14 @@ fn text<'a>(a: &'a Value, key: &str) -> &'a str {
 /// `listed`), says the exit code.
 // Deferred: DEFERRED.md "Skin pack zips: no Show in folder from the overlay"
 pub(crate) fn said(op: &Op, code: Option<i32>, stdout: &str, data: &Path) -> Said {
-    let skins = shown(&data.join("skins"));
+    let kind = op.kind();
+    let skins = shown(&data.join(kind.folder()));
     let no_answer = || {
         let code = code.map_or("?".to_string(), |c| c.to_string());
         say(
             format!(
-                "The skin pack {} ended with no answer (exit {code}); see {LOG_FILE}.",
+                "The {} {} ended with no answer (exit {code}); see {LOG_FILE}.",
+                kind.noun(),
                 op.name()
             ),
             "warning",
@@ -148,7 +179,11 @@ pub(crate) fn said(op: &Op, code: Option<i32>, stdout: &str, data: &Path) -> Sai
         }
         "imported" => {
             let (id, name, version) = (text(&a, "id"), text(&a, "name"), text(&a, "version"));
-            let mut t = format!("Wearing {name}");
+            let doing = match kind {
+                Kind::Skin => "Wearing",
+                _ => "Using",
+            };
+            let mut t = format!("{doing} {name}");
             if !version.is_empty() {
                 t.push(' ');
                 t.push_str(version);
@@ -218,8 +253,12 @@ pub(crate) fn said(op: &Op, code: Option<i32>, stdout: &str, data: &Path) -> Sai
         "cancelled" => Said::Quiet,
         "refused" if a.get("shown").and_then(Value::as_bool) == Some(true) => Said::Quiet,
         "refused" => {
+            let op = match op {
+                Op::Side(_, op) => op,
+                op => op,
+            };
             let done = match op {
-                Op::Import => "imported",
+                Op::Side(..) | Op::Import => "imported",
                 Op::Export(_) => "exported",
                 Op::Get(_) => "downloaded",
                 Op::Remove(_) => "removed",
@@ -488,5 +527,54 @@ mod tests {
         assert!(text.starts_with("Not imported: éé") && text.ends_with("é..."));
         assert_eq!(cut("short".into()), "short");
         assert_eq!(cut("x".repeat(250)).chars().count(), 250);
+    }
+
+    /// A sound or background pack's child is the `--pack-*` one, and its
+    /// words name its kind and its folder.
+    #[test]
+    fn a_side_packs_child_and_words() {
+        use crate::sidepacks::Kind as Side;
+        let d = data();
+        let dir = os("C:\\Mk5\\data");
+        let side = |kind, op| Op::Side(kind, Box::new(op));
+        assert_eq!(
+            args(&d, &side(Side::Sound, Op::Import)),
+            ["--pack-import", &dir, "sound", "--pick"]
+        );
+        assert_eq!(
+            args(&d, &side(Side::Background, Op::Export("zed".into()))),
+            ["--pack-export", &dir, "background", "zed", "--pick"]
+        );
+        let remove = side(Side::Sound, Op::Remove("zed".into()));
+        assert_eq!(
+            args(&d, &remove),
+            ["--pack-remove", &dir, "sound", "zed", "--pick"]
+        );
+        let out = json!({"outcome": "imported", "id": "zed", "name": "Zed", "version": "1"});
+        assert_eq!(
+            say_of(&side(Side::Sound, Op::Import), Some(0), &out.to_string()),
+            Said::Wear {
+                id: "zed".into(),
+                text: "Using Zed 1.".into()
+            }
+        );
+        let out = json!({"outcome": "removed", "name": "Zed", "kept": ".replaced/zed-1"});
+        assert_eq!(
+            say_of(&remove, Some(0), &out.to_string()),
+            Said::Gone {
+                text: os(
+                    "Removed Zed. It is kept in C:\\Mk5\\data\\sound-packs\\.replaced\\zed-1."
+                )
+            }
+        );
+        assert_eq!(
+            say_of(&side(Side::Background, Op::Import), Some(101), ""),
+            Said::Say {
+                text: format!(
+                    "The background pack import ended with no answer (exit 101); see {LOG_FILE}."
+                ),
+                icon: "warning",
+            }
+        );
     }
 }

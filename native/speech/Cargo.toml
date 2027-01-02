@@ -5,10 +5,15 @@ edition = "2024"
 publish = false
 description = "Makes a skin's spoken lines: text in, 16 kHz sound out, one sentence at a time (see README.md)"
 
-# On its own, as native/brain is: only a user who switches speech on has it.
+# On its own, as native/brain is: the overlay runs without any of it, and its
+# parts (get.rs) are only on the PC of a user who asked for a skin's voice.
 [workspace]
+# vendor/README.md: another's code, not held to this crate's lints
+exclude = ["vendor"]
 
 [dependencies]
+# the unpacking of a .gz part; zip has it already
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 # Text to sounds, with no GPL part. Pinned: another version may say a word
 # another way.
 loqui-g2p = "=0.4.0"
@@ -17,6 +22,8 @@ loqui-g2p = "=0.4.0"
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-17"] }
 serde_json = "1.0.157"
 sha2 = "0.11.1"
+# Sound to words (vendor/README.md).
+tinyasr = { path = "vendor/tinyasr" }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [profile.release]

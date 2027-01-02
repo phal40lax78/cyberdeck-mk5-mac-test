@@ -1,12 +1,15 @@
 // The queue and the box over its foot (K40, K41, K43, K49, K50): the
 // jobs as the WPF console's `Update-ChatConsoleQueue` lists them - the open
-// ones, then those that ended in the last day, newest first, each with where
-// it stands - and the one picked in full ([details]). Before them stand
-// the chats cut off, as the chat list has them ([cut_row]), and VS Code's
-// tasks, from the snapshot ([tasks](super::tasks)). All of them are under
-// their projects' headings, the panel's own ([grouped]). A row's bin, there under
+// ones, then those that ended a short while ago ([listed]), newest first, each
+// with where it stands - and the one picked in full ([details]). Before them
+// stand the chats cut off, as the chat list has them ([chat_row]), and VS Code's
+// tasks, from the snapshot ([tasks](super::tasks)). It is one flat list, each
+// row saying its own project ([Row::place]), and under it the closed chats,
+// newest first, under the one heading there is ([closed_rows]). A row's bin,
+// there under
 // the pointer, removes its job: it asks "sure?" for 5 s, as
-// `Invoke-ChatConsoleJobAction` does. A cut-off chat's row has no bin.
+// `Invoke-ChatConsoleJobAction` does. A chat's row has no bin: a click opens
+// the chat, and its pencil brings up its card.
 //
 // What they show is read from disk on a worker thread, every 2 s and
 // after each write (a click's own look at the job files it is about to
@@ -22,7 +25,7 @@
 // a press beside it, or the window losing the focus), dontjob:<id> (acts.rs)
 // is Don't continue, jobopen:<id> is Open in VS Code, or Watch while it runs,
 // and jobact:<what>[=<value>]:<id> are the buttons of the act `console-job`
-// (send.rs). editsave is the box's pencil, the act's `save` of its words, and
+// (send.rs). editsave is the box's Save, the act's `save` of its words, and
 // boxsend its paper plane ([Shell::box_send]).
 
 use std::collections::{HashMap, HashSet};
@@ -50,7 +53,7 @@ use serde_json::{Value, json};
 use slint::{Model, ModelRc, VecModel};
 
 use super::chats::Entry;
-use super::compose::Dd;
+use super::compose::{Dd, leaf};
 use super::details::{self, Facts, Head, Line, Words};
 use super::model::job_status::{Short, Status, date, job_short, job_status};
 use super::model::remove_step::{KEEP_MS, RemoveStep, remove_step};
@@ -59,11 +62,11 @@ use super::send::{Native, Outcome, What, job_key};
 use super::state;
 use super::tasks::{self, is_task};
 use super::tips;
-use super::view::{BoxHead, ConsoleWindow, DdAt, DetailRow, JobBtn, Opt, QueueRow};
+use super::view::{BoxHead, ConsoleWindow, DdAt, DetailRow, JobBtn, Opt, QueueRow, TaskWindow};
 use super::{Answered, worker};
 use super::{Shell, keys, with_shell};
 use crate::device::cards::Pending;
-use crate::hud::{folder_key, quest_name, window_name};
+use crate::hud::folder_key;
 use crate::model::{get, s};
 use crate::permit::{self, Ask, End};
 use crate::selflog;
@@ -80,19 +83,16 @@ const BLOCKS_MS: u128 = 10_000;
 
 // ---- the rows -----------------------------------------------------------------
 
-/// A job of the queue list, a VS Code task or a chat cut off, as it is told;
-/// or a project's heading over them.
+/// A job of the queue list, a VS Code task or a chat, as it is told; or the
+/// heading over the closed chats.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Row {
-    /// the job's id, the task's key, or the chat list's key of the chat; a
-    /// heading's is `in:<folder>`
+    /// the job's id, the task's key, or the chat list's key of the chat
     pub id: String,
-    /// a project's heading: `title` its name, `cwd` its folder ("" for one
-    /// known by name alone, which has no +), `bare` one with no row under it,
-    /// `window` one with a window of VS Code on that very folder
+    /// the heading, `title` its words
     pub head: bool,
-    pub bare: bool,
-    pub window: bool,
+    /// the session id of the chat it is or is for, "" for none
+    pub chat: String,
     /// where the row belongs: its folder, else its project's name
     pub cwd: String,
     pub project: String,
@@ -105,9 +105,10 @@ pub struct Row {
     pub first: String,
     pub words: String,
     pub tone: &'static str,
-    /// `words` as a mark and a figure for the row's end, `words` their tooltip
+    /// `words` as the row's mark and the figure at its end, `words` their
+    /// tooltip
     pub short: Short,
-    /// a job that starts a new chat: a plus before its title
+    /// a job that starts a new chat, which its title's tooltip says
     pub fresh: bool,
     pub selected: bool,
     /// the bin's words: `Remove`, `sure?` while it asks, "" for no bin
@@ -116,7 +117,7 @@ pub struct Row {
     /// a cut-off chat's buttons, "" for none
     pub go: &'static str,
     pub go_tip: String,
-    pub open: &'static str,
+    /// what a click on a chat's row does, for its tooltip
     pub open_tip: &'static str,
 }
 
@@ -126,16 +127,20 @@ pub fn is_cut(id: &str) -> bool {
     id.starts_with("cutoff:")
 }
 
+/// Whether a row is a chat itself, cut off or closed: a click opens it.
+pub fn is_chat(id: &str) -> bool {
+    is_cut(id) || id.starts_with("recent:")
+}
+
 /// Whether a row's id is a chat's own request ([Ask::row]).
 pub fn is_live(id: &str) -> bool {
     id.strip_prefix(LIVE).is_some_and(|r| r.starts_with(':'))
 }
 
-/// The requests of the user's own chats, the list's first lines under a
-/// heading of their own: no job to stand under, and each soon runs out.
+/// The requests of the user's own chats, the list's first lines: no job to
+/// stand under, and each soon runs out.
 fn live_rows<Tz: TimeZone>(asks: &[Ask], sel: &str, zone: &Tz) -> Vec<Row> {
-    let mut out: Vec<Row> = asks
-        .iter()
+    asks.iter()
         .filter(|a| a.live())
         .map(|a| {
             let id = a.row();
@@ -150,27 +155,18 @@ fn live_rows<Tz: TimeZone>(asks: &[Ask], sel: &str, zone: &Tz) -> Vec<Row> {
                 ..Row::default()
             }
         })
-        .collect();
-    if !out.is_empty() {
-        let head = Row {
-            id: format!("{LIVE}:"),
-            head: true,
-            title: "Your chats ask".into(),
-            ..Row::default()
-        };
-        out.insert(0, head);
-    }
-    out
+        .collect()
 }
 
-/// A chat cut off as a row of the queue, from the chat list's own line of it
-/// and the chat's folder: its title, what its state says (when it comes back
-/// is in it), and the line's buttons. No bin: a job's stands there, and here
-/// nothing deletes a chat.
-pub fn cut_row(e: &Entry, cwd: &str) -> Row {
+/// A chat cut off or closed as a row of the queue, from the chat list's own
+/// line of it, the chat's id and its folder: its title, what its state says
+/// (when it comes back is in it, or how long ago it was), and the line's
+/// buttons. No bin: a job's stands there, and here nothing deletes a chat.
+pub fn chat_row(e: &Entry, chat: &str, cwd: &str) -> Row {
     Row {
         id: e.key.clone(),
         title: e.title.clone(),
+        chat: chat.to_string(),
         cwd: cwd.to_string(),
         project: e.project.clone(),
         words: e.words.clone(),
@@ -182,10 +178,30 @@ pub fn cut_row(e: &Entry, cwd: &str) -> Row {
         } else {
             e.dont_tip.clone()
         },
-        open: e.open,
         open_tip: e.open_tip,
         ..Row::default()
     }
+}
+
+/// The closed chats under their heading, but for one a row of `above` is of or
+/// for: a chat stands once, cut off, then as its job, then here.
+pub(super) fn closed_rows(closed: &[Row], above: &[Row]) -> Vec<Row> {
+    let there: HashSet<String> = above.iter().map(|r| r.chat.to_lowercase()).collect();
+    let mut out: Vec<Row> = closed
+        .iter()
+        .filter(|r| !there.contains(&r.chat.to_lowercase()))
+        .cloned()
+        .collect();
+    if !out.is_empty() {
+        let head = Row {
+            id: "closed:".into(),
+            head: true,
+            title: "Recent".into(),
+            ..Row::default()
+        };
+        out.insert(0, head);
+    }
+    out
 }
 
 /// Whether a job's row has the bin: not a running one, which is cancelled
@@ -200,21 +216,33 @@ fn is_open(j: &Value) -> bool {
     state_in(j, &["queued", "running", "needs-input"])
 }
 
+/// How long a job that ended stays listed: a done one an hour, one that failed
+/// a day, one skipped not at all, as nothing came of it.
+fn kept_for(j: &Value) -> chrono::Duration {
+    if state_in(j, &["skipped"]) {
+        chrono::Duration::zero()
+    } else if state_in(j, &["done"]) {
+        chrono::Duration::hours(1)
+    } else {
+        chrono::Duration::days(1)
+    }
+}
+
 /// The jobs the list shows, in its order: the open ones in the queue's own,
-/// then those that ended in the last day, the latest end first.
+/// then those that ended a short while ago ([kept_for]), the latest end first.
+/// The others are left out, not removed.
 pub fn listed<'a, Tz: TimeZone>(
     jobs: &'a [Value],
     now: NaiveDateTime,
     zone: &Tz,
 ) -> Vec<&'a Value> {
-    let day = now - chrono::Duration::days(1);
     let ended = |j: &Value| date(get(j, "endedAt"), zone);
     let open = jobs.iter().filter(|j| is_open(j));
     let mut shut: Vec<(Option<NaiveDateTime>, &Value)> = jobs
         .iter()
         .filter(|j| !is_open(j))
         .map(|j| (ended(j), j))
-        .filter(|(at, _)| at.is_some_and(|a| a > day))
+        .filter(|(at, j)| at.is_some_and(|a| a > now - kept_for(j)))
         .collect();
     shut.sort_by_key(|s| std::cmp::Reverse(s.0));
     open.chain(shut.into_iter().map(|(_, j)| j)).collect()
@@ -253,6 +281,7 @@ pub fn rows<Tz: TimeZone>(
                 tone: st.tone,
                 short: job_short(j, eta, now, zone),
                 selected: !sel.is_empty() && id == sel,
+                chat: s(j, "sessionId"),
                 cwd: s(j, "cwd"),
                 ended: !is_open(j),
                 id,
@@ -262,21 +291,12 @@ pub fn rows<Tz: TimeZone>(
         .collect()
 }
 
-/// `rows` under their projects' headings, as the panel's dividers part its
-/// chats ([folder_groups](crate::hud::folder_groups)): the project of the first
-/// row first, then the other folders open in VS Code. `open` is those windows,
-/// name and folder (None before a snapshot names them). What has ended in a
-/// project with no window is left out, but for the row picked. With words
+/// The rows the list shows of `rows`, in their order. `open` is the VS Code
+/// windows, name and folder (None before a snapshot names them): what has ended
+/// in a project with no window is left out, but for the row picked. With words
 /// searched for, only the rows that have every one of them (in the title, the
-/// prompt's first line or the project) and the projects named by them stand,
-/// open or not, those of `known` (the folders used last) with them.
-pub fn grouped(
-    rows: Vec<Row>,
-    open: Option<&[(String, String)]>,
-    known: &[String],
-    search: &str,
-) -> Vec<Row> {
-    let searched = !search.is_empty();
+/// prompt's first line or the project) stand, open or not.
+pub fn kept(rows: Vec<Row>, open: Option<&[(String, String)]>, search: &str) -> Vec<Row> {
     // in an open folder, or under it (a worktree's, a part's). No window open
     // at all hides nothing: VS Code is shut, or its extension not there
     let is_window = |key: &str| {
@@ -291,77 +311,64 @@ pub fn grouped(
                 })
         })
     };
-    let heading = |title: String, cwd: String| Row {
-        id: format!("in:{cwd}"),
-        head: true,
-        title,
-        cwd,
-        ..Row::default()
-    };
-    let mut groups: Vec<(String, Row, Vec<Row>)> = Vec::new();
-    for r in rows {
-        let at = if r.cwd.trim().is_empty() {
-            &r.project
-        } else {
-            &r.cwd
-        };
-        let key = folder_key(at);
-        if r.ended && !r.selected && !searched && !is_window(&key) {
-            continue;
+    let shown = |r: &Row| {
+        if search.is_empty() {
+            let at = if r.cwd.trim().is_empty() {
+                &r.project
+            } else {
+                &r.cwd
+            };
+            return !r.ended || r.selected || is_window(&folder_key(at));
         }
-        match groups.iter_mut().find(|g| g.0 == key) {
-            Some(g) => g.2.push(r),
-            None => {
-                let name = quest_name(&json!({ "project": r.project, "cwd": r.cwd }));
-                groups.push((key, heading(name, r.cwd.clone()), vec![r]));
-            }
-        }
-    }
-    let windows = open.unwrap_or_default().iter().cloned();
-    let used = known.iter().map(|f| (String::new(), f.clone()));
-    for (window, cwd) in windows.chain(used).filter(|(_, cwd)| !cwd.is_empty()) {
-        let key = folder_key(&cwd);
-        if groups.iter().all(|g| g.0 != key) {
-            let name = window_name(&json!({ "window": window, "cwd": cwd }));
-            groups.push((key, heading(name, cwd), Vec::new()));
-        }
-    }
-    let has = |title: String, project: &str| {
+        // a job that starts a chat is "new:" to a search
+        let new = if r.fresh { "new: " } else { "" };
         let chat = Chat {
-            title,
-            project: project.into(),
+            title: format!("{new}{} {}", r.title, r.first),
+            project: r.place(),
         };
         !select_chats(&[Some(chat)], search, 0).is_empty()
     };
-    let mut out = Vec::new();
-    for (key, mut head, mut rows) in groups {
-        if searched {
-            rows.retain(|r| {
-                // the plus before a new chat's title is "new:" to a search
-                let new = if r.fresh { "new: " } else { "" };
-                has(format!("{new}{} {}", r.title, r.first), &head.title)
-            });
-            if rows.is_empty() && !has(String::new(), &head.title) {
-                continue;
-            }
-        }
-        head.bare = rows.is_empty();
-        head.window = open
-            .unwrap_or_default()
-            .iter()
-            .any(|(_, cwd)| !cwd.is_empty() && folder_key(cwd) == key);
-        out.push(head);
-        out.extend(rows);
-    }
-    out
+    rows.into_iter().filter(shown).collect()
 }
 
 impl Row {
-    /// What the row starts with: `#7`, `task`, or `cut`, which the window
-    /// leaves out: the row's words say it.
+    /// The project the row is told to be of: its own word for it, else its
+    /// folder's last part.
+    fn place(&self) -> String {
+        if self.project.trim().is_empty() {
+            leaf(&self.cwd)
+        } else {
+            self.project.clone()
+        }
+    }
+
+    /// What the title's tooltip says: what a click on a chat opens; a job's
+    /// number and its prompt's first line; else what kind of row it is.
+    fn tip(&self) -> String {
+        if is_chat(&self.id) {
+            return self.open_tip.into();
+        }
+        if is_task(&self.id) {
+            return "A VS Code task".into();
+        }
+        if is_live(&self.id) {
+            return "One of your chats asks".into();
+        }
+        let new = if self.fresh {
+            ", starts a new chat"
+        } else {
+            ""
+        };
+        let first = if self.first.is_empty() { "" } else { "\n" };
+        format!("{}{new}{first}{}", self.mark(), self.first)
+    }
+
+    /// What the row is, for `text jobs`: `#7`, `task`, `cut`, `recent` or `ask`.
     fn mark(&self) -> String {
         if is_cut(&self.id) {
             "cut".into()
+        } else if is_chat(&self.id) {
+            "recent".into()
         } else if is_task(&self.id) {
             "task".into()
         } else if is_live(&self.id) {
@@ -376,33 +383,22 @@ impl From<&Row> for QueueRow {
     fn from(r: &Row) -> QueueRow {
         QueueRow {
             id: r.id.as_str().into(),
-            seq: if is_cut(&r.id) || is_live(&r.id) || r.head {
-                String::new()
-            } else {
-                r.mark()
-            }
-            .into(),
             title: r.title.as_str().into(),
-            first: r.first.as_str().into(),
+            tip: if r.head { String::new() } else { r.tip() }.into(),
+            project: r.place().into(),
             words: r.words.as_str().into(),
             tone: r.tone.into(),
             mark: r.short.mark.into(),
-            short: r.short.text.as_str().into(),
-            fresh: r.fresh,
+            figure: r.short.figure(&r.words).into(),
             selected: r.selected,
             empty: false,
             cursor: false,
             del_label: r.del_label.into(),
             del_tip: r.del_tip.into(),
-            cut: is_cut(&r.id),
+            chat: is_chat(&r.id),
             head: r.head,
-            bare: r.bare,
-            cwd: r.cwd.as_str().into(),
-            window: r.window,
             go_label: r.go.into(),
             go_tip: r.go_tip.as_str().into(),
-            open_label: r.open.into(),
-            open_tip: r.open_tip.into(),
         }
     }
 }
@@ -577,6 +573,12 @@ fn packed(lines: &[Line], room: f32) -> Vec<DetailRow> {
         }
     }
     rows
+}
+
+/// The lines of a box shown with its gear `open` or shut ([Line::more]).
+pub(super) fn geared(mut lines: Vec<Line>, open: bool) -> Vec<Line> {
+    lines.retain(|l| open || !l.more);
+    lines
 }
 
 /// `rows` into `model`: a row that changed is written, rows past the end of
@@ -768,6 +770,8 @@ pub(crate) struct Waiting {
     pub id: String,
     pub provider: String,
     pub session: String,
+    /// its first words, or "continue"
+    pub first: String,
     /// when it goes, or what it waits for
     pub says: String,
     /// the continue auto-continue queued, which a cut-off chat's card shows
@@ -784,6 +788,7 @@ pub(crate) fn waiting(paths: &OverlayPaths) -> Vec<Waiting> {
         return Vec::new();
     }
     let now = Local::now().naive_local();
+    let dir = queue_dir.to_string_lossy().into_owned();
     let etas = etas(&jobs, &blocks(paths, &env), slots(paths, &env), &env);
     jobs.iter()
         .filter(|j| state_in(j, &["queued"]))
@@ -793,6 +798,7 @@ pub(crate) fn waiting(paths: &OverlayPaths) -> Vec<Waiting> {
             Waiting {
                 provider: s(j, "provider"),
                 session: s(j, "sessionId"),
+                first: first_of(j, &dir),
                 says: job_status(j, eta, now, &Local).text,
                 auto: get(j, "auto").is_some_and(truthy),
                 id,
@@ -862,7 +868,7 @@ fn pick_read(req: &Req, env: &Env, j: &Value, now: NaiveDateTime) -> Picked {
         auto_note = super::model::auto_note::auto_job_note(marker.as_ref(), now, &Local);
         let act = ActEnv::new(core.clone(), env.fl, env.zone);
         dont_tip = format!(
-            "Not {} - its cut-off is not queued again; Continue on the chat's own row queues one",
+            "Don't continue {} - its cut-off is not queued again; Continue on the chat's own row queues one",
             auto_when(&act, j)
         );
     }
@@ -938,11 +944,15 @@ fn running_beside(jobs: &[Value], job: &Value) -> String {
 /// What the shell keeps of the queue and the details.
 pub(super) struct QueueState {
     pub rows_model: Rc<VecModel<QueueRow>>,
+    /// the VS Code windows the + offers a task in
+    windows_model: Rc<VecModel<TaskWindow>>,
     pub lines_model: Rc<VecModel<DetailRow>>,
     runs: Runs,
     fresh: Option<Fresh>,
-    /// the chats cut off, the list's first rows ([Shell::cuts_now])
+    /// the chats cut off, the list's first rows, and the closed ones, its last
+    /// ([Shell::chat_rows_now])
     cuts: Vec<Row>,
+    closed: Vec<Row>,
     /// the job or the task picked, "" for none
     sel: String,
     /// what was asked of a task's window and is not seen done yet
@@ -971,6 +981,8 @@ pub(super) struct QueueState {
     /// box and is not these is a change being typed, which a redraw keeps
     edit_for: String,
     edit_was: String,
+    /// the job whose box has its gear open, "" for none
+    gear: String,
     /// what that text is for: a job that starts, or is queued again, changes it
     edit_kind: Words,
     /// what was typed for a job and neither saved nor sent, by its id: the box
@@ -982,10 +994,12 @@ impl QueueState {
     pub fn new() -> QueueState {
         QueueState {
             rows_model: Rc::new(VecModel::default()),
+            windows_model: Rc::new(VecModel::default()),
             lines_model: Rc::new(VecModel::default()),
             runs: Runs::new(),
             fresh: None,
             cuts: Vec::new(),
+            closed: Vec::new(),
             sel: String::new(),
             asked: None,
             cursor: String::new(),
@@ -1000,6 +1014,7 @@ impl QueueState {
             lines: Vec::new(),
             edit_for: String::new(),
             edit_was: String::new(),
+            gear: String::new(),
             edit_kind: Words::Message,
             typed: HashMap::new(),
         }
@@ -1080,6 +1095,8 @@ impl Shell {
         let st = self.queue.borrow();
         self.ui.set_queue_rows(ModelRc::from(st.rows_model.clone()));
         self.ui
+            .set_task_windows(ModelRc::from(st.windows_model.clone()));
+        self.ui
             .set_detail_rows(ModelRc::from(st.lines_model.clone()));
         st.runs.wire(&self.ui);
         self.ui.on_queue_move(|d| with_shell(|s| s.queue_move(d)));
@@ -1087,8 +1104,8 @@ impl Shell {
         self.ui.on_queue_delete(|| with_shell(|s| s.queue_delete()));
     }
 
-    /// Up (-1) or Down (+1) in the queue list: the cursor goes one job, past
-    /// the headings, and the list is scrolled to show it (K55).
+    /// Up (-1) or Down (+1) in the queue list: the cursor goes one row, past
+    /// the heading, and the list is scrolled to show it (K55).
     pub(super) fn queue_move(&self, delta: i32) {
         let at = {
             let mut st = self.queue.borrow_mut();
@@ -1340,13 +1357,14 @@ impl Shell {
         }
     }
 
-    /// The chats cut off, as the list just made has them (list.rs): the rows
-    /// drawn again where one changed.
-    pub(super) fn cuts_now(&self, cuts: Vec<Row>) {
+    /// The chats cut off and the closed ones, as the list just made has them
+    /// (list.rs): the rows drawn again where one changed.
+    pub(super) fn chat_rows_now(&self, cuts: Vec<Row>, closed: Vec<Row>) {
         let draw = {
             let mut st = self.queue.borrow_mut();
-            let changed = st.cuts != cuts;
+            let changed = st.cuts != cuts || st.closed != closed;
             st.cuts = cuts;
+            st.closed = closed;
             changed && st.fresh.is_some()
         };
         if draw {
@@ -1399,19 +1417,29 @@ impl Shell {
         };
         // a search's own list has the chats cut off
         let cuts = st.cuts.iter().filter(|_| search.is_empty()).cloned();
-        let known = if search.is_empty() {
-            Vec::new()
-        } else {
-            self.recent_folders()
-        };
+        let open = self.windows_open();
         let mut rows = asking_live;
-        rows.extend(grouped(
+        rows.extend(kept(
             cuts.chain(tasks).chain(jobs).collect(),
-            self.windows_open().as_deref(),
-            &known,
+            open.as_deref(),
             &search,
         ));
-        let (head, lines) = live.or(task).or(job).unwrap_or_default();
+        // a search's own list has the closed chats too
+        let closed = if search.is_empty() {
+            closed_rows(&st.closed, &rows)
+        } else {
+            Vec::new()
+        };
+        rows.extend(closed);
+        let none = rows.is_empty() && search.is_empty();
+        let (head, all) = live.or(task).or(job).unwrap_or_default();
+        // another job's box starts with its gear shut
+        if st.gear != st.sel {
+            st.gear.clear();
+        }
+        self.ui.set_box_up(!all.is_empty());
+        self.ui.set_box_more(all.iter().any(|l| l.more));
+        let lines = geared(all, !st.gear.is_empty());
         let mut shown: Vec<QueueRow> = rows
             .iter()
             .map(|r| QueueRow {
@@ -1419,14 +1447,24 @@ impl Shell {
                 ..QueueRow::from(r)
             })
             .collect();
-        if shown.is_empty() && search.is_empty() {
-            shown.push(QueueRow {
+        if none {
+            let line = QueueRow {
                 title: "nothing queued".into(),
                 empty: true,
                 ..QueueRow::default()
-            });
+            };
+            shown.insert(0, line);
         }
         fill(&st.rows_model, shown);
+        // the windows whose tasks the + can queue
+        let windows = open.unwrap_or_default().into_iter();
+        let windows = windows
+            .filter(|(_, cwd)| !cwd.is_empty())
+            .map(|(name, cwd)| TaskWindow {
+                name: if name.is_empty() { leaf(&cwd) } else { name }.into(),
+                cwd: cwd.into(),
+            });
+        fill(&st.windows_model, windows.collect());
         self.ui.set_box_head(BoxHead::of(&head));
         st.runs
             .show(&self.ui, &st.lines_model, &lines, self.ui.get_win_w());
@@ -1449,12 +1487,7 @@ impl Shell {
             .fresh
             .as_ref()
             .and_then(|f| find_exact(&f.jobs, &st.sel))
-            .and_then(|j| {
-                // a new chat's job has its chat's id from the start, and no
-                // chat to write to before its first run has made it
-                let unborn = s(j, "kind").eq_ignore_ascii_case("new") && !there;
-                details::words(j).filter(|w| *w == Words::Prompt || !unborn)
-            });
+            .and_then(|j| details::text_for(j, there));
         // another job's, or the same one's for another end: what was typed
         // waits for that job and that end. A prompt never goes out as a
         // message, nor a message over a prompt
@@ -1463,6 +1496,7 @@ impl Shell {
         if (!same || turned) && !st.edit_for.is_empty() {
             let id = std::mem::take(&mut st.edit_for);
             let was = std::mem::take(&mut st.edit_was);
+            ui.set_edit_was("".into());
             let text = ui.get_edit_text().to_string();
             if text != was {
                 st.typed.insert((id, st.edit_kind), text);
@@ -1498,6 +1532,7 @@ impl Shell {
                 } else if ui.get_edit_text().as_str() == st.edit_was {
                     ui.set_edit_text(file.as_str().into());
                 }
+                ui.set_edit_was(file.as_str().into());
                 st.edit_was = file;
                 st.edit_for = st.sel.clone();
                 st.edit_kind = kind;
@@ -1524,7 +1559,7 @@ impl Shell {
         Ok(text)
     }
 
-    /// The pencil (`Invoke-ChatConsoleJobAction`'s
+    /// The box's Save (`Invoke-ChatConsoleJobAction`'s
     /// `save`): the box's words to the job's file by the act, which keeps the
     /// file's head and the job's place.
     pub(super) fn job_save(&self) -> Answered {
@@ -1606,6 +1641,7 @@ impl Shell {
             }
             if st.edit_for == id && st.edit_kind == Words::Prompt {
                 st.edit_was = text.to_string();
+                self.ui.set_edit_was(text.into());
             } else {
                 let key = (id.to_string(), Words::Prompt);
                 if st.typed.get(&key).is_some_and(|t| t == text) {
@@ -1696,10 +1732,10 @@ impl Shell {
     // ---- the buttons -------------------------------------------------------------
 
     /// A line of the list picked: the job in full and no bin asking (`Update-ChatConsoleQueue`'s click).
-    /// A chat cut off is no job: its card is opened, as a search's find is.
+    /// A chat is no job: it is opened, as a search's find is.
     pub(super) fn job_pick(&self, id: &str) -> Answered {
-        if is_cut(id) {
-            return self.pick(id);
+        if is_chat(id) {
+            return self.open_row(id);
         }
         if is_live(id) {
             let there = (self.queue.borrow().fresh.as_ref())
@@ -1758,12 +1794,31 @@ impl Shell {
         }
     }
 
+    /// The gear: the new chat's form's while that is up, else the box's of
+    /// the job picked.
+    pub(super) fn gear(&self) -> Answered {
+        if self.ui.get_is_new() {
+            self.ui.invoke_gear_toggle();
+            return Answered::Shown;
+        }
+        {
+            let mut st = self.queue.borrow_mut();
+            st.gear = if st.gear.is_empty() {
+                st.sel.clone()
+            } else {
+                String::new()
+            };
+        }
+        self.queue_now();
+        Answered::Shown
+    }
+
     /// Esc while the box is up, a press beside it, and the window losing the
     /// focus: the form shut, its words kept, and no job picked.
     pub(super) fn sheet_close(&self) -> Answered {
         // keys that were in one of its boxes go to the window, whose next Esc
         // clears the search
-        if self.ui.get_at() < 5 {
+        if self.ui.get_at() < 5 || self.ui.get_at() == 8 {
             self.ui.invoke_focus_keys();
         }
         self.queue_pick("");
@@ -1846,7 +1901,9 @@ impl Shell {
                 self.queue.borrow_mut().confirm = Some((key.to_string(), Instant::now()));
                 self.queue_now();
                 let (text, tone) = ask_words(step, what, on);
-                Err(self.answer(&text, tone))
+                let said = self.answer(&text, tone);
+                self.ui.set_status_asks(true);
+                Err(said)
             }
             RemoveStep::Remove => Ok(()),
         }
@@ -1972,17 +2029,18 @@ impl Shell {
 
     /// `text jobs`, `groups`, `job`, `job-head`, `job-lines`, `job-acts`,
     /// `job-arm`,
-    /// `queue-reads`, `edit-shown` and `edit`: the list a line a row (id, #seq,
+    /// `queue-reads`, `gear`, `edit-shown` and `edit`: the list a line a row (id, #seq,
     /// `task` or `cut`,
     /// title, first, words, tone, 1 for the one picked, the bin's words -
-    /// `Remove`, `sure?` or empty - tab-separated); its headings (the
-    /// project's name, its folder, how many rows are under it); the id picked;
-    /// the box's top line (#seq, title, words, tone, the bin's words, id and
+    /// `Remove`, `sure?` or empty -, the project; tab-separated); the id
+    /// picked; the box's top line (#seq, title, words, tone, the bin's words, id and
     /// tip); its
     /// lines (tone and text; a line of buttons by their labels; a dropdown row
     /// as `chips`, its label and its chips, the one in force starred); every
     /// button but the chips (label, id, off or on, tip); the job asking "sure?";
-    /// the reads begun; whether the box has a text, and its words.
+    /// the reads begun; the gear of what is up (`none`, `shut` or `open`);
+    /// whether the box has a text, and its words. The lines and buttons are
+    /// those shown: without the ones behind a shut gear.
     pub(super) fn queue_text(&self, id: &str) -> Option<String> {
         let st = self.queue.borrow();
         Some(match id {
@@ -1992,7 +2050,7 @@ impl Shell {
                 .filter(|r| !r.head)
                 .map(|r| {
                     format!(
-                        "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                        "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                         r.id,
                         r.mark(),
                         r.title,
@@ -2000,25 +2058,12 @@ impl Shell {
                         r.words,
                         r.tone,
                         u8::from(r.selected),
-                        r.del_label
+                        r.del_label,
+                        r.place()
                     )
                 })
                 .collect::<Vec<_>>()
                 .join("\n"),
-            "groups" => {
-                let mut out: Vec<(&Row, usize)> = Vec::new();
-                for r in &st.rows {
-                    if r.head {
-                        out.push((r, 0));
-                    } else if let Some(last) = out.last_mut() {
-                        last.1 += 1;
-                    }
-                }
-                out.iter()
-                    .map(|(r, n)| format!("{}\t{}\t{n}", r.title, r.cwd))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            }
             "job" => st.sel.clone(),
             "job-head" => {
                 let h = &st.head;
@@ -2087,6 +2132,19 @@ impl Shell {
                 .map(|(id, _)| id.clone())
                 .unwrap_or_default(),
             "queue-reads" => st.reads.to_string(),
+            "gear" => {
+                let (there, open) = if self.ui.get_is_new() {
+                    (true, self.ui.get_gear_open())
+                } else {
+                    (self.ui.get_box_more(), !st.gear.is_empty())
+                };
+                match (there, open) {
+                    (false, _) => "none",
+                    (_, true) => "open",
+                    _ => "shut",
+                }
+                .to_string()
+            }
             // the box's text: whether it is there, and its words
             "edit-shown" => self.ui.get_edit_shown().to_string(),
             "edit" => self.ui.get_edit_text().to_string(),
@@ -2128,7 +2186,7 @@ mod tests {
             a.risk = risk.into();
             a
         };
-        let row = |a: Ask| live_rows(&[a], "", &kst()).remove(1);
+        let row = |a: Ask| live_rows(&[a], "", &kst()).remove(0);
         let got = row(ask("live", "d"));
         assert_eq!(
             (got.words.as_str(), got.tone),
@@ -2193,11 +2251,14 @@ mod tests {
     }
 
     #[test]
-    fn open_jobs_come_first_then_the_last_days_newest_first() {
+    fn open_jobs_come_first_then_the_ones_just_ended_newest_first() {
         // now is 10:00 KST on the 30th: 01:00Z
         let jobs = vec![
-            job("old", 1, "done", Some("2026-11-29T00:59:00Z")),
-            job("a", 2, "done", Some("2026-11-29T05:00:00Z")),
+            job("old", 1, "failed", Some("2026-11-29T00:59:00Z")),
+            job("over", 8, "done", Some("2026-11-29T23:59:00Z")),
+            job("skip", 9, "skipped", Some("2026-11-30T00:59:00Z")),
+            job("f", 10, "failed", Some("2026-11-29T05:00:00Z")),
+            job("a", 2, "done", Some("2026-11-30T00:10:00Z")),
             job("q", 3, "queued", None),
             job("b", 4, "failed", Some("2026-11-30T00:30:00Z")),
             job("r", 5, "running", None),
@@ -2208,8 +2269,38 @@ mod tests {
             .iter()
             .map(|j| s(j, "id"))
             .collect();
-        // the queue's own order for the open ones; old, undated ones left out
-        assert_eq!(ids, ["q", "r", "n", "b", "a"]);
+        // the queue's own order for the open ones; a done one stays an hour, a
+        // failed one a day, a skipped one not at all; undated ones left out
+        assert_eq!(ids, ["q", "r", "n", "b", "a", "f"]);
+    }
+
+    /// The closed chats come last under a heading of their own, none that
+    /// stands above already, cut off or as a job's chat; with none there is no
+    /// heading.
+    #[test]
+    fn a_chat_stands_once_and_the_closed_ones_have_a_heading() {
+        let of = |id: &str, chat: &str| Row {
+            id: id.into(),
+            chat: chat.into(),
+            ..Row::default()
+        };
+        let closed = [
+            of("recent:A", "A"),
+            of("recent:b", "b"),
+            of("recent:c", "c"),
+        ];
+        let ids = |above: &[Row]| -> Vec<String> {
+            let rows = closed_rows(&closed, above);
+            rows.into_iter().map(|r| r.id).collect()
+        };
+        // a job for no chat yet hides none
+        let none = [of("j0", "")];
+        assert_eq!(ids(&none), ["closed:", "recent:A", "recent:b", "recent:c"]);
+        let two = [of("cutoff:a", "a"), of("j1", "c")];
+        assert_eq!(ids(&two), ["closed:", "recent:b"]);
+        assert!(closed_rows(&closed[..1], &two).is_empty());
+        let head = &closed_rows(&closed, &[])[0];
+        assert!(head.head && head.title == "Recent");
     }
 
     #[test]
@@ -2224,9 +2315,10 @@ mod tests {
         assert_eq!(r.len(), 2);
         assert_eq!((r[0].words.as_str(), r[0].tone), ("sends 14:30", "queued"));
         assert!(!r[0].selected);
-        // a new chat's job: its plus, not a word of its title
+        // a new chat's job says so in its tooltip, not in its title
         assert_eq!((r[1].title.as_str(), r[1].fresh), ("job 2", true));
-        assert_eq!(r[1].first, "write the notes");
+        assert_eq!(r[1].tip(), "#2, starts a new chat\nwrite the notes");
+        assert_eq!(r[0].tip(), "#3");
         assert_eq!((r[1].words.as_str(), r[1].tone), ("done 09:30", "busy"));
         assert!(r[1].selected);
     }
@@ -2247,7 +2339,6 @@ mod tests {
             auto("na", 5, "needs-input", None),
             job("d", 6, "done", ended),
             auto("fa", 7, "failed", ended),
-            job("s", 8, "skipped", ended),
         ];
         let bins = |asking: &str| -> Vec<(String, &'static str)> {
             rows(
@@ -2274,7 +2365,7 @@ mod tests {
             .collect()
         };
         let got: HashMap<String, &str> = bins("").into_iter().collect();
-        for id in ["q", "n", "na", "d", "fa", "s"] {
+        for id in ["q", "n", "na", "d", "fa"] {
             assert_eq!(got[id], "Remove", "{id}");
         }
         for id in ["r", "qa"] {
@@ -2322,28 +2413,21 @@ mod tests {
             .collect()
     }
 
-    /// The rows as told: a heading by its name, `+` after it where it is bare.
-    fn told(rows: &[Row]) -> Vec<String> {
-        rows.iter()
-            .map(|r| match (r.head, r.bare) {
-                (true, true) => format!("{} +", r.title),
-                (true, false) => r.title.clone(),
-                _ => r.id.clone(),
-            })
-            .collect()
+    /// The ids of what is kept.
+    fn told(rows: Vec<Row>, open: Option<&[(String, String)]>, search: &str) -> Vec<String> {
+        let rows = kept(rows, open, search);
+        rows.into_iter().map(|r| r.id).collect()
     }
 
-    /// The projects stand in their first rows' order, then the windows with
-    /// nothing queued; the folder's case and slashes are one project's. What
-    /// ended in a project not open is left out, what waits there is not.
+    /// The rows stand in the order given, whatever their projects. What ended
+    /// in a project not open is left out, what waits there is not.
     #[test]
-    fn rows_stand_under_their_projects_and_the_ended_of_closed_ones_are_left_out() {
+    fn rows_keep_their_order_and_the_ended_of_closed_projects_are_left_out() {
         let rows = || {
             in_projects(&[
                 ("a", r"C:\w\web", false),
                 ("b", r"C:\w\api", false),
-                ("c", r"c:/w/WEB/", false),
-                ("d", r"C:\w\web", true),
+                ("c", r"c:/w/WEB/", true),
                 ("e", r"C:\w\old", true),
                 ("f", r"C:\w\shut", false),
             ])
@@ -2352,49 +2436,43 @@ mod tests {
             ("web".to_string(), r"C:\w\web".to_string()),
             ("notes".to_string(), r"C:\w\notes".to_string()),
         ];
-        assert_eq!(
-            told(&grouped(rows(), Some(&open), &[], "")),
-            ["WEB", "a", "c", "d", "API", "b", "SHUT", "f", "NOTES +"]
-        );
-        // whose tasks can be queued: the folder's own window, in any case
-        let g = grouped(rows(), Some(&open), &[], "");
-        let on: Vec<&str> = g
-            .iter()
-            .filter(|r| r.window)
-            .map(|r| r.title.as_str())
-            .collect();
-        assert_eq!(on, ["WEB", "NOTES"]);
+        assert_eq!(told(rows(), Some(&open), ""), ["a", "b", "c", "f"]);
         // the one picked stays though its project is closed
         let mut picked = rows();
-        picked[4].selected = true;
-        assert!(told(&grouped(picked, Some(&open), &[], "")).contains(&"e".to_string()));
+        picked[3].selected = true;
+        assert!(told(picked, Some(&open), "").contains(&"e".to_string()));
         // the windows not known: nothing is left out
-        assert!(told(&grouped(rows(), None, &[], "")).contains(&"e".to_string()));
+        assert!(told(rows(), None, "").contains(&"e".to_string()));
         // nor with no window open: VS Code shut, or no extension in it
-        assert!(told(&grouped(rows(), Some(&[]), &[], "")).contains(&"e".to_string()));
+        assert!(told(rows(), Some(&[]), "").contains(&"e".to_string()));
         // a folder under an open one is open; one that only starts alike is not
         let under = in_projects(&[
             ("g", r"C:\w\web\.claude\worktrees\x", true),
             ("h", r"C:\w\website", true),
         ]);
-        let g = told(&grouped(under, Some(&open), &[], ""));
-        assert!(g.contains(&"g".to_string()) && !g.contains(&"h".to_string()));
-        // no folder at all: the project's name, and no + to press
-        let named = vec![Row {
-            id: "x".into(),
-            project: "notes".into(),
-            ..Row::default()
-        }];
-        let g = grouped(named, Some(&[]), &[], "");
-        assert_eq!(told(&g), ["NOTES", "x"]);
-        assert_eq!(g[0].cwd, "");
-        assert!(grouped(Vec::new(), Some(&[]), &[], "").is_empty());
+        assert_eq!(told(under, Some(&open), ""), ["g"]);
+    }
+
+    /// A row says its project as it is spelled, its folder's name with none.
+    #[test]
+    fn a_row_says_its_own_project() {
+        let of = |project: &str, cwd: &str| {
+            let r = Row {
+                project: project.into(),
+                cwd: cwd.into(),
+                ..Row::default()
+            };
+            QueueRow::from(&r).project.to_string()
+        };
+        assert_eq!(of("Notes", r"C:\w\web"), "Notes");
+        assert_eq!(of("", r"C:\w\Web\"), "Web");
+        assert_eq!(of("", ""), "");
     }
 
     /// Words searched for: the rows that have them, or whose project does,
-    /// open or not, and the projects they name, a folder used last with them.
+    /// open or not.
     #[test]
-    fn a_search_finds_rows_and_projects_open_or_not() {
+    fn a_search_finds_rows_by_title_and_project_open_or_not() {
         let rows = || {
             in_projects(&[
                 ("a", r"C:\w\web", false),
@@ -2403,11 +2481,10 @@ mod tests {
             ])
         };
         let open = [("web".to_string(), r"C:\w\web".to_string())];
-        let known = [r"C:\w\older".to_string(), r"C:\w\web".to_string()];
-        let find = |w: &str| told(&grouped(rows(), Some(&open), &known, w));
-        assert_eq!(find("old"), ["OLD", "e", "OLDER +"]);
-        assert_eq!(find("job a"), ["WEB", "a"]);
-        assert_eq!(find("WEB job"), ["WEB", "a", "b"]);
+        let find = |w: &str| told(rows(), Some(&open), w);
+        assert_eq!(find("old"), ["e"]);
+        assert_eq!(find("job a"), ["a"]);
+        assert_eq!(find("WEB job"), ["a", "b"]);
         assert!(find("nothing like it").is_empty());
     }
 
@@ -2712,6 +2789,40 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The gear's lines are the job's own to show; the box is up without them.
+    #[test]
+    fn a_boxs_gear_starts_shut_for_each_job_and_the_form_has_its_own() {
+        let (sh, dir) = shell_of(
+            "queue-box-gear",
+            &[told_job("j1", 1, "queued"), told_job("j2", 2, "queued")],
+        );
+        let gear = || sh.queue_text("gear").unwrap();
+        let lines = || sh.queue_text("job-lines").unwrap();
+        assert_eq!(gear(), "none");
+        picked(&sh, "j1");
+        assert_eq!((gear().as_str(), lines().as_str()), ("shut", ""));
+        assert!(sh.ui.get_sheet_shown());
+        sh.act("gear");
+        assert_eq!(gear(), "open");
+        assert!(lines().contains("chips\tWhen"));
+        sh.act("gear");
+        assert_eq!((gear().as_str(), lines().as_str()), ("shut", ""));
+        sh.act("gear");
+        for id in ["j2", "j1"] {
+            picked(&sh, id);
+            assert_eq!(gear(), "shut", "{id}");
+        }
+        sh.act("newin:C:/work");
+        assert_eq!(gear(), "shut");
+        sh.act("gear");
+        assert!(gear() == "open" && sh.ui.get_gear_open());
+        sh.act("newin:");
+        assert!(!sh.ui.get_is_new());
+        sh.act("newin:");
+        assert_eq!(gear(), "shut", "shut as the form comes up");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A new chat whose first run made none has nothing to write to.
     #[test]
     fn a_new_chat_that_was_never_made_takes_no_message() {
@@ -2779,11 +2890,6 @@ mod tests {
             rows.starts_with(&format!("{row}\task\tTidy the notes\t\tBash, until ")),
             "{rows}"
         );
-        assert!(
-            sh.queue_text("groups")
-                .unwrap()
-                .starts_with("Your chats ask\t\t1")
-        );
         assert_eq!(sh.queue_text("job").unwrap(), row);
         assert!(sh.ui.get_sheet_shown());
         let lines = sh.queue_text("job-lines").unwrap();
@@ -2830,30 +2936,38 @@ mod tests {
         sh.queue_now();
         assert_eq!(sh.ui.get_box_head().bin.label, "Cancel");
         // the row's own bin is another thing: a run has none
-        assert!(sh.queue_text("jobs").unwrap().ends_with('\t'));
+        assert!(!sh.queue_text("jobs").unwrap().contains("Remove"));
         assert!(sh.ui.get_sheet_shown());
         sh.blur();
         assert!(!sh.ui.get_sheet_shown());
         sh.act("newin:C:\\w\\web");
         assert!(sh.ui.get_is_new());
         assert_eq!(sh.ui.get_folder(), "C:\\w\\web");
+        // another AI's chat has that AI's modes, and none of the last one's
+        let form = |what: &str| sh.compose_text(what).unwrap();
+        assert_eq!(form("ais"), "claude|codex|antigravity|copilotcli");
+        sh.act("mode:plan");
+        assert_eq!(form("compose"), "new\tclaude\tnext\tplan\t");
+        sh.act("ai:codex");
+        assert_eq!(form("compose"), "new\tcodex\tnext\t\t");
+        assert_eq!(sh.ui.get_mode_name(), "Sandbox");
+        sh.act("mode:plan");
+        assert_eq!(form("compose"), "new\tcodex\tnext\t\t");
+        sh.act("ai:gemini");
+        assert_eq!(form("compose"), "new\tcodex\tnext\t\t");
         sh.blur();
         assert!(sh.ui.get_is_new());
-        // what the view asks before its + shuts the form: any spelling
-        sh.wire_compose();
-        assert!(
-            sh.ui
-                .invoke_same_folder("c:/w/WEB/".into(), "C:\\w\\web".into())
-        );
-        assert!(
-            !sh.ui
-                .invoke_same_folder("C:\\w\\api".into(), "C:\\w\\web".into())
-        );
-        // the same + again shuts it, another project's moves it
+        // the same folder again shuts it, however spelled, another moves it
         sh.act("newin:C:\\w\\api");
         assert!(sh.ui.get_is_new());
         assert_eq!(sh.ui.get_folder(), "C:\\w\\api");
-        sh.act("newin:C:\\w\\api");
+        sh.act("newin:c:/w/API/");
+        assert!(!sh.ui.get_is_new());
+        // the window's + names no folder: the box's again, and shut again
+        sh.act("newin:");
+        assert!(sh.ui.get_is_new());
+        assert_eq!(sh.ui.get_folder(), "C:\\w\\api");
+        sh.act("newin:");
         assert!(!sh.ui.get_is_new());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2969,7 +3083,9 @@ mod tests {
             shell.ui.get_status().as_str(),
             "remove #7? Click the bin again within 5 s"
         );
+        assert!(!shell.ui.get_foot_line(), "the bin asks that itself");
         shell.queue_delete();
+        assert!(shell.ui.get_foot_line());
         assert_eq!(
             shell.ui.get_status().as_str(),
             "a double-click is not an answer - click the bin once more to remove #7"
@@ -2987,7 +3103,7 @@ mod tests {
                 .queue_text("jobs")
                 .unwrap()
                 .lines()
-                .map(|l| l.rsplit('\t').next().unwrap().to_string())
+                .map(|l| l.split('\t').nth(7).unwrap().to_string())
                 .collect()
         };
         assert_eq!(bins(), ["sure?", ""]);
@@ -3137,7 +3253,7 @@ mod tests {
             p.auto_note
         );
         assert!(
-            p.dont_tip.starts_with("Not for this 529 - "),
+            p.dont_tip.starts_with("Don't continue for this 529 - "),
             "{}",
             p.dont_tip
         );

@@ -108,9 +108,12 @@ Blink blink(uint32_t t);  // `t` ms after the change
 uint32_t look(const Blink& b);  // differs when it is to be drawn again
 constexpr uint32_t kTeal = 0x19FFBE;  // the bar's
 uint32_t lit(uint32_t rgb, const Blink& b);  // an ink, turned to the bar's as it lights
-// The checkbox, `z` half its side. `query`: a '?' in it, a chat at work gone
-// quiet (the PC's query_mark() in native/overlay/src/card.rs).
-void sign(lv_layer_t* l, float x, float y, float z, Sign s, const Blink& b = {}, bool query = false);
+// The checkbox, `z` half its side. `quiet`: dim, a chat at work gone quiet (the PC
+// takes its glow off; here nothing glows).
+void sign(lv_layer_t* l, float x, float y, float z, Sign s, const Blink& b = {}, bool quiet = false);
+
+// A solid hourglass about (x, y), `z` pixels to a step of the marks' 10 x 10 grid.
+void hourglass(lv_layer_t* l, float x, float y, float z, uint32_t rgb, uint8_t o = 255);
 
 // Where a chat is: a VS Code panel, a terminal, a queued run. About 18 by 14.
 enum class Mark : uint8_t { None, Panel, Term, Run };

@@ -869,7 +869,7 @@ $sc['console-front.1'] = @{ What = 'H3e: the panel''s queue button, the tray''s 
         # 7: the log
         $log = Get-HaLog $rig
         Check $id (($log -notmatch 'did not start') -and ($log -notmatch 'not taken')) "overlay.log has no 'did not start' and no 'not taken': $(@($log -split "`r?`n" | Where-Object { $_ -match 'did not start|not taken' }) -join ' | ')"
-        Hand $id 'H3e by hand: the console coming to the FRONT over the window that had it (CHATQ_NOFRONT is set here, so no foreground is asked for: no "front granted" line), the tray menu as a real right-click, chatconsole typed in a real terminal, the real hotkey (closing a column in front), the real Settings window (its look, its buttons, a real Save) is Tier 1'
+        Hand $id 'H3e by hand: the console coming to the FRONT over the window that had it (CHATQ_NOFRONT is set here, so no foreground is asked for: no "front granted" line), the tray menu as a real right-click, chatconsole typed in a real terminal, the real Settings window (its look, its buttons, a real Save) is Tier 1'
         Remove-HaRig $rig } }
 
 # the console start with the overlay stopped, and the close

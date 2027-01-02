@@ -466,14 +466,18 @@
       ]
     },
     {
-      "name": "arg: config: hudSize the menu's four, animations on, off or windows",
+      "name": "arg: config: hudSize in steps of 25, animations on, off or windows",
       "input": {
         "kind": "arg",
         "verb": "config",
         "args": [
+          "hudSize 25",
           "hudSize 50",
+          "hudSize 75",
           "hudSize 100",
+          "hudSize 125",
           "hudSize 150",
+          "hudSize 175",
           "hudSize 200",
           "hudSize 120",
           "hudSize 0150",
@@ -486,7 +490,7 @@
           "animations"
         ]
       },
-      "expect": [true, true, true, true, false, false, false, true, true, true, false, false, false]
+      "expect": [true, true, true, true, true, true, true, true, false, false, false, true, true, true, false, false, false]
     },
     {
       "name": "arg: config: panelLines on or off",
@@ -503,6 +507,21 @@
         ]
       },
       "expect": [true, true, false, false, false, false]
+    },
+    {
+      "name": "arg: config: toasts on or off",
+      "input": {
+        "kind": "arg",
+        "verb": "config",
+        "args": [
+          "toasts on",
+          "toasts off",
+          "toasts On",
+          "toasts ask",
+          "toasts"
+        ]
+      },
+      "expect": [true, true, false, false, false]
     },
     {
       "name": "arg: config: sounds on or off, soundVolume three digits at most",
@@ -525,21 +544,41 @@
       "expect": [true, true, false, false, false, true, true, false, false, false]
     },
     {
-      "name": "arg: config: characterSize the menu's four",
+      "name": "arg: config: soundPack a word or a pack's id",
       "input": {
         "kind": "arg",
         "verb": "config",
         "args": [
+          "soundPack character",
+          "soundPack none",
+          "soundPack neon-2",
+          "soundPack Neon",
+          "soundPack a_b",
+          "soundPack"
+        ]
+      },
+      "expect": [true, true, true, false, false, false]
+    },
+    {
+      "name": "arg: config: characterSize in steps of 25",
+      "input": {
+        "kind": "arg",
+        "verb": "config",
+        "args": [
+          "characterSize 25",
           "characterSize 50",
+          "characterSize 75",
           "characterSize 100",
+          "characterSize 125",
           "characterSize 150",
+          "characterSize 175",
           "characterSize 200",
           "characterSize 120",
           "characterSize 0150",
           "charactersize 150"
         ]
       },
-      "expect": [true, true, true, true, false, false, false]
+      "expect": [true, true, true, true, true, true, true, true, false, false, false]
     },
     {
       "name": "arg: no other verb takes any",
@@ -648,7 +687,6 @@
               "crash-on",
               "crash-off",
               "console",
-              "console-key",
               "console-back",
               "console-ui",
               "Close",
@@ -675,7 +713,6 @@
             "crash-on",
             "crash-off",
             "console",
-            "console-key",
             "console-back",
             "console-ui",
             "Close",
@@ -1553,13 +1590,13 @@
         "passes": [
           {
             "now": "2026-10-28T01:10:00Z",
-            "verbs": ["hot\u212aey", "loc\u212a", "as\u212a-go", "\u0130", "console-\u212aey"]
+            "verbs": ["hot\u212aey", "loc\u212a", "as\u212a-go", "\u0130", "console-bac\u212a"]
           }
         ]
       },
       "expect": [
         {
-          "read": ["hot\u212aey", "loc\u212a", "as\u212a-go", "\u0130", "console-\u212aey"],
+          "read": ["hot\u212aey", "loc\u212a", "as\u212a-go", "\u0130", "console-bac\u212a"],
           "stop": false,
           "restart": false,
           "auto": null,

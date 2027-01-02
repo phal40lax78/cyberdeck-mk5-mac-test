@@ -78,9 +78,12 @@ struct Sheet {
   int by;
   bool late;  // some of `dirty` waits until it is seen
   bool moved;  // between draw() and bend(): slide()'s area was moved
+  bool covered;  // g_cover is in `flat`, and must not be moved with the rest
 };
 Sheet g_sheet[2] = {};
 Sheet* g_drawing = nullptr;
+Draw g_cover = nullptr;       // on both, over what they have
+lv_area_t g_coverArea = {};
 
 // The part of the glass that shows Over: in each row the columns from g_a to one
 // before g_b, or with g_outside all but those. Its edge is a line that is straight
@@ -706,8 +709,10 @@ void draw(Sheet& s) {
     wipe(s, s.dirty[i]);
     s.layer._clip_area = s.layer.phy_clip_area = s.dirty[i];
     if (s.draw) s.draw(&s.layer);
+    if (g_cover) g_cover(&s.layer);
     settle(&s.layer);
   }
+  s.covered = g_cover;
   g_drawing = nullptr;
   trace::mark(&s == g_sheet ? "base" : "over");
   const uint32_t us = micros() - t0;
@@ -840,8 +845,20 @@ void IRAM_ATTR drawn(int x1, int y1, int x2, int y2) {
   for (int j = y1 / kCell; j <= y2 / kCell; j++) g_drawing->used[j] |= over;
 }
 
+void cover(Draw draw, const lv_area_t& area) {
+  if (!g_ok || (!draw && !g_cover)) return;
+  for (Sheet& s : g_sheet) {
+    if (s.by) s.by = 0, toDraw(s, s.slid);
+    if (g_cover) toDraw(s, g_coverArea);
+    if (draw) toDraw(s, area);
+  }
+  g_cover = draw;
+  g_coverArea = area;
+}
+
 void slide(Layer layer, const lv_area_t& f, int dy) {
   if (!g_ok) return;
+  if (g_cover || g_sheet[layer].covered) return toDraw(g_sheet[layer], f);
   g_sheet[layer].slid = f;
   g_sheet[layer].by += dy;
 }

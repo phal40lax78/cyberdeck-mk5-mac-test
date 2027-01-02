@@ -339,9 +339,14 @@ pub fn launch<I: LaunchIo>(
                 field(job, "title")
             ));
         }
-        let mut c: Vec<String> = ["exec", "resume", "--json", "--skip-git-repo-check", "-c"]
-            .map(String::from)
-            .into();
+        // a new chat's first run has no id yet: Codex makes the chat and
+        // names it in its first line
+        let fresh = io.fresh_chat(job);
+        let mut c: Vec<String> = vec!["exec".into()];
+        if !fresh {
+            c.push("resume".into());
+        }
+        c.extend(["--json", "--skip-git-repo-check", "-c"].map(String::from));
         c.push(format!("sandbox_mode={}", sb.sandbox));
         // the chat's network setting is workspace-write's alone: read-only
         // has none, and full access has it anyway
@@ -359,7 +364,10 @@ pub fn launch<I: LaunchIo>(
         if !images.is_empty() {
             c.push("--".into());
         }
-        c.extend([field(job, "sessionId"), "-".into()]);
+        if !fresh {
+            c.push(field(job, "sessionId"));
+        }
+        c.push("-".into());
         // an npm codex.cmd: an image path holding a quote or a %, refused
         // here as the run's own failure rather than thrown from its start
         if let Some(no) = cmd_arg_refusal(&exe, &c) {
@@ -373,7 +381,8 @@ pub fn launch<I: LaunchIo>(
         // carries text alone, and the sidebar runs the thread on its own
         // settings.
         // Deferred: DEFERRED.md "Images, a run model or a sandbox pick go headless"
-        if images.is_empty()
+        if !fresh
+            && images.is_empty()
             && !sb.picked
             && !truthy(get(Some(job), "runModel"))
             && io.codex_sidebar(&field(job, "path"))
@@ -867,6 +876,37 @@ mod tests {
                 "Copilot CLI has no acceptEdits mode - it runs in default, plan or bypassPermissions"
             ))
         );
+    }
+
+    #[test]
+    fn a_new_codex_chat_runs_headless_with_no_id_in_the_sandbox_picked() {
+        let job = json!({"provider": "codex", "kind": "new", "id": "j", "mode": "read-only"});
+        let mut io = Fake {
+            fresh: true,
+            sidebar: true,
+            found: ExeFound {
+                exe: Some("C:\\x\\codex.exe".into()),
+                version: None,
+            },
+            ..Fake::default()
+        };
+        let l = run(&mut io, &job, "hello", &[]).unwrap();
+        assert_eq!((l.out, l.stdin.as_slice()), (None, b"hello".as_slice()));
+        assert_eq!(l.exe, "C:\\x\\codex.exe");
+        let want = [
+            "exec",
+            "--json",
+            "--skip-git-repo-check",
+            "-c",
+            "sandbox_mode=read-only",
+            "-",
+        ];
+        assert_eq!(l.args, want);
+        // an image, and none picked: the sandbox a chat with none of its own has
+        let job = json!({"provider": "codex", "kind": "new", "id": "j"});
+        let l = run(&mut io, &job, "hello", &["C:\\x\\a.png"]).unwrap();
+        assert_eq!(l.args[4], "sandbox_mode=workspace-write");
+        assert_eq!(l.args[5..], ["-i", "C:\\x\\a.png", "--", "-"]);
     }
 
     #[test]

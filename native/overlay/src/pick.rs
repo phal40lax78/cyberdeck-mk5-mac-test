@@ -15,8 +15,8 @@
 // and is not the event just said (a re-nag is); a P1 or SYS needs 400 ms.
 // The prototype ran a sim clock beside the real one; with one clock its
 // real-time 1.5 s and 2.5 s gaps sit inside the 45 s. The user's own
-// doing (a poke, a drag: Ev.user) skips the 45 s; a forced event (three
-// quick pokes, the disguise off: Ev.force) passes the gates but its day
+// doing (a poke, a drag: Ev.user) skips the 45 s; a forced event (a poke, a
+// click too many, the disguise off: Ev.force) passes the gates but its day
 // cap and takes the place of small talk on show; a demo's (Ev.demo) passes
 // the day cap too and counts toward none. Small talk only into
 // silence: not muted, chatter not off, 45 s after the
@@ -51,7 +51,7 @@ use crate::clock::Wall;
 use crate::events::{COAL, Ev, Look, MIN, token_slots};
 use crate::mood::Phrases;
 use crate::skin::{Mood, Skin};
-use crate::{selflog, ui};
+use crate::{selflog, sysev, ui};
 
 const H: i64 = 60 * MIN;
 /// Before anything: far enough back that no gap is still open.
@@ -90,7 +90,7 @@ impl Pri {
         }
     }
 
-    fn small(self) -> bool {
+    pub fn small(self) -> bool {
         matches!(self, Pri::P3 | Pri::P4)
     }
 }
@@ -107,6 +107,7 @@ struct Pace {
 fn pace(id: &str) -> Pace {
     let (g, c, p, day) = match id {
         "start" => (10 * MIN, 3 * MIN, Some(0.35), 0),
+        "questnew" => (5 * MIN, 0, None, 0),
         "m5" => (0, 0, Some(0.3), 0),
         "m20" => (0, 0, Some(0.6), 0),
         "done" => (2 * MIN, 0, None, 0),
@@ -301,6 +302,8 @@ pub struct State {
     /// evening's day) the late one was
     pub day_morn: String,
     pub day_late: String,
+    /// what the next start needs to know of this one (sysev.rs)
+    pub sys: sysev::Marks,
 }
 
 impl Default for State {
@@ -325,6 +328,7 @@ impl Default for State {
             mode: "killer".into(),
             day_morn: String::new(),
             day_late: String::new(),
+            sys: sysev::Marks::default(),
         }
     }
 }
@@ -381,6 +385,7 @@ impl State {
             "mode": self.mode,
             "dayMorn": self.day_morn,
             "dayLate": self.day_late,
+            "sys": self.sys.to_json(),
         })
     }
 
@@ -455,6 +460,7 @@ impl State {
             mode: text("mode", "killer"),
             day_morn: text("dayMorn", ""),
             day_late: text("dayLate", ""),
+            sys: sysev::Marks::of(v.get("sys")),
         }
     }
 
@@ -493,8 +499,14 @@ impl<'a> Words<'a> {
         }
     }
 
+    /// Whether the skin has words for event `id`.
+    pub fn has(&self, id: &str) -> bool {
+        self.event(id).is_some()
+    }
+
     /// The bank's event `id`. A pack from before `restart` had an id of its
-    /// own says its `crash` lines for one, as it did then.
+    /// own says its `crash` lines for one, as it did then, and one from before
+    /// `questnew` its `start` lines.
     fn event(&self, id: &str) -> Option<&'a Value> {
         let events = self.bank.get("events")?.as_array()?;
         let find = |id: &str| {
@@ -502,7 +514,11 @@ impl<'a> Words<'a> {
                 .iter()
                 .find(|e| e.get("id").and_then(Value::as_str) == Some(id))
         };
-        find(id).or_else(|| (id == "restart").then(|| find("crash")).flatten())
+        find(id).or_else(|| match id {
+            "restart" => find("crash"),
+            "questnew" => find("start"),
+            _ => None,
+        })
     }
 }
 
@@ -692,6 +708,41 @@ impl Engine {
             });
         }
         out
+    }
+
+    /// The overlay's start ([sysev::Marks::started]). A restart is the day's
+    /// greeting: from 08:00 on, no morning line comes after it.
+    pub fn started(&mut self, at: &At, boot: Option<i64>, version: &str) -> Option<Ev> {
+        self.dirty = true;
+        let e = self.st.sys.started(at.ms, boot, version)?;
+        if e.id == "reboot" {
+            self.greeted(at);
+        }
+        Some(e)
+    }
+
+    /// The user is greeted another way: no morning line today, if its time
+    /// has come.
+    pub fn greeted(&mut self, at: &At) {
+        if at.morning() {
+            self.st.day_morn = at.today();
+            self.dirty = true;
+        }
+    }
+
+    /// Windows Update waits for a restart: an event once a day.
+    pub fn restart_wanted(&mut self, at: &At) -> Option<Ev> {
+        let today = at.today();
+        if self.st.sys.asked == today {
+            return None;
+        }
+        self.st.sys.asked = today;
+        self.dirty = true;
+        // the PC's news, not the user's doing: it waits out the 45 s gap
+        // after the greeting it can come with
+        let mut e = crate::events::system("needreboot", None);
+        e.user = false;
+        Some(e)
     }
 
     /// skEmit: an event asks to speak. Muted, a P1 is held; the gates that
@@ -890,6 +941,11 @@ impl Engine {
     pub fn moved_on(&mut self, key: &str) {
         self.pend
             .retain(|p| p.pri != Pri::P1 || p.ev.chat.as_ref().is_none_or(|c| c.key != key));
+    }
+
+    /// A P1 waits its turn.
+    pub fn urgent(&self) -> bool {
+        self.pend.iter().any(|p| p.pri == Pri::P1)
     }
 
     /// The events waiting their turn dropped: too old by now (device/talk.rs).
@@ -1531,6 +1587,7 @@ mod tests {
         st.chatter = Chatter::Low;
         st.day_morn = "2027-01-15".into();
         st.day_late = "2027-01-14".into();
+        st.sys.version = "1.0".into();
         let v = st.to_json(NOON, "2027-01-15");
         let text = serde_json::to_string(&v).unwrap();
         let back = State::of(&serde_json::from_str(&text).unwrap());
@@ -1782,6 +1839,42 @@ mod tests {
         assert_eq!(said(both.clone(), 1), "proj restarted.");
         assert_eq!(said(both, 3), "3 restarted.");
         assert_eq!(said(json!([crash]), 1), "proj crashed.");
+    }
+
+    /// A pack from before `questnew` greets a new chat with its `start`
+    /// lines; the other events it has no words for stay silent.
+    #[test]
+    fn a_new_chat_has_its_own_lines_or_the_start_ones() {
+        let (sec, ph) = (BTreeMap::new(), Phrases::default());
+        let start = json!({ "id": "start", "pri": "P3", "killer": ["{chat} started."] });
+        let b = json!({ "events": [start] });
+        let words = Words {
+            bank: &b,
+            max: 95,
+            sections: &sec,
+            phrases: &ph,
+        };
+        assert!(words.has("start") && words.has("questnew"));
+        assert!(!words.has("click3") && !words.has("questfail"));
+        let said = |id: &'static str| {
+            let ev = Ev {
+                id,
+                count: 1,
+                chat: Some(Row {
+                    key: "s:1".into(),
+                    title: "Fix it".into(),
+                    ..Row::default()
+                }),
+                user: true,
+                ..Ev::default()
+            };
+            let mut e = Engine::new(State::default(), 1, NOON);
+            e.emit(ev, &words, &at(NOON));
+            e.pump(&Look::default(), &words, None, &at(NOON))
+                .map(|l| l.text)
+        };
+        assert_eq!(said("questnew").as_deref(), Some("Fix it started."));
+        assert_eq!(said("questfail"), None);
     }
 
     /// A line says no fact the look has not: minutes and a reset not known,
@@ -2283,5 +2376,34 @@ mod tests {
         assert_eq!(l.text, "It is 23:40.");
         // the next morning
         assert_eq!(ids(e.clock_events(&at(NOON + 21 * H), true)), ["morning"]);
+    }
+
+    /// A restart is the day's greeting, before 08:00 or not at all; the
+    /// restart Windows Update wants is told once a day.
+    #[test]
+    fn a_restart_is_the_days_greeting() {
+        let fresh = || {
+            let mut st = State::default();
+            st.sys.version = "1.0".into();
+            st.sys.boot = NOON - 24 * H;
+            Engine::new(st, 1, NOON)
+        };
+        let mut e = fresh();
+        let start = e.started(&at(NOON), Some(NOON - MIN), "1.0");
+        assert_eq!(start.map(|x| x.id), Some("reboot"));
+        assert!(e.clock_events(&at(NOON), true).is_empty(), "no morning too");
+        let mut e = fresh();
+        let early = NOON - 5 * H;
+        assert!(e.started(&at(early), Some(early - MIN), "1.0").is_some());
+        assert_eq!(e.clock_events(&at(NOON), true).len(), 1, "a 07:00 start");
+        // an update's start greets nobody
+        let mut e = fresh();
+        let start = e.started(&at(NOON), Some(NOON - 24 * H), "1.1");
+        assert_eq!(start.map(|x| x.id), Some("updated"));
+        assert_eq!(e.clock_events(&at(NOON), true).len(), 1);
+        let want = |e: &mut Engine, ms| e.restart_wanted(&at(ms)).map(|x| x.id);
+        assert_eq!(want(&mut e, NOON), Some("needreboot"));
+        assert_eq!(want(&mut e, NOON + H), None);
+        assert_eq!(want(&mut e, NOON + 24 * H), Some("needreboot"));
     }
 }

@@ -2076,6 +2076,64 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
     await ext._checkOpen(context, ofile, false);
     await settle();
     check('a new chat looks up no chat: no listing, no transcript, none of an open\'s log lines', calls.join() === OPENED && !logged.some(l => /^open /.test(l)), calls.join() + ' | ' + logged.join(' | '));
+    // another AI's: kind 'newother' and its provider, by that AI's own command
+    const execOther = stub.commands.executeCommand, getOther = stub.extensions.getExtension, cmdsOther = stub.commands.getCommands;
+    const waitsOther = [ext._timing.newCommand, ext._timing.newOther];
+    const AIS = { codex: ['openai.chatgpt', 'chatgpt.newCodexPanel'], antigravity: ['google.google-antigravity', 'antigravity.startNewConversation'], copilotcli: ['GitHub.copilot-chat', 'github.copilot.cli.newSession'] };
+    let here = [], known = [], run = async () => { };
+    stub.extensions.getExtension = (id) => (here.includes(id) ? { id, activate: async () => { calls.push('activate ' + id); } } : getOther(id));
+    stub.commands.getCommands = async () => known;
+    stub.commands.executeCommand = async (c) => { calls.push(c); return run(); };
+    const openNewOther = async (n, provider, x) => {
+        reset();
+        logged.length = 0;
+        nw(NC(n), Object.assign({ kind: 'newother', provider }, x));
+        const r = await ext._checkOpen(context, ofile, false);
+        await settle();
+        return r;
+    };
+    const whatOf = (n) => (fs.existsSync(ansFile(NC(n))) ? readAns(NC(n)).what : '');
+    claudeHere = false;
+    let no = 20;
+    for (const [ai, [id, cmd]] of Object.entries(AIS)) {
+        here = [id]; known = ['x', cmd]; run = async () => { };
+        const r = await openNewOther(no, ai);
+        check('a new ' + ai + ' chat: its extension activated, its own command run, answered opened - no Claude extension needed',
+            r === 'new' && calls.join() === 'activate ' + id + ',' + cmd && whatOf(no) === 'opened' && asked.length === 0 &&
+            logged.some(l => new RegExp('^new d0000000: ' + ai + ' opened in \\d+ ms$').test(l)), r + ' ' + calls.join() + ' ' + asked.join() + ' | ' + logged.join(' | '));
+        no++;
+    }
+    here = [AIS.codex[0]]; known = [AIS.codex[1]];
+    run = () => { tabs.push({ label: 'Codex', input: {} }); return new Promise(() => { }); };
+    const no1 = await openNewOther(no, 'codex');
+    check('a Codex command that never settles: opened by its tab', no1 === 'new' && whatOf(no) === 'opened', no1 + ' ' + whatOf(no));
+    no++;
+    ext._timing.newOther = 120;
+    run = () => new Promise(() => { });
+    const no2 = await openNewOther(no, 'codex');
+    check('one that never settles and brings no tab: failed, answered and said', no2 === 'failed' && whatOf(no) === 'failed' && asked[0] === ext._texts.notOpenedNew('Codex'), no2 + ' ' + asked.join());
+    no++;
+    run = async () => { throw new Error('refused'); };
+    const no3 = await openNewOther(no, 'codex');
+    check('one refused: failed, answered and said, the reason in the log', no3 === 'failed' && whatOf(no) === 'failed' && asked[0] === ext._texts.notOpenedNew('Codex') && logged.some(l => / refused: refused$/.test(l)), no3 + ' ' + logged.join(' | '));
+    no++;
+    ext._timing.newCommand = 60;
+    here = [AIS.copilotcli[0]]; known = [];
+    const no4 = await openNewOther(no, 'copilotcli');
+    check('Copilot with no command yet (signed out): failed in newCommand, says to sign in, nothing run',
+        no4 === 'failed' && whatOf(no) === 'failed' && asked[0] === ext._texts.notReadyNew('Copilot') && !calls.includes(AIS.copilotcli[1]), no4 + ' ' + calls.join() + ' ' + asked.join());
+    no++;
+    here = [];
+    const no5 = await openNewOther(no, 'antigravity');
+    check('no extension of it here: failed, answered and said', no5 === 'failed' && whatOf(no) === 'failed' && asked[0] === ext._texts.noOtherNew('Antigravity'), no5 + ' ' + asked.join());
+    no++;
+    const no6 = await openNewOther(no, 'someother');
+    const no7 = await openNewOther(no + 1, 'codex', { cwd: path.resolve('/work/projA/sub') });
+    check('an AI not known here, or a folder that is not this window\'s: left alone, no claim', no6 === undefined && no7 === undefined && calls.length === 0 && asked.length === 0 && !whatOf(no) && !whatOf(no + 1), no6 + ' ' + no7 + ' ' + calls.join());
+    check('another AI\'s wait is under the overlay\'s 28 s', waitsOther[1] === 24000 && waitsOther[0] < waitsOther[1]);
+    [ext._timing.newCommand, ext._timing.newOther] = waitsOther;
+    stub.commands.executeCommand = execOther; stub.extensions.getExtension = getOther; stub.commands.getCommands = cmdsOther;
+    claudeHere = true;
     reset();
     open('not-newchat', { kind: 'open', sessionId: undefined });
     await ext._checkOpen(context, ofile, false);
@@ -7492,6 +7550,7 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
     fs.writeFileSync(path.join(stg, 'THIRD-PARTY-NOTICES.html'), '<html>notices</html>');
     const stgCli = path.join(stg, 'chatq-cli.exe');
     fs.writeFileSync(stgCli, peOf(0x8664));
+    fs.writeFileSync(path.join(stg, 'chatq-speech.exe'), peOf(0x8664));
     const stgWarn = [];
     const stgRan = [];
     const stgArgs = [];
@@ -7509,7 +7568,7 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
     check('build: the exe named is staged once, with the notices, in payload/bin/<version>/x86_64-pc-windows-msvc - asked --version, and version --root <checkout> as the watcher',
         !sb1.err && sb1.r === path.join(sb1.p, 'bin', '0.7.1', TGT) && stagedOne(sb1) && sb1.facts.watcher === true &&
         fs.existsSync(path.join(sb1.r, 'THIRD-PARTY-NOTICES.html')) && stgRan.join() === stgExe + ',' + stgExe + ',' + stgCli &&
-        fs.existsSync(path.join(sb1.r, 'chatq-cli.exe')) && stgArgs.join('|') === '--version|version --root ' + path.resolve(__dirname, '..') + '|--version' && stgWarn.length === 0, sb1.err || stgWarn.join(' | ') + ' | ' + stgArgs.join('|'));
+        fs.existsSync(path.join(sb1.r, 'chatq-cli.exe')) && fs.existsSync(path.join(sb1.r, 'chatq-speech.exe')) && stgArgs.join('|') === '--version|version --root ' + path.resolve(__dirname, '..') + '|--version' && stgWarn.length === 0, sb1.err || stgWarn.join(' | ') + ' | ' + stgArgs.join('|'));
     // the desk device's firmware: the folder beside the overlay's, packed when it is there
     const stgBoard = path.join(sbx, 'esp32s3-175c');
     fs.mkdirSync(stgBoard, { recursive: true });
@@ -7602,6 +7661,7 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
     fs.mkdirSync(bare, { recursive: true });
     fs.writeFileSync(path.join(bare, 'chatq-overlay.exe'), peOf(0x8664));
     fs.writeFileSync(path.join(bare, 'chatq-cli.exe'), peOf(0x8664));
+    fs.writeFileSync(path.join(bare, 'chatq-speech.exe'), peOf(0x8664));
     stgWarn.length = 0;
     const sb7 = stage('bare-ci', { CHATQ_OVERLAY_EXE: path.join(bare, 'chatq-overlay.exe'), CHATQ_REQUIRE_BIN: '1' });
     const sb8 = stage('bare-local', { CHATQ_OVERLAY_EXE: path.join(bare, 'chatq-overlay.exe') });
@@ -7609,13 +7669,14 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
         /THIRD-PARTY-NOTICES/.test(sb7.err || '') && !sb8.err && fs.existsSync(path.join(sb8.r, 'chatq-overlay.exe')) &&
         !fs.existsSync(path.join(sb8.r, 'THIRD-PARTY-NOTICES.html')) && stgWarn.length === 1 && /cargo about/.test(stgWarn[0]), sb7.err + ' / ' + stgWarn.join(' | '));
     // chatq-cli beside the exe: asked its own version, and missed where CI needs it
-    const cliStage = (name, cliBytes, env, saidCli) => {
+    const cliStage = (name, cliBytes, env, saidCli, speechBytes = peOf(0x8664)) => {
         const dir = path.join(sbx, 'stage-cli-' + name), p = path.join(dir, 'payload');
         fs.mkdirSync(dir, { recursive: true });
         const exe = path.join(dir, 'chatq-overlay.exe');
         fs.writeFileSync(exe, peOf(0x8664));
         fs.writeFileSync(path.join(dir, 'THIRD-PARTY-NOTICES.html'), 'n');
         if (cliBytes) fs.writeFileSync(path.join(dir, 'chatq-cli.exe'), cliBytes);
+        if (speechBytes) fs.writeFileSync(path.join(dir, 'chatq-speech.exe'), speechBytes);
         const warned = [];
         let r, err = null;
         const run = (e, a) => path.basename(e) === 'chatq-cli.exe' ? saidCli || 'chatq-cli 0.7.1' : a[0] === 'version' ? 'chatqd 0.7.1 ' + TGT : 'chatq-overlay 0.7.1';
@@ -7628,6 +7689,12 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
         /no chatq-cli\.exe beside/.test(sc1.err || '') && !sc2.err && sc2.warned.length === 1 && /chatq-cli\.exe/.test(sc2.warned[0]) && !fs.existsSync(path.join(sc2.r, 'chatq-cli.exe')) &&
         /not chatq-cli 0\.7\.1/.test(sc3.err || '') && /chatq-cli\.exe is not an x64/.test(sc4.err || '') && [sc1, sc3, sc4].every(x => !fs.existsSync(path.join(x.p, 'bin'))),
         [sc1.err, sc2.warned.join(), sc3.err, sc4.err].join(' / '));
+    const sp1 = cliStage('speech-ci', peOf(0x8664), { CHATQ_REQUIRE_BIN: '1' }, undefined, null), sp2 = cliStage('speech-local', peOf(0x8664), {}, undefined, null);
+    const sp3 = cliStage('speech-arm', peOf(0x8664), {}, undefined, peOf(0xaa64));
+    check('build: no chatq-speech.exe beside the exe fails CI\'s build, and a local one warns and packs without it; another machine\'s fails either',
+        /no chatq-speech\.exe beside/.test(sp1.err || '') && !sp2.err && sp2.warned.length === 1 && /chatq-speech\.exe/.test(sp2.warned[0]) && !fs.existsSync(path.join(sp2.r, 'chatq-speech.exe')) &&
+        /chatq-speech\.exe is not an x64/.test(sp3.err || '') && [sp1, sp3].every(x => !fs.existsSync(path.join(x.p, 'bin'))),
+        [sp1.err, sp2.warned.join(), sp3.err].join(' / '));
     check('package: .vscodeignore keeps payload/, the exe inside it', !fs.readFileSync(path.join(__dirname, '..', 'extension', '.vscodeignore'), 'utf8').split(/\r?\n/).map(s => s.trim()).some(p => /^(payload|payload\/\*\*|\*\*\/\*\.exe|\*\.exe|\*\*\/\*\.html|\*\.html)$/.test(p)));
     // the watch panel: its half in watch.js, which the package must carry -
     // vsce packs every file .vscodeignore does not name - and what VS Code

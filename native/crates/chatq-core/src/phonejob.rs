@@ -36,6 +36,7 @@ use crate::json::{get, ieq, to_ps_string, truthy};
 use crate::movedon::{Moved, Shown, Why, moved_on, ms_of};
 use crate::paths::Paths;
 use crate::phoneboard::{is_other_ai, not_for_provider};
+use crate::provider::Cli;
 use crate::replyacts::{
     Requeue, SKIP_FROM, SKIP_WHY, answered_say, gone_say, job_label, live_job, live_refused_say,
     moved_say, requeue_check, skip_check, skip_result, stop_check, stop_done_say, typed_say,
@@ -146,6 +147,22 @@ pub(crate) fn phone_sandbox_ok(sandbox: &str, cap: &str) -> bool {
         || ["read-only", "workspace-write"]
             .iter()
             .any(|s| ieq(sandbox, s))
+}
+
+/// What a new chat of `cli` runs in for `mode`, `reply.newMode` under the
+/// cap: that mode for Claude, else the AI's own word that lets it do no more
+/// than `mode` does. A Codex chat made from the phone never has full access.
+pub(crate) fn new_chat_mode(cli: Cli, mode: &str) -> &str {
+    let edits = ["acceptEdits", "auto", "bypassPermissions"].contains(&mode);
+    match cli {
+        Cli::Claude => mode,
+        Cli::Codex if edits => "workspace-write",
+        Cli::Codex => "read-only",
+        _ if mode == "plan" => "plan",
+        Cli::Antigravity if edits => "acceptEdits",
+        Cli::CopilotCli if mode == "bypassPermissions" => "bypassPermissions",
+        _ => "default",
+    }
 }
 
 /// Did the chat or its job move on, as a reply asks it for a prompt (`loose`:
@@ -1273,12 +1290,23 @@ pub struct NewAsk<'a> {
     /// whether the folder is there, asked under a limit
     /// ([folder_there](crate::fsx::folder_there))
     pub there: fn(&Path) -> Folder,
+    /// whether an AI's program is on this PC; not asked of Claude's
+    pub installed: &'a dyn Fn(Cli) -> bool,
+    /// the environment's, for the home of an AI but Claude
+    pub var: &'a dyn Fn(&str) -> Option<String>,
+    /// the user's own folder, under which that home is where no variable
+    /// names one
+    pub user_home: &'a Path,
 }
 
 /// A board's `new`, planned. It holds the phone's text: no Debug.
 pub struct NewPlan {
+    cli: Cli,
     cwd: String,
-    claude_home: String,
+    /// `cli`'s own home
+    chat_home: String,
+    /// the home the job keeps: None is the default one
+    home: Option<String>,
     title: String,
     /// no name came: the title is a neutral one, held until Claude titles the
     /// chat
@@ -1290,8 +1318,9 @@ pub struct NewPlan {
 
 /// A new chat from the phone up to its write: a text, the
 /// folder of the handle `pick` - never one the payload names - a title of the
-/// name or a neutral one, and `reply.newMode` brought down to the cap, in the
-/// default config dir. Err is each of its refusals in its words, and that of
+/// name or a neutral one, and `reply.newMode` brought down to the cap
+/// ([new_chat_mode]), in the default config dir. The payload's `ai` names
+/// whose chat, Claude's without one. Err is each of its refusals in its words, and that of
 /// what [check_new_chat_job] would not write. chatqd plans on its loop thread,
 /// so the folder, a share's too, is asked about only so long.
 pub fn plan_new_chat(
@@ -1316,6 +1345,17 @@ pub fn plan_new_chat(
         }
     }
     check_text(text, "message")?;
+    let ai = to_ps_string(get(Some(payload), "ai"));
+    let cli = match ai.as_str() {
+        "" => Cli::Claude,
+        ai => Cli::named(ai).ok_or("this PC does not know that AI - nothing queued")?,
+    };
+    if cli != Cli::Claude && !(ask.installed)(cli) {
+        return Err(format!(
+            "{} is not installed on this PC - nothing queued",
+            cli.name()
+        ));
+    }
     // 5.1 keeps the soft hyphen; a character it may class otherwise goes by
     // 7's table
     let name = to_ps_string(get(Some(payload), "name"));
@@ -1332,17 +1372,28 @@ pub fn plan_new_chat(
         })
         .collect();
     let mut title = cut.trim_end().to_string();
-    let held = title.is_empty();
-    if held {
+    let unnamed = title.is_empty();
+    if unnamed {
         title = format!("phone chat {}", ask.culture.hh_mm(&env.zone.wall(now)));
     }
+    // only Claude's own title is waited for
+    let held = unnamed && cli == Cli::Claude;
     // the mode under the cap
     let cap = if ask.cap.is_empty() { KEEP } else { ask.cap };
     let capped = mode_rank(ask.mode) > mode_rank(cap);
-    let mode = if capped { cap } else { ask.mode };
+    let mode = new_chat_mode(cli, if capped { cap } else { ask.mode });
+    let home = cli.provider().home_env.filter(|_| cli != Cli::Claude);
+    let home = home.and_then(ask.var).filter(|h| !h.is_empty());
+    let chat_home = match (cli, &home) {
+        (Cli::CopilotCli, Some(home)) => home.clone(),
+        (Cli::CopilotCli, None) => ask.user_home.join(".copilot").to_string_lossy().into(),
+        _ => env.claude_home.to_string_lossy().into_owned(),
+    };
     let plan = NewPlan {
+        cli,
         cwd: cwd.to_string(),
-        claude_home: env.claude_home.to_string_lossy().into_owned(),
+        chat_home,
+        home,
         title,
         held,
         text: text.to_string(),
@@ -1361,11 +1412,12 @@ impl NewPlan {
     fn with_job<T>(&self, f: impl FnOnce(&NewChat, &NewJob) -> T) -> T {
         let (row, info) = (NewRow::default(), Info::default());
         let chat = NewChat {
+            cli: self.cli,
             cwd: &self.cwd,
             title: &self.title,
             // `cwd` is absolute: nothing is resolved against this
             base: Path::new(&self.cwd),
-            claude_home: &self.claude_home,
+            home: &self.chat_home,
         };
         let held = self.held.then(|| ("titleHeld".to_string(), json!(true)));
         let job = NewJob {
@@ -1378,8 +1430,8 @@ impl NewPlan {
             no_links: true,
             set: held.into_iter().collect(),
             log_note: None,
-            // the default config dir, as the console's new chat
-            home: None,
+            // for Claude the default config dir, as the console's new chat
+            home: self.home.as_deref(),
             mode: Some(self.mode.as_str()).filter(|m| !m.is_empty()),
             model: None,
         };
@@ -1705,6 +1757,9 @@ mod tests {
                 cap: KEEP,
                 culture: &culture,
                 there,
+                installed: &|_| panic!("Claude is not looked for"),
+                var: &|_| None,
+                user_home: Path::new(""),
             };
             let payload = json!({"text": "x"});
             plan_new_chat(&p, &pick, &payload, &ask, &env, Instant::default()).err()
@@ -1740,6 +1795,78 @@ mod tests {
         }
         assert!(!p.queue_dir().exists(), "a plan writes nothing");
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_new_chat_is_of_the_ai_named_where_it_is_installed_and_never_looser() {
+        let root = std::env::temp_dir().join(format!("chatq-plan-ai-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("work")).unwrap();
+        let p = Paths::new(root.join("data").to_str().unwrap());
+        let env = Env {
+            fl: Flavour::Core,
+            zone: Zone::Local,
+            claude_home: root.join("claude"),
+        };
+        let culture = Culture::invariant();
+        let pick = Pick {
+            cwd: Some(root.join("work").to_string_lossy().into_owned()),
+            ..Default::default()
+        };
+        let plan = |ai: &str, mode: &str, cap: &str| {
+            let ask = NewAsk {
+                mode,
+                cap,
+                culture: &culture,
+                there: |_| Folder::There,
+                installed: &|cli| cli != Cli::Antigravity,
+                var: &|n| (n == "COPILOT_HOME").then(|| "C:\\cp".into()),
+                user_home: &root,
+            };
+            let payload = json!({"text": "x", "ai": ai});
+            plan_new_chat(&p, &pick, &payload, &ask, &env, Instant::default())
+        };
+        assert_eq!(
+            plan("gemini", "default", KEEP).err().as_deref(),
+            Some("this PC does not know that AI - nothing queued")
+        );
+        assert_eq!(
+            plan("antigravity", "default", KEEP).err().as_deref(),
+            Some("antigravity is not installed on this PC - nothing queued")
+        );
+        let claude = plan("", "auto", KEEP).ok().unwrap();
+        assert!(claude.cli == Cli::Claude && claude.held && claude.home.is_none());
+        let codex = plan("codex", "bypassPermissions", "plan").ok().unwrap();
+        assert!(codex.cli == Cli::Codex && codex.capped && !codex.held);
+        assert!(codex.title.starts_with("phone chat "), "{}", codex.title);
+        assert_eq!(codex.mode, "read-only");
+        let copilot = plan("copilotcli", "auto", KEEP).ok().unwrap();
+        assert_eq!(copilot.mode, "default");
+        assert_eq!(
+            (copilot.home.as_deref(), &*copilot.chat_home),
+            (Some("C:\\cp"), "C:\\cp")
+        );
+        let _ = fs::remove_dir_all(&root);
+
+        for (mode, codex, agy, copilot) in [
+            ("plan", "read-only", "plan", "plan"),
+            ("default", "read-only", "default", "default"),
+            ("manual", "read-only", "default", "default"),
+            ("acceptEdits", "workspace-write", "acceptEdits", "default"),
+            ("auto", "workspace-write", "acceptEdits", "default"),
+            ("dontAsk", "read-only", "default", "default"),
+            (
+                "bypassPermissions",
+                "workspace-write",
+                "acceptEdits",
+                "bypassPermissions",
+            ),
+        ] {
+            assert_eq!(new_chat_mode(Cli::Claude, mode), mode);
+            assert_eq!(new_chat_mode(Cli::Codex, mode), codex, "{mode}");
+            assert_eq!(new_chat_mode(Cli::Antigravity, mode), agy, "{mode}");
+            assert_eq!(new_chat_mode(Cli::CopilotCli, mode), copilot, "{mode}");
+        }
     }
 }
 

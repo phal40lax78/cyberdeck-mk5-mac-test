@@ -3,7 +3,7 @@
 //! its job) comes in as owned data, so a worker thread can run it.
 
 use super::CardEnv;
-use crate::tail::{net_trim, squash};
+use super::words::spoken;
 use crate::text::find_transcript_in;
 use crate::types::ms_of_wall;
 use crate::words::text;
@@ -83,7 +83,7 @@ pub fn card_source(row: &Value, inp: &SourceIn, env: &CardEnv) -> Source {
             let at = date_of_in(j("createdAt"), env.fl, env.zone)
                 .map(|t| ms_of_wall(&env.zone.wall(t), env.zone));
             out.prompt = Some(Known {
-                text: net_trim(&squash(&p)).to_string(),
+                text: spoken(&p),
                 at,
             });
         }

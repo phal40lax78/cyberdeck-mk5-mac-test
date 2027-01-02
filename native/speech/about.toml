@@ -1,0 +1,11 @@
+# cargo about generate for chatq-speech.exe, which ships beside
+# chatq-overlay.exe: native/notices.ps1 runs it and puts what about.hbs makes
+# at the end of the overlay's THIRD-PARTY-NOTICES.html.
+accepted = ["MIT", "Apache-2.0", "ISC", "Unicode-3.0"]
+# Windows alone ships it
+targets = ["x86_64-pc-windows-msvc"]
+# what is not in the exe
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# this repo's own crate (publish = false): its MIT LICENSE, not a third party's
+private = { ignore = true }

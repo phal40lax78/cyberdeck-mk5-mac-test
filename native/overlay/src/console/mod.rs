@@ -21,7 +21,7 @@
 // asks for, and the opacity and theme it follows). In it: `queue` (the jobs, the
 // Remove that asks, the worker that reads them), `details` (the
 // job picked, as lines), `target`, `list`, `chats`, `send` and the
-// new chat's form, `compose` (a heading's +, the folder and its dialog, the prompt
+// new chat's form, `compose` (the +, the folder and its dialog, the prompt
 // and its draft, When, Mode and Model, the preview), `clip` and `stage`
 // (a paste, a drop, the staged files) and the job buttons' steps in `send`.
 //
@@ -54,10 +54,11 @@
 //                           dontjob:<job id>, continue-all, leave; and the
 //                           queue's (queue.rs): job:<job id> (a job picked),
 //                           remove:<job id>, cancel:<job id> (both ask
-//                           first), sheetclose (the box shut), editsave
-//                           (its pencil), boxsend (its paper plane); compose.rs's
+//                           first), sheetclose (the box shut), gear (the
+//                           box's or the form's, open or shut), editsave
+//                           (its Save), boxsend (its paper plane); compose.rs's
 //                           newin:<folder> and tasks.rs's queuein:<folder>
-//                           (the two of a heading's +), and
+//                           (the +'s two), and
 //                           taskact:<stop|show|go|clear>:<key>
 //                           (job:<key> picks a task too); and send.rs's, each a step:
 //                           jobact:<what>[=<value>]:<job id> (what: now, first,
@@ -81,8 +82,9 @@
 //                           clipboard.)
 //                           Tab goes round the stops of view.rs `stop-names`
 //                           (prompt, folder, when, send, edit, search,
-//                           queue, chats), those there now: the first four with the
-//                           form open, edit with a job's box and its text,
+//                           queue, chats, gear), those there now: the first four
+//                           with the form open (when with its gear open too),
+//                           edit with a job's box and its text, gear with either,
 //                           queue and chats with a line in them; Enter or Space
 //                           presses the stop that has the keys; Up and Down in
 //                           a list move its cursor (list.rs, queue.rs), Enter
@@ -104,7 +106,8 @@
 //                           (console-write.json, the word `write`), the
 //                           console staying; none found says so (warn)
 //   send <json>             Send, composed as its button composes it, into a
-//                           new Claude chat: {"cwd", "title", "prompt", "when"
+//                           new chat: {"ai" (claude|codex|antigravity|
+//                           copilotcli), "cwd", "title", "prompt", "when"
 //                           (next|turn|in, next if none), "value" (In's time),
 //                           "mode", "model", "files": [paths], "staged": true
 //                           (the files staged with the prompt go too; a copy
@@ -134,7 +137,8 @@
 //                           refuses, so a test never shows a real dialog
 //   text <id>               the element's text, written whole to
 //                           <data>/drive-text/<id>.txt: status, status-tone,
-//                           title, counts (the bottom line's right),
+//                           foot-line (whether the line the status is on is
+//                           up), title, counts (that line's right),
 //                           chats, queue, sheet (form, details or
 //                           empty: what floats over the list),
 //                           search, prompt, folder, when, picked, shown,
@@ -148,8 +152,7 @@
 //                           refused, its job's id, tab-separated); the queue's
 //                           (queue.rs): jobs (a line a job, tab-separated: id,
 //                           #seq (`task` for a VS Code task, `cut` for a chat cut off), title, first, words, tone, picked, the bin's
-//                           words: Remove, sure? or empty), groups (a line a
-//                           project's heading: name, folder, how many rows),
+//                           words: Remove, sure? or empty, the project),
 //                           job (the id picked), job-head (the box's top line:
 //                           #seq, title, words, tone, the bin's words, id and
 //                           tip), job-lines (its lines:
@@ -354,6 +357,8 @@ struct Shell {
     standing: RefCell<Option<(String, &'static str)>>,
     /// the status line holds the standing's words, not an action's
     status_standing: Cell<bool>,
+    /// when what an action said goes from the status line
+    said_until: Cell<Option<Instant>>,
     snapshot_logged: Cell<bool>,
     picked: RefCell<String>,
     why: Cell<Option<&'static str>>,
@@ -418,6 +423,13 @@ fn put_status(ui: &view::ConsoleWindow, text: &str, tone: &str) {
     ui.set_status_mark(mark.into());
     ui.set_status_words(words.into());
     ui.set_status_files(files.into());
+    ui.set_status_asks(false);
+}
+
+/// How long what an action said stays, by its tone: what went wrong long
+/// enough to be read twice.
+fn said_for(tone: &str) -> Duration {
+    Duration::from_secs(if tone == "dim" { 8 } else { 30 })
 }
 
 /// Runs `f` on the shell, if there is one: a line that comes after the end
@@ -453,6 +465,7 @@ impl Shell {
             no_sync: std::env::var_os("CHATQ_CONSOLE_NOSYNC").is_some(),
             standing: RefCell::new(None),
             status_standing: Cell::new(false),
+            said_until: Cell::new(None),
             snapshot_logged: Cell::new(false),
             picked: RefCell::new(String::new()),
             why: Cell::new(None),
@@ -521,6 +534,8 @@ impl Shell {
         // the queue read again, and a Remove's "sure?" put back (queue.rs)
         every(queue::EVERY_MS, Shell::queue_read);
         every(1000, Shell::queue_tick);
+        // what an action said goes after a while, and its line with it
+        every(1000, |s| s.said_tick(Instant::now()));
         // a change of the draft written once it is a second old (K32)
         every(250, Shell::draft_tick);
         // a copy that has ended is seen, if its own wake-up was missed (K35)
@@ -792,7 +807,24 @@ impl Shell {
     fn say(&self, text: &str, tone: &str) {
         self.status_standing.set(false);
         self.set_status(text, tone);
+        self.said_until.set(Some(Instant::now() + said_for(tone)));
         selflog::line(&format!("console: said ({tone}) {text}"));
+    }
+
+    /// Once a second: what an action said has stood its time ([said_for]).
+    /// The snapshot's standing, which it may have covered, is said again.
+    fn said_tick(&self, now: Instant) {
+        if self.said_until.get().is_none_or(|t| now < t) {
+            return;
+        }
+        self.said_until.set(None);
+        if self.status_standing.get() {
+            return;
+        }
+        let standing = self.standing.borrow().clone();
+        self.status_standing.set(standing.is_some());
+        let (text, tone) = standing.unwrap_or_default();
+        self.set_status(&text, tone);
     }
 
     fn poll_drive(&self) {
@@ -898,6 +930,8 @@ impl Shell {
         Some(match id {
             "status" => ui.get_status().into(),
             "status-tone" => ui.get_status_tone().into(),
+            // whether the line under the list, where the status is, is up
+            "foot-line" => ui.get_foot_line().to_string(),
             "title" => "Queue view".into(),
             "counts" => ui.get_counts_text().into(),
             "chats" => ui.get_chats_note().into(),
@@ -1155,6 +1189,45 @@ mod tests {
         s.read_feed(true);
         s.close_asked(|_| panic!("a stale overlay is not asked"));
         assert_eq!(s.why.get(), Some("back"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What an action said goes by itself, later where it went wrong, and the
+    /// line with it; a newer word has its own time, and the standing it
+    /// covered comes back.
+    #[test]
+    fn what_was_said_goes_after_a_while() {
+        let dir = crate::scratch::scratch("console", "said-goes");
+        let args = Args {
+            data: dir.join("data"),
+            host_pid: 0,
+            open: Open::Quiet,
+        };
+        let (ui, _win) = crate::scene::golden::component(|| view::ConsoleWindow::new().unwrap());
+        let s = Shell::new(ui, &args);
+        let at = |secs: u64| Instant::now() + Duration::from_secs(secs);
+        let now = || (s.ui.get_status().to_string(), s.ui.get_foot_line());
+        let none = (String::new(), false);
+        s.say("#3 is next in line", "dim");
+        s.said_tick(at(6));
+        assert_eq!(now(), ("#3 is next in line".into(), true));
+        s.said_tick(at(9));
+        assert_eq!(now(), none);
+        s.say("#3 is next in line", "dim");
+        s.say("that job is gone", "warn");
+        s.said_tick(at(9));
+        assert_eq!(now(), ("that job is gone".into(), true));
+        s.said_tick(at(31));
+        assert_eq!(now(), none);
+        // no overlay.json: that is said, covered by an action, said again
+        s.read_feed(false);
+        let waiting = now();
+        assert!(waiting.1 && waiting.0.starts_with("waiting for"));
+        s.said_tick(at(99));
+        assert_eq!(now(), waiting, "the standing has no time of its own");
+        s.say("that job is gone", "warn");
+        s.said_tick(at(31));
+        assert_eq!(now(), waiting);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

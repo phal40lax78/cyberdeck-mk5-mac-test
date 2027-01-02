@@ -387,7 +387,7 @@ $sc['overlay-cost-soak.1'] = @{ What = 'a driven panel over -Minutes (the trend 
         $id = 'overlay-cost-soak.1'
         $sb = New-LiveSandbox 'cost'
         $rows = @(1..12 | ForEach-Object { New-LiveRow -Title "soak $_" -Status idle -Project 'soak' })
-        Write-LiveSnap $sb -Rows $rows -Config @{ characterSize = 100 }
+        Write-LiveSnap $sb -Rows $rows -Config @{ characterSize = 100; hudSize = 150 }
         $ov = Start-LiveOverlay -Sandbox $sb -Exe $script:Exe -State @{ disguise = $true }
         $cps0 = Get-SoakCps
         $hover = 'hover ' + $rows[2].key
@@ -530,7 +530,7 @@ $sc['overlay-cost-soak.3'] = @{ What = 'Character view with Animations off: no b
             param([string]$Name, [string]$Anim)
             $sb = New-LiveSandbox $Name
             $rows = @((New-LiveRow -Title 'motion busy' -Status busy -Project 'alpha' -Prompt 'building'), (New-LiveRow -Title 'motion idle' -Status idle -Project 'beta'), (New-LiveRow -Title 'motion waiting' -Status waiting -Project 'gamma'))
-            Write-LiveSnap $sb -Rows $rows -Config @{ characterSize = 100; animations = $Anim }
+            Write-LiveSnap $sb -Rows $rows -Config @{ characterSize = 100; hudSize = 150; animations = $Anim }
             # Character view from the first frame, so the boot-in is the first thing it does
             $ov = Start-LiveOverlay -Sandbox $sb -Exe $script:Exe -State @{ disguise = $false } -SettleMs 50
             $ov
@@ -859,7 +859,7 @@ $sc['overlay-perf.1'] = @{ What = 'Character view with quests and the say box ov
         $sb = New-LiveSandbox 'perf'
         $rows = @((New-LiveRow -Title 'perf busy one' -Status busy -Project 'alpha' -Prompt 'building the thing'), (New-LiveRow -Title 'perf busy two' -Status busy -Project 'beta' -Prompt 'testing'),
             (New-LiveRow -Title 'perf waiting' -Status waiting -Project 'gamma'), (New-LiveRow -Title 'perf idle' -Status idle -Project 'delta'), (New-LiveRow -Title 'perf cut off' -Status cutoff -Project 'eps'))
-        Write-LiveSnap $sb -Rows $rows -Config @{ characterSize = 100; animations = 'on' }
+        Write-LiveSnap $sb -Rows $rows -Config @{ characterSize = 100; hudSize = 150; animations = 'on' }
         $ov = Start-LiveOverlay -Sandbox $sb -Exe $script:Exe -State @{ disguise = $false } -SceneSeam
         $null = Send-LiveScene $ov ('say ' + (ConvertTo-Json @{ name = 'Perf'; text = 'a long enough line of speech to keep the box up while the quests loop'; replies = @(@{ id = 'a'; label = 'Go on'; primary = $true }, @{ id = 'b'; label = 'Later' }) } -Compress -Depth 5))
         Wait-LiveMs $ov 1500

@@ -40,7 +40,7 @@ pub fn read_claude_prompt(line: &str, fl: Flavour) -> Option<String> {
 // moved to chatq-core ([chatq_core::tailscan]), which chatqd reads with too
 pub use chatq_core::tailscan::{
     last_mode, last_stamp, prompt_after, read_slash_command, read_slash_command_in, record_back,
-    typed_at,
+    slash_said, typed_at,
 };
 
 /// [chatq_core::tailscan::line_stamp]; `_env` stays for the signature: no

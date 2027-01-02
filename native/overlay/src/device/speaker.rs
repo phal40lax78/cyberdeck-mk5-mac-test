@@ -2,10 +2,14 @@
 // "Speech"). The sound is made here, by a program of its own (native/speech,
 // whose README has the talk with it), and goes to the device as it is made, a
 // sentence at a time. Only for a line the device asks for: one that is silent,
-// or whose firmware knows nothing of this, costs nothing.
+// or whose firmware knows nothing of this, costs nothing. What was made is kept
+// (said.rs), and a line said again comes from there.
 //
-// The program is started at the first line and ends by itself when idle, so
-// one that is gone is started again at the next. One that cannot work is not
+// With a [Player] the sound is played on this PC and none of it goes to the
+// device, which still does the asking (spec 9.5, "On the PC").
+//
+// The program is started at the first line, or as the menu opens, and let go
+// when idle; one that is gone is started again at the next. One that cannot work is not
 // tried again until the link starts anew.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -17,6 +21,8 @@ use std::time::{Duration, Instant};
 use chatq_core::wire::b64url_encode;
 use serde_json::{Value, json};
 
+use super::pcsound::Player;
+use super::said::Said;
 use crate::selflog;
 use crate::skin::Speech;
 
@@ -29,10 +35,41 @@ const BURST: usize = 8;
 /// The device is kept this far ahead of what it plays: enough for a WiFi that
 /// pauses, well within the room it has (the firmware's kSpeechRoom).
 const LEAD: Duration = Duration::from_secs(2);
+/// A line that has made no sound for this long is not waited for: the program
+/// takes four seconds to start and say something.
+const SLOW: Duration = Duration::from_secs(8);
+/// What the device plays is behind what this side can tell: the way there, and the
+/// amplifier's start.
+const LATE: Duration = Duration::from_millis(150);
+/// The PC's output is let go this long after a line: Bluetooth earbuds are
+/// behind what was played.
+const TAIL: Duration = Duration::from_secs(1);
 /// A sentence longer than this is not one.
 const SENTENCE_MAX: usize = 120 * PER_SECOND;
+/// With nothing to make for this long the program is let go, and its memory with
+/// it. Before it ends by itself (native/speech/src/serve.rs, `IDLE`): a line
+/// told to it as it does is lost.
+const REST: Duration = Duration::from_secs(240);
+/// A line this late, or silent for this long in its middle, is logged.
+const LAG: Duration = Duration::from_millis(1000);
 /// Ended this often in a row with nothing said, the program is given up on.
 const FAILS: u32 = 2;
+
+/// The runtime and the model as the program names them
+/// (native/speech/src/get.rs, `RUNTIME` and `MODEL`).
+const RUNTIME: &str = if cfg!(windows) {
+    "onnxruntime-1.32.0.dll"
+} else {
+    "libonnxruntime-1.32.0.dylib"
+};
+const MODEL: &str = "kokoro-q8f16.onnx";
+
+/// Whether everything to say lines `how` is in the folder `parts`.
+pub fn there(parts: &Path, how: &Speech) -> bool {
+    [RUNTIME, MODEL, &format!("voice-{}.bin", how.voice)]
+        .iter()
+        .all(|name| parts.join(name).is_file())
+}
 
 /// What the program was started with: where to write and what to read.
 pub type Pipes = (Box<dyn Write + Send>, Box<dyn Read + Send>);
@@ -44,7 +81,7 @@ pub fn real() -> Option<Start> {
     exe().is_some_and(|p| p.is_file()).then_some(spawn)
 }
 
-fn exe() -> Option<PathBuf> {
+pub(crate) fn exe() -> Option<PathBuf> {
     let name = if cfg!(windows) {
         "chatq-speech.exe"
     } else {
@@ -54,8 +91,13 @@ fn exe() -> Option<PathBuf> {
 }
 
 fn spawn(parts: &Path) -> io::Result<Pipes> {
+    spawn_to("run", parts)
+}
+
+/// The program started to do `what`: `run`, or `hear` (hearer.rs).
+pub(super) fn spawn_to(what: &str, parts: &Path) -> io::Result<Pipes> {
     let mut cmd = Command::new(exe().ok_or(io::ErrorKind::NotFound)?);
-    cmd.arg("run").arg(parts);
+    cmd.arg(what).arg(parts);
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -99,7 +141,7 @@ enum Out {
 }
 
 /// The program's answers, until it ends.
-fn listen(from: impl Read, to: &Sender<Out>) {
+fn listen(from: Box<dyn Read + Send>, to: &Sender<Out>) {
     let mut from = BufReader::new(from);
     loop {
         let mut line = String::new();
@@ -134,13 +176,18 @@ fn listen(from: impl Read, to: &Sender<Out>) {
     }
 }
 
-struct Program {
-    to: Box<dyn Write + Send>,
-    from: Receiver<Out>,
+/// The program at work, and its answers as `listen` reads them.
+pub(super) struct Program<T> {
+    pub to: Box<dyn Write + Send>,
+    pub from: Receiver<T>,
 }
 
-impl Program {
-    fn start(start: Start, parts: &Path) -> io::Result<Program> {
+impl<T: Send + 'static> Program<T> {
+    pub fn start(
+        start: Start,
+        parts: &Path,
+        listen: fn(Box<dyn Read + Send>, &Sender<T>),
+    ) -> io::Result<Program<T>> {
         let (to, from) = start(parts)?;
         let (tx, rx) = channel();
         std::thread::Builder::new()
@@ -157,28 +204,62 @@ impl Program {
 /// The line that is being said.
 struct Job {
     id: i64,
+    /// the program's number for it, 0 for one it has no part in
+    n: i64,
+    /// what its sound is kept as
+    name: String,
     /// not begun by then, it is too late
     until: i64,
-    /// made and not sent, from `at` on
+    /// made, and sent up to `at`
     sound: Vec<u8>,
     at: usize,
     ended: bool,
     sent: usize,
+    asked: Instant,
     /// when the device began to play, as far as this side can tell
     began: Option<Instant>,
+    /// how long it had nothing to play since
+    dry: Duration,
 }
 
 impl Job {
+    fn new(n: i64, name: String) -> Job {
+        Job {
+            id: 0,
+            n,
+            name,
+            until: i64::MAX,
+            sound: Vec::new(),
+            at: 0,
+            ended: false,
+            sent: 0,
+            asked: Instant::now(),
+            began: None,
+            dry: Duration::ZERO,
+        }
+    }
+
     /// Bytes that may go now for the device to be [LEAD] ahead.
     fn room(&mut self, now: Instant) -> usize {
         let sent = Duration::from_secs_f64(self.sent as f64 / PER_SECOND as f64);
         let began = self.began.get_or_insert(now);
         // it ran dry and waited: it cannot have played what it had not got
         if now.duration_since(*began) > sent {
+            self.dry += now.duration_since(*began) - sent;
             *began = now - sent;
         }
         let due = now.duration_since(*began) + LEAD;
         ((due.as_secs_f64() * PER_SECOND as f64) as usize).saturating_sub(self.sent)
+    }
+
+    /// Back to what has been heard by now: the rest is to go again.
+    fn back(&mut self, now: Instant) {
+        let Some(began) = self.began else { return };
+        let heard = (now.duration_since(began).as_secs_f64() * PER_SECOND as f64) as usize;
+        let heard = (heard - heard % 2).min(self.sent);
+        self.at -= self.sent - heard;
+        self.sent = heard;
+        self.began = Some(now - Duration::from_secs_f64(heard as f64 / PER_SECOND as f64));
     }
 }
 
@@ -186,114 +267,272 @@ pub struct Speaker {
     start: Option<Start>,
     /// the program's parts, `data/speech`
     parts: PathBuf,
-    program: Option<Program>,
+    said: Said,
+    program: Option<Program<Out>>,
+    /// the last number given to the program, and when
+    n: i64,
+    used: Instant,
     fails: u32,
     broken: bool,
     job: Option<Job>,
+    /// the line to be asked for after it, made meanwhile
+    next: Option<Job>,
+    /// the last line all of which went, and when it has been heard to its end
+    played: Option<(Job, Instant)>,
+    /// plays the lines on this PC; None: they go to the device
+    pc: Option<Box<dyn Player>>,
 }
 
 impl Speaker {
     pub fn new(start: Option<Start>, parts: PathBuf) -> Speaker {
+        let exe = start.and_then(|_| exe());
         Speaker {
             start,
+            said: Said::new(parts.join("said"), exe.as_deref()),
             parts,
             program: None,
+            n: 0,
+            used: Instant::now(),
             fails: 0,
             broken: false,
             job: None,
+            next: None,
+            played: None,
+            pc: None,
         }
     }
 
+    /// From now on the lines are heard from `pc`, or from the device with None.
+    /// The one being said goes on there from where it is.
+    pub fn route(&mut self, pc: Option<Box<dyn Player>>) {
+        if let Some(old) = &mut self.pc {
+            old.stop();
+        }
+        self.pc = pc;
+        let now = Instant::now();
+        if let Some((j, _)) = self.played.take_if(|(_, t)| now < *t) {
+            self.job.get_or_insert(j);
+        }
+        if let Some(j) = &mut self.job {
+            j.back(now);
+        }
+    }
+
+    /// Whether a line is being made, sent or heard.
+    pub fn busy(&self) -> bool {
+        self.job.is_some()
+            || self
+                .played
+                .as_ref()
+                .is_some_and(|(_, t)| Instant::now() < *t)
+    }
+
     /// Whether lines can be said in this voice: the program and its parts are
-    /// there. It fetches none itself: that is 100 MB the user is asked about.
+    /// there. It fetches none itself: the user does, on the Desk device page
+    /// (settings/voice.rs).
     pub fn can(&self, how: Option<&Speech>) -> bool {
-        let there = |name: &str| self.parts.join(name).is_file();
-        self.start.is_some()
-            && !self.broken
-            && how.is_some_and(|h| {
-                there("kokoro-q8f16.onnx") && there(&format!("voice-{}.bin", h.voice))
-            })
+        self.start.is_some() && !self.broken && how.is_some_and(|h| there(&self.parts, h))
     }
 
     /// The device asks for line `id`; the one before it goes.
     pub fn ask(&mut self, id: i64, until: i64, how: &Speech, text: &str) {
-        self.stop();
         self.hear(); // one that ended by itself meanwhile is let go here
+        let name = self.said.name(how, text);
+        let made = self.next.take_if(|n| n.name == name);
+        self.stop();
+        self.job = made.or_else(|| self.make(name, how, text)).map(|j| Job {
+            id,
+            until,
+            asked: Instant::now(),
+            ..j
+        });
+    }
+
+    /// `text` is asked for next, as far as anyone can tell: its sound is made
+    /// while what is before it is said or read.
+    pub fn ready(&mut self, how: &Speech, text: &str) {
+        let name = self.said.name(how, text);
+        let has = |j: &Option<Job>| j.as_ref().is_some_and(|j| j.name == name);
+        if has(&self.job) || has(&self.next) {
+            return;
+        }
+        if let Some(old) = self.next.take() {
+            self.forget(&old);
+        }
+        self.next = self.make(name, how, text);
+    }
+
+    /// The program need make no more of `j`.
+    fn forget(&mut self, j: &Job) {
+        if !j.ended
+            && let Some(p) = &mut self.program
+        {
+            // one that is gone has nothing to drop
+            let _ = p.tell(&json!({"drop": j.n}));
+        }
+    }
+
+    /// Whether line `id`, asked for, is on its way or being said. Not one that has
+    /// made no sound in all this time.
+    pub fn says(&self, id: i64) -> bool {
+        let now = Instant::now();
+        if let Some(j) = self.job.as_ref().filter(|j| j.id == id) {
+            return j.sent > 0 || now.duration_since(j.asked) < SLOW;
+        }
+        self.played
+            .as_ref()
+            .is_some_and(|(j, t)| j.id == id && now < *t)
+    }
+
+    /// The sound of `text`: the one kept, or the program is told to make it, and
+    /// started for it if need be.
+    fn make(&mut self, name: String, how: &Speech, text: &str) -> Option<Job> {
+        if let Some(sound) = self.said.get(&name) {
+            return Some(Job {
+                sound,
+                ended: true,
+                ..Job::new(0, name)
+            });
+        }
+        Some(Job::new(self.tell(how, text)?, name))
+    }
+
+    /// The menu is open, and what was said of it was kept: the program is started
+    /// all the same, so that the answer to a pick does not wait for that.
+    pub fn warm(&mut self, how: &Speech) {
+        if !self.makes() {
+            // no words: nothing is made, and it is no longer idle
+            self.tell(how, "");
+        }
+    }
+
+    /// Whether the program has a line to make.
+    fn makes(&self) -> bool {
+        let mut jobs = self.job.iter().chain(&self.next);
+        jobs.any(|j| !j.ended)
+    }
+
+    /// The program let go, if it has had nothing to do for long.
+    fn rest(&mut self, now: Instant) {
+        if now.duration_since(self.used) >= REST && !self.makes() {
+            self.program = None;
+        }
+    }
+
+    /// The program told to make `text`, and started for it if need be: its number
+    /// for it.
+    fn tell(&mut self, how: &Speech, text: &str) -> Option<i64> {
         if self.program.is_none() {
-            let Some(start) = self.start else { return };
-            match Program::start(start, &self.parts) {
+            match Program::start(self.start?, &self.parts, listen) {
                 Ok(p) => self.program = Some(p),
-                Err(e) => return self.give_up(&e.to_string()),
+                Err(e) => {
+                    self.give_up(&e.to_string());
+                    return None;
+                }
             }
         }
-        let say = json!({"say": id, "voice": how.voice, "filter": how.filter, "text": text});
+        self.n += 1;
+        self.used = Instant::now();
+        let say = json!({"say": self.n, "voice": how.voice, "filter": how.filter, "text": text});
         if let Some(p) = &mut self.program
             && p.tell(&say).is_err()
         {
             self.program = None;
-            return self.failed();
+            self.failed();
+            return None;
         }
-        self.job = Some(Job {
-            id,
-            until,
-            sound: Vec::new(),
-            at: 0,
-            ended: false,
-            sent: 0,
-            began: None,
-        });
+        Some(self.n)
     }
 
     /// Line `id` was sent away on the device: no more of it.
     pub fn drop_line(&mut self, id: i64) {
         if self.job.as_ref().is_some_and(|j| j.id == id) {
             self.stop();
+        } else if self.played.as_ref().is_some_and(|(j, _)| j.id == id) {
+            self.hush();
         }
     }
 
-    /// No more of the line that is being said.
+    /// The device has gone silent: no more of the line on this PC either. What
+    /// was made ready stays. A device that plays it itself has stopped already.
+    pub fn hush(&mut self) {
+        if let Some(pc) = &mut self.pc {
+            pc.stop();
+            self.played = None;
+            if let Some(j) = self.job.take() {
+                self.forget(&j);
+            }
+        }
+    }
+
+    /// No more of the line that is being said, nor of the one made ready.
     pub fn stop(&mut self) {
-        if let Some(j) = self.job.take()
-            && !j.ended
-            && let Some(p) = &mut self.program
-        {
-            // one that is gone has nothing to drop
-            let _ = p.tell(&json!({"drop": j.id}));
+        if let Some(pc) = &mut self.pc {
+            pc.stop();
+        }
+        self.played = None;
+        for j in self.job.take().into_iter().chain(self.next.take()) {
+            self.forget(&j);
         }
     }
 
-    /// Each wake: the bodies to send now. `gone` is the last line that is over
-    /// for the PC: one whose sound has not begun by then is not said at all, one
-    /// that has is said to its end.
+    /// Each wake: the bodies to send now, none for a line this PC plays. `gone`
+    /// is the last line that is over for the PC: one whose sound has not begun by
+    /// then is not said at all, one that has is said to its end.
     pub fn step(&mut self, ms: i64, gone: i64) -> Vec<String> {
         self.hear();
+        self.rest(Instant::now());
         let mut out = Vec::new();
-        let Some(j) = &mut self.job else { return out };
-        if j.sent == 0 && (j.id <= gone || ms >= j.until) {
+        let Some(j) = &mut self.job else {
+            let heard = |(_, t): &(Job, Instant)| Instant::now() > *t + TAIL;
+            if let Some(pc) = &mut self.pc
+                && self.played.as_ref().is_some_and(heard)
+            {
+                pc.stop();
+                self.played = None;
+            }
+            return out;
+        };
+        // the device's own words have ids below 0, and are no line of the PC's
+        let over = (1..=gone).contains(&j.id) || ms >= j.until;
+        if j.sent == 0 && over {
             self.stop();
             return out;
         }
         let waits = j.sound.len() - j.at;
         if waits > 0 {
+            let took = j.asked.elapsed();
+            if j.sent == 0 && took >= LAG {
+                let took = took.as_secs_f64();
+                selflog::line(&format!("device: line {} spoke after {took:.1} s", j.id));
+            }
             let mut go = j.room(Instant::now()).min(waits).min(BURST * PIECE);
             // whole pieces, but for a sentence's last
             if go < waits {
                 go -= go % PIECE;
             }
-            for piece in j.sound[j.at..j.at + go].chunks(PIECE) {
-                out.push(sound_body(j.id, piece));
+            let now = &j.sound[j.at..j.at + go];
+            match &mut self.pc {
+                Some(pc) if go > 0 => pc.play(now),
+                Some(_) => {}
+                None => out.extend(now.chunks(PIECE).map(|p| sound_body(j.id, p))),
             }
             (j.at, j.sent) = (j.at + go, j.sent + go);
         }
-        if j.at == j.sound.len() {
-            j.sound.clear();
-            j.at = 0;
-            if j.ended {
-                if j.sent > 0 {
-                    out.push(sound_end_body(j.id));
-                }
-                self.job = None;
+        if j.at == j.sound.len()
+            && j.ended
+            && let Some(j) = self.job.take()
+            && let Some(began) = j.began.filter(|_| j.sent > 0)
+        {
+            if self.pc.is_none() {
+                out.push(sound_end_body(j.id));
             }
+            if j.dry >= LAG {
+                let dry = j.dry.as_secs_f64();
+                selflog::line(&format!("device: line {} waited {dry:.1} s within", j.id));
+            }
+            let long = Duration::from_secs_f64(j.sent as f64 / PER_SECOND as f64);
+            self.played = Some((j, began + long + LATE));
         }
         out
     }
@@ -301,28 +540,38 @@ impl Speaker {
     /// What the program has said since.
     fn hear(&mut self) {
         while let Some(p) = &self.program {
-            let job = self.job.as_mut();
+            let mut jobs = self.job.iter_mut().chain(&mut self.next);
             match p.from.try_recv() {
-                Ok(Out::Sound(id, sound)) => {
+                Ok(Out::Sound(n, sound)) => {
                     self.fails = 0;
-                    if let Some(j) = job.filter(|j| j.id == id) {
+                    if let Some(j) = jobs.find(|j| j.n == n) {
                         j.sound.extend(sound);
                     }
                 }
-                Ok(Out::End(id, why)) => {
-                    if let Some(why) = why {
-                        selflog::line(&format!("device: line {id} is not said: {why}"));
-                    }
-                    if let Some(j) = job.filter(|j| j.id == id) {
+                Ok(Out::End(n, why)) => {
+                    if let Some(j) = jobs.find(|j| j.n == n) {
                         j.ended = true;
+                        if why.is_none() {
+                            self.said.keep(&j.name, &j.sound);
+                        }
+                    }
+                    if let Some(why) = why {
+                        selflog::line(&format!("device: a line is not said: {why}"));
+                        // tried again when it is asked for
+                        self.next.take_if(|j| j.n == n);
                     }
                 }
                 Ok(Out::Broken(why)) => self.give_up(&why),
                 Err(TryRecvError::Empty) => return,
                 Err(TryRecvError::Disconnected) => {
                     self.program = None;
-                    if let Some(j) = job.filter(|j| !j.ended) {
+                    // half of a line made ahead is no use when it is asked for
+                    let mut cut = self.next.take_if(|j| !j.ended).is_some();
+                    if let Some(j) = &mut self.job {
+                        cut |= !j.ended;
                         j.ended = true;
+                    }
+                    if cut {
                         self.failed();
                     }
                 }
@@ -344,7 +593,7 @@ impl Speaker {
         selflog::line(&format!("device: no speech until the next start: {why}"));
         self.broken = true;
         self.program = None;
-        if let Some(j) = &mut self.job {
+        for j in self.job.iter_mut().chain(&mut self.next) {
             j.ended = true;
         }
     }
@@ -398,7 +647,7 @@ pub fn stand_in(_: &Path) -> io::Result<Pipes> {
 pub fn stand_in_parts(data: &Path) {
     let dir = data.join("speech");
     std::fs::create_dir_all(&dir).expect("the parts' folder");
-    for f in ["kokoro-q8f16.onnx", "voice-am_echo.bin"] {
+    for f in [RUNTIME, MODEL, "voice-am_echo.bin"] {
         std::fs::write(dir.join(f), b"").expect("a part");
     }
 }
@@ -406,6 +655,8 @@ pub fn stand_in_parts(data: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::device::pcsound::Output;
+    use crate::device::pcsound::fake::FakePc;
     use crate::device::testkit;
 
     const FAR: i64 = i64::MAX;
@@ -414,6 +665,15 @@ mod tests {
         Speech {
             voice: voice.into(),
             filter: "metal".into(),
+        }
+    }
+
+    /// The names here are the program's.
+    #[test]
+    fn the_parts_are_named_as_the_program_names_them() {
+        let get = include_str!("../../../speech/src/get.rs");
+        for name in [RUNTIME, MODEL] {
+            assert!(get.contains(&format!("\"{name}\"")), "{name}");
         }
     }
 
@@ -501,13 +761,9 @@ mod tests {
     fn a_wait_between_sentences_is_not_made_up_for() {
         let now = Instant::now() + Duration::from_secs(9);
         let mut j = Job {
-            id: 1,
-            until: FAR,
-            sound: Vec::new(),
-            at: 0,
-            ended: false,
             sent: PER_SECOND,
             began: Some(now - Duration::from_secs(9)),
+            ..Job::new(1, String::new())
         };
         assert_eq!(j.room(now), 2 * PER_SECOND);
         assert_eq!(j.room(now + Duration::from_secs(1)), 2 * PER_SECOND);
@@ -546,6 +802,103 @@ mod tests {
         assert!(all.iter().all(|v| v["id"] == 3));
     }
 
+    /// The menu's next box is made while the one before it is said, and is there at
+    /// once when it is asked for.
+    #[test]
+    fn the_next_line_is_made_ahead() {
+        let mut s = speaker("speaker-ahead");
+        // after the user's own words: nothing is being said
+        s.ready(&how("am_echo"), "Hi.");
+        assert!(s.step(0, 0).is_empty() && !s.says(1), "not asked for yet");
+        s.ask(1, FAR, &how("am_echo"), "Hi.");
+        assert!(s.job.is_some() && s.next.is_none());
+        s.ready(&how("am_echo"), "slow. Hi.");
+        assert!(s.says(1) && !s.says(2));
+        let all = steps(&mut s, 0, 0, over);
+        assert!(all.iter().all(|v| v["id"] == 1));
+        assert!(s.job.is_none() && s.says(1), "all sent, not all played");
+        let until = Instant::now() + Duration::from_secs(5);
+        while s.next.as_ref().is_some_and(|n| !n.ended) {
+            assert!(Instant::now() < until, "not made in 5 s");
+            assert!(s.step(0, 0).is_empty());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!s.says(1), "played by now");
+        s.ask(2, FAR, &how("am_echo"), "slow. Hi.");
+        let now = step(&mut s, 0, 0);
+        assert!(!now.is_empty() && now.iter().all(|v| v["id"] == 2));
+        // another asked for in its place
+        s.ready(&how("am_echo"), "slow. Ho.");
+        s.ask(4, FAR, &how("am_echo"), "Hi.");
+        assert!(s.next.is_none());
+        assert!(steps(&mut s, 0, 0, over).iter().all(|v| v["id"] == 4));
+        // the device's own words: no line of the PC's ends them
+        s.ask(-2, FAR, &how("am_echo"), "Hi.");
+        assert!(steps(&mut s, 0, 9, over).iter().all(|v| v["id"] == -2));
+    }
+
+    /// A line said once is said again with no program, by a link that starts
+    /// anew as well; one cut short or broken off is not kept.
+    #[test]
+    fn a_line_is_made_once() {
+        fn none(_: &Path) -> io::Result<Pipes> {
+            Err(io::ErrorKind::NotFound.into())
+        }
+        let mut s = speaker("speaker-once");
+        s.ask(1, FAR, &how("am_echo"), "Hi. Hi.");
+        let once = bytes(&steps(&mut s, 0, 0, over));
+        s.ask(2, FAR, &how("am_echo"), "Ho. slow.");
+        steps(&mut s, 0, 0, |all| !all.is_empty());
+        s.drop_line(2);
+        s.ask(3, FAR, &how("am_echo"), "Hm. die.");
+        steps(&mut s, 0, 0, over);
+
+        let mut s = Speaker::new(Some(none), s.parts.clone());
+        s.ask(4, FAR, &how("am_echo"), "Hi. Hi.");
+        let now = step(&mut s, 0, 0);
+        assert!(now.iter().all(|v| v["id"] == 4));
+        assert!(over(&now) && bytes(&now) == once, "all of it at once");
+        assert!(s.says(4) && s.can(Some(&how("am_echo"))));
+        for text in ["Ho. slow.", "Hm. die."] {
+            assert!(s.said.get(&s.said.name(&how("am_echo"), text)).is_none());
+        }
+    }
+
+    /// A kept line needs no program, but the menu's next one may: it is started
+    /// then. Left alone it is let go, and a line after that starts another.
+    #[test]
+    fn the_program_is_there_before_it_is_needed_and_let_go_after() {
+        let mut s = speaker("speaker-warm");
+        s.ask(1, FAR, &how("am_echo"), "Hi.");
+        steps(&mut s, 0, 0, over);
+        s.rest(Instant::now());
+        assert!(s.program.is_some(), "not idle for long");
+        s.rest(Instant::now() + REST);
+        assert!(s.program.is_none());
+
+        s.ask(2, FAR, &how("am_echo"), "Hi.");
+        assert!(s.program.is_none(), "kept");
+        s.warm(&how("am_echo"));
+        assert!(s.program.is_some() && !s.broken);
+        assert!(steps(&mut s, 0, 0, over).iter().all(|v| v["id"] == 2));
+
+        s.ask(3, FAR, &how("am_echo"), "slow. Ho.");
+        let n = s.n;
+        s.warm(&how("am_echo"));
+        assert_eq!(s.n, n, "busy already");
+        s.rest(Instant::now() + REST);
+        assert_eq!(bytes(&steps(&mut s, 0, 0, over)), 6 * PER_SECOND / 4);
+    }
+
+    /// This side lets the program go before it ends by itself.
+    #[test]
+    fn the_program_waits_longer_than_this_side_does() {
+        let serve = include_str!("../../../speech/src/serve.rs");
+        let idle = serve.split("IDLE: Duration = Duration::from_secs(").nth(1);
+        let idle = idle.and_then(|s| s.split(')').next()?.parse().ok());
+        assert!(idle.is_some_and(|s| Duration::from_secs(s) > REST + Duration::from_secs(30)));
+    }
+
     #[test]
     fn a_program_that_ends_is_started_again_and_given_up_on_in_time() {
         /// One line that ends the program: nothing is sent, and it is over.
@@ -571,6 +924,97 @@ mod tests {
         let mut s = speaker("speaker-sick");
         ends(&mut s, 1, "sick.");
         assert!(!s.can(Some(&how("am_echo"))), "it said it cannot work");
+    }
+
+    /// Steps the speaker for `ms`, and what it sent meanwhile.
+    fn run(s: &mut Speaker, ms: u64) -> Vec<Value> {
+        let until = Instant::now() + Duration::from_millis(ms);
+        let mut all = Vec::new();
+        while Instant::now() < until {
+            all.extend(step(s, 0, 0));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        all
+    }
+
+    /// A line this PC plays: all of it, paced as for the device, which gets
+    /// none of it; the output is let go after the line.
+    #[test]
+    fn a_line_is_played_on_the_pc_and_not_sent() {
+        let pc = FakePc::new(Output::Worn);
+        let mut s = speaker("speaker-pc");
+        s.route(Some(pc.player()));
+        s.ask(1, FAR, &how("am_echo"), "Hi. You.");
+        assert!(run(&mut s, 600).is_empty());
+        assert_eq!(pc.bytes(), 5 * PER_SECOND / 4);
+        assert!(s.says(1) && s.busy() && pc.stops() == 0, "being heard");
+        assert!(run(&mut s, 2200).is_empty());
+        assert!(!s.says(1) && !s.busy());
+        assert_eq!(pc.stops(), 1);
+    }
+
+    /// Put away while the last of it is heard: on the PC that is cut off. A hush
+    /// leaves what was made for the next box.
+    #[test]
+    fn a_line_on_the_pc_is_cut_off() {
+        let pc = FakePc::new(Output::Worn);
+        let mut s = speaker("speaker-pc-cut");
+        s.route(Some(pc.player()));
+        s.ask(1, FAR, &how("am_echo"), "Hi. You.");
+        run(&mut s, 400);
+        assert!(s.job.is_none() && s.says(1));
+        s.drop_line(1);
+        assert!(!s.says(1) && pc.stops() == 1);
+        s.ask(2, FAR, &how("am_echo"), "Hello there, you.");
+        s.ready(&how("am_echo"), "Next.");
+        run(&mut s, 300);
+        s.hush();
+        assert!(s.job.is_none() && s.next.is_some() && pc.stops() == 2);
+        // the device's own sound is its own to stop
+        s.route(None);
+        s.ask(3, FAR, &how("am_echo"), "Hello there, you.");
+        s.hush();
+        assert!(s.job.is_some());
+    }
+
+    /// Earbuds taken out, or put in, while a line is said: it goes on at the
+    /// other end from about where it was, also when all of it had gone.
+    #[test]
+    fn a_line_goes_on_where_it_was_heard() {
+        let pc = FakePc::new(Output::Worn);
+        let near = |got: usize, want: usize| got.abs_diff(want) < PER_SECOND / 4;
+        for (text, letters) in [("abcdef.", 6), ("abcdefghijkl.", 12)] {
+            let all = letters * PER_SECOND / 4;
+            let mut s = speaker("speaker-pc-moves");
+            s.route(Some(pc.player()));
+            s.ask(1, FAR, &how("am_echo"), text);
+            while pc.bytes() == 0 {
+                assert!(step(&mut s, 0, 0).is_empty());
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(run(&mut s, 500).is_empty());
+            s.route(None);
+            assert_eq!(pc.stops(), 1);
+            let sent = bytes(&steps(&mut s, 0, 0, over));
+            assert!(near(sent, all - PER_SECOND / 2), "{sent} of {all}");
+            pc.0.lock().unwrap().bytes = 0;
+            pc.0.lock().unwrap().stops = 0;
+        }
+        // the other way
+        let mut s = speaker("speaker-pc-moves-back");
+        s.ask(1, FAR, &how("am_echo"), "abcdef.");
+        steps(&mut s, 0, 0, over);
+        run(&mut s, 500);
+        s.route(Some(pc.player()));
+        assert!(run(&mut s, 200).is_empty());
+        assert!(near(pc.bytes(), PER_SECOND), "{}", pc.bytes());
+        // one that has been heard is not said again
+        let mut s = speaker("speaker-pc-heard");
+        s.ask(1, FAR, &how("am_echo"), "Hi.");
+        steps(&mut s, 0, 0, over);
+        run(&mut s, 900);
+        s.route(Some(pc.player()));
+        assert!(!s.busy());
     }
 
     #[test]

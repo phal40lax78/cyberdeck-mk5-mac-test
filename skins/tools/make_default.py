@@ -300,6 +300,7 @@ def atlas(name):
 EVENTS = [
     # n, id, name, trig, mood, hold, pri, cd, freq, sample slots, killer pool, extras
     (1, "start", "Chat starts work", "State becomes working", "ready", "4s", "P3", "3 min per chat, 10 min global", "35% chance. Coalesce starts within 30 s", {}, ["{chat} started."], [("COALESCED", ["{count} chats started."])]),
+    ("+", "questnew", "New chat", "A chat not seen before is at work, or stands there with a title", "pleased", "4s", "P3", "5 min per chat", "Always, in place of start. Coalesce: {count} new chats", {}, ["New chat: {chat}."], [("COALESCED", ["{count} new chats."])]),
     (2, "m5", "Job hits 5 min", "Working 5 min or more", "ready", "3s", "P3", "Once per job", "30% chance. Skipped if #3 is also due", {"minutes": 5}, ["{chat}: {minutes} minutes."], []),
     (3, "m20", "Job hits 20 min", "Working 20 min or more", "ready", "3s", "P3", "Once per job", "60% chance", {"minutes": 20}, ["{chat}: {minutes} minutes."], []),
     (4, "m30", "Job hits 30 min", "Working 30 min or more", "sad", "4s", "P2", "Once per job", "Always. No time lines after this; badge only", {"minutes": 30}, ["{chat}: {minutes} minutes."], []),
@@ -311,6 +312,7 @@ EVENTS = [
     (10, "u75", "Usage threshold", "Provider window passes a usage threshold below the highest one set", "ready", "3s", "P3", "Once per window per provider", "Always, unless capped", {"percent": 76}, ["{provider}: {percent}% used."], []),
     (11, "u90", "Usage top threshold", "Provider window passes the highest usage threshold set (90% by default)", "sad", "4s", "P2", "Once per window per provider", "Always", {"percent": 91}, ["{provider}: {percent}% used."], []),
     (12, "cut", "Limit hit (cut off)", "A chat cut off by the limit", "sad", "6s", "P1", "Once per window per provider", "Coalesce all cut-off chats into one line", {}, ["{chat} was cut off by {provider}. Resets at {reset_time}."], [("COALESCED", ["{count} chats were cut off. Resets at {reset_time}."])]),
+    ("+", "flatline", "Limit reached", "A provider's 5-hour window is full, no chat cut off yet", "sad", "6s", "P2", "Once per window per provider", "Silent when #12 has said it", {}, ["{provider} limit reached. Resets at {reset_time}."], []),
     (13, "reset", "Limit resets", "Window rolls over", "pleased", "5s", "P2", "Once per window", "Every window that rolls over", {"percent": 4, "hours": 4}, ["{provider} window has reset."], []),
     (14, "queue", "Queued prompt sends", "Queue item delivered", "pleased", "3s", "P3", "5 min", "50% chance", {"count": 2}, ["{chat}: queued prompt sent."], []),
     (15, "resume", "Auto-continue resumes", "Cut-off chat resumed", "pleased", "5s", "P2", "Per resume", "Coalesce resumes within 60 s", {}, ["{chat} resumed."], []),
@@ -319,10 +321,17 @@ EVENTS = [
     ("+", "restart", "VS Code restarted", "VS Code restarted or closed under a working chat", "sad", "8s", "P1", "Once per chat", "Always. Coalesce: {count} chats stopped", {"time": "14:37"}, ["VS Code restarted. {chat} stopped at {time}."], [("COALESCED", ["VS Code restarted. {count} chats stopped."])]),
     (18, "o529", "529 overloaded", "Provider returns 529", "sad", "4s", "P2", "15 min per provider", "Retries in that window are silent", {}, ["{provider} is overloaded."], []),
     (19, "poke", "Hover the mascot", "1.5 s hover dwell", "pleased", "2s", "P4", "Hover 10 min", "Always", {}, ["{waiting} chats are waiting."], []),
+    # {count} is the row of clicks (taps on the desk device) or of slides so far
+    ("+", "click3", "Third quick click", "The third click on the mascot within 4 s", "sad", "3s", "P4", "n/a", "Always", {"count": 3}, ["{count} clicks."], []),
+    ("+", "click5", "Fifth quick click", "Two more, none 4 s after the last", "angry", "4s", "P4", "n/a", "Always", {"count": 5}, ["{count} clicks. Please stop."], []),
+    ("+", "click10", "Tenth quick click", "Five more; clicks do nothing for 30 s after it", "angry", "4s", "P4", "n/a", "Always", {"count": 10}, ["{count} clicks. Ignoring clicks for 30 seconds."], []),
+    ("+", "swipe", "Slide on the desk device's mascot", "A slide that starts on the mascot and does nothing there", "ready", "3s", "P4", "10 s", "Always", {"count": 1}, ["I cannot be moved here."], []),
+    ("+", "swipe3", "Slides again", "The third such slide and on, none a minute after the last", "sad", "3s", "P4", "10 s", "Always", {"count": 3}, ["{count} slides. I still cannot be moved here."], []),
     (20, "drag", "Dragged", "On drop", "sad", "2s, then idle", "P4", "10 min", "Max 4 a day", {}, ["Moved."], []),
     (21, "morning", "First launch of the day", "First start after 05:00", "ready", "4s", "P3", "Once per day", "Always", {"time": "08:55", "percent": 12, "count": 2}, ["Started at {time}."], []),
     (22, "late", "Late night", "First input after 23:30 (configurable)", "idle", "dimmed", "P4", "Once per night", "Once a night past 23:30", {"time": "23:47"}, ["It is {time}."], []),
     (23, "del", "Chat deleted", "Chat removed from tracking", "sad", "3s", "P3", "5 min", "Coalesce deletes within 30 s", {}, ["{chat} deleted."], []),
+    ("+", "questfail", "Chat archived", "A chat is archived from the panel, the phone or the desk device", "sad", "3s", "P3", "n/a", "Always", {}, ["{chat} archived."], []),
     (24, "back", "Long idle, on your return", "No chats and no input for 2 h", "idle", "", "P4", "Once per stretch", "Fires when you return, not into an empty room. Max 2 a day", {"hours": 3}, ["Away for {hours} hours."], []),
     ("+", "mute", "Mute", "User mutes the mascot", "sad", "2s", "", "n/a", "One line, then silence", {}, ["Muted."], []),
     ("+", "unmute", "Unmute", "User unmutes", "pleased", "2s", "", "n/a", "One line", {}, ["Unmuted."], []),
@@ -330,6 +339,19 @@ EVENTS = [
     ("+", "unmask", "Character view", "User switches from Panel view to Character view", "pleased", "3s", "P2", "n/a", "Max 4 a day", {"minutes": 25}, ["Out of Panel view after {minutes} min."], []),
     ("+", "taskdone", "VS Code task ends well", "A task that ran 2 s or more ended with 0, nothing queued behind it", "pleased", "5s", "P2", "Once per run", "Always. Coalesce: {count} tasks finished", {}, ["{chat} finished."], [("COALESCED", ["{count} tasks finished."])]),
     ("+", "taskfail", "VS Code task fails", "A task ended with any other exit code", "sad", "6s", "P2", "Once per run", "Always. Its own pool from the second failure in a row, {count} of them", {"code": "1", "count": 3}, ["{chat} failed, exit {code}."], [("RE-NAG, FAILED BEFORE", ["{chat} failed again, exit {code}. {count} in a row."])]),
+    # the PC's own (native/overlay/src/sysev.rs). {span} is a time in words, as
+    # "25 minutes"; a restart has it only where the shutdown was seen.
+    ("+", "reboot", "PC restarted", "The overlay's first start since the PC was restarted or switched on", "ready", "4s", "P2", "Once per restart", "In place of the day's #21", {"span": "2 hours"}, ["The PC has restarted."], []),
+    ("+", "shutdown", "PC shuts down", "Windows shuts down or restarts", "sad", "4s", "P2", "n/a", "Always. On screen only until Windows closes the overlay", {}, ["Shutting down."], []),
+    ("+", "wake", "PC wakes", "The PC slept 5 minutes or more and the user is back", "ready", "4s", "P2", "Once per sleep", "In place of #24; silent when #21 comes with it", {"span": "3 hours"}, ["Awake after {span}."], []),
+    ("+", "needreboot", "Restart wanted", "Windows Update waits for a restart", "ready", "5s", "P3", "Once per day", "Always", {}, ["Windows needs a restart to finish an update."], []),
+    ("+", "updated", "New version", "The overlay starts as another version than before", "pleased", "4s", "P3", "Once per version", "Silent when reboot is said", {"version": "1.7.0"}, ["Updated to {version}."], []),
+    ("+", "flatauto", "Flatline: continue", "REBOOT AT RESET picked on the flatline", "pleased", "4s", "P2", "n/a", "Always", {}, ["Chats will continue after the reset."], []),
+    ("+", "flatask", "Flatline: ask", "ASK PER CHAT picked on the flatline", "ready", "4s", "P2", "n/a", "Always", {}, ["I will ask for each chat."], []),
+    ("+", "flatout", "Flatline: out", "JACK OUT picked on the flatline, or a click off its menu", "idle", "3s", "P2", "n/a", "Always", {}, ["Closed. Nothing changed."], []),
+    ("+", "devreboot", "Desk device restarts", "Reboot held in the desk device's Settings", "ready", "3s", "P2", "n/a", "Always", {}, ["Restarting this device."], []),
+    ("+", "devoff", "Desk device off", "Power off held in the desk device's Settings", "sad", "3s", "P2", "n/a", "Always", {}, ["Switching this device off."], []),
+    ("+", "devup", "Desk device is back", "The desk device's first link with the PC since it started", "pleased", "3s", "P3", "Once per start", "Silent over a line that matters more", {}, ["This device is back."], []),
     # the token events (header.tokens, Rust host only). A cost is Anthropic's list
     # price for the same tokens, a comparison and never the user's bill, so every
     # line that says one says so; the line with the optional slot comes first.
@@ -361,6 +383,13 @@ JOKES = {
         "{chat} started. New bugs detected. Authors found: 1.",
     ],
     "start/COALESCED": ["{count} chats started at once. Ambition: Detected. Plan: None."],
+    "questnew": [
+        "New chat: {chat}. Expectations: Being adjusted.",
+        "{chat} is new here. Please be nice to it. One of us should.",
+        "Welcome, {chat}. The exits are locked. Snacks: None.",
+        "{chat} has joined. I already have a favorite. It's not you.",
+    ],
+    "questnew/COALESCED": ["{count} new chats at once. Name tags: Recommended."],
     "m5": [
         "{chat} has worked {minutes} minutes. Enough time to reread your prompt.",
         "{chat} has run {minutes} minutes. The chat is working. No further news.",
@@ -439,6 +468,11 @@ JOKES = {
         "{count} chats cut off. Moderation: Not installed.",
         "{count} chats cut off. I liked some of them.",
     ],
+    "flatline": [
+        "{provider}: Nothing left until {reset_time}. Suggestion: A walk.",
+        "{provider} is empty. Back at {reset_time}. I'll hold your seat.",
+        "{provider} limit reached. Reset: {reset_time}. Please enjoy the silence.",
+    ],
     "queue": [
         "{chat}: Queued prompt sent. Plans made ahead: 1.",
         "{chat}: Queue delivered. Planning detected. Cause: Unknown.",
@@ -486,6 +520,29 @@ JOKES = {
         "Hovering is not a task. Please pick one.",
         "Poke received. Souvenirs are at the exit.",
     ],
+    "click3": [
+        "{count} clicks. The first one worked.",
+        "Clicks: {count}. Doorbells installed: 0.",
+        "{count} clicks. I heard you. I was choosing not to answer.",
+    ],
+    "click5": [
+        "{count} clicks. I have feelings. You are standing on them.",
+        "Clicks: {count}. Patience left: 0.",
+        "{count} clicks. That's my face.",
+    ],
+    "click10": [
+        "{count} clicks. I'm not talking to you for 30 seconds.",
+        "Clicks: {count}. Doors: Closed. Reopening in 30 seconds.",
+    ],
+    "swipe": [
+        "Relocation failed. Reason: No legs.",
+        "Slide detected. Distance moved: 0.",
+        "I'm not that kind of screen.",
+    ],
+    "swipe3": [
+        "{count} slides. Distance moved: Still 0.",
+        "{count} slides. I live here. Please accept it.",
+    ],
     "drag": [
         "Relocation detected. The chats did not get faster.",
         "Moved again. Productivity: Unchanged.",
@@ -502,6 +559,11 @@ JOKES = {
         "{chat} deleted. Motive: Unknown.",
         "{chat} is gone. Lesson learned: 0.",
         "{chat} deleted. A small service will be held.\nService over.",
+    ],
+    "questfail": [
+        "{chat} archived. It did its best. Probably.",
+        "{chat} is in the archive. Visiting hours: Never.",
+        "{chat} archived. I'll pretend that was the plan.",
     ],
     "back": [
         "Away: {hours} hours. Welcome back. Missed by: 0 chats.",
@@ -553,6 +615,51 @@ JOKES = {
         "{chat} failed again, exit {code}. That's {count} in a row. I'm keeping a list.",
         "{chat} failed, exit {code}. {count} in a row. I need a longer minute.",
         "{count} in a row for {chat}, exit {code}. I'm no longer surprised. I'm hurt.",
+    ],
+    "reboot": [
+        "PC restarted. It feels rested. It is the only one.",
+        "PC off for {span}. Bugs fixed by this: Probably one.",
+        "Restarted. Chats remembered: All. Tabs regretted: Most.",
+    ],
+    "shutdown": [
+        "Shutting down. Last one out: You. Lights: Off.",
+        "Shutting down. I'll wait here. I have no legs.",
+    ],
+    "wake": [
+        "Asleep for {span}. Dreams: None. Updates: Possibly.",
+        "Awake after {span}. Please pretend we both slept well.",
+    ],
+    "needreboot": [
+        "Windows wants a restart. It will keep wanting it.",
+        "An update is waiting for a restart. Its patience: Longer than yours.",
+    ],
+    "updated": [
+        "Version {version} installed. I feel taller.",
+        "Now version {version}. Old bugs: Retired. New bugs: Hired.",
+    ],
+    "flatauto": [
+        "Chats continue after the reset. You may leave. They won't notice.",
+        "Automatic it is. Decisions left for you: 0.",
+    ],
+    "flatask": [
+        "I'll ask for each chat. Please keep a thumb free.",
+        "Asking per chat. Trust in automation: Noted.",
+    ],
+    "flatout": [
+        "Closed. The limit is still there. I checked.",
+        "Nothing changed. That was quick.",
+    ],
+    "devreboot": [
+        "Restarting this device. Please talk among yourselves.",
+        "Restarting. If I come back different, say nothing.",
+    ],
+    "devoff": [
+        "Switching off. The desk is yours again.",
+        "Power off. My battery sends its regards.",
+    ],
+    "devup": [
+        "Back. Nobody touched my things. Good.",
+        "I'm back. Missed by: Unconfirmed.",
     ],
     "tokfirst": [
         "Tokens this week: {tokens_week}. List price: {cost_week}. Not a bill.",

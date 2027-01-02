@@ -2,11 +2,11 @@
 
 Part of the [README](../README.md#the-console).
 
-`chatconsole` - or the queue button on the overlay's bar, **Open queue** in
-the tray icon's menu, or **Ctrl+Alt+Shift+Q** - opens Cyberdeck's console, the
-**Queue view**, as a second column flush beside the overlay's panel. The panel
-stays. `chatconsole` starts the overlay if it is not running, and a hidden or
-folded panel comes back for it.
+`chatconsole` - or the queue button on the overlay's bar, or **Open queue** in
+the tray icon's menu - opens Cyberdeck's console, the **Queue view**, as a
+second column flush beside the overlay's panel. The panel stays. `chatconsole`
+starts the overlay if it is not running, and a hidden or folded panel comes
+back for it.
 
 - **Where it stands:** on the side of the panel with more room, as tall as the
   panel (at least 160), and it follows the panel as you drag it. In Character
@@ -21,17 +21,23 @@ folded panel comes back for it.
   the column has, it grows downward, and goes back after.
 - **Keyboard:** click in it to type. It has no taskbar button and is not in
   Alt+Tab, it stays on top, and the panel's cards are drawn over it.
-- **Closing it:** the bar's button, **Close queue** in the tray menu, or
-  Alt+F4. The hotkey closes it when it is in front and brings it forward when
-  another window is. **Esc** never closes it: it shuts a job's box or the
-  form, else clears the search.
+- **Closing it:** the **×** at its top right, the bar's button, **Close queue**
+  in the tray menu, or Alt+F4. **Esc** never closes it: it shuts a job's box or
+  the form, else clears the search.
+- **A click on a chat opens the chat. A click on a job opens its box.**
 
 It follows the panel's opacity and **Theme** (chosen in the Settings window).
-How many jobs are queued and running, and how many chats are cut off, is at
-the right of its bottom line: a clock, a triangle and a barred circle, each
-with its number and the words as its tooltip. A green dot at the left says the
-watcher runs (rest on it for the words); a watcher that is stopped or starting
-says so beside the dot.
+
+**The status line** is under the list, over a box that is open, and is there
+only while it has something to say:
+- what your last click did, for 8 seconds, or 30 where it went wrong;
+- `watcher stopped - jobs wait`, or that the watcher is starting, beside a dot,
+  for as long as that is so;
+- that the overlay has not answered yet, or for how long it has not.
+
+At its right is how many jobs are queued and running and how many chats are
+cut off: a clock, a triangle and a barred circle, each with its number and the
+words as its tooltip. With no line there, the watcher runs or has nothing to do.
 
 The column is the overlay's own program run again
 (`chatq-overlay.exe --console`), and it writes its jobs itself: the overlay
@@ -43,46 +49,60 @@ balloon and a line in `overlay.log`, "the console could not start -
 data/logs/overlay-console.log says why") after one more try, and the panel's
 button goes back to closed.
 
-It is the queue's window: a search box, and under it one list, the queue,
-under its **projects**. A project has a heading as on the panel: its name, a
-line, and a **+** at the right end. The projects are those
-with something queued, waiting or running, in the queue's order, then the
-other folders open in VS Code. A job that has ended
-is listed only while its project is open in VS Code - the folder itself or
+It is the queue's window: a search box with a **+** beside it, and under it
+one list, the queue. Each line has a sign for its state, its title, its
+project in a faint colour, and at the right a time or the reason it waits.
+Chats cut off come first, then VS Code's tasks, then the jobs. A job that has
+ended is listed only while its project is open in VS Code - the folder itself or
 one above it - or while no VS Code window is open at all; a search finds the
 rest.
 The job you pick, or the form for a new chat, comes up in a box over the foot
-of the list. Esc or a press beside it shuts it.
+of the list. Its **×**, Esc or a press beside it shuts it, and what you wrote
+there is kept.
+
+**Recent**, under the queue, has the newest chats you closed, of Claude,
+Codex, Antigravity and Copilot CLI: each with its project and how long ago it
+was. They are up to 20, whatever **Recent chats shown** is set to, which is for
+the phone's board and `cyberdeck -Print`; the panel does not list them. A chat
+stands in the list once: one that is cut off or has a job is there, not here.
 
 **Search**, at the top, looks in the queue and in every chat; every word must
 be in the title, the prompt's first line or the project (`new:` still finds the
 jobs that start a new chat). What it finds in the
-queue comes first, with the projects it names, open or not. Under them are the
+queue comes first, of any project, open or not. Under them are the
 cut-off and open chats as the panel has them, then the newest Claude and Codex
-chats of the index. A click on a chat opens its card on the panel, its message
-box ready to type in; the column stays. Under the pointer a chat has
-**Open** (or **Watch**), as the chip's.
+chats of the index. A click on a chat opens it as a click on the overlay's open
+chip does: its VS Code tab, the sidebar or a console window of its own AI, or
+the live view of a run; its tooltip says which. Under the pointer a chat has a
+**pencil**, which opens its card on the panel, the message box ready to type
+in. The column stays. A closed chat's card has a bin, which asks `sure?`
+first, and an archive
+([more](guide-overlay.md#delete-a-closed-chat)).
 
 Nothing in this window deletes a chat, by a button or a key: it is the queue's,
 and a bin here only ever takes a job. [The panel](guide-overlay.md) and
 [`chatrm`](guide-find-delete.md) delete chats.
 
 **Chats cut off** - the ones the limit or a 529 stopped - are rows of the
-queue too, the first of their project, with the time they come back at the
-right. A click on one opens its card, as on a chat found. The buttons are
-signs, each with a tooltip, a row's there under the pointer:
-- **▶** on a chat continues that one;
-- **▶▶** beside the search box is **Continue all** - queued ahead of the prompts
-  waiting, and continued side by side (at most `parallel` at once, where it is
-  set), in the list's order;
-- **×** beside it is **Leave them**, there while the overlay asks about
+queue too, the first ones, with the time they come back at the
+right. A click on one opens it, and it has the pencil, as a chat found. While
+there are any, a line under the search box says how many and when they are back
+(`2 cut off, back 14:30`). The buttons have a tooltip, a row's there under the
+pointer:
+- **Continue** on a chat, a bar and a triangle, continues that one;
+- **Continue all**, on the line, continues them all - queued ahead of the
+  prompts waiting, and continued side by side (at most `parallel` at once, where
+  it is set), in the list's order;
+- **Leave them**, beside it, is there while the overlay asks about
   them. Continue here answers the ask for the chats that got a job, so the
   banner and the tray's items go;
-- **×** on a chat is **Don't continue**, in place of ▶, where
+- **Don't continue** on a chat, the same sign struck out, in place of
+  **Continue**, where
   [auto-continue](guide-queue.md#auto-continue) will continue it - one click,
   since Continue undoes it. Such a job reads `auto-continues 13:01`, and its box
-  says when the limit cut the chat off;
-- **Open**, as on a chat found. There is no bin.
+  says when the limit cut the chat off.
+
+There is no bin.
 
 A chat's own auto-continue setting (**Default**, **Always** or **Never**) is
 under **+** on its card.
@@ -92,73 +112,88 @@ many there are and when the first goes, in one line (`2 queued · next sends
 13:01`, as [marks](guide-overlay.md#write-to-a-chat-from-its-card)); a click on
 that line opens the column at the first of them.
 
-**+** on a project's heading asks what to queue there: **New chat** or
-**Queue a task...** (below, under VS Code's tasks).
+**+**, beside the search box, asks what to queue: **New chat**, or
+**Queue a task in** one of the open VS Code windows (below, under VS Code's
+tasks). With no VS Code window open it goes straight to the new chat.
 
-**New chat** queues a prompt into a **new Claude chat** in
-that project; the + pressed again shuts the form, and what you wrote is kept. The
-form has the folder (**Browse**, a recent one, or drop a folder on the window
-for another), a
-name, or none for the prompt's first line, and the prompt. **Drop files** on
+**New chat** queues a prompt into a **new chat**; the + pressed again
+shuts the form, and what you wrote is kept. Where more than one AI's program is
+installed, a row at the top picks whose chat it is: **Claude**, **Codex**,
+**Antigravity** or **Copilot**, first the one you picked last. Then the form has
+the folder, first the
+one you used last (**Browse**, one of those under it, which are your recent
+ones and those open in VS Code, or drop a folder on the window for another),
+and the prompt. **Drop files** on
 the window, or **paste a screenshot** or files copied in Explorer with
 **Ctrl+V** - each becomes a chip you can × out, copied into
-`data/console/draft/` straight away, so the original can move. The form stays
-up while you are in another window. Then:
+`data/console/draft/` straight away, so the original can move. The
+**paper plane**, or **Ctrl+Enter**, queues it: the form shuts and the new job
+is picked in the queue. The form stays up while you are in another window.
+
+The **gear** at its foot has the rest, and starts shut each time the form
+opens:
+- **Name**, or none for the prompt's first line.
 - **When** - **Next in line** puts it at the front, so it goes next: within
   seconds, or once a slot frees. **In turn** puts it behind what is queued.
   **After a delay** takes `90m`, `2h` or `1d` in the field beside it, and
   sends no earlier than that; for a clock time, use `chatq -At`. It is a list;
   with its box focused, the arrow keys step it without opening it.
-- **Mode** and **Model**, two lists on one line - one of Cyberdeck's modes and
-  opus, sonnet, haiku. The line under them says what the mode means with
-  nobody there to answer.
-- A line saying what the paper plane will do - within seconds; once the job
-  running now ends; after the limit resets at 13:00.
-- The **paper plane**, or **Ctrl+Enter**, queues it. The form shuts
-  and the new job is picked in the queue.
+- **Mode** and **Model**, two lists on one line, with what the picked AI takes:
+  for Claude one of Cyberdeck's modes and opus, sonnet, haiku. Codex has a
+  **Sandbox** in place of a mode. The line under them says what the choice means
+  with nobody there to answer.
+- A line beside the gear saying what the paper plane will do - within seconds;
+  once the job running now ends; after the limit resets at 13:00.
+
+With the gear shut, what you chose there is still said beside it (`in 90m,
+plan, opus`), and so is anything wrong, a time that is no time say.
 
 (The **+** on the panel's divider is another one: it opens a new chat in VS
-Code, there and then.)
+Code or a terminal, there and then.)
 
 Send makes the same job `chatq` makes, and the watcher runs it the same way:
 in the background with `claude -p --resume`, into the chat's own history. A
 chat open idle in a VS Code tab has the run take the tab's place with its
 live view, and comes back up to date as the run ends; open anywhere else,
 it shows the reply once that window shows it fresh - the extension does
-it, or offers it. A **new chat** runs `claude -p --session-id <id> --name <name>` in
+it, or offers it. A **new Claude chat** runs `claude -p --session-id <id> --name <name>` in
 its folder: the id is chosen when it is queued, so a retry after a limit
 continues that same chat and never starts a second one. VS Code's chat
 list never shows a chat `claude -p` started (**Chats Claude Code hides**,
 in [guide-vscode.md](guide-vscode.md)), so a window on that folder is only told it started:
 a message from its job's box, or `claude --resume <id>` in a
-terminal, reaches it, and the overlay's open chip offers the terminal. From a shell, `chatq -New <folder> [<name>]` queues the same job
-([A new chat](guide-queue.md#a-new-chat)).
+terminal, reaches it, and the overlay's open chip offers the terminal. From a shell, `chatq -New <folder> [<name>]` queues the same job;
+what runs for another AI's is under [A new chat](guide-queue.md#a-new-chat).
 
-**The jobs** - those still to go and those that ended in the last
-day, each saying where it stands as a sign and a short figure at the right, in
-the state's colour. Rest on them for the words (`sends 13:01`, `after #9`,
+**The jobs** - those still to go and those that ended a short while ago: a done
+one stays for an hour, one that failed for a day, and one that was skipped goes
+at once. They leave the list alone; nothing of them is deleted. Each says where
+it stands as a sign in the state's colour and, at the right, a short
+figure. Rest on them for the words (`sends 13:01`, `after #9`,
 `running since 12:04, with Ultracode, at effort max`, `waits for a background
 command (since 14:02)`, `needs you - Edit denied`, `done 12:10`).
 
-| Sign | The job | Beside it |
+| Sign | The job | At the right |
 | --- | --- | --- |
 | triangle | running | since when |
 | clock | queued | when it sends, where that is known |
-| turning arrow | a continue auto-continue has waiting | when |
+| bar and triangle | a continue auto-continue has waiting | when |
 | hourglass | held for something | what: the command, `its turn`, `leave its tab` |
 | speech bubble | needs you | what it asks or was denied |
 | check | done | when |
-| cross | failed | why |
-| barred circle | skipped, or a chat cut off | why, or when it comes back |
+| cross in a ring | failed | why |
+| barred circle | a chat cut off | when it comes back |
 
-A **+** before a title says the job starts a new chat. A chat found by a search
-carries the same signs for what it says of itself.
+Rest on a title for the job's number, whether it starts a new chat, and the
+first line of its prompt. A chat found by a search carries the same signs for
+what it says of itself.
 
 A job under the pointer shows a **bin** at its right, over its words, that
 removes it - its prompt and files, never the chat. It asks first: the first
-click turns it red with **sure?** beside it for 5 s, and the status line says
-so; a second click in that time removes the job, and after it the bin is as it
-was. The second half of a double-click is no answer, and says so. A click on
+click turns it red with **sure?** beside it for 5 s; a second click in that
+time removes the job, and after it the bin is as it was, and the status line
+says the job is kept. The second half of a double-click is no answer, and says
+so. A click on
 the bin does not pick the job. **Delete** in the queue list does the same to
 the job the keys stand on, else the picked one, again without picking it, and
 nothing on a chat's row. A continue removed while it waits is not queued again
@@ -166,8 +201,7 @@ for that reset ([auto-continue](guide-queue.md#auto-continue)). Every job has th
 auto-continue has waiting (**Don't continue** drops that).
 
 **VS Code's tasks** ([Queue a task](guide-alerts.md#queue-a-task)) stand
-above their project's jobs, marked `task` where a job has its number, with the
-same signs: since when it runs and what follows (`12:04, then Install`), what
+above the jobs, with the same signs (a rest on the title says it is a task): since when it runs and what follows (`12:04, then Install`), what
 it comes after (`after Package`), or the question of one that holds its
 queue. They share the list, not the order: a task waits only for the tasks of
 its own window, a job only for jobs. A task that ends leaves the list. It has
@@ -176,19 +210,23 @@ no bin; pick it for what can be done now:
 - queued - **Take it out**, and the others stay;
 - holding its queue - **Go on** or **Clear the queue**.
 
-**Queue a task...**, under the **+** of a project's heading, brings its VS Code
-window to the front with its list of tasks open, to pick what runs next. It is
-dim for a project with no VS Code window open on its folder. A window that has
+**Queue a task in** a window, under the **+**, brings that VS Code window to
+the front with its list of tasks open, to pick what runs next. A window that has
 not answered after 5 seconds is said on the status line.
 
 Pick a job for its box. The top line has its number, its title and where it
-stands, and at the right:
-- a **bin** - over a running job it is **Cancel**, over a continue
-  auto-continue has waiting it is **Don't continue**, over any other
-  **Remove**. Cancel and Remove ask first, as a row's bin does.
+stands, and at the right an **×** that closes the box. Under it is a text box,
+and at the foot:
+- a **bin** - over a running job it is **Cancel**, over any other **Remove**.
+  Both ask first, as a row's bin does. Over a continue auto-continue has
+  waiting the struck-out bar and triangle is in its place, **Don't continue**;
+- a **gear**, with everything else about the job (below). It is shut for each
+  job you pick;
+- the **paper plane**, and **Save** beside it once you changed a waiting job's
+  prompt.
 
-Under it is a text box:
-- a job still waiting has its prompt there. The **pencil** saves what you
+What the text box is for:
+- a job still waiting has its prompt there. **Save** keeps what you
   changed, and the job keeps its place. The **paper plane** (or Ctrl+Enter)
   sends the job now, in the words that stand there: to the front, and the
   limit is looked at again, so it goes if nothing holds it;
@@ -202,17 +240,18 @@ column has gone and come back. A change to a prompt whose job starts before
 you save it is set aside, and the status line says so: it is never sent as a
 message.
 
-A running job that asks for a permission shows that first under the text,
-below the line saying what runs it and where: what it asks and until when,
+Under the text, whether the gear is open or not, is only what the job says or
+asks: the command it waits for, why auto-continue has it, the outcome and the
+reply of a finished one. A running job that asks for a permission shows that
+first, below a line saying what runs it and where: what it asks and until when,
 **Allow once** and **Deny**, and the whole call
 ([Approve a tool call from the phone](guide-alerts.md#approve-a-tool-call-from-the-phone)).
 
-Under the text are a line with the provider and, at the right, the folder's
+Behind the gear are a line with the provider and, at the right, the folder's
 name (the whole path is its tooltip, with the mode of a job whose mode cannot
-be changed any more); the files it sends, by name, with their size; the job's
-outcome, the reply of a finished one, its last states (a dot in each state's
-colour, the time and why); and what else can be done to it now. A button that is
-a sign says its words as its tooltip:
+be changed any more); the files it sends, by name, with their size; its last
+states (a dot in each state's colour, the time and why); and what else can be
+done to it now. A button that is a sign says its words as its tooltip:
 - waiting - **When**, its place in the queue: **Now** (as the paper plane),
   **Next in line**
   (at the front, still waiting for a limit to reset) or **In turn** (behind

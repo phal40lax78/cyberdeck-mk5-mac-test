@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::app::HUD_SIZES;
+use crate::app::{HUD_SIZE, HUD_SIZES};
 use crate::model::{self, eq, get, n, s};
 
 /// A setting sent to the host shows as sent until config.json has it, or
@@ -42,6 +42,8 @@ pub(crate) enum Key {
     CharSize,
     Sounds,
     Volume,
+    SoundPack,
+    Toasts,
 }
 
 /// A setting's value: the kind each key reads and sends is in SPECS.
@@ -162,9 +164,13 @@ const ANIMATIONS: &[Choice] = &[
 const ON_OFF: &[Choice] = &[("on", "On", ""), ("off", "Off", "")];
 /// HUD_SIZES as choices (a test holds them together).
 const SIZES: &[Choice] = &[
+    ("25", "25%", ""),
     ("50", "50%", ""),
+    ("75", "75%", ""),
     ("100", "100%", ""),
+    ("125", "125%", ""),
     ("150", "150%", ""),
+    ("175", "175%", ""),
     ("200", "200%", ""),
 ];
 
@@ -172,8 +178,8 @@ impl Spec {
     /// The value a choice's id means.
     pub(crate) fn val(&self, id: &str) -> Val {
         match self.key {
-            Key::Theme | Key::Auto | Key::Animations => Val::Text(id.into()),
-            Key::Crash | Key::PanelLines | Key::Sounds => Val::Flag(id == "on"),
+            Key::Theme | Key::Auto | Key::Animations | Key::SoundPack => Val::Text(id.into()),
+            Key::Crash | Key::PanelLines | Key::Sounds | Key::Toasts => Val::Flag(id == "on"),
             Key::Opacity => Val::Num(id.parse().unwrap_or(94.0) / 100.0),
             Key::Recent | Key::MaxRows | Key::HudSize | Key::CharSize | Key::Volume => {
                 Val::Int(id.parse().unwrap_or(0))
@@ -237,10 +243,10 @@ fn read_animations(c: &Value) -> Val {
     })
 }
 
-/// A size is one of HUD_SIZES, 150 where the config has none or another.
+/// A size is one of HUD_SIZES, HUD_SIZE where the config has none or another.
 fn read_size(c: &Value, name: &str) -> Val {
     let v = n(c, name);
-    Val::Int(if HUD_SIZES.contains(&v) { v } else { 150 })
+    Val::Int(if HUD_SIZES.contains(&v) { v } else { HUD_SIZE })
 }
 
 /// `soundVolume` is 50 where the config has none, and stays in 5 to 100.
@@ -261,7 +267,17 @@ fn auto_verb(v: &Val) -> String {
     .into()
 }
 
-pub(crate) static SPECS: [Spec; 12] = [
+/// `soundPack` is `character` where the config has none.
+fn read_sound_pack(c: &Value) -> Val {
+    let id = s(c, "soundPack");
+    Val::Text(if id.is_empty() {
+        "character".into()
+    } else {
+        id
+    })
+}
+
+pub(crate) static SPECS: [Spec; 14] = [
     Spec {
         key: Key::Theme,
         read: read_theme,
@@ -349,6 +365,22 @@ pub(crate) static SPECS: [Spec; 12] = [
         agrees: |c, v| n(c, "soundVolume") == v.int(),
         verb: |v| format!("config soundVolume {}", v.int()),
         choices: &[],
+    },
+    // its choices are the sound packs on disk (settings/prefs.rs)
+    Spec {
+        key: Key::SoundPack,
+        read: read_sound_pack,
+        agrees: |c, v| eq(read_sound_pack(c).text(), v.text()),
+        verb: |v| format!("config soundPack {}", v.text()),
+        choices: &[],
+    },
+    // on where a host has no such setting yet
+    Spec {
+        key: Key::Toasts,
+        read: |c| Val::Flag(s(c, "toasts") != "off"),
+        agrees: |c, v| (s(c, "toasts") != "off") == v.flag(),
+        verb: |v| format!("config toasts {}", if v.flag() { "on" } else { "off" }),
+        choices: ON_OFF,
     },
 ];
 
@@ -548,7 +580,7 @@ mod tests {
 
         pub fn size(c: &Value, key: &str) -> i64 {
             let v = n(c, key);
-            if HUD_SIZES.contains(&v) { v } else { 150 }
+            if HUD_SIZES.contains(&v) { v } else { 100 }
         }
     }
 
@@ -631,6 +663,8 @@ mod tests {
             "config panelLines off"
         );
         assert_eq!(v(Key::HudSize, Val::Int(100)), "config hudSize 100");
+        assert_eq!(v(Key::Toasts, Val::Flag(false)), "config toasts off");
+        assert!((spec(Key::Toasts).read)(&json!({})).flag(), "on by default");
         assert_eq!(v(Key::CharSize, Val::Int(200)), "config characterSize 200");
         assert_eq!(v(Key::Sounds, Val::Flag(true)), "config sounds on");
         assert_eq!(v(Key::Sounds, Val::Flag(false)), "config sounds off");

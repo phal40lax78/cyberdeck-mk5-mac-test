@@ -260,6 +260,31 @@ fn an_antigravity_card_has_the_talk_and_the_message_sent_mid_turn() {
     }
 }
 
+/// A line break is often all that ends a sentence of the user's.
+#[test]
+fn the_users_line_breaks_are_kept_for_every_ai() {
+    let said = "anything missing\r\nalso,  more\n\n\nthen stop";
+    let want = "YOU anything missing\nalso, more\n\nthen stop";
+    let at = "2026-12-20T18:00:01.000Z";
+    let asked = format!("<USER_REQUEST>\n{said}\n</USER_REQUEST>");
+    for (provider, line) in [
+        ("codex", msg(1, "user", said)),
+        (
+            "antigravity",
+            json!({"step_index": 0, "type": "USER_INPUT", "status": "DONE",
+                "created_at": at, "content": asked}),
+        ),
+        (
+            "copilotcli",
+            json!({"type": "user.message", "data": {"content": said}, "timestamp": at}),
+        ),
+    ] {
+        for m in cards(&format!("lines-{provider}"), provider, &[line], 0) {
+            assert_eq!(stream(&m), [want], "{provider}");
+        }
+    }
+}
+
 /// An open chat's row has no job: its own `path` is the file read.
 #[test]
 fn an_open_chats_row_names_the_file_its_card_reads() {

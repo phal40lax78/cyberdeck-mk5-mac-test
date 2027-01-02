@@ -226,7 +226,7 @@ impl Tray {
         true
     }
 
-    /// `k` under `id` (MAIN, CONSOLE, DISGUISE, NEXT or a card key's): false when
+    /// `k` under `id` (MAIN, DISGUISE, NEXT or a card key's): false when
     /// the system refuses it, another program holding those keys.
     pub fn register(&mut self, id: i32, k: &model::Hotkey) -> bool {
         self.unregister(id);

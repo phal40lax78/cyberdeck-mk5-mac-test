@@ -1,7 +1,8 @@
 //! How full each chat's context is, the branch its folder is on and the mode
 //! it is in, for the row keys `ctx` (`{used, ceiling, compacts}`), `branch`
-//! (the words) and `modeSaid` (`{word, loose}`).
-//! The Rust host's own: PowerShell reads neither, and its `mode` key is the
+//! (the words) and `modeSaid` (`{word, loose}`), and the model that answers it,
+//! `modelSaid` (the words).
+//! The Rust host's own: PowerShell reads none of them, and its `mode` key is the
 //! transcript's word as written.
 //!
 //! Claude Code's transcript names no window size, so it is known only by the
@@ -12,7 +13,8 @@ use crate::card::CardEnv;
 use crate::card::source::{SourceIn, cli_path};
 use crate::daemons::{CALL_BACK, answer_of, find_back};
 use crate::types::{CiSet, Env, JobView, Row, TextState};
-use chatq_core::codexinfo::turn_rights;
+use crate::words::model_words;
+use chatq_core::codexinfo::{last_model, turn_rights};
 use chatq_core::live::procs::start_of;
 use chatq_core::provider::{Cli, ModeSaid};
 use chatq_core::runlaunch::{codex_run_sandbox, is_image};
@@ -48,6 +50,14 @@ struct Reading {
     mode: Option<ModeSaid>,
 }
 
+/// What a Codex rollout's `turn_context` says of its turn.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Turn {
+    mode: Option<ModeSaid>,
+    /// "" where it names none
+    model: String,
+}
+
 struct Chat {
     path: PathBuf,
     len: u64,
@@ -64,6 +74,8 @@ pub struct ContextCache {
     rollouts: HashMap<String, Option<PathBuf>>,
     heads: Kept<String>,
     settings: Kept<i64>,
+    /// the model an Antigravity's or a Copilot's record names, by its file
+    models: Kept<String>,
     /// whether a job has an image attached, by its folder's write time
     images: HashMap<String, (Option<SystemTime>, bool)>,
     turn: u64,
@@ -76,8 +88,8 @@ fn word<'a>(row: &'a Row, key: &str) -> &'a str {
 }
 
 impl ContextCache {
-    /// Puts `branch`, `ctx` and `modeSaid` on the chats' rows, each only
-    /// where known.
+    /// Puts `branch`, `ctx`, `modeSaid` and `modelSaid` on the chats' rows,
+    /// each only where known.
     pub fn fill(
         &mut self,
         rows: &mut [Row],
@@ -166,11 +178,27 @@ impl ContextCache {
         }
         let mut autos: HashMap<String, Option<i64>> = HashMap::new();
         for row in rows.iter_mut().filter(|r| chat(r)) {
+            let cli = Cli::of(word(row, "provider"));
+            // Cli::of has VS Code's Copilot Chat as Claude's
+            let copilot = word(row, "provider").eq_ignore_ascii_case("copilot");
+            if copilot || matches!(cli, Cli::Antigravity | Cli::CopilotCli) {
+                let path = PathBuf::from(word(row, "path"));
+                let model = (!path.as_os_str().is_empty() && !unc(&path))
+                    .then(|| named_model(&mut self.models, &path, cli == Cli::Antigravity, env))
+                    .flatten();
+                if let Some(m) = model {
+                    row.insert("modelSaid".into(), model_words(&m).into());
+                }
+                continue;
+            }
             let Some(read) = self.chats.get(word(row, "sessionId")).map(|c| &c.read) else {
                 continue;
             };
+            if !read.model.is_empty() {
+                row.insert("modelSaid".into(), model_words(&read.model).into());
+            }
             let Some(used) = read.used else { continue };
-            let (window, claude) = if Cli::of(word(row, "provider")) == Cli::Codex {
+            let (window, claude) = if cli == Cli::Codex {
                 (read.window, false)
             } else if read.proven {
                 (Some(LARGE), true)
@@ -362,33 +390,38 @@ fn hub_holds(path: &str) -> bool {
 
 /// The sandbox and approval a rollout line says, when it is a `turn_context`
 /// with a sandbox: none for a sandbox word not known.
-fn turn_of(line: &str) -> Option<Option<ModeSaid>> {
+fn turn_of(line: &str) -> Option<Turn> {
     let o: Value = serde_json::from_str(line).ok()?;
     if o["type"] != "turn_context" {
         return None;
     }
     let (sandbox, approval) = turn_rights(o.get("payload"));
     let never = approval.and_then(Value::as_str) == Some("never");
-    Some(Cli::Codex.mode_said(sandbox?, never))
+    Some(Turn {
+        mode: Cli::Codex.mode_said(sandbox?, never),
+        model: o["payload"]["model"].as_str().unwrap_or_default().into(),
+    })
 }
 
-/// The sandbox and approval of a rollout's last `turn_context`, as said.
-fn codex_mode(path: &Path) -> Option<ModeSaid> {
+/// A rollout's last `turn_context`; nothing said for none.
+fn codex_turn(path: &Path) -> Turn {
     let needles = ["\"turn_context\"".to_string()];
     let mut end = u64::MAX;
     for _ in 0..64 {
-        let (start, line) = find_back(path, end, &needles, CALL_BACK)?;
+        let Some((start, line)) = find_back(path, end, &needles, CALL_BACK) else {
+            break;
+        };
         end = start;
-        if let Some(mode) = turn_of(&line) {
-            return mode;
+        if let Some(turn) = turn_of(&line) {
+            return turn;
         }
     }
-    None
+    Turn::default()
 }
 
 /// The last `turn_context` written since the rollout was `from` long; None
 /// for none. A little before `from` is read too, for a line that read cut.
-fn codex_mode_since(path: &Path, from: u64) -> Option<Option<ModeSaid>> {
+fn codex_turn_since(path: &Path, from: u64) -> Option<Turn> {
     let mut f = fs::File::open(path).ok()?;
     f.seek(SeekFrom::Start(from.saturating_sub(65_536))).ok()?;
     let mut f = BufReader::new(f);
@@ -420,6 +453,19 @@ fn kept<T: Clone>(
         return v.clone();
     }
     let v = fs::read(path).ok().and_then(|b| read(&b));
+    map.insert(path.to_path_buf(), (at, v.clone()));
+    v
+}
+
+/// The model the record at `path` names last, looked for again only once it is
+/// written, and then only at its end: the whole of it just the first time.
+fn named_model(map: &mut Kept<String>, path: &Path, agy: bool, env: &Env) -> Option<String> {
+    let at = fs::metadata(path).and_then(|m| m.modified()).ok()?;
+    let last = map.get(path).cloned();
+    if let Some((_, v)) = last.as_ref().filter(|(seen, _)| *seen == at) {
+        return v.clone();
+    }
+    let v = last_model(path, agy, last.is_none(), env.fl).or_else(|| last.and_then(|(_, v)| v));
     map.insert(path.to_path_buf(), (at, v.clone()));
     v
 }
@@ -568,11 +614,19 @@ fn compacted_past(path: &Path, end: u64, model: &str) -> bool {
 
 /// The newest `token_count` with `info`: its last turn's total, never the
 /// running total, and the window it names. `last` as [read_claude]'s: the
-/// mode is looked for in what was written since, else it is the last one.
+/// turn is looked for in what was written since, else it is the last one.
 fn read_codex(path: &Path, last: Option<(&Reading, u64)>) -> Reading {
-    let mode = match last {
-        Some((read, len)) => codex_mode_since(path, len).unwrap_or_else(|| read.mode.clone()),
-        None => codex_mode(path),
+    let turn = match last {
+        Some((read, len)) => codex_turn_since(path, len).unwrap_or_else(|| Turn {
+            mode: read.mode.clone(),
+            model: read.model.clone(),
+        }),
+        None => codex_turn(path),
+    };
+    let said = Reading {
+        mode: turn.mode,
+        model: turn.model,
+        ..Reading::default()
     };
     let needles = ["\"token_count\"".to_string()];
     let mut end = u64::MAX;
@@ -592,14 +646,10 @@ fn read_codex(path: &Path, last: Option<(&Reading, u64)>) -> Reading {
         return Reading {
             used: Some(used),
             window: info["model_context_window"].as_i64().filter(|&w| w > 0),
-            mode,
-            ..Reading::default()
+            ..said
         };
     }
-    Reading {
-        mode,
-        ..Reading::default()
-    }
+    said
 }
 
 #[cfg(test)]
@@ -828,6 +878,46 @@ mod tests {
         assert_eq!(run(&gone), None);
         let want = json!({"used": 900, "ceiling": 1000, "compacts": false});
         assert_eq!(run(&open), Some(want));
+    }
+
+    /// Every AI's row says the model its own record names last.
+    #[test]
+    fn a_row_says_the_model_that_answers_it() {
+        let home = dir("context-model");
+        let said = |provider: &str, lines: &[Value]| {
+            let p = home.join(format!("{provider}.jsonl"));
+            put(&p, lines);
+            let row = json!({"kind": "session", "provider": provider, "sessionId": provider,
+                "path": p.to_string_lossy()});
+            let mut texts = TextState::default();
+            texts.text.insert(
+                provider.to_string(),
+                TextEntry {
+                    path: Some(p),
+                    ..TextEntry::default()
+                },
+            );
+            let mut rows = vec![row.as_object().unwrap().clone()];
+            ContextCache::default().fill(&mut rows, &texts, &[], &env(&home), &home);
+            rows.remove(0).remove("modelSaid").unwrap_or(Value::Null)
+        };
+        let two = [
+            answer("claude-sonnet-5-6", 10),
+            answer("claude-opus-5-6", 20),
+        ];
+        assert_eq!(said("claude", &two), "Opus 5.6");
+        let turn = |m: &str| {
+            json!({"type": "turn_context", "payload":
+                {"model": m, "sandbox_policy": {"type": "read-only"}}})
+        };
+        assert_eq!(
+            said("codex", &[turn("gpt-5.4"), turn("gpt-5.5")]),
+            "gpt-5.5"
+        );
+        let event = |m: &str| json!({"type": "x", "data": {"model": m}});
+        let copilot = [event("gpt-5.4"), event("claude-sonnet-5-6")];
+        assert_eq!(said("copilotcli", &copilot), "Sonnet 5.6");
+        assert_eq!(said("codex", &[json!({"type": "event_msg"})]), Value::Null);
     }
 
     /// Copilot CLI's file says how full a chat is in no way read here: its

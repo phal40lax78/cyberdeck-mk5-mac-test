@@ -1,8 +1,9 @@
 // What the buttons of the chat list do (K20, K21, K22, K25), by the id
 // the window's `act` callback gives (view.rs): continue:<key>, dont:<key>,
-// open:<key> (<key> is the list line's own, `cutoff:<id>`,
-// `session:<id>`, `recent:<id>`), dontjob:<job id>, and the Cut off header's
-// continue-all and leave. A drive line `click <id>` presses the same. The
+// open:<key>, which a click on the line does, and write:<key>, its pencil
+// (<key> is the list line's own, `cutoff:<id>`, `session:<id>`, `recent:<id>`),
+// dontjob:<job id>, the Cut off header's continue-all and leave, and close, the
+// window's x. A drive line `click <id>` presses the same. The
 // queue's own buttons (job:<id>, remove:<id>, jobact:...) land here too
 // and go on to queue.rs.
 //
@@ -13,6 +14,7 @@
 //                           stale` is mod.rs's `line`
 //   Don't continue          in this process, jobstore::remove_job by "the
 //                           console" (D18)
+//   the pencil              the chat's card on the panel (list.rs `pick`)
 //   Open, Watch             in this process: a thread that opens it
 //                           (open_native.rs); `opened <key> <code>` to the
 //                           host for a snapshot row, the words on the status
@@ -32,13 +34,14 @@ use std::time::{Duration, Instant};
 
 use chatq_core::fsx;
 use chatq_core::jobs::{find_exact, get_jobs};
-use chatq_core::jobstore::{Removed, remove_job};
+use chatq_core::jobstore::{NewRow, Removed, remove_job};
 use chatq_core::time::Flavour;
 use chatq_overlay_collect::actions::ActEnv;
 use chatq_overlay_collect::autochip::{auto_when, first_auto_job};
 use chatq_overlay_collect::chip::{ChipIn, Step};
 use chatq_overlay_collect::host::events::Say;
 use chatq_overlay_collect::host::says::open_say;
+use chatq_overlay_collect::jobrow::chat_info;
 use chatq_overlay_collect::types::Env;
 use serde_json::Value;
 use slint::{Timer, TimerMode};
@@ -143,6 +146,8 @@ struct Found {
     row: Value,
     /// the snapshot row's own key, "" for a made row
     row_key: String,
+    /// the transcript, "" for none known
+    path: String,
 }
 
 /// A word the host's verbs take whole: a chat's id or an ask's key.
@@ -210,6 +215,8 @@ impl Shell {
             "remove" => self.job_remove(key),
             "cancel" => self.job_cancel(key),
             "sheetclose" => self.sheet_close(),
+            // the form's or the job's box's, whichever is up
+            "gear" => self.gear(),
             // VS Code's tasks in the same pane (tasks.rs)
             "taskact" => self.task_act(key),
             "queuein" => self.task_queue_in(key),
@@ -220,7 +227,12 @@ impl Shell {
             "editsave" => self.job_save(),
             "boxsend" => self.box_send(),
             "open" => self.open_row(key),
-            // the new chat's form: a heading's +, Browse, its choices, Send
+            "write" => self.pick(key),
+            "close" => {
+                self.close_asked(wire::send_verb);
+                Answered::Shown
+            }
+            // the new chat's form: the +, Browse, its choices, Send
             // (compose.rs)
             // (a staged file's x is stage.rs's)
             _ => self
@@ -242,6 +254,7 @@ impl Shell {
             title: i.title.clone(),
             row: b.rows[at].clone(),
             row_key: b.row_keys[at].clone(),
+            path: i.path.clone().unwrap_or_default(),
         })
     }
 
@@ -408,12 +421,27 @@ impl Shell {
     /// the open on a thread of this process (open_native.rs); waited
     /// for 60 s at most. The window is not brought forward as the panel's
     /// raise does: the console is the window the user works in, so a native
-    /// open's `Judged` is let go by.
-    fn open_row(&self, key: &str) -> Answered {
-        match self.found(key) {
-            Ok(f) => self.open_chat(f.row, f.title, f.row_key),
-            Err(a) => a,
+    /// open's `Judged` is let go by. A chat of the index has no folder in the
+    /// list: its transcript says it.
+    pub(super) fn open_row(&self, key: &str) -> Answered {
+        let mut f = match self.found(key) {
+            Ok(f) => f,
+            Err(a) => return a,
+        };
+        if s(&f.row, "cwd").is_empty() && !f.path.is_empty() {
+            let row = NewRow {
+                provider: s(&f.row, "provider"),
+                id: f.id,
+                title: f.title.clone(),
+                path: f.path,
+                ..NewRow::default()
+            };
+            let env = Env::real(Flavour::Desktop);
+            if let Some(Ok(i)) = chat_info(&self.paths.core, &row, &env) {
+                f.row["cwd"] = i.cwd.into();
+            }
         }
+        self.open_chat(f.row, f.title, f.row_key)
     }
 
     /// The open of a chat's row: a list line's, or a job's own
@@ -425,6 +453,7 @@ impl Shell {
             title,
             row,
             row_key,
+            path: String::new(),
         };
         if !nv::row_openable(&f.row) {
             let why = if nv::row_in_vscode(&f.row) {
@@ -598,8 +627,8 @@ impl Shell {
                 .built
                 .entries
                 .iter()
-                .filter(|e| !e.go.is_empty() || !e.open.is_empty())
-                .map(|e| format!("{}\t{}\t{}\t{}", e.key, e.go, e.open, e.tip))
+                .filter(|e| !e.go.is_empty() || !e.open_tip.is_empty())
+                .map(|e| format!("{}\t{}\t{}\t{}", e.key, e.go, e.open_tip, e.tip))
                 .collect::<Vec<_>>()
                 .join("\n"),
             "head-acts" => st
@@ -611,8 +640,9 @@ impl Shell {
                 .collect::<Vec<_>>()
                 .join("\n"),
             // what the window holds as each line's tooltips, not what the
-            // list made, the chats cut off in the queue's rows and heading: key, Continue's or Don't continue's, Open's,
-            // a header's Continue all and Leave them
+            // list made, the queue's own chats in its rows: key,
+            // Continue's or Don't continue's, Open's, a header's Continue all
+            // and Leave them
             "row-tips" => {
                 use slint::Model;
                 let cuts = self.queue.borrow().rows_model.clone();
@@ -622,10 +652,10 @@ impl Shell {
                     leave_tip: self.ui.get_cut_leave_tip(),
                     ..ChatRow::default()
                 };
-                let cuts = cuts.iter().filter(|r| r.cut).map(|r| ChatRow {
+                let cuts = cuts.iter().filter(|r| r.chat).map(|r| ChatRow {
                     key: r.id,
                     go_tip: r.go_tip,
-                    open_tip: r.open_tip,
+                    open_tip: r.tip,
                     ..ChatRow::default()
                 });
                 let queue = std::iter::once(head).chain(cuts);
@@ -779,22 +809,23 @@ mod tests {
         let built = chats::build(
             &Ctx {
                 rows: &rows,
+                closed: &[],
                 ask: None,
                 rows_off: false,
                 pool: &[],
                 search: "",
                 now_ms: now,
                 loading: false,
-                cut_only: false,
+                unsearched: false,
                 slots: 1,
             },
             &utc,
         );
         let cut = format!("cutoff:{GUID}");
         let e = built.entries.iter().find(|e| e.key == cut).unwrap();
-        let cuts = vec![crate::console::queue::cut_row(e, "C:\\work")];
+        let cuts = vec![crate::console::queue::chat_row(e, GUID, "C:\\work")];
         shell.list.borrow_mut().built = built;
-        shell.cuts_now(cuts);
+        shell.chat_rows_now(cuts, Vec::new());
         for key in ["session:i1", cut.as_str()] {
             for what in ["delete", "remove"] {
                 let id = format!("{what}:{key}");

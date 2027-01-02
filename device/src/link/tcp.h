@@ -29,6 +29,8 @@ struct View {
   int32_t rest;                     // minutes, from `cfg`; 10 before one, 0 is never
   bool mute;                        // the PC's alerts are muted, from the last `cfg`
   bool speech;                      // the PC can say this skin's lines, from this session's `cfg`
+  bool pc;                          // and they are heard there (spec 9.5, "On the PC")
+  bool hear;                        // and can make words of a recording, the same
   char skin[33];                    // the pack to wear, from the last `cfg`, "" before one
   bool hasLook;                     // a `cfg` of any session has brought the PC's theme
   Look look;
@@ -41,6 +43,7 @@ struct View {
   uint32_t says;                    // moves with each `say` and `say-end`, and when a session drops the line
   uint32_t sayMs;                   // millis() when the last `say` came
   uint32_t talks;                   // the same for `talk` and `talk-end`
+  uint32_t heards;                  // moves with each `heard`
   // the `ack` of the last answer sent; ackN is 0 before one
   uint32_t ackN;
   bool ackOk;
@@ -70,10 +73,19 @@ bool menu(Talk& out);
 // Queue a `said` or a `talk`; they go in the order queued. False with no
 // session or a full queue. `what` is a literal; `n` and `row` below 0 are left out.
 bool said(int64_t id, const char* how);
-// The same for a `speak`: the PC is to say the line it has on. What it makes
-// goes to sound::speech().
+// The same for a `speak`: the PC is to say the line, or the menu's box, it has
+// on. What it makes goes to sound::speech(), or is heard on the PC (View::pc):
+// there an id of 0 stops what it says.
 bool speak(int64_t id);
+// The firmware's own words, for the PC to say: their id, below -1, or 0 with no
+// session or a full queue. The latest wait to be sent, no others.
+int64_t speakWords(const char* text);
 bool talk(const char* what, int64_t n = -1, int row = -1);
+// Recording `id` (sound::listen) is for the PC: it is sent as it is made, and its end or that
+// it was called off after it. In place of one still being sent. False with no session.
+bool mic(int64_t id);
+// The last `heard`; false (and `out` untouched) when none came in this session.
+bool heard(Heard& out);
 // Queue a sealed answer (spec 8.5). Its `n`, or 0 with no session or one still
 // waiting to go. One not sent when the session ends is dropped.
 uint32_t answer(const char* kind, const char* rid, const char* job, const char* act, const char* raw);

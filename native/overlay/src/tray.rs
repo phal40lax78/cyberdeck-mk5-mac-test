@@ -13,8 +13,8 @@
 //                     messages to the spike's own windows (tray/standin.rs)
 //
 // The hotkey is Ctrl+Alt+Shift+F12. The live overlay holds Ctrl+Alt+Shift+O
-// and Ctrl+Alt+Shift+Q (the overlay's hotkey and consoleHotkey defaults;
-// data/config.json sets neither); neither is ever touched here.
+// (its hotkey's default; data/config.json does not set it), which is never
+// touched here.
 //
 // Every tray, menu, balloon and hotkey event is heard where the crate's
 // window procedure (or thread) runs and is handed to Slint's loop with

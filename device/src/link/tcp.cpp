@@ -104,11 +104,13 @@ uint32_t g_ansN = 0;     // the last answer's n, under the lock
 struct Word {
   const char* how;   // a `said`'s; null: one of the others
   const char* what;  // a `talk`'s `do`; null too: a `speak`
-  int64_t n;         // a `said`'s or a `speak`'s id, or a `talk`'s n
+  int64_t n;         // a `said`'s or a `speak`'s id, or a `talk`'s n; below 0 in a `speak`: g_own
   int row;
 };
 Word g_words[kWords];  // under the lock
 int g_wordCount = 0;   // under the lock
+char g_own[textSize(kReloadChars)] = "";  // the firmware's own words to be said, under the lock
+int64_t g_ownId = -1;                  // theirs, which counts down; -1 is no line's (sound.h)
 Say* g_sayScratch = nullptr;  // as g_scratch and g_snap are
 Say* g_say = nullptr;
 bool g_haveSay = false;  // under the lock
@@ -116,6 +118,11 @@ int16_t* g_pcm = nullptr;  // the link task's own
 Talk* g_talkScratch = nullptr;
 Talk* g_talk = nullptr;
 bool g_haveTalk = false;  // under the lock
+int64_t g_mic = 0;       // under the lock: the recording to be sent, 0 none
+char* g_micBody = nullptr;  // PSRAM
+Heard* g_heardScratch = nullptr;  // as g_scratch and g_snap are
+Heard* g_heard = nullptr;
+bool g_haveHeard = false;  // under the lock
 Cards* g_cardsScratch = nullptr;  // as g_scratch and g_snap are
 Cards* g_shownCards = nullptr;
 bool g_haveCards = false;  // under the lock
@@ -146,7 +153,9 @@ void forgetSaid() {
   g_haveCfg = false;
   g_evCount = 0;
   g_view.timed = false;
-  g_view.speech = false;
+  g_view.speech = g_view.pc = g_view.hear = false;
+  g_mic = 0;
+  g_haveHeard = false;
   g_view.ackN = 0;
   g_ans.n = g_ansN = 0;
   g_wordCount = 0;
@@ -341,7 +350,7 @@ void sendAnswer() {
 }
 
 void sendWords() {
-  static char body[96];
+  static char body[96 + 2 * sizeof(g_own)], own[sizeof(g_own)];  // an escaped letter is two
   while (g_proven >= 0) {
     Word w;
     {
@@ -349,11 +358,42 @@ void sendWords() {
       if (!g_wordCount) return;
       w = g_words[0];
       memmove(g_words, g_words + 1, --g_wordCount * sizeof(Word));
+      if (!w.how && !w.what && w.n < 0) {
+        if (w.n != g_ownId) continue;  // newer ones follow
+        strlcpy(own, g_own, sizeof(own));
+      } else {
+        own[0] = 0;
+      }
     }
     const size_t n = w.how    ? writeSaid(w.n, w.how, body, sizeof(body))
                      : w.what ? writeTalk(w.what, w.n, w.row, body, sizeof(body))
-                              : writeSpeak(w.n, body, sizeof(body));
+                              : writeSpeak(w.n, own, body, sizeof(body));
     if (n) g_slots[g_proven].session.send(body, n);
+  }
+}
+
+// What the microphone has of the recording, a whole message at a time, and then its end.
+void sendMic() {
+  while (g_proven >= 0) {
+    int64_t id;
+    {
+      Locked l;
+      id = g_mic;
+    }
+    if (!id) return;
+    size_t n = kSoundMax / 2;
+    const sound::Got got = sound::taken(id, g_pcm, n);
+    if (got == sound::Got::None) return;
+    if (got != sound::Got::Piece) {
+      Locked l;
+      if (g_mic == id) g_mic = 0;
+    }
+    const size_t size = got == sound::Got::Piece ? writeMic(id, g_pcm, n, g_micBody, kMicBody)
+                                                 : writeMicEnd(id, got == sound::Got::Lost, g_micBody, kMicBody);
+    if (size) g_slots[g_proven].session.send(g_micBody, size);
+    memset(g_pcm, 0, kSoundMax);  // what was said stays in no buffer
+    memset(g_micBody, 0, kMicBody);
+    esp_task_wdt_reset();  // a send can block, and there may be eight to go
   }
 }
 
@@ -433,6 +473,9 @@ void onMessage(JsonObjectConst msg) {
       g_view.rest = c.rest;
       g_view.mute = c.mute;
       g_view.speech = c.speech;
+      if (c.pc && !g_view.pc) sound::hush();  // the PC goes on with it
+      g_view.pc = c.pc;
+      g_view.hear = c.hear;
       if (c.hasLook) g_view.hasLook = true, g_view.look = c.look;
       *g_cfg = c;
       g_haveCfg = true;
@@ -497,6 +540,15 @@ void onMessage(JsonObjectConst msg) {
     case Msg::SoundEnd: {
       int64_t id;
       if (readSoundEnd(msg, id)) sound::speechEnd(id);
+      break;
+    }
+    case Msg::Heard: {
+      if (!readHeard(msg, *g_heardScratch)) break;
+      Locked l;
+      if (g_changed) break;
+      memcpy(g_heard, g_heardScratch, sizeof(Heard));
+      g_haveHeard = true;
+      g_view.heards++;
       break;
     }
     case Msg::Talk: {
@@ -792,6 +844,7 @@ void task(void*) {
     sendActs();
     sendAnswer();
     sendWords();
+    sendMic();
     tendBle();
     count();
   }
@@ -817,8 +870,12 @@ void begin(uint32_t fsFree) {
   g_pcm = static_cast<int16_t*>(psAlloc(kSoundMax));
   g_talkScratch = static_cast<Talk*>(psAlloc(sizeof(Talk)));
   g_talk = static_cast<Talk*>(psAlloc(sizeof(Talk)));
+  g_micBody = static_cast<char*>(psAlloc(kMicBody));
+  g_heardScratch = static_cast<Heard*>(psAlloc(sizeof(Heard)));
+  g_heard = static_cast<Heard*>(psAlloc(sizeof(Heard)));
   if (!g_lock || !g_scratch || !g_snap || !g_cardScratch || !g_card || !g_cfg || !g_evs || !g_statBody ||
-      !g_cardsScratch || !g_shownCards || !g_sayScratch || !g_say || !g_pcm || !g_talkScratch || !g_talk) {
+      !g_cardsScratch || !g_shownCards || !g_sayScratch || !g_say || !g_pcm || !g_talkScratch || !g_talk ||
+      !g_micBody || !g_heardScratch || !g_heard) {
     Serial.println("link: no memory, not started");
     return;
   }
@@ -891,7 +948,35 @@ bool menu(Talk& out) {
 
 bool said(int64_t id, const char* how) { return queue({how, nullptr, id, -1}); }
 bool speak(int64_t id) { return queue({nullptr, nullptr, id, -1}); }
+
+int64_t speakWords(const char* text) {
+  if (!g_lock) return 0;
+  int64_t id;
+  {
+    Locked l;
+    strlcpy(g_own, text, sizeof(g_own));
+    id = --g_ownId;
+  }
+  return queue({nullptr, nullptr, id, -1}) ? id : 0;
+}
+
 bool talk(const char* what, int64_t n, int row) { return queue({nullptr, what, n, row}); }
+
+bool mic(int64_t id) {
+  if (!g_lock) return false;
+  Locked l;
+  if (!g_view.up || g_view.ble) return false;
+  g_mic = id;
+  return true;
+}
+
+bool heard(Heard& out) {
+  if (!g_lock) return false;
+  Locked l;
+  if (!g_haveHeard) return false;
+  memcpy(&out, g_heard, sizeof(Heard));
+  return true;
+}
 
 uint32_t answer(const char* kind, const char* rid, const char* job, const char* act, const char* raw) {
   if (!g_lock || strlen(raw) >= sizeof(Sealed::raw)) return 0;

@@ -548,6 +548,35 @@ fn a_thread_codex_exec_began_is_a_chat_once_someone_goes_on_with_it() {
     assert_eq!(rows(CODE_CHILD, "2026-12-24T15:00:00Z"), 1);
 }
 
+/// Codex's extension keeps every thread its sidebar has shown: an hour after
+/// its last turn a read one is no open chat, a terminal's still is.
+#[test]
+fn a_codex_thread_vs_code_only_keeps_loaded_is_parked() {
+    let store = Store::new("codex-parked");
+    let s = seams();
+    let turn = |id, by| [meta(id, by), started("t1", T0), complete("t1", T1)];
+    let a = store.thread(A, &turn(A, "codex_vscode"));
+    let b = store.thread(B, &turn(B, "codex_cli_rs"));
+    let (wa, _wb) = (hold(&a), hold(&b));
+    let mut st = codex();
+    read(&mut st, &store, &s, later(0));
+    let ended = instant(T1);
+    let after = |mins| ended + chrono::TimeDelta::minutes(mins);
+    let none = CiSet::new();
+    assert!(!st.parked(A, &none, after(59)));
+    assert!(st.parked(A, &none, after(61)));
+    assert!(st.parked(&A.to_uppercase(), &none, after(61)));
+    assert!(!st.parked(B, &none, after(61)), "a terminal's");
+    assert!(!st.parked(C, &none, after(61)), "not open");
+    let mut unread = CiSet::new();
+    unread.insert(A.to_string(), ());
+    assert!(!st.parked(A, &unread, after(61)), "not read yet");
+    // a turn under way, however long
+    append(&wa, &(started("t2", T2) + "\n"));
+    read(&mut st, &store, &s, later(3));
+    assert!(!st.parked(A, &none, after(600)), "at work");
+}
+
 #[test]
 fn a_codex_title_is_the_threads_name_else_the_first_prompt() {
     let store = Store::new("codex-title");

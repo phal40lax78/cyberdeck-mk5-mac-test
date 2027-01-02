@@ -295,7 +295,8 @@ pub fn hook_homes() -> Homes {
 
 /// `-LiveIn all|none|antigravity,codex,copilotcli`: the CLIs whose chats take
 /// a queued prompt while they are open, and a hook of chatq's in each one's
-/// file, for the ways that need it.
+/// file, for the ways that need it. `claude` beside any of them, or alone, is
+/// [livesend::on]; `all` is without it.
 pub fn live_in(c: &Ctx, r: &Request) -> i32 {
     if beside(r, &["LiveIn"]) {
         return no("  -LiveIn sets a setting and queues nothing - run it on its own");
@@ -307,15 +308,17 @@ pub fn live_in(c: &Ctx, r: &Request) -> i32 {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .collect();
-    let on = match words[..] {
+    let (claude, rest): (Vec<&str>, Vec<&str>) = words.iter().partition(|w| ieq(w, "claude"));
+    let claude = !claude.is_empty();
+    let on = match rest[..] {
         [w] if ieq(w, "all") => Some(Tool::ALL.to_vec()),
         [w] if ieq(w, "none") => Some(Vec::new()),
-        [] => None,
-        _ => words.iter().map(|w| Tool::of(w)).collect(),
+        [] => claude.then(Vec::new),
+        _ => rest.iter().map(|w| Tool::of(w)).collect(),
     };
     let Some(on) = on else {
         return no(&format!(
-            "  -LiveIn takes antigravity, codex, copilotcli or some of them, or all, or none - not '{}'",
+            "  -LiveIn takes claude, antigravity, codex, copilotcli or some of them, or all (but claude), or none - not '{}'",
             words.join(",")
         ));
     };
@@ -327,24 +330,33 @@ pub fn live_in(c: &Ctx, r: &Request) -> i32 {
     // all is the setting left out, so a CLI chatq learns later is in it
     let list = (on.len() < Tool::ALL.len())
         .then(|| Value::from(on.iter().map(|t| t.word()).collect::<Vec<_>>()));
-    if let Err(e) = set_in(c, "live", "chatsIn", list) {
+    if let Err(e) = set_in(c, "live", "chatsIn", list)
+        .and_then(|()| set_in(c, "live", "claude", claude.then(|| json!(true))))
+    {
         return unsaved(&e);
     }
-    let names = |of: &dyn Fn(&Tool) -> bool| {
-        let all: Vec<&str> = (Tool::ALL.iter().filter(|t| of(t)).map(|t| t.name())).collect();
+    let names = |want: bool| {
+        let mut all: Vec<&str> = (Tool::ALL.iter().filter(|t| on.contains(t) == want))
+            .map(|t| t.name())
+            .collect();
+        if claude == want {
+            all.push("Claude");
+        }
         all.join(", ")
     };
-    if !on.is_empty() {
+    let (into, waits) = (names(true), names(false));
+    if !into.is_empty() {
+        green(&format!("  a queued prompt goes into an open chat: {into}"));
+    }
+    if !waits.is_empty() {
         green(&format!(
-            "  a queued prompt goes into an open chat: {}",
-            names(&|t| on.contains(t))
+            "  it waits for the turn to end, or the chat to be closed: {waits}"
         ));
     }
-    if on.len() < Tool::ALL.len() {
-        green(&format!(
-            "  it waits for the turn to end, or the chat to be closed: {}",
-            names(&|t| !on.contains(t))
-        ));
+    if claude {
+        dim(
+            "  a Claude chat is told that the prompt is another session's: it takes no approval from it",
+        );
     }
     let homes = hook_homes();
     let mut code = 0;

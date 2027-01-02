@@ -25,7 +25,10 @@ use serde_json::Value;
 /// [open_balloon]'s catch-all is.
 pub fn new_balloon(code: i32) -> Option<String> {
     let t = match code {
-        0 => return None,
+        0 | 29 => return None,
+        31 => {
+            "No terminal opened for the new chat - its program was not found or did not start; see data/logs/watcher.log."
+        }
         24 => {
             "No VS Code window took the new chat - the Cyberdeck extension may be missing, old or still starting."
         }
@@ -212,7 +215,12 @@ pub fn opened(words: &[&str], snap: Option<&Value>, before: Option<&Value>) -> O
         let said = match &balloon {
             None => Say {
                 kind: "done",
-                text: "a new chat opens in VS Code".to_string(),
+                text: if code == 29 {
+                    "a new chat opens in a terminal"
+                } else {
+                    "a new chat opens in VS Code"
+                }
+                .to_string(),
                 tone: "dim",
                 keep: 5,
             },
@@ -397,8 +405,9 @@ mod tests {
 
     #[test]
     fn a_new_chats_words_are_ascii_and_none_for_0() {
-        assert_eq!(new_balloon(0), None);
+        assert_eq!((new_balloon(0), new_balloon(29)), (None, None));
         for (code, has) in [
+            (31, "No terminal opened"),
             (24, "extension may be missing"),
             (27, "no tab opened"),
             (40, "code command was not found"),
@@ -426,6 +435,9 @@ mod tests {
             (o.said.kind, o.said.tone, o.said.keep, o.said.text.as_str()),
             ("done", "dim", 5, "a new chat opens in VS Code")
         );
+        let o = opened(&["new:abc123def456", "29", "none"], None, None).unwrap();
+        assert_eq!(o.said.text, "a new chat opens in a terminal");
+        assert!(o.balloon.is_none());
         let o = opened(&["new:abc123def456", "24", "none"], None, None).unwrap();
         assert_eq!(o.log.as_deref(), Some("open: new ended 24"));
         assert_eq!(o.read, None);

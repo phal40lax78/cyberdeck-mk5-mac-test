@@ -150,7 +150,7 @@ function Write-ConsoleSnap([int]$AgeMs = 0) {
         commands = @(); rows = @($script:CS.Rows.ToArray()); recent = @(); recentMore = @(); events = @()
         ui = [ordered]@{ spin = $false; console = $false; closing = $false; script = ''; claudeHome = (Join-Path $script:CS.Data 'claude'); tabs = @() }
     }
-    # the VS Code windows, only where a scenario names some: one with nothing queued is a bare heading of the queue
+    # the VS Code windows, only where a scenario names some: the queue's + names each in its menu
     if ($script:CS.Windows.Count) { $snap.ui.windows = @($script:CS.Windows) }
     $tmp = Join-Path $script:CS.Data 'overlay.json.tmp'
     [IO.File]::WriteAllText($tmp, (ConvertTo-Json $snap -Depth 8 -Compress))

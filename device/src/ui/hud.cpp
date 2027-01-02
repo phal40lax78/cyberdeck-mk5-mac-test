@@ -69,6 +69,44 @@ kit::Alert g_downAlert{};
 uint32_t g_enteredAt = 0;  // when the page came up
 bool g_hasKey = false, g_middle = false, g_hasAllow = false;
 
+// The taps on the character in a row: two open and shut the menu, and from the
+// third on it minds them. The PC's rule for clicks, `Clicks` in
+// native/overlay/src/app/pointer.rs.
+struct Taps {
+  static constexpr uint32_t kMs = 4000;  // up to the third from the first, then from one to the next
+  static constexpr uint32_t kDeafMs = 30000;  // after the tenth it takes no notice
+  static constexpr uint32_t kQuickMs = 1000;  // a finger that taps on takes 0.6 to 0.9 s
+  static constexpr float kSpot = 50;
+  int n = 0;
+  uint32_t first = 0, last = 0, deafAt = 0;
+  float x = 0, y = 0;  // where the last was
+  bool shut = false;
+
+  bool deaf(uint32_t now) const { return shut && now - deafAt < kDeafMs; }
+  bool goesOn(uint32_t now) const { return n && now - (n < 3 ? first : last) <= kMs; }
+  // The menu comes up over the character, under a finger that taps on: a quick
+  // tap on the same spot is one more of the row, not a pick.
+  bool again(uint32_t now, float tx, float ty) const {
+    return n && now - last <= kQuickMs && hypotf(tx - x, ty - y) < kSpot;
+  }
+  // the number of the one that came at `now`, 0 for no notice
+  int tap(uint32_t now) {
+    if (deaf(now)) return 0;
+    shut = false;
+    if (!goesOn(now)) n = 0, first = now;
+    last = now;
+    if (++n < 10) return n;
+    n = 0;
+    shut = true;
+    deafAt = now;
+    return 10;
+  }
+};
+Taps g_taps;
+constexpr uint32_t kSlidGapMs = 10000;   // from one word about a slide to the next
+constexpr uint32_t kSlidRowMs = 60000;   // slides further apart are not one row
+constexpr float kBody = 110;             // the character, about the middle
+
 int32_t g_waiting = -1;
 uint32_t g_waitAt = 0;
 
@@ -102,7 +140,7 @@ glass::Draw drawOf(Page p) {
     case Page::Alerts: return drawAlerts;
     case Page::Usage: return drawUsage;
     case Page::Chats: return drawChats;
-    case Page::Ring: return drawHexes;
+    case Page::Ring: return drawStats;
     case Page::Card: return drawCard;
     case Page::Settings: return drawSettings;
     case Page::Ask: return drawAsk;
@@ -144,7 +182,7 @@ void tickPage() {
   switch (g.page) {
     case Page::Titles: mainTick(); break;
     case Page::Alerts: alertsTick(); break;
-    case Page::Ring: hexesTick(); break;
+    case Page::Ring: statsTick(); break;
     case Page::Usage: usageTick(); break;
     case Page::Card: there = cardTick(); break;
     case Page::Settings: settingsTick(); break;
@@ -223,6 +261,7 @@ void enter(Page p) {
   g_enteredAt = millis();
   if (p == Page::Titles) listOpen(lroundf(g.roll), kC);
   if (p == Page::Alerts) alertsOpen();
+  if (p == Page::Ring) statsOpen();
   glass::painter(glass::Over, drawOf(p));
   tickPage();  // now, or it would find all of it changed after it is drawn
 }
@@ -364,7 +403,10 @@ void judge(float dx, float dy) {
       g_drag = ax > ay ? Drag::Slide : dy < 0 ? Drag::Close : Drag::Dead;
       alertsHold();
       return;
-    case Page::Ring: g_drag = -dx > ay ? Drag::Close : Drag::Dead; return;  // back the way it came
+    case Page::Ring:  // up and down moves the cards; left is back the way it came
+      g_drag = -dx > ay ? Drag::Close : ay > ax && snap().usageCount > 1 ? Drag::Scroll : Drag::Dead;
+      statsHold();
+      return;
     case Page::Usage:
       // along the rim; well in from it is for the page of all
       if (gauge && inward(dx, dy) > 0.8f * hypotf(dx, dy)) return pullUsage();
@@ -434,6 +476,7 @@ void moved(float dx, float dy) {
       if (g.page == Page::Card) cardScroll(dy);
       else if (answering()) answerScroll(dy);
       else if (g.page == Page::Talk) menuScroll(dy);
+      else if (g.page == Page::Ring) statsPull(dy);
       else settingsScroll(dy);
       break;
     case Drag::Slide: alertsPull(dx); break;
@@ -465,6 +508,7 @@ void lifted(float dx, float dy) {
     case Drag::Along: cardLet(); break;
     case Drag::Scroll:
       if (g.page == Page::Settings) settingsThrow();
+      else if (g.page == Page::Ring) statsLet(dy);
       break;
     case Drag::Usage: {
       const int last = max(0, static_cast<int>(snap().usageCount) - 1);
@@ -522,6 +566,34 @@ int aimedChat() {
   return -1;
 }
 
+// A tap on the character, that would open or shut the menu or end its words.
+// True: that is not to be done.
+bool minds(float x, float y) {
+  if (g.v->mute) return false;
+  g_taps.x = x;
+  g_taps.y = y;
+  const int n = g_taps.tap(g_fingerAt);
+  if (n == 1 || n == 2) return false;
+  if (n == 3 || n == 5 || n == 10) {
+    if (g.page == Page::Talk) gone();
+    talkHand("poke", n);
+  }
+  return true;
+}
+
+// A slide that began on the character and does nothing: it is moved on the PC, not here.
+void slid() {
+  static int n = 0;
+  static uint32_t last = 0, saidAt = 0;
+  if (g.v->mute || bannerOn() || g_taps.deaf(g.ms)) return;
+  if (n && g.ms - last > kSlidRowMs) n = 0;
+  n++;
+  last = g.ms;
+  if (saidAt && g.ms - saidAt < kSlidGapMs) return;
+  saidAt = max<uint32_t>(g.ms, 1);
+  talkHand("swipe", n);
+}
+
 void tapped(float x, float y) {
   if (g.page != Page::Main) {
     if (g_slideTo <= 0 || g.page != g_downPage) return;  // closed, or another one, under the finger
@@ -539,8 +611,11 @@ void tapped(float x, float y) {
       if (x < 110 && y < 290 && snap().usageCount) return openUsage(usageOrder(0));
       if (y < 110 && hypotf(x - kC, y - kC) > 160) return open(Page::Alerts);  // their boxes, along the rim
       if (banner) return;
-      if (lineOn()) lineTap(g_fingerAt);
-      else if (saying()) sayStop();
+      // a line's box takes the taps, but in a row of them only those on it
+      const bool his = !g.v->mute && (g_taps.deaf(g_fingerAt) || (g_taps.n >= 2 && g_taps.goesOn(g_fingerAt)));
+      if (lineOn() && !(his && !lineAt(y))) return lineTap(g_fingerAt);
+      if (minds(x, y)) return;
+      if (saying()) sayStop();
       else menuAsk();
       return;
     }
@@ -562,7 +637,7 @@ void tapped(float x, float y) {
     }
     case Page::Card: {
       if (g_keyCloses) return;  // on its way out it takes no more
-      if (cardNewest(x, y)) return;
+      if (cardNewest(x, y) || cardDaemons(x, y)) return;
       Key k;
       if (keyAt(x, y, k)) {
         if (k == Key::Archive || k == Key::Delete) return;  // held, not tapped
@@ -585,7 +660,7 @@ void tapped(float x, float y) {
       return;
     case Page::Question: answerTap(x, y, g_fingerAt); return;
     case Page::Talk:
-      if (menuTap(x, y, g_fingerAt)) close();
+      if ((g_taps.again(g_fingerAt, x, y) || menuTap(x, y, g_fingerAt)) && !minds(x, y)) close();
       return;
     default: close(); return;
   }
@@ -593,6 +668,10 @@ void tapped(float x, float y) {
 
 void touches() {
   const ui::Touch& t = ui::touch();
+  if (t.count != g_touches && listenTouched(t.x0, t.y0)) {
+    g_touches = t.count;
+    return;
+  }
   if (g.page == Page::Face && t.count != g_touches) return faceGone();
   if (t.count != g_touches) {
     g_touches = t.count;
@@ -608,7 +687,7 @@ void touches() {
     g_y = g_y0;
     g_closeAt = 0;
     g_hasKey = g.page == Page::Card && keyAt(g_x0, g_y0, g.heldKey);
-    g_middle = g.page == Page::Main && hypotf(g_x0 - kC, g_y0 - kC) < 110;
+    g_middle = g.page == Page::Main && hypotf(g_x0 - kC, g_y0 - kC) < kBody;
     g_hasAllow = g.page == Page::Permit && answerAllowAt(g_x0, g_y0, g_fingerAt);
     choiceUp();  // a lift not seen
     if (g.page == Page::Card && !g_leaving) cardChoiceDown(g_x0, g_y0, g_fingerAt);
@@ -682,6 +761,7 @@ void touches() {
     settingsLet();
     return;
   }
+  if (g_drag == Drag::Dead && g.page == Page::Main && !*g_downKey && hypotf(g_x0 - kC, g_y0 - kC) < kBody) return slid();
   moved(dx, dy);  // its last way may not have been seen: a page was being drawn
   lifted(dx, dy);
 }
@@ -720,7 +800,8 @@ uint8_t darkAt(int y) {
 const char* mood() {
   if (bannerOn()) return bannerMood();
   if (const char* m = talkMood()) return m;
-  if (g.page == Page::Ask || saying()) return "pleased";
+  if (g.page == Page::Ask) return "pleased";
+  if (saying()) return sayMood();
   const char* m = snap().mood;
   // the PC's is sad for as long as a chat waits; here only as it begins to
   if (!strcmp(m, "sad") && snap().counts.waiting > 0 && !snap().hasAsk && g.ms - g_waitAt >= kSadMs) {
@@ -778,6 +859,7 @@ void show(bool shown) {
   g_shown = shown;
   if (!shown) {
     letGo();
+    listenOff();
     if (g.page == Page::Face) faceGone();
     if (g.page == Page::Talk) gone();
     talkCover();  // the screen that comes is over them
@@ -845,6 +927,7 @@ void tick(const kit::Model& m, const cqlink::tcp::View& v, const char* foot) {
     if (!g.anim || fabsf(in - g.list) < 0.5f) g.list = in;
   }
   if (g.page == Page::Alerts) alertsEase(eased, g_down);
+  if (g.page == Page::Ring) statsEase(eased, g_down);
   if (!g_down && g.usage != g.usageAt) {
     g.usage += (g.usageAt - g.usage) * eased;
     if (!g.anim || fabsf(g.usageAt - g.usage) < 0.01f) g.usage = g.usageAt;
@@ -902,6 +985,7 @@ void tick(const kit::Model& m, const cqlink::tcp::View& v, const char* foot) {
   if (taking()) sayStop();
   if (g.page == Page::Card || g.page == Page::Permit) ringTick();
 
+  listenTick();
   glass::reveal(g_side, grown() && g.open > 0 ? 1 : g.open);
   g_dark = g.open;
   glass::dim(darkAt);
@@ -912,6 +996,14 @@ void tick(const kit::Model& m, const cqlink::tcp::View& v, const char* foot) {
 int bright() { return g.bright; }
 
 void home() { close(); }
+
+bool lastWords(const char* what) {
+  if (!g_ready || g.v->mute) return false;
+  if (g.page != Page::Main) gone();  // at once: words are only on the main screen
+  if (bannerOn()) bannerStop();
+  talkHand(what, 1);
+  return true;
+}
 
 void rest(bool on) {
   if (g_demoFace) return;
@@ -944,6 +1036,7 @@ bool finished() {
 }
 
 bool back() {
+  if (listenShut()) return true;
   if (g.page == Page::Face) {
     faceGone();
     return true;
@@ -1242,6 +1335,7 @@ void demo(int step) {
       }
       g_seq = 0;
       break;
+    case 54: listenDemo(); break;
     default: break;
   }
   Serial.printf("demo: page %d%s, open %.2f, slowest pass %lu ms, screen %s%s%s\n", static_cast<int>(g.page),

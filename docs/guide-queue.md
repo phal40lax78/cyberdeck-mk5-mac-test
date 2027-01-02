@@ -50,9 +50,9 @@ costs context, and usage.
 
 ## A new chat
 
-`-New` queues the prompt for a Claude chat that does not exist yet, in that
+`-New` queues the prompt for a chat that does not exist yet, in that
 folder — `.` for the one you are in; a relative one is taken from where
-PowerShell is:
+PowerShell is. It is a Claude chat unless `-Provider` says otherwise:
 
 ```
 PS> chatq -New . 'Release notes' -Prompt 'Draft the release notes from CHANGELOG.md'
@@ -70,16 +70,26 @@ that would ask goes to your phone" instead; on but not ready, it says
 The name is optional: without it the prompt's first line names the chat.
 Everything else is as for any chat — the editor without `-Prompt`,
 `-Paste`, `-Attach`, `-Mode`, `-Model`, `-At` / `-In`, `-First`, `-WhatIf`.
-Not with `-Continue`, which has nothing to continue, and never a Codex
-chat. The first run is `claude -p --session-id <id> --name <name>`, so the
+Not with `-Continue`, which has nothing to continue. The first run is
+`claude -p --session-id <id> --name <name>`, so the
 id is known from the start; VS Code's chat list does not show a chat
 started that way, which is why Cyberdeck names the id to reach it by. The
 console's **+ New chat** and the phone's do the same.
 
-`-Provider antigravity` makes it an Antigravity CLI chat instead
-([a new one](guide-find-delete.md#antigravity-chats)), and `-Provider
-copilotcli` a Copilot CLI one ([the same](guide-find-delete.md#copilot-cli-chats)),
-from the shell only.
+Another AI's, which the console's form and the phone's page pick by name:
+
+- **`-Provider codex`** makes a Codex chat. Its first run is `codex exec`, which
+  makes the chat and names it in its first line; the job takes that id at once,
+  so a run cut short later goes on in the chat it made and never starts a second
+  one. `codex resume <id>` opens it after, and so does its row under **Recent**
+  on the overlay. Codex's own list in VS Code leaves out every chat `codex exec`
+  made, this one too. It takes `-Sandbox` (`read-only`, `workspace-write`,
+  `danger-full-access`) in place of `-Mode`; without one it runs in
+  `workspace-write`.
+- **`-Provider antigravity`** makes an Antigravity CLI chat
+  ([a new one](guide-find-delete.md#antigravity-chats)).
+- **`-Provider copilotcli`** makes a Copilot CLI one
+  ([the same](guide-find-delete.md#copilot-cli-chats)).
 
 ## How it picks the chat
 
@@ -193,13 +203,18 @@ taken like any other.
   `permissionDecision: "deny"` too.
 - <a id="into-a-chat-at-work"></a>**Into a chat at work.** A prompt for a
   Claude chat that is open in VS Code or a terminal, and busy with a turn, an
-  agent or a background command, goes into the open chat at once. The chat
+  agent or a background command, waits for the chat, as the next point says, and
+  runs as your own prompt: a "yes" to what the chat asked counts. With **Claude**
+  ticked under **Send queued prompts to open chats** (the Settings window's
+  General page), or `chatq -LiveIn all,claude`, it goes into the open chat at
+  once. It is off because Claude Code tells the chat that such a message is never
+  your consent, so a "yes" sent this way is refused. With it on, the chat
   reads it between two of its steps, as a message from another session, and
   does it in its own window: a permission it needs is asked there. The job
   runs until that turn ends, which includes what the chat was doing already,
   and its history says `sent into the open chat`. A small Haiku run passes
   the prompt on, for well under a cent.
-  - **These wait for the chat instead,** as the next point says: a continue; a
+  - **These wait for the chat all the same:** a continue; a
     job with a mode, model or effort of its own; a `/command`; a prompt that
     names `CLAUDE.md`, `.claude` or `settings.json`, which a chat will not
     change for another session; a chat on Haiku, which often leaves such a
@@ -250,9 +265,10 @@ taken like any other.
       again. Until then its prompt waits, and the job's history says that
       chatq's hook does not run in it.
   - **Which programs** is `chatq -LiveIn all`, which it is until you change it,
-    `chatq -LiveIn none`, or a list: `chatq -LiveIn antigravity,codex`. The
+    `chatq -LiveIn none`, or a list: `chatq -LiveIn antigravity,codex`. `all` is
+    these three; [Claude](#into-a-chat-at-work) is on only where it is named. The
     hook of one left out is taken out of its file. The Settings window's
-    General page has the same as three ticks, **Send queued prompts to
+    General page has the same as ticks, **Send queued prompts to
     open chats**; what a tick could not do, and Codex's ask to trust the hook, are
     said in the window's bottom line.
   - A Codex turn that only writes its answer runs no tool, so it takes nothing.

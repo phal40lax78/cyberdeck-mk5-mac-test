@@ -7,10 +7,10 @@
 
 use super::cli::{self, Item};
 use super::units::{cut_from, end16, len16};
-use super::words::{card_prompt, card_stamp, tool_arg, tool_label};
+use super::words::{card_prompt, card_stamp, spoken, tool_arg, tool_label};
 use crate::recent::unescape_json;
 use crate::tail::{
-    Rec, get_string, is_noise_in, member, net_trim, open_read, read_slash_command_in, squash, step,
+    Rec, get_string, is_noise_in, member, net_trim, open_read, slash_said, squash, step,
 };
 use chatq_core::json::{ieq, truthy};
 use chatq_core::time::{Flavour, Zone};
@@ -707,8 +707,8 @@ fn scan(
     {
         let cut = cut_from(t, k, t.len(), 4096);
         if let Some(m) = LAST_PROMPT.captures(&cut) {
-            let lp = net_trim(&squash(&unescape_json(&m[1], fl))).to_string();
-            if !lp.is_empty() && !is_noise_in(&lp, fl) {
+            let lp = spoken(&unescape_json(&m[1], fl));
+            if !lp.is_empty() && !is_noise_in(&squash(&lp), fl) {
                 out.last_prompt = Some(lp);
             }
         }
@@ -1171,7 +1171,7 @@ impl Scan<'_> {
         let p = if !cmd {
             card_prompt(t, s, end, typed, fl)
         } else if len16(line) <= 65536 {
-            read_slash_command_in(line, fl, self.zone)
+            slash_said(line, fl, self.zone).map(|s| spoken(&s))
         } else {
             None
         };

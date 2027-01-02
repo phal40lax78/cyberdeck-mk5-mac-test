@@ -1088,7 +1088,7 @@ fn a_whole_answer_goes_with_what_the_page_needs() {
     assert_eq!(
         keys,
         [
-            "v", "kind", "ref", "ts", "event", "title", "at", "cut", "parts"
+            "v", "kind", "ref", "ts", "event", "title", "id8", "at", "cut", "parts"
         ]
     );
     assert_eq!(sent["v"], 3);
@@ -1097,6 +1097,7 @@ fn a_whole_answer_goes_with_what_the_page_needs() {
     assert_eq!(sent["ts"], 1_792_065_600_000_i64);
     assert_eq!(sent["event"], "done");
     assert_eq!(sent["title"], "fix the build");
+    assert_eq!(sent["id8"], "s1");
     assert_eq!(sent["at"], "2026-10-15T11:59:30.0000000Z");
     assert_eq!(sent["cut"], 0);
     assert_eq!(sent["parts"][2], json!({"t": "text", "s": "All done."}));

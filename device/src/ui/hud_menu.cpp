@@ -1,7 +1,10 @@
-// The usage as the game's attribute screen has its six attributes, and the alerts as
-// its buffs, in a row that slides. Those pages are Character view's: of this file Panel
-// view has only what an alert says (describe()), its own pages in panel/pages.cpp.
+// The usage as a weapon's stats, a card for each provider in a column that slides, and
+// the alerts as the game's buffs, in a row that does. Those pages are Character view's: of
+// this file Panel view has only what an alert says (describe()), its own pages in
+// panel/pages.cpp.
 #include "alert.h"
+#include "loot_shape.h"
+#include "pace.h"
 
 namespace hud {
 
@@ -12,127 +15,117 @@ using pen::Al;
 
 uint32_t mixIn(uint32_t h, uint32_t v) { return (h ^ v) * 16777619u; }
 
-// ---- the usage: sizes and hues from the game's screen, lighter than there: on the
-// glass its own dark reds and greys were hard to see
+constexpr uint32_t kInkDim = 0x6CC9BE;
 
-constexpr uint32_t kHexFill = 0x4A1C29, kHexEdge = 0xD2506A, kCoreFill = 0x232240, kCoreEdge = 0x93B0BC, kTrace = 0x7E2F42,
-                   kInk = 0x8CF7E8, kInkDim = 0x6CC9BE;
-constexpr float kBig = 1.13f;  // the ring's size, as large as the glass takes
-constexpr int kHexes = 6;
-static_assert(kHexes >= cqlink::kProviders);
-// about the middle, the provider nearest its limit first; the glass bends them outwards
-constexpr pen::Pt kHexAt[kHexes] = {{-105, -86}, {0, -141}, {105, -86}, {-105, 86}, {105, 86}, {0, 141}};
+// ---- the usage: the PC's card (stats() in native/overlay/src/card/loot.rs), its sizes,
+// colours and words out of loot_shape.h, which the PC's own test writes
 
-// One of the six, notched outside and with a tab in its notch inside. `wideOut`: its
-// outer side is the wide one.
-void hex(lv_layer_t* l, float x, float y, bool top, bool wideOut) {
-  if (!pen::touches(l, pen::area(x - 78, y - 56, 156, 112))) return;
-  const float w = 67, h = 44, wide = 38, thin = 25, deep = 9, low = 7, o = top ? -1 : 1;  // o: which way is out
-  const float a = wideOut ? wide : thin, b = wideOut ? thin : wide;
-  auto at = [&](float dx, float dy) { return pen::Pt{x + dx * kBig, y + dy * o * kBig}; };  // dy grows outwards
-  const float n = min(a - 5, 29.0f), m = min(b - 3, 28.0f);                   // half of each notch
-  // filled in parts, as the notches show what is behind
-  const float an = a + (w - a) * deep / (h - 5), bn = b + (w - b) * low / (h - 5);
-  const pen::Pt body[8] = {at(-an, h - deep), at(an, h - deep), at(w, 5), at(w, -5),
-                           at(bn, low - h),   at(-bn, low - h), at(-w, -5), at(-w, 5)};
-  pen::poly(l, body, 8, kHexFill);
-  for (const float s : {-1.0f, 1.0f}) {
-    const pen::Pt out[4] = {at(s * n, h), at(s * a, h), at(s * an, h - deep - 1), at(s * (n - 5), h - deep - 1)};  // 1 over the body: no seam
-    const pen::Pt in[4] = {at(s * m, -h), at(s * b, -h), at(s * bn, low - h + 1), at(s * (m - 4), low - h + 1)};
-    pen::poly(l, out, 4, kHexFill);
-    pen::poly(l, in, 4, kHexFill);
-  }
-  const pen::Pt tab[6] = {at(-m + 4, -h - 3), at(m - 4, -h - 3),     at(m - 4, -h + 2),
-                          at(m - 7, -h + 4.5f), at(-m + 7, -h + 4.5f), at(-m + 4, -h + 2)};
-  pen::poly(l, tab, 6, kHexFill);
-  pen::loop(l, tab, 6, 1.2f, kHexEdge);
-  const pen::Pt e[16] = {at(-a, h), at(-n, h), at(-n + 5, h - deep), at(n - 5, h - deep), at(n, h),        at(a, h),
-                         at(w, 5),  at(w, -5), at(b, -h),            at(m, -h),           at(m - 4, low - h), at(-m + 4, low - h),
-                         at(-m, -h), at(-b, -h), at(-w, -5),         at(-w, 5)};
-  for (int i = 0; i < 16; i++) pen::line(l, e[i], e[(i + 1) % 16], 1.3f, kHexEdge);
+constexpr float kK = 1.3f;  // the glass's pixels to one of the PC's units
+constexpr float kCardWide = loot::kCardW * kK, kCardX = kC - kCardWide / 2, kCardEnd = kCardX + kCardWide;
+constexpr float kApart = 232;  // from one card's middle to the next one's: its top shows at the foot
+constexpr float kIn = kCardX + loot::kStatIn * kK, kOut = kCardEnd - loot::kStatIn * kK;  // its words lie between
+
+float g_card = 0;      // which card stands in the middle, on its way there too
+int g_cardTo = 0;      // the one it goes to
+float g_cardHold = 0;  // g_card when a finger took it
+
+// the PC's words for the next reset, while it is ahead; "" for none
+const char* resetSaid(const cqlink::Usage& u) {
+  const cqlink::UsageWindow* w = resetOf(u);
+  return w && w->reset > g.m.utcMs ? u.say : "";
 }
 
-// What stands in the middle of the six: a diamond in two halves, and the traces to them.
-// Its points are those of the game's picture, about (680, 550) there.
-void core(lv_layer_t* l) {
-  constexpr float k = 0.125f * kBig;
-  auto at = [&](float px, float py) { return pen::Pt{kC + (px - 680) * k, kC + (py - 550) * k}; };
-  for (const bool right : {false, true}) {
-    auto of = [&](float px, float py) { return at(right ? 1360 - px : px, py); };
-    for (const bool down : {false, true}) {
-      auto tr = [&](float px, float py) { return of(px, down ? 1100 - py : py); };
-      for (int i = 0; i < 5; i++) {
-        const float o = i * 15;
-        const pen::Pt a[4] = {tr(90 + o, 90), tr(240 + o * 0.4f, 260 - o), tr(355 - o * 0.4f, 260 - o), tr(435 - o, 180 - o)};
-        const pen::Pt b[4] = {tr(50 + o, 110), tr(230 - o, 290 - o * 0.4f), tr(230 - o, 385 - o * 0.4f), tr(160 - o, 470 - o)};
-        for (int j = 0; j < 3; j++) {
-          pen::line(l, a[j], a[j + 1], 1, kTrace);
-          pen::line(l, b[j], b[j + 1], 1, kTrace);
-        }
-      }
-    }
-    for (int i = 0; i < 4; i++) {
-      pen::line(l, of(672 - i * 22, -20), of(672 - i * 22, 205), 1, kTrace);
-      pen::line(l, of(672 - i * 22, 1060), of(672 - i * 22, 1120), 1, kTrace);
-    }
-    const pen::Pt outer[4] = {of(137, 530), of(488, 179), of(488, 921), of(137, 570)};
-    const pen::Pt inner[4] = {of(480, 270), of(655, 445), of(655, 640), of(480, 812)};
-    pen::poly(l, outer, 4, kCoreFill);
-    pen::poly(l, inner, 4, kCoreFill);
-    const pen::Pt e[12] = {of(585, 80),  of(615, 80),  of(480, 215),   of(480, 270),   of(655, 445), of(655, 640),
-                           of(480, 812), of(480, 885), of(615, 1020), of(585, 1020), of(137, 570), of(137, 530)};
-    for (int i = 0; i < 12; i++) pen::line(l, e[i], e[(i + 1) % 12], 1.4f, kCoreEdge);
-  }
-  const pen::Pt up[6] = {at(550, 225), at(808, 225), at(838, 285), at(700, 422), at(655, 422), at(520, 285)};
-  const pen::Pt low[6] = {at(550, 845), at(808, 845), at(838, 905), at(700, 1040), at(660, 1040), at(520, 905)};
-  const pen::Pt s1[4] = {at(107, 540), at(290, 725), at(232, 808), at(45, 618)};
-  const pen::Pt s2[4] = {at(290, 730), at(430, 870), at(398, 908), at(268, 780)};
-  const pen::Pt s3[5] = {at(430, 870), at(630, 1062), at(575, 1115), at(540, 1115), at(390, 960)};
-  pen::poly(l, up, 6, kCoreFill);
-  pen::poly(l, low, 6, kCoreFill);
-  pen::poly(l, s1, 4, kCoreFill);
-  pen::poly(l, s2, 4, kCoreFill);
-  pen::poly(l, s3, 5, kCoreFill);
+float highOf(const cqlink::Usage& u) {
+  const float last = loot::kStatY + (u.windowCount - 1) * loot::kStatPitch;
+  return (last + (*resetSaid(u) ? loot::kRuleY + loot::kResetY + loot::kStatFoot : loot::kBarFoot)) * kK;
 }
 
-// What the i-th hex says, in per cent left: the 5 hours' with the week's under it; with
-// no 5 hours the week's; of quotas (Copilot's) the one nearest its end, by its name.
-struct Says {
-  char name[24], big[8], under[24];
-  bool old;
-};
-void saysOf(int i, Says& s) {
-  const cqlink::Usage& u = snap().usage[usageOrder(i)];
-  const cqlink::UsageWindow *five = nullptr, *week = nullptr, *quota = nullptr;
-  for (int k = 0; k < u.windowCount; k++) {
-    const cqlink::UsageWindow& w = u.windows[k];
-    const size_t n = strlen(w.label);
-    if (!strcasecmp(w.label, "5h")) five = &w;
-    else if (!strcasecmp(w.label, "week")) week = &w;
-    else if (n > 5 && !strcasecmp(w.label + n - 5, " week")) continue;  // a model's own
-    else if (!quota || w.pct > quota->pct) quota = &w;
-  }
-  auto left = [](const cqlink::UsageWindow& w) { return 100 - constrain(static_cast<int>(w.pct), 0, 100); };
-  providerName(u, s.name, sizeof(s.name));
-  s.big[0] = s.under[0] = 0;
-  s.old = u.old;
-  const cqlink::UsageWindow* const main = five ? five : week ? week : quota;
-  if (!main) return;
-  snprintf(s.big, sizeof(s.big), "%d%%", left(*main));
-  if (five && week) snprintf(s.under, sizeof(s.under), "WEEK %d%%", left(*week));
-  else if (!five) strlcpy(s.under, main->label, sizeof(s.under));
-  for (char* p = s.under; *p; p++) *p = toupper(*p);
+// a model's week goes by the model's name, as on the PC
+void windowName(const cqlink::UsageWindow& w, char* out, size_t cap) {
+  strlcpy(out, w.label, cap);
+  const size_t n = strlen(out);
+  if (n > 5 && !strcasecmp(out + n - 5, " week")) out[n - 5] = 0;
+  for (char* p = out; *p; p++) *p = toupper(*p);
 }
 
-// the soonest reset of them all, "" when none is known
-void resetText(char* out, size_t cap) {
-  int64_t next = 0;
-  for (int i = 0; i < snap().usageCount; i++) {
-    const int64_t to = snap().usage[i].expReset;
-    if (to > g.m.utcMs && (!next || to < next)) next = to;
-  }
+void ageSaid(const cqlink::Usage& u, char* out, size_t cap) {
   out[0] = 0;
-  if (next && g.m.utcMs) spanText(next - g.m.utcMs, true, out, cap);
+  if (!u.asof || !g.m.utcMs) return;
+  char t[12];
+  kit::ageText(t, sizeof(t), u.asof, g.m.utcMs);
+  if (!strcmp(t, "now")) strlcpy(out, u.old ? "stale" : t, cap);
+  else if (*t) snprintf(out, cap, "%s ago", t);
+}
+
+uint32_t toneOf(const cqlink::Usage& u, const cqlink::UsageWindow& w) {
+  if (u.old) return loot::kFaintRgb;
+  switch (pace::tone(u, w, g.m.utcMs)) {
+    case pace::Level::Critical: return loot::kBadRgb;
+    case pace::Level::Warning: return loot::kAmberRgb;
+    default: return loot::kPlainRgb;
+  }
+}
+
+// "out ~10:06", for a window that will not last
+void outSaid(const cqlink::Usage& u, const cqlink::UsageWindow& w, char* out, size_t cap) {
+  out[0] = 0;
+  const int64_t at = pace::of(u, w, g.m.utcMs).out;
+  if (!at) return;
+  char t[24];
+  kit::whenText(t, sizeof(t), at, g.m.utcMs, g.m.tz);
+  snprintf(out, cap, "out ~%s", t);
+}
+
+// One window's row, its words on `base`.
+void stat(lv_layer_t* l, const cqlink::Usage& u, const cqlink::UsageWindow& w, float base) {
+  const uint32_t ink = toneOf(u, w);
+  char t[40];
+  snprintf(t, sizeof(t), "%ld%%", static_cast<long>(w.pct));
+  pen::text(l, t, &font_m, kOut, base, ink, Al::Right);
+  const float end = kOut - pen::width(&font_m, t) - 10;
+  outSaid(u, w, t, sizeof(t));
+  if (*t) pen::text(l, t, &font_s, end, base, loot::kBadRgb, Al::Right);
+  windowName(w, t, sizeof(t));
+  pen::text(l, t, &font_s, kIn, base, loot::kLabelRgb);
+  constexpr float gap = loot::kBarGap * kK, part = (kOut - kIn + gap) / loot::kBarParts - gap;
+  const float used = constrain(w.pct / 100.0f, 0.0f, 1.0f) * loot::kBarParts, y = roundf(base + loot::kBarY * kK);
+  for (int i = 0; i < static_cast<int>(loot::kBarParts); i++) {
+    const float x = kIn + i * (part + gap), on = constrain(used - i, 0.0f, 1.0f) * part;
+    pen::fill(l, x, y, part, loot::kBarH * kK, loot::kBarOffRgb);
+    if (on >= 0.5f) pen::fill(l, x, y, on, loot::kBarH * kK, ink);
+  }
+}
+
+// A provider's card about the height `mid`.
+void stats(lv_layer_t* l, const cqlink::Usage& u, float mid) {
+  const float high = roundf(highOf(u)), top = roundf(mid - high / 2), band = top + roundf(loot::kBandH * kK);
+  if (!pen::touches(l, pen::area(kCardX, top, kCardWide, high))) return;
+  auto down = [&](float y) { return top + y * kK; };
+  pen::Pt p[8];
+  const int n = pen::cut(p, kCardX, top, kCardWide, high, 0, loot::kCutTop * kK, loot::kCutFoot * kK, 0);
+  pen::poly(l, p, n, loot::kFrameRgb);
+  for (float x = kCardX + loot::kGridX * kK; x < kCardEnd; x += loot::kGridX * kK) {
+    const float cut = max(0.0f, x - (kCardEnd - loot::kCutTop * kK));  // the corner's cut is the band's too
+    pen::line(l, {x, top + cut}, {x, band}, 1, loot::kTrimRgb, 51);
+  }
+  for (int i = 1; i <= 2; i++) pen::fill(l, kCardX, down(loot::kGridY * i), kCardWide, 1, loot::kTrimRgb, 51);
+  pen::fill(l, kCardX, band, kCardWide, 1, loot::kTrimRgb);
+  pen::fill(l, kCardX + 2, band + 1, loot::kStrip * kK, top + high - band - 3, loot::kTrimRgb, 89);
+  pen::loop(l, p, n, 1.4f, loot::kTrimRgb);
+
+  char t[sizeof(u.say) + 8];
+  providerName(u, t, sizeof(t));
+  pen::text(l, t, &font_row, kC, down(loot::kTitleY), u.old ? loot::kFaintRgb : loot::kTrimRgb, Al::Mid);
+  pen::text(l, loot::kUsageWord, &font_s, kIn, down(loot::kUsageY), loot::kAmberRgb);
+  ageSaid(u, t, sizeof(t));
+  pen::text(l, t, &font_s, kOut, down(loot::kUsageY), loot::kFaintRgb, Al::Right);
+  float y = loot::kStatY;
+  for (int i = 0; i < u.windowCount; i++, y += loot::kStatPitch) stat(l, u, u.windows[i], down(y));
+  const char* said = resetSaid(u);
+  if (!*said) return;
+  y += loot::kRuleY - loot::kStatPitch;
+  pen::fill(l, kIn, down(y), kOut - kIn, 1, loot::kEdgeRgb);
+  pen::text(l, said, &font_m, kIn, down(y + loot::kResetY), resetOf(u)->limited ? loot::kBadRgb : loot::kTextRgb);
 }
 
 // ---- the alerts
@@ -323,40 +316,60 @@ int edgeOf(const pen::Pt box[6], float u0, float u1, pen::Pt out[8]) {
 
 // ---- the usage's page
 
-void drawHexes(lv_layer_t* l) {
-  core(l);
-  static Says s;
-  for (int i = 0; i < kHexes; i++) {
-    const float x = kC + kHexAt[i].x * kBig, y = kC + kHexAt[i].y * kBig;
-    hex(l, x, y, i < 3, i != 1 && i != 5);
-    if (i >= snap().usageCount) continue;
-    saysOf(i, s);
-    const float at = i < 3 ? y : y - 3;  // off the narrow side
-    pen::text(l, s.name, &font_m, x, at - 14, s.old ? kInkDim : kInk, Al::Mid);
-    pen::text(l, s.big, &font_big, x, at + 12, s.old ? kInkDim : kInk, Al::Mid);
-    pen::text(l, s.under, &font_s, x, at + 32, s.old ? kInkDim : kInk, Al::Mid);
-  }
-  char t[16];
-  resetText(t, sizeof(t));
-  if (!*t) return;
-  pen::text(l, t, &font_big, kC, kC + 30, kInk, Al::Mid);
-  pen::text(l, "RESET", &font_s, kC, kC + 48, kInk, Al::Mid);
+void drawStats(lv_layer_t* l) {
+  for (int i = 0; i < snap().usageCount; i++) stats(l, snap().usage[usageOrder(i)], kC + (i - g_card) * kApart);
 }
 
-void hexesTick() {
-  static uint32_t drawn = 0;
-  static Says s;
+void statsOpen() {
+  g_card = g_cardHold = 0;
+  g_cardTo = 0;
+}
+
+void statsHold() { g_cardHold = g_card; }
+
+// past an end it gives a little
+void statsPull(float dy) {
+  const float to = g_cardHold - dy / kApart, in = constrain(to, 0.0f, static_cast<float>(max(0, snap().usageCount - 1)));
+  g_card = in + constrain((to - in) * 0.3f, -0.1f, 0.1f);
+}
+
+// a short quick one goes one on, a long one as far as it went
+void statsLet(float dy) {
+  const int last = max(0, snap().usageCount - 1), near = constrain(static_cast<int>(lroundf(g_card)), 0, last);
+  if (fabsf(dy) < 8) g_cardTo = near;
+  else g_cardTo = constrain(dy < 0 ? max(g_cardTo + 1, near) : min(g_cardTo - 1, near), 0, last);
+}
+
+void statsEase(float eased, bool held) {
+  g_cardTo = constrain(g_cardTo, 0, max(0, snap().usageCount - 1));
+  if (held || g_card == g_cardTo) return;
+  g_card += (g_cardTo - g_card) * eased;
+  if (!g.anim || fabsf(g_cardTo - g_card) < 0.003f) g_card = g_cardTo;
+}
+
+void statsTick() {
+  static uint32_t drawn = 0, place = 0;
   uint32_t h = snap().usageCount + 1;
+  char t[40];
   for (int i = 0; i < snap().usageCount; i++) {
-    saysOf(i, s);
-    h = mixIn(mixIn(mixIn(mixIn(h, kit::idOf(s.name)), kit::idOf(s.big)), kit::idOf(s.under)), s.old);
+    const cqlink::Usage& u = snap().usage[usageOrder(i)];
+    ageSaid(u, t, sizeof(t));
+    h = mixIn(mixIn(mixIn(mixIn(h, kit::idOf(u.provider)), kit::idOf(t)), kit::idOf(resetSaid(u))), u.old);
+    for (int k = 0; k < u.windowCount; k++) {
+      const cqlink::UsageWindow& w = u.windows[k];
+      outSaid(u, w, t, sizeof(t));
+      h = mixIn(mixIn(mixIn(mixIn(h, kit::idOf(w.label)), w.pct), toneOf(u, w)), kit::idOf(t));
+    }
   }
-  char t[16];
-  resetText(t, sizeof(t));
-  h = mixIn(h, kit::idOf(t));
-  if (h == drawn) return;
-  drawn = h;
-  glass::dirty(glass::Over);
+  if (h != drawn) {
+    drawn = h;
+    glass::dirty(glass::Over);
+  }
+  if (const uint32_t now = lroundf(g_card * kApart); now != place) {
+    place = now;
+    glass::dirty(glass::Over);
+    glass::still();
+  }
 }
 
 // ---- the alerts' page
@@ -410,6 +423,7 @@ bool alertsGo(int i) {
 }
 
 void alertsTick() {
+  usbTick();
   kit::Alert all[kit::kAlertMost];
   const int n = rowNow(all);
   static Shown s;
@@ -442,6 +456,7 @@ void alertsTick() {
 }
 
 void drawAlerts(lv_layer_t* l) {
+  usbDraw(l);
   kit::Alert all[kit::kAlertMost];
   const int n = rowNow(all);
   if (!n) return pen::text(l, "NO ALERTS", &font_m, kC, kC + 6, kInkDim, Al::Mid);

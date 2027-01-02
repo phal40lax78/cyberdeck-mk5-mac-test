@@ -151,7 +151,9 @@ Where it cannot, the chat is still deleted and Cyberdeck says agy or the
 sidebar may still list it. It keeps the chat, with its reason, where agy has
 it open (`open in agy - close it there first`), where it cannot tell whether
 agy does, and where the folder is not exactly the one agy lays out
-(`brain\<id>` with a GUID name, beside a `conversations` folder). A chat with
+(`brain\<id>` with a GUID name, beside a `conversations` folder). On a Mac it
+can never tell, so there every Antigravity chat is kept, neither deleted nor
+archived. A chat with
 a prompt queued for it is kept as any chat is (`-DropJobs`). A
 chat's title is the one agy gave it, else its first prompt (a `--mode plan` chat's `/plan ` is left off);
 its folder is the first one `conversation_summaries.db` names, else the one
@@ -235,8 +237,8 @@ says so (`its first run makes the chat; agy --conversation <id> opens it
 once chatq has the id`). As for a Claude one: the editor without
 `-Prompt`, `-Mode` (`default`, `plan`, `acceptEdits`), `-Model`, `-At` /
 `-In`, `-First`, `-Attach`, `-Paste`. Not `-Worktree`, which is Claude's
-alone, and not one `-New` for two providers. The console's and the
-phone's **+ New chat** stay Claude's.
+alone, and not one `-New` for two providers. The Queue view's and the
+phone's **+ New chat** make one too, with **Antigravity** picked.
 
 **Usage and its limit.** The overlay asks `agy usage --json` for the
 week's figure: no model turn, no chat, about 5 seconds. It shows as
@@ -282,7 +284,8 @@ CLI's `/session delete` is its own way.
 **On the overlay** (Windows) a chat open in the CLI is a row of its own: working,
 waiting for you with what it asks, or idle. Its card shows the talk, a click
 shows its terminal, and the message box queues a prompt into it. A chat you
-closed goes to **Recent**, where it can be deleted or archived. A Copilot chat
+closed goes to **Recent** in the Queue view, and the card its pencil opens can
+delete or archive it. A Copilot chat
 VS Code runs in its agent host is kept in the same store and is a row too, with
 no terminal to show.
 
@@ -308,7 +311,8 @@ no terminal to show.
   to answer either way.
 
 **A new chat:** `chatq -New <folder> -Provider copilotcli -Prompt <text>`, as
-for Claude. The id is chosen when you queue, and `copilot --resume=<id>` opens
+for Claude, or **+ New chat** in the Queue view or on the phone with **Copilot**
+picked. The id is chosen when you queue, and `copilot --resume=<id>` opens
 the chat after its first run.
 
 **Not yet:** a usage gauge, auto-continue, a worktree, `-WhenSpare`, the

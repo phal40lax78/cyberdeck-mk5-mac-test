@@ -1,6 +1,7 @@
 // The `device` block of data/config.json as the link reads it
 // (docs/desk-device-spec.md 5.5): `on`, `id`, `key`, `carrier`, `skin`,
-// `chatter`, `rest`, `addr` and `logins`, and nothing else.
+// `background`, `chatter`, `rest`, `speaks`, `addr` and `logins`, and nothing
+// else.
 //
 // `answerKey` is never named here, so a fault in parsing the network's bytes
 // can never reach it (design decision D14: the link has no use for the key
@@ -36,6 +37,15 @@ pub enum Carrier {
     Ble,
 }
 
+/// Where the lines of a skin that speaks are heard (spec 9.5, "On the PC").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Speaks {
+    Device,
+    Pc,
+    /// on the PC while it plays on headphones
+    Auto,
+}
+
 pub struct DeviceCfg {
     pub on: bool,
     pub id: String,
@@ -45,10 +55,13 @@ pub struct DeviceCfg {
     pub carrier: Carrier,
     /// `follow` or a pack id
     pub skin: String,
+    /// `none` or a background pack's id (crate::sidepacks)
+    pub background: String,
     /// the lines' level; None is the overlay's own
     pub chatter: Option<Chatter>,
     /// minutes of rest, 0 to 120; 0 means never
     pub rest: u32,
+    pub speaks: Speaks,
     /// more addresses to try ([OtherAddr])
     pub addr: Vec<OtherAddr>,
     /// the user's sign-in name on a computer of `addr`, where SSH's own guess
@@ -174,6 +187,10 @@ pub fn from_value(
             _ => Carrier::Auto,
         },
         skin: text("skin").unwrap_or("follow").to_string(),
+        background: text("background")
+            .filter(|b| crate::sidepacks::valid(b))
+            .unwrap_or(crate::sidepacks::NONE)
+            .to_string(),
         chatter: text("chatter")
             .filter(|c| matches!(*c, "normal" | "low" | "off"))
             .map(Chatter::parse),
@@ -181,6 +198,11 @@ pub fn from_value(
             .and_then(Value::as_i64)
             .filter(|r| (0..=120).contains(r))
             .map_or(10, |r| r as u32),
+        speaks: match text("speaks") {
+            Some("pc") => Speaks::Pc,
+            Some("auto") => Speaks::Auto,
+            _ => Speaks::Device,
+        },
         addr: text("addr").and_then(OtherAddr::list).unwrap_or_default(),
         logins: logins(get("logins")),
     }
@@ -278,6 +300,16 @@ mod tests {
         for rest in [json!(121), json!(-1), json!("5"), json!(5.5), json!(null)] {
             let c = from_value(Some(&block(json!({ "rest": rest }))), &plain);
             assert_eq!(c.rest, 10, "{rest}");
+        }
+        for (speaks, want) in [
+            (json!("pc"), Speaks::Pc),
+            (json!("auto"), Speaks::Auto),
+            (json!("device"), Speaks::Device),
+            (json!("moon"), Speaks::Device),
+            (json!(null), Speaks::Device),
+        ] {
+            let c = from_value(Some(&block(json!({ "speaks": speaks }))), &plain);
+            assert_eq!(c.speaks, want, "{speaks}");
         }
         // an unknown carrier is auto
         let c = from_value(Some(&block(json!({"carrier": "usb"}))), &plain);

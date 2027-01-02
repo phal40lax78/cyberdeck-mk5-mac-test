@@ -12,8 +12,8 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::snap;
-use crate::events::Look;
-use crate::{card, model};
+use crate::events::{self, Look, Row};
+use crate::{banner, card, model};
 
 /// A tap whose chat is still listed after this long did nothing.
 const GONE_WITHIN_MS: i64 = 30_000;
@@ -33,6 +33,50 @@ pub fn tell(data: &Path, delete: bool, key: &str, title: &str, now: i64) {
     if let Err(e) = chatq_core::fsx::save_text(&path, &Value::Array(all).to_string()) {
         crate::selflog::line(&format!("device: {FILE} not written: {e}"));
     }
+}
+
+/// The PC's own news for the device's character, each with its `at`.
+const SYSTEM: &str = "device-system.json";
+/// As long as the WiFi can take to come back with the PC.
+const SYSTEM_MS: i64 = 5 * 60_000;
+
+/// The overlay's side of what the PC did (sysev.rs): told there once, so the
+/// link decides nothing and only says it in its own skin. Not the overlay's
+/// new version, nor a shutdown, which the link does not outlive.
+pub fn tell_system(data: &Path, evs: &[events::Ev], now: i64) {
+    let ours = |e: &&events::Ev| ["reboot", "wake", "needreboot"].contains(&e.id);
+    let mut ours = evs.iter().filter(ours).peekable();
+    if ours.peek().is_none() || !data.join("device.json").exists() {
+        return;
+    }
+    let path = data.join(SYSTEM);
+    let mut all = told(&path);
+    all.retain(|v| now - model::n(v, "at") < SYSTEM_MS);
+    all.extend(ours.map(|e| json!({ "at": now, "id": e.id, "span": e.slots.get("span") })));
+    if let Err(e) = chatq_core::fsx::save_text(&path, &Value::Array(all).to_string()) {
+        crate::selflog::line(&format!("device: {SYSTEM} not written: {e}"));
+    }
+}
+
+/// The link's side: what came since `heard`, and the newest's time.
+pub fn hear_system(data: &Path, heard: i64, now: i64) -> (Vec<events::Ev>, i64) {
+    let mut last = heard;
+    let mut out = Vec::new();
+    for v in told(&data.join(SYSTEM)) {
+        let at = model::n(&v, "at");
+        if at <= heard || now - at >= SYSTEM_MS {
+            continue;
+        }
+        last = last.max(at);
+        let id = match model::s(&v, "id").as_str() {
+            "reboot" => "reboot",
+            "wake" => "wake",
+            "needreboot" => "needreboot",
+            _ => continue,
+        };
+        out.push(events::system(id, v["span"].as_str().map(String::from)));
+    }
+    (out, last)
 }
 
 fn told(path: &Path) -> Vec<Value> {
@@ -55,14 +99,41 @@ fn named(title: String, project: String) -> String {
         .unwrap_or_default()
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct Ev {
     kind: &'static str,
     key: String,
     title: String,
+    /// of a deleted or archived chat, for the skin's line
+    provider: String,
+    project: String,
 }
 
 impl Ev {
+    /// How long its banner plays on the device, ms: 0 for a finished chat,
+    /// which has none.
+    pub fn banner_ms(&self) -> i64 {
+        let frames = match self.kind {
+            "new" => banner::BEGUN_END,
+            "done" => banner::DONE_END,
+            "failed" => banner::FAILED_END,
+            _ => 0,
+        };
+        frames * 1000 / 30
+    }
+
+    /// The skin's line for it. A new or a finished chat has its own from the
+    /// lines' watch (events::Watch).
+    pub fn line(&self) -> Option<events::Ev> {
+        let row = json!({ "key": self.key, "title": self.title,
+                          "provider": self.provider, "project": self.project });
+        match self.kind {
+            "done" => Some(events::deleted(&row)),
+            "failed" => Some(events::archived(&row)),
+            _ => None,
+        }
+    }
+
     pub fn body(&self, id: i64) -> String {
         let title = snap::cut(&self.title, snap::ROW_TITLE);
         json!({ "t": "ev", "id": id, "kind": self.kind, "k": self.key, "title": title }).to_string()
@@ -78,8 +149,8 @@ pub struct Events {
     wait: Option<(String, i64)>,
     /// chats deleted or archived, each since its tap
     taps: Vec<(Ev, i64)>,
-    /// the last look's chats, each with its status
-    was: BTreeMap<String, String>,
+    /// the last look's chats
+    was: BTreeMap<String, Row>,
     /// the overlay's last one taken; None before the first look
     heard: Option<i64>,
 }
@@ -92,6 +163,7 @@ impl Events {
             kind: if delete { "done" } else { "failed" },
             key: key.to_string(),
             title: title.to_string(),
+            ..Ev::default()
         };
         self.taps.push((ev, now));
     }
@@ -119,24 +191,27 @@ impl Events {
         let mut out = Vec::new();
         // the age first: files that were stale meanwhile made no step
         self.taps.retain(|(_, at)| now - at < GONE_WITHIN_MS);
-        for (ev, at) in std::mem::take(&mut self.taps) {
+        for (mut ev, at) in std::mem::take(&mut self.taps) {
             if keys.contains(&ev.key) {
                 self.taps.push((ev, at));
-            } else if self.was.contains_key(&ev.key) {
+            } else if let Some(r) = self.was.get(&ev.key) {
+                ev.provider = r.provider.clone();
+                ev.project = r.project.clone();
                 out.push(ev);
             } // else a chat of the Recent or the console's list, never a row here
         }
         let look = Look::of(file);
         for r in &look.rows {
-            if look.finished(self.was.get(&r.key).map(String::as_str), r) {
+            if look.finished(self.was.get(&r.key).map(|r| r.status.as_str()), r) {
                 out.push(Ev {
                     kind: "finished",
                     key: r.key.clone(),
                     title: named(r.title.clone(), r.project.clone()),
+                    ..Ev::default()
                 });
             }
         }
-        self.was = look.rows.into_iter().map(|r| (r.key, r.status)).collect();
+        self.was = look.rows.into_iter().map(|r| (r.key.clone(), r)).collect();
         if let Some(known) = &self.known
             && let Some(key) = card::arrived(known, file)
         {
@@ -152,6 +227,7 @@ impl Events {
                         kind: "new",
                         title: title_of(row),
                         key,
+                        ..Ev::default()
                     });
                 } else {
                     self.wait = Some((key, at));
@@ -174,6 +250,32 @@ mod tests {
 
     fn said(got: Vec<Ev>) -> Vec<(&'static str, String)> {
         got.into_iter().map(|e| (e.kind, e.key)).collect()
+    }
+
+    /// The PC's news crosses once, its restart with how long it took; a
+    /// PC with no device writes nothing, and what is old is not told.
+    #[test]
+    fn the_pcs_news_is_heard_once_and_not_late() {
+        let data = testkit::data_dir("ev-system");
+        let now = 1_800_000_000_000;
+        let news = [
+            events::system("reboot", Some("2 hours".into())),
+            events::system("updated", None),
+        ];
+        tell_system(&data, &news, now);
+        assert!(!data.join(SYSTEM).exists());
+        std::fs::write(data.join("device.json"), "{}").unwrap();
+        tell_system(&data, &news, now);
+        tell_system(&data, &[events::system("needreboot", None)], now + 1000);
+        let (got, last) = hear_system(&data, 0, now + 2000);
+        assert_eq!(last, now + 1000);
+        assert_eq!(
+            got,
+            [news[0].clone(), events::system("needreboot", None)],
+            "the overlay's own version is not the device's news"
+        );
+        assert!(hear_system(&data, last, now + 2000).0.is_empty());
+        assert!(hear_system(&data, 0, now + 1000 + SYSTEM_MS).0.is_empty());
     }
 
     #[test]
@@ -248,6 +350,7 @@ mod tests {
         assert!(e.step(&at("busy", false), 1000).is_empty());
         let got = e.step(&at("idle", false), 2000);
         assert_eq!(got[0].title, "T s:1");
+        assert!(got[0].line().is_none() && got[0].banner_ms() == 0);
         assert_eq!(said(got), [("finished", "s:1".to_string())]);
         assert!(e.step(&at("idle", false), 3000).is_empty(), "once");
         // stopped by hand, or not over: no finish
@@ -276,6 +379,13 @@ mod tests {
             serde_json::from_str::<Value>(&got[0].body(7)).unwrap(),
             json!({"t": "ev", "id": 7, "kind": "done", "k": "s:1", "title": "One"})
         );
+        // the skin's line for each, and how long its banner hides one
+        let line = got[0].line().unwrap();
+        let c = line.chat.as_ref().unwrap();
+        assert_eq!((line.id, c.title.as_str()), ("del", "One"));
+        assert_eq!(c.provider, model::s(&all["rows"][0], "provider"));
+        assert_eq!(got[1].line().unwrap().id, "questfail");
+        assert!(got.iter().all(|e| (1000..10_000).contains(&e.banner_ms())));
         assert_eq!(said(got)[1], ("failed", "s:2".to_string()));
         // refused by the host, and gone much later for its own reasons
         e.tapped(true, "s:3", "Three", 4000);

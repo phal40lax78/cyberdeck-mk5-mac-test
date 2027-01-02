@@ -730,7 +730,7 @@
         "done": true,
         "say": [],
         "request": null,
-        "config": {"overlay": {"hudSize": 50}},
+        "config": {"overlay": {"hudSize": 25}},
         "auto": null,
         "reload": {},
         "jobs": {},
@@ -805,7 +805,7 @@
         "done": true,
         "say": [],
         "request": null,
-        "config": {"overlay": {"characterSize": 50}},
+        "config": {"overlay": {"characterSize": 49}},
         "auto": null,
         "reload": {},
         "jobs": {},
@@ -856,6 +856,21 @@
         "jobs": {},
         "jobsLog": [],
         "log": [{"text": "settings: soundVolume from the panel", "always": true}]
+      }
+    },
+    {
+      "name": "config soundPack 'neon-2'",
+      "input": {"kind": "config", "op": "config", "verb": "config soundPack neon-2"},
+      "expect": {
+        "done": true,
+        "say": [],
+        "request": null,
+        "config": {"overlay": {"soundPack": "neon-2"}},
+        "auto": null,
+        "reload": {},
+        "jobs": {},
+        "jobsLog": [],
+        "log": [{"text": "settings: soundPack from the panel", "always": true}]
       }
     },
     {

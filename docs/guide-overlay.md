@@ -34,8 +34,7 @@ Windows no wider than a chat's tile, about 150 units:
   that would run out first: it and part of its health bar turn yellow (a
   percent already red for the use alone stays red). Rest the
   pointer on it and its card comes up, a row per window: its name (a
-  model's week by the model's), a bar of the share used (memory cells in
-  Character view), the percent, `out ~14:20` when it would run out before
+  model's week by the model's), a bar of the share used, the percent, `out ~14:20` when it would run out before
   its reset, and on one row the reset mark, a turning arrow, with the time
   (the latest of a window at its limit, else the 5h one; Panel view's
   tooltip says `resets 14:20`). When the figure is from, stale or not, is
@@ -171,8 +170,8 @@ Windows no wider than a chat's tile, about 150 units:
   console and `cyberdeck -Print` on its row. Every tile is as wide, whatever its mark or
   clock.
 - **Warnings in a strip above the panel, their words on a card.** On
-  Windows the panel itself is a line of words only for `+N more`,
-  `Recent` and `no chats open`: every notice is a line of its own in a
+  Windows the panel itself is a line of words only for `+N more`
+  and `no chats open`: every notice is a line of its own in a
   strip over the panel's top edge - a glyph in its colour, a warning
   triangle for a warning, a ring with a cross for an error, a ring with
   `i` for what is only said, then the first line of its
@@ -272,7 +271,7 @@ Windows no wider than a chat's tile, about 150 units:
   each as a line that begins `[task]`. What you can do with one:
   - **Open** (its chip or menu) brings its VS Code window to the front, with
     the task's terminal. One that ended is read by it.
-  - **Mark read** in its menu (**READ** under its card in Character view)
+  - **Mark read** in its menu (**Read** beside its card in Character view)
     takes one that ended off the overlay.
   - **Delete** (the bin, the swipe or the card's key) on a running task
     presses Ctrl+C in its terminal, and ends it if it still runs 10 seconds
@@ -291,12 +290,18 @@ Windows no wider than a chat's tile, about 150 units:
 
   In Panel view a wheel turns in the tile until VS Code has done it. With
   no answer in 5 seconds the foot says so.
-- **Recent,** under all of those, faint: the newest Claude, Codex,
-  Antigravity and Copilot CLI chats not open,
-  one line each - a dot and how long ago, the project and title on its
-  card - five by default, and
-  more as [the panel is stretched](#the-overlay) past its open chats. A Claude
-  chat opens as a tab from its chip, as an open row does, and another AI's
+- **Recent,** the newest Claude, Codex, Antigravity and Copilot CLI chats not
+  open. A Codex chat in VS Code counts as closed once it has been idle and read
+  for an hour: Codex's extension keeps every chat its side bar has shown until
+  the window reloads, and does not say which one is on the screen. It is back
+  among the open ones with its next turn. On Windows the panel does not list
+  the closed ones: they are in
+  [the Queue view](guide-console.md), up to 20, where a click opens one and its
+  pencil brings its card, with [a bin and an archive](#delete-a-closed-chat).
+  On a Mac, which has no Queue view, they are faint lines under all of those -
+  a dot and how long ago, the project and title on its card - five by default,
+  and more as [the panel is stretched](#the-overlay) past its open chats. A
+  Claude chat opens as a tab, as an open row does, and another AI's
   [in a console window](#open-another-ais-chat). Copilot's chats in VS
   Code and Gemini CLI's are not listed: nothing says which are open. A side transcript, an
   empty one, the empty session Claude Code's `/clear` starts (the chat from
@@ -482,21 +487,20 @@ size nothing. The pointer turns to the up-and-down arrows, and a line in
 the accent colour marks the side it sizes. Outward, the edge first brings in the
 open chats not drawn yet - past the row count, or cut by the screen's
 foot - a row for each row's height of travel; once every open chat shows,
-it adds Recent chats, newest first, a line for each line's height, up to
-20, whatever Recent was set to, Off included. Past what there is, the
-panel grows no further: it is never taller than what it has to show. Back
-in takes Recent lines off first, then rows, down to one row; Recent can
-go to none. The side across from the one you drag stays where it is: the
+it grows no further: the panel is never taller than what it has to show. Back
+in takes rows off, down to one. On a Mac, past the open chats it adds Recent
+chats, newest first, a line for each line's height, up to 20, whatever Recent
+was set to, Off included, and back in takes those off first, down to none. The
+side across from the one you drag stays where it is: the
 top edge grows the panel upward over its bottom, and by the screen's foot
-brings back the rows, then the Recent lines, the foot had cut. Dragged
-outward, it never ends with fewer rows, or Recent lines, than were set,
-even with fewer chats open; with no chat open, dragging in takes Recent
-lines away and leaves the row count as it was. Collapsed, there are no
+brings back the rows the foot had cut. Dragged
+outward, it never ends with fewer rows than were set,
+even with fewer chats open; with no chat open, dragging in leaves the row
+count as it was. Collapsed, there are no
 edges. As you let go, the row count
-(`maxRows`) and the Recent count (`recent`) are kept in `config.json`,
-each only if it changed, and the panel's place in `overlay-state.json`.
-`recent` is one setting: `cyberdeck -Print`
-and the phone board show that many too. The edges reach 4 units out from
+(`maxRows`), and on a Mac the Recent count (`recent`), are kept in
+`config.json`, each only if it changed, and the panel's place in
+`overlay-state.json`. The edges reach 4 units out from
 the panel and 3 in; while they are up, a click there lands on them, not on
 the window underneath.
 
@@ -513,7 +517,8 @@ window's caption:
   rest on the marks says it all in words, and a click on them opens the next
   chat that needs you (**The next chat that needs you**, below) - a drag from
   them still moves the panel. Elsewhere it is one line of words.
-  Character view folds only its quest list (**Character view**, below);
+  In Character view it puts the whole HUD away and leaves the character
+  with this strip beside it (**Character view**, below);
 - **refresh** (a circular arrow): asks Claude, Codex and Copilot for usage
   now. It turns while it asks, and Claude's gauge's card - the gauge drawn
   while a Claude chat is open - reads `asking...`, then `checked 22:22:01`
@@ -555,7 +560,7 @@ tray and back, out of a full screen's way and back - and the edges go when
 the pointer leaves.
 
 **Open a chat from its row.** The tile is the **open**,
-and on a Recent line its dot and age, but the panel lets clicks through,
+and on a Mac's Recent line its dot and age, but the panel lets clicks through,
 so they take none themselves. Move onto the row and rest the pointer
 there for a moment - 400 ms, or what `cyberdeck -ChipDelay` set - and the
 chip comes up over it, in a window of its own like the buttons, taking
@@ -570,16 +575,15 @@ comes up on the very tile the pointer rested on, so the first click
 opens, however soon. Answers are not on the chip: a cut-off chat's, the
 limit's ask's, a reload's and a held task queue's are replies in the
 card, below, and need no wait - one lights under the pointer before it
-can be clicked. From the click on, till the open ends, the row's mark (a
-Recent line's dot) is a turning wheel in Panel view, hovered or not, and a
+can be clicked. From the click on, till the open ends, the row's mark is a turning wheel in Panel view, hovered or not, and a
 line in the strip above the panel says on its card - and
 the chat's own card says too -
 `opening '<title>'`, then `now tracking '<title>'` for 5 s (its window
 left behind others too: that is no warning), or
 why not, in amber, for 20 s - held, a terminal's, no `code`, no answer in 60 s. Under every
 row, no row moves as it comes and goes - a second click lands where the
-first did; at the screen's foot its coming takes a Recent line, or the
-last row, as any row past the room would. The tray says
+first did; at the screen's foot its coming takes the last row, as any row
+past the room would. The tray says
 the same for all but a plain open. The open runs inside the overlay, so
 the chat's window is usually in front within a second, and the wheel
 stops once it is (the console's Open runs the same way). Clicked, it:
@@ -639,7 +643,7 @@ opens in its own AI, by where it is as you click:
   pick the chat in the sidebar. Neither has a link to one chat;
 - **in a VS Code window with more folders than the chat's**: nothing opens, for
   the link could reach another window. The overlay says to go there yourself;
-- **closed**, under Recent (Windows): it goes on in a console window, in its
+- **closed**, under Recent in the Queue view (Windows): it goes on in a console window, in its
   folder, by `codex resume`, `agy --conversation` or `copilot --resume`;
 - **a queued prompt running in it**: its live view, as for Claude.
 
@@ -696,10 +700,7 @@ bubble with its tail at the row's middle. It says:
   Claude Code compacts, so the bar may stand full for a while; after a
   compaction there is no figure until the next answer. An Antigravity chat has
   the branch alone. The branch and the context share a line only where both
-  fit. Character view draws the marks solid, keeps the context on a line of
-  its own under the branch, and draws the bar as memory cells, the RAM pips
-  of its gauge card, twenty of them; the mark of three lines stands only
-  where no window size is known. In Panel view, resting the pointer on
+  fit. In Panel view, resting the pointer on
   either says it in words
   (`branch main`, `38% left before compact (155k of 250k)`), and a click
   there opens the chat as one anywhere on the card does.
@@ -709,13 +710,20 @@ bubble with its tail at the row's middle. It says:
   a call runs: `Bypass`, and full access with Codex's approvals at `never`. A
   running queued job says the mode of its run. A mode you change shows once the
   chat writes it down, at its next turn at the latest. Antigravity and Copilot
-  CLI write none down for a chat you run yourself, so their cards say none;
+  CLI write none down for a chat you run yourself, so their cards say none.
+  Character view has these as the game's item screens do. First the model that
+  answers and the mode, as a weapon's tier: `OPUS 5.6 / ACCEPT EDITS`. The
+  branch is red behind a hex sign. The context is the ammo counter: what is
+  used large, where it ends small in red, `CONTEXT: MAIN` over them, or
+  `CONTEXT: NEARLY FULL` from 10% left; the bar under them is forty memory
+  cells, with the two arrows at its end;
 - how far its todo list has got, while items are left: a cell a task, the
   done ones lit, then the task's name (Panel view's tooltip says
   `TASKS 1 of 3`). Past twelve tasks it is **TASKS** and words,
   `1 of 13 · Writing the card`;
-- **RUNNING**, on a Claude chat with agents, workflows or commands out:
-  `2 agents · 1 command`. Click it for a row each, the agents first: the name,
+- **RUNNING**, on a Claude chat with agents, workflows or commands out, also
+  once the chat itself has stopped: `2 agents · 1 command`. Click it for a row
+  each, the agents first: the name,
   the model and the tokens in its context (`Sonnet 5.6 · 88k`), and how long it
   has run, the chat's own model and tokens over them. Five rows at
   most, then `+N more`. Character view draws it as the **DAEMONS** of the
@@ -738,11 +746,15 @@ bubble with its tail at the row's middle. It says:
   folded: `▸ 6 calls · Bash ×4 · Edit ×2 · Read`; click it to open the run
   out (`▾ 6 calls`, then a bubble each) and again to fold it. The click
   does not open the chat, and the runs fold again with the card;
+- a message that comes while its card is open slides up into place, past it
+  by a little and back, as in the game's phone. What was there stands still, and so does
+  a card just opened, or one you scrolled back;
 - at the foot, the newest of it, what the chat does now. At work, a
-  queued prompt's run too, it is one more small bubble after a mark, the
-  tool call going and how long it has run: `▶ Bash  Run the tests · 0:42`,
-  a file by its path from the chat's folder; or between calls
-  `▶ Working · 2:10`, how long the chat has been at it. Else it is under a
+  queued prompt's run too, it is a message bubble that says `Claude is typing`
+  (`Codex`, `Copilot` or `Antigravity` for theirs) with three dots that bounce,
+  then the tool call going, what it works on and how long it has run,
+  `Bash  Run the tests · 0:42`, a file by its path from the chat's folder.
+  Between calls it has only how long the chat has been at it. Else it is under a
   word in its state's colour: **WAITS**
   and what it waits on - `Allow Bash` and the command, `Asks` and the
   question (not where the card shows the question itself, as below),
@@ -752,8 +764,8 @@ bubble with its tail at the row's middle. It says:
   in place of a word, then when it is back (`resets 13:00`) or, with no
   reset, why it was cut, and what auto-continue does with it, whole,
   wrapped where it is long (Panel view's tooltip over the mark says
-  `CUT OFF`). A chat at work that has [gone quiet](#a-chat-gone-quiet) says
-  `QUIET 14m` there in amber, then its call and when that began;
+  `CUT OFF`). A chat at work that gives [no response](#a-chat-with-no-response)
+  says `NO RESPONSE 14m` there in amber, then its call and when that began;
 - under all of it, pinned at the card's foot and never scrolling with
   the talk, a cut-off chat's answers as messages of yours: sent
   bubbles at the right, one over the next, each as wide as its words.
@@ -766,8 +778,8 @@ bubble with its tail at the row's middle. It says:
   continue** under it. The one under the pointer has a stronger fill. The
   queued one is dressed as Claude's bubbles, as it is not sent yet, and
   never lights or takes a click. A click does what the bubble says, and
-  the card stays: the bubble clicked shows as sent with an hourglass beside
-  it (Panel view's tooltip says `sending…`), and none other takes a click, until the chat's state moves on and
+  the card stays as tall as it was: the others go, and the bubble clicked slides in as sent with an hourglass beside
+  it (Panel view's tooltip says `sending…`), until the chat's state moves on and
   the replies are drawn again. A chat with nothing to answer adds
   nothing: the card is that much shorter;
 - last, on an open chat's card, [the message
@@ -778,21 +790,24 @@ bubble with its tail at the row's middle. It says:
   pasted picture; a picture alone shows no prompt, never an older one. A
   queued prompt's card shows what it will send.
 
-#### A chat gone quiet
+#### A chat with no response
 
 A chat at work can stop moving with nothing to say so: a dropped connection, a
 call that never ends. Its tile stays green. So a chat at work in which nothing
-has happened for longer than its running call should take is marked as quiet:
+has happened for longer than its running call should take is marked:
 
 - **Panel view:** a hollow amber ring at the tile's top right, where the unread
   dot goes. The tile keeps its colour, its clock and its place.
-- **Character view:** a `?` in the row's yellow quest badge.
-- **Its card, in both:** `QUIET 14m` at the foot, the call it is in and when that
-  began (`started 14:32`).
-- **The phone's board** has `quiet 14m` on the row (Claude chats), and **the desk
-  device** the `?` in the row's sign.
+- **Character view:** an hourglass in brackets after the chat's name in the quest
+  list, where the game puts `[Optional]`, and the row's glow goes off. A long
+  name is cut for it, and the row is two lines at most.
+- **Its card, in both:** `NO RESPONSE 14m` at the foot, the call it is in and when
+  that began (`started 14:32`).
+- **The phone's board** has `no response 14m` on the row (Claude chats), and **the
+  desk device** the hourglass after the name in its list, the row's box dim, and
+  the card's words on its card.
 
-| What the chat is in | Quiet after |
+| What the chat is in | Marked after |
 |---|---|
 | no call | 5 minutes |
 | reading, searching or editing files | 2 minutes |
@@ -802,7 +817,7 @@ has happened for longer than its running call should take is marked as quiet:
 | a question, a prompt to allow, a wait of its own (`sleep`, a background task it watches) | never |
 
 Of several calls at once the longest counts, and the time this PC slept does
-not. It says quiet, not stuck: a slow call looks the same from outside. Nothing
+not. It does not say stuck: a slow call looks the same from outside. Nothing
 is sent, stopped or reordered for it, and it makes no sound and no push. Look
 at the chat, and stop it with Esc there if nothing comes. Windows only.
 
@@ -831,12 +846,19 @@ list opens above it:
   ([auto-continue](guide-queue.md#auto-continue)). **Never** also takes out a
   continue already queued.
 - **Files:** **Add files...** opens a file dialog. Ctrl+V in the box takes
-  copied files or a picture too. They are copied as you send; yours stay
-  where they are.
+  copied files or a picture too, and so does a drop: carry files over a chat
+  on the panel until its card comes up, and let go anywhere on the card. A
+  scanner's frame over the card says what a drop does. They are copied as you
+  send; yours stay where they are.
 
 With the choices folded, a pick that is not the default stands over the box
 as a chip, and so does each file; click a file's to take it off. After a send
-the picks are the defaults again.
+the picks are the defaults again. In Character view the files are rows under
+**FILES**, as what a container holds: the newest three, and the heading counts
+them when there are more.
+
+While you write, Character view has the box's two keys under it: Close (Esc)
+and Send (Enter).
 
 **What is queued** for the chat is one quiet line over the box. Where it
 says only when the first one goes, it is marks and figures, the queue's
@@ -845,7 +867,12 @@ says it in words (`1 queued · sends 13:01`, `3 queued · next sends 13:01`). An
 other stays words: `3 queued · next after #12`, a time with why it waits.
 A click on it opens
 [the queue's column](guide-console.md#the-console) at that chat's first
-waiting message, where it can be edited, sent now or removed.
+waiting message, where it can be edited, sent now or removed. Character view
+has a row for each of the first three under **QUEUED**, the message's first
+words and when it goes, and the heading counts them when there are more; a
+click on any opens the same. While the message's choices are open they take
+that room: the newest file keeps its row, and the queue's rows come back when
+you fold them.
 
 The line after a send is marks too, over the box: an hourglass while it
 goes, then the queued mark and the job's number, and a page mark with the count where
@@ -878,7 +905,8 @@ stand in one bubble of yours under it.
   the tick, and a click on the ticked one clears it. Where it takes several,
   each click ticks or clears. Several questions stand one under the other.
 - **Send.** Once every question has a tick, press the bubble and hold for
-  0.8 s. `Hold to send` stands over it and a gauge fills. Let go early, or
+  0.8 s. `Hold to send` stands at its foot, and the ring beside the words
+  fills. Let go early, or
   move off the bubble, and nothing is sent. A card that has just come up or
   moved takes no press for 600 ms.
 - **Type another answer.** The box says `Or type another answer`. Enter or
@@ -906,8 +934,8 @@ said. Copilot Chat, Codex and Antigravity questions are not in the card. A
 permission is not answered here.
 
 **Delete a chat from its row.** In the Rust host's Panel view, swipe it
-away: press a tile or a Recent line anywhere and drag it sideways, either
-way. The row slides
+away: press a tile (on a Mac a Recent line too) anywhere and drag it
+sideways, either way. The row slides
 within its place with the pointer, and the space it uncovers shows two
 blocks side by side from the first move: a grey one with three dots beside
 the row, uncovered first, and a red one outermost with a black bin, as Gmail
@@ -924,9 +952,20 @@ queued prompt running swipes open too, but its bin is faint (locked),
 dragged or open: a click on it deletes nothing and says IN USE at the
 panel's foot for 5 seconds. So does an open Codex, Antigravity or Copilot CLI
 chat, idle or not, and it says what has it open: close it there, and it is under
-**Recent**, where the bin takes it. Moving mostly up or
+**Recent**, where it can be deleted. Moving mostly up or
 down still drags the panel, and a press that does not move still opens
 the chat. The tile has no bin, so the panel is narrower by it.
+
+<a id="delete-a-closed-chat"></a>
+**Delete or archive a closed chat** (Windows). Open the Queue view, find the
+chat under **Recent** or by a search, and click its pencil: its card comes up
+beside the panel with a bin and an archive at the right of the first line. The
+archive works at once. The bin asks `sure?` first, and a second click within a
+few seconds deletes the chat, as `chatrm` does, into the
+[Recycle Bin](guide-find-delete.md#deleting-a-chat); left alone, it stops
+asking. Character view's card has its **Archive** and **Delete** keys instead,
+held to be done. Only the 20 newest closed chats have them: for an older one,
+which a search still finds, use [`chatrm`](guide-find-delete.md).
 
 **The next chat that needs you.** On Windows' native panel, the title of a
 project with a chat that needs you takes a click. It looks as any other
@@ -950,7 +989,7 @@ does after a minute's pause. The titles and the key walk one round together.
 VS Code tasks, snoozed chats and those that only run or queue are left out.
 Where none of them can be opened from here, the panel's foot says why, or a
 balloon while the panel is hidden. Character view's titles take the same
-click, and it has no tooltips. While its quest list is folded, each title with
+click, and it has no tooltips. There a folded project's title with
 a chat that needs you says so: after the name, the mark and count of the most
 urgent kind there - a speech box for waiting, a struck ring for cut off, a dot
 for finished and not read - in the colour of that view's rows of the kind
@@ -965,17 +1004,35 @@ out. Chats with no folder group under their project's name, or `OTHER`
 with none; such a group cannot start a chat (its **+** is locked, and
 Character view shows it no `(new chat)` row). Rest the pointer on a divider
 and a **+** shows at its right end, with a tooltip; a folder with no chats
-has it always. Click it and an empty Claude Code tab opens in that
-folder's VS Code window, where you type the prompt. Or press a divider and
+has it always. Click it and an empty chat opens in that folder's VS Code
+window, or in a terminal, where you type the prompt. Or press a divider and
 drag it up or down: a slot opens under it with a **+**, as a swipe opens a row's
 menu. Let go past one row's height and it stays open, short of that it
 springs back. Its **+** does the same. Esc or a press
 elsewhere closes the slot. In Character view, rest the pointer on a
 project's title, or on a thin zone just under its last chat, and a faint
-`(new chat)` row shows there; its card has one key, **NEW CHAT**, and a
-click on the card opens the tab. (A click on the title itself opens that
+`(new chat)` row, a plus in its box, shows there; a click on it, or its card's
+key, does the same. (A click on the title itself opens that
 project's next chat that needs you, above.) While it opens, the row's box turns
-into the open wheel. The row shows only where it fits. `code -n <folder>` brings the window forward, or
+into the open wheel. The row shows only where it fits.
+
+*Whose chat it is.* A click opens a chat of the AI you opened last: its button
+is the lit one on the card, and Character view's key names it (`New Codex
+chat`). Rest on the **+** or the row for that
+card. It has a button for each AI installed here: **Claude**, **Codex**,
+**Antigravity** and **Copilot**. A click on one opens it, and the **+** is that
+AI's from then on. The card's foot says where the AI under the pointer opens,
+**VS Code** or **Terminal**. Click the other to change it: it is kept for each
+AI, and one that is not installed in a place has that place dimmed.
+
+| | In VS Code | In a terminal |
+|---|---|---|
+| Claude | an empty Claude Code tab | `claude` |
+| Codex | a Codex tab; the first in a window just started takes 10 s or more | `codex` |
+| Antigravity | its side bar, as its extension has no tab for a chat | `agy` |
+| Copilot | a Copilot CLI session, once you are signed in to Copilot in VS Code | `copilot` |
+
+*In VS Code,* `code -n <folder>` brings the window forward, or
 opens one. **Only a window on exactly that folder takes it:** a window on
 a parent folder, or with several folders, does not, so a second window
 opens on the folder itself, as when opening a chat. If no window takes
@@ -983,11 +1040,14 @@ it in 30 seconds, the balloon says so (`24` in `overlay.log`, `no-taker`
 in `watcher.log`; a window started later then opens nothing). With
 VS Code's `code` command missing or failing it says so after about 3
 seconds (`40`, `41`), and a folder gone from disk gives `50`. `27` is a
-window that took it but reported no tab within 12 seconds (its Show log
-says why). Esc is read whichever window has focus. One open runs at a
+window that took it but reported no tab within 12 seconds, 28 for an AI other
+than Claude (its Show log says why); an AI that is not signed in, or whose
+extension is missing there, is said in that window. A terminal that does not
+start gives `31`. Esc is read whichever window has focus. One open runs at a
 time. A chat started this way is an
-ordinary Claude Code chat, listed and opened in tabs like any other. The
-console's and the phone's **+ New chat** still queue a `claude -p` job.
+ordinary chat of its AI, listed and opened like any other. The
+Queue view's and the phone's **+ New chat** queue a prompt instead
+([A new chat](guide-queue.md#a-new-chat)).
 
 The console keeps **delete**, the bin, at the row's right end - `chatrm`
 without the typing. The first
@@ -1025,7 +1085,8 @@ grey; Esc, a press outside or the dots again shut the menu and spring the
 row back.
 
 **Snooze.** A snoozed chat is off the panel's rows, the counts, the tray,
-the HUD and the phone's board, and Recent fills its place, until it wakes:
+the HUD and the phone's board, and the next closed chat takes its place in
+Recent, until it wakes:
 when its time is up, when it starts waiting on you, or when it goes from
 busy or waiting to idle. The list is `data/overlay-snooze.json`, so a
 restart keeps it. As it goes, it is said for 5 s. Character view's speech box
@@ -1067,7 +1128,7 @@ What you pick on the Settings window's General and Skin pages is kept in
 `config.json`, like a setting made with `cyberdeck` (the skin pack in
 `data/overlay-state.json`); a collapsed panel stays collapsed across restarts.
 
-The panel takes the mouse always: a press on a tile or a Recent line opens it
+The panel takes the mouse always: a press on a tile opens it
 or swipes it away, a press on its frame, bar or empty space drags it, and in
 Character
 view the character is always draggable; **Ctrl+Alt+Shift+O**
@@ -1120,13 +1181,14 @@ have several each, as tabs at the top:
     ([what they do](guide-queue.md#into-another-chat-at-work));
   - **Appearance**: Theme (Dark, Light, System or VS Code, the default,
     below); sliders for the panel's opacity (30 to 100 %) and rows (1 to 30);
-    **Recent chats shown** (Off, 5 or 10); **Animations** (On, the default;
+    **Recent chats shown** (Off, 5 or 10), the closed chats listed on the
+    phone's board and by `cyberdeck -Print`; **Animations** (On, the default;
     Off; or As Windows, which follows Windows' own Animation effects; not in
     the panel-only build); a **Show speech lines in Panel view** tick
     (off by default), which shows your skin's line in a card beside the panel
     instead of only a line in the strip above it; and **Sounds** (on by
-    default) with a **Sound volume** slider (5 to 100 %), whose **Play** icon
-    lets you hear it (below);
+    default), a **Sound pack** dropdown and a **Sound volume** slider (5 to
+    100 %), whose **Play** icon lets you hear it (below);
 - **Phone alerts**: **Connections**, **Alerts** and **Replies**
   ([guide-alerts.md](guide-alerts.md));
 - **Skin** (not in the panel-only build): the packs, each with its face, a
@@ -1134,9 +1196,11 @@ have several each, as tabs at the top:
   **Refresh** and **Import pack...** (the plus) icons beside the heading
   (rest on an icon for its name); **Ferris**, a pack to download, or to
   update when yours is older; a **Character size** slider
-  (50, 100, 150 or 200 %, default 150), which scales the character, its tags
-  and the bar over it; a **HUD size** slider (the same four), which scales
-  Character view's speech box, card, gauges and quests; and **Demo mode**;
+  (25 to 200 % by 25, default 100), which scales the character, its tags
+  and the bar over it; a **HUD size** slider (the same steps), which scales
+  Character view's speech box, card, gauges and quests; a **Show a message
+  when a chat finishes** tick (on by default,
+  [what it shows](#a-message-when-a-chat-finishes)); and **Demo mode**;
 - **Desk device**: the round touch display, if you have one (below);
 - **Maintenance**: **Chat history** (with **Back up now**), **Check setup**,
   **AI setup** (with the **Token saver** at its top) and **Export /
@@ -1157,14 +1221,15 @@ Ctrl+PageDown and Ctrl+PageUp) go to the next or the previous page, those
 on a tab too. A Save
 that is turned down or fails, and a close asked for while a Save is on its
 way, bring the phone page forward, which says why. A close while a
-Maintenance job is writing, or a skin pack job is still open, waits
+Maintenance job is writing, or a pack job is still open, waits
 until it has ended. There is one window: asking for it again brings it
 forward, and takes back a close that is waiting. It takes its colours from
 the panel's **Theme**.
 
 **Sounds.** The overlay plays a short sound when a card opens or closes, when
 you press a card's button or it refuses one, when a chat asks you something, when
-a queued prompt is sent, when the usage limit resets, when you start a new
+a queued prompt is sent, when the usage limit resets, when a gauge's badge
+levels up (Character view), when you start a new
 chat with a "+" or delete one, and when a quest banner or FLATLINED comes up.
 After the first one the character asks once whether to keep them;
 leave it and they stay on. Later, turn them off with **Sounds** in the
@@ -1173,12 +1238,21 @@ Settings window, or on a Mac with `"sounds": "off"` under `overlay` in
 full screen app, it is silent.
 
 To use a sound of your own, put a WAV in `data/sounds/`, named `card-open`,
-`card-close`, `press`, `refused`, `ask`, `sent`, `reset`, `created` (a new
+`card-close`, `press`, `refused`, `ask`, `sent`, `reset`, `level-up`, `created` (a new
 chat), `deleted`, `quest-new`, `complete`, `quest-failed` or `flatlined`, such
 as `data/sounds/ask.wav`: 16-bit PCM, 5 seconds and 2 MB at most. It is used
 from the next time that sound plays, with no restart. A skin pack may bring
 sounds of its own, heard while its character is on show; your file goes
 before the pack's.
+
+**A sound pack** is a set of sounds of its own, for every character, and in
+Panel view too. Pick it in **Sound pack**, under **Sounds** in the Settings
+window; **Character's own** is as with none. The icons beside it import a
+`.zip` (which picks it), export the chosen pack and remove it. For a slot, your
+file in `data/sounds/` goes first, then the sound pack's, then the skin's, then
+the built-in one. A pack is a folder, `data/sound-packs/<id>/`, with a
+`pack.json` and its `<slot>.wav` files
+(side-packs-spec.md). The program ships none.
 
 These moments are silent until you, or the skin pack, give them a file:
 
@@ -1186,7 +1260,7 @@ These moments are silent until you, or the skin pack, give them a file:
 |---|---|
 | `hover` | the pointer comes onto an item of the menu, or a reply under a card |
 | `menu-open`, `menu-close` | the menu opens or shuts |
-| `hold` | you press ARCHIVE or DELETE and begin to hold it |
+| `hold` | you press Archive or Delete and begin to hold it |
 | `loading` | you ask for the usage anew |
 | `boot` | Character view comes up |
 | `settings-open`, `settings-close` | the Settings window opens or closes |
@@ -1237,6 +1311,36 @@ the page shows:
 - **Skin**, on the device: the overlay's own (the default) or one pack. The
   **Send again** icon beside it sends it even if the device has it (not in
   the panel-only build, which has the built-in skin alone);
+- <a id="desk-device-voice"></a>**Download ...'s voice (103 MB)**, only with a
+  skin that says its lines in words. Press it once, and a bar shows how far it
+  is; **Stop the download** keeps what came for the next time, and so does
+  closing the window. The voice is made on this PC, from files of Hugging Face
+  and the Python package index, and nothing it says leaves the PC. Then turn on
+  **Voice** in the device's Settings. The device's own speaker needs the WiFi: over
+  Bluetooth such a skin has its chime alone there. What it has said is kept in `data/speech/said`, at
+  most 20 MB, so that it starts at once the next time. To be rid of it all, close
+  the overlay and delete `data/speech`;
+- <a id="desk-device-speaks"></a>**Voice plays on**, once that voice is here: **The
+  device** (the default), **This PC**, or **Headphones on this PC, else the
+  device**. Earbuds cannot connect to the device itself, so connect them to the PC
+  and pick the last one. While they are the PC's sound output you hear the voice in
+  them, and the device is silent, its chime too; its screen shows the words as
+  before. Take them off, and the device speaks again. **Voice** in the device's
+  Settings still says what is spoken, and with it off the device chimes as before.
+  The loudness is the overlay's sound volume. On the PC the voice is heard over
+  Bluetooth too. Sparky's own language always comes from the device;
+- <a id="desk-device-listen"></a>**Download speech to text (35 MB)**, with any
+  skin. Then turn on **Listen** in the device's Settings: hold the BOOT button,
+  speak English, and let go, and what you said comes up on the device. That is
+  all it does so far. This PC makes the words; what you say stays on your
+  network, and neither the sound nor the words are kept. A short press of the
+  button still goes one step back. It needs the WiFi;
+- **Background**, what is behind the character on the device: **None** (the
+  default) or a background pack, with Import, Export and Remove icons. A pick
+  sends the skin again, made over that picture, which takes as long as a skin
+  does. The PC's panel shows none. A pack is a folder,
+  `data/backgrounds/<id>/`, with `pack.json`, `loop.png` and `loop.json`
+  (side-packs-spec.md); the program ships none;
 - **Rest after**, how long it is idle before its rest screen: Never, 5, 10 (the default), 30 or 60
   minutes;
 - **Chatter**: how much the device's character says unasked. The
@@ -1285,7 +1389,9 @@ whichever view the PC is in. Its words are typed out; a tap shows them all at
 once. Tap it to go on to the next words, and once more to dismiss them. With nothing said, a tap on it opens its question
 menu, the one a click opens in Character view. Tap a question, and tap the
 answer to hurry it. A swipe, BOOT or a tap on the character closes it, and
-so does a minute with no question picked. The device and the PC's character
+so does a minute with no question picked. Taps in a row annoy it as clicks do on
+the PC, and so does a slide across it that opens no page, since it cannot be
+moved there. The device and the PC's character
 pick their lines apart, so one event may be spoken by both in different
 words. While the PC is away, a tap has the
 device say why.
@@ -1305,6 +1411,7 @@ drag the chats up or down.
 | every provider's usage at once, and the next reset | swipe in from the gauge; this reads the usage again. Swipe left to go back |
 | the alerts, one at a time with its text | pull down from the top, or tap the alert boxes. Swipe sideways for the next one, tap the middle one to open it, swipe up to go back |
 | a chat's card, with its last messages | tap the chat in the list of titles |
+| what a chat runs: the call it makes, its agents and commands | on its card, over the messages; with agents or commands out, tap that line for a row each |
 | the settings, the battery and the WiFi | pull up from the bottom, or hold the character |
 
 The enlarged clocks and gauge shrink by themselves after 7 seconds. When a
@@ -1334,7 +1441,11 @@ question and an ask stay.
   - **Alerts**: **Chime**, two notes when something asks for you, off until you
     choose how loud. **Voice**, in Character view with a skin that has one, as
     Sparky does: the character says its lines in a language of its own, the
-    **Urgent** ones or **All**; off until you choose. **Voice volume** is apart
+    **Urgent** ones or **All**; off until you choose. With **All** it says what it
+    answers in its menu too, and a tap there cuts it short. A skin that says them in
+    words has the row once its voice is [downloaded](#desk-device-voice) and the
+    device is on WiFi, or the voice [plays on the PC](#desk-device-speaks).
+    **Voice volume** is apart
     from the chime's, and each step lets you hear it. When the character says
     an alert, the chime stays quiet. Mute for the phone alerts, where they are
     set up; it silences the chime and the voice too.
@@ -1344,8 +1455,10 @@ question and an ask stay.
     the PC and the free storage. While **USB debugging** is on, any program on
     the PC can see and tap this screen over the USB cable, a chat's permission
     included, so turn it on only to test. It asks first, says **USB** at the
-    foot of the main screen, and is off again after a reboot. Pairing and other
-    questions of the device itself still need your finger.
+    foot of the alerts' page, and is off again after a reboot. Pairing and other
+    questions of the device itself still need your finger. In Character view
+    the character has last words, about 3 seconds of them, before **Reboot** and
+    **Power off**, and a word once it is back. With Mute on there are none.
 
   The battery and the WiFi's strength are at the top. On USB power the battery
   has a bolt through it: it is yellow while it charges and cyan when it does
@@ -1941,8 +2054,11 @@ Two windows of their own sit at the screen's edges, on the monitor the HUD is on
 clicks through to what is under them; resting on a gauge card or a quest
 brings its hover card, with keys under it; the keys' letters work on the
 keyboard while the pointer is on the card or on what brought it up. A
-gauge brings only its keys, ASK (F) among them: the gauge already says
-the rest. **The gauge** is at the top left: one card, for the provider
+gauge's card is laid out as the game's weapon stats: the provider in the
+title band, `USAGE` and when the figures are from, a row per window with its
+percent and a bar in five parts, and the next reset (`Resets at 10:53`, or
+`WEEK resets Sat 10:53`; red for a window at its limit). Its Ask key (F) is at
+its left, level with the gauge's `5H` line. **The gauge** is at the top left: one card, for the provider
 nearest its limit. Rest the pointer on it and the other providers' cards open
 under it, nearest their limit first, edge to edge; the first stays where it
 is. They go when the pointer leaves the cards and their keys. A
@@ -1956,8 +2072,9 @@ provider's **level**: 1 at the week's reset, one more as each 5 h window
 you used ends, so 34 at most. Copilot and Antigravity have no 5 h window:
 theirs goes up every 5 hours of the week by itself. Only windows this PC saw
 are counted. When the level goes up the badge plays the game's level-up: it punches, its
-number gives way to a rising white chevron, then it floods cyan with
-its number dark, and after about 7 s fades back; a red bar with a cut corner,
+old number gives way to a white chevron rising three times and the new one
+comes, then it floods cyan inside its outline with the number faint and dark,
+punches twice more, and after about 10 s is as before; a red bar with a cut corner,
 **health**, the 5 h window's share left (`5H 70%`), with a yellow piece over
 it, the game's adrenaline, while your pace would empty it before its reset -
 longer the further over you would land, a quarter of the bar at 125 %, up to
@@ -1966,12 +2083,12 @@ all that is left; a row of 36 teal pips,
 week (`FABLE 60%`), none when there is none. When a share moves its bar
 drops as the game's does: a pale block over the last 10 % lost closes to
 a white sliver and fades, and the pips it took go red from the top, one
-after another. At 0 % the health bar flatlines (`CRITICAL SYSTEM
-FAILURE`, then a skull and `FLATLINED`), and when a 5 h window runs out
+after another. At 0 % the health bar is empty, and when a 5 h window runs out
 the whole screen plays the game's FLATLINED, with a menu: **REBOOT AT
 RESET** (auto-continue on), **ASK PER CHAT** (auto-continue asks) or
 **JACK OUT** (close, nothing changed). A click off the menu is JACK OUT;
-after 60 s it closes by itself and the setting stays. The stamina line
+after 60 s it closes by itself and the setting stays. The character has a
+word for the one you pick. The stamina line
 starts under the badge, a gold bolt at its left. While usage is asked the cards
 vanish and come back in, as the dialog options do. Red drawings stand
 at each card's left, as in the game. Under the bars stands whose gauge it
@@ -1984,20 +2101,39 @@ lines, with the time Panel view's tile shows at its right in smaller red
 figures, always. After those, a header alone stands for each folder of
 a VS Code window that has no chat in the list (the `folders` of
 `data/open-tabs/`, in [guide-vscode.md](guide-vscode.md)), so a window open on a project with no chat
-still shows its name. A list taller than the screen ends in `+N more`,
-cut by the same rule as Panel view's rows (`maxRows`, in the settings
-table), and then draws no header alone. Recent lines are not in it.
+still shows its name. A list taller than the screen is cut by the same rule
+as Panel view's rows (`maxRows`, in the settings table): `+2 more` as a
+project's last row counts the chats of that project left out, and
+`+1 more project` at the list's foot the projects. It then draws no
+header alone. Recent lines are not in it.
 
-**The quest list folds.** The bar's collapse button (the menu and
-`cyberdeck -Collapse` too) folds this view's quest list and nothing else:
-the character, the gauges, the pickup log and the notes stay. What is left is
-one title per project with chats, in the same order - no rows, no
-`(new chat)` row, no project without chats - each with what its chats need
-(**The next chat that needs you**, above); a project that needs nothing is
-the name alone. A click on a title with a mark opens that project's next
-chat. Where the titles do not all fit, `+N more` counts the projects left
-out. Picking a chat in the console, whose card stands by its row, unfolds the
-list first. Panel view shares the setting: switching views keeps it.
+**A project of the quest list folds.** Rest the pointer on its title: a yellow
+arrowhead shows beside it, with the `(new chat)` row. A click on the arrowhead
+folds that project to its title, with what its chats need (**The next chat
+that needs you**, above); a project that needs nothing is the name alone.
+Another click opens it again. Folded projects stay folded over a restart, and
+picking a chat in the console, whose card stands by its row, unfolds its
+project first.
+
+**How much of the HUD shows.** At the screen's bottom right stands
+`Show/Mini/Hide UI`, as in the game's photo mode, the one in use lit. Rest
+the pointer on it, as long as a hover card takes, and a click goes to the
+next. Before that a click lands on the window under it. The mode is kept
+over a restart:
+- **Show**: all of it.
+- **Mini**: one small gauge and a clock for each chat. Rest the pointer on the
+  gauge for all the gauges, or on the clocks for the whole quest list; each
+  goes back when the pointer leaves.
+- **Hide**: no gauges, quests, pickup log or banners; a banner waits until
+  the HUD is back. The character stays and still talks. The key is a dim
+  disc, and its words come as the pointer rests on it.
+
+**Collapse** (the bar's first button, the menu and `cyberdeck -Collapse`)
+puts the whole HUD away and leaves the character, with Panel view's collapsed
+strip beside it. Its counts and gauges work as they do there. The button
+again, `cyberdeck -Expand`, or a rest and a click on the disc at the bottom
+right brings the HUD back in the mode it had. Panel view shares the setting:
+switching views keeps it.
 
 The HUD curves like the game's: the gauges, the quest list, the speech box
 and the bar of buttons are bent as if drawn on a curved visor. At the
@@ -2059,8 +2195,8 @@ chat's card comes back where you left it, with the earlier messages you
 loaded and the runs of calls you opened, until the overlay restarts. If
 new messages came in meanwhile, it comes back that much nearer the
 newest. What you answered Claude's question shows as your message, one
-answer a line. Each message shows whole, its paragraphs
-kept; a code block shows as one line, `[code, 3 lines]`. Where Claude
+answer a line. Each message shows whole, yours and Claude's, with its
+line breaks; a code block shows as one line, `[code, 3 lines]`. Where Claude
 Code compacted the chat, a centred line gives its own words and time,
 `Conversation compacted · 13:02`; the talk reads straight across it,
 since a compaction keeps every earlier message in the transcript. A
@@ -2073,27 +2209,27 @@ right, **Continue this chat** and, while others are cut off too,
 with **Don't continue** under it. The one under the pointer
 has a stronger green and a small cyan disc with its place's number, 1 or 2,
 stands left of it - a marker only, the number keys do nothing yet; a
-click sends it. The keys stay under the card, as before.
+click sends it. The keys stay beside the card, as before.
 
 **The quest list takes no click.** It is large, so the pointer goes
 through it to whatever is under it, rests and all; resting on a quest
 row still brings its card. **Click the card** to open the chat in VS
 Code, as a tile's open does, and the row blinks again (a click on a
-reply sends it instead). Under the card is
-a row of keys in the game's style, a cyan disc with a letter and the
-name in red capitals: **OPEN**, **READ** or **UNREAD**, **ARCHIVE** and
-**DELETE** - Panel view's row menu without Snooze, and the bin. Delete
+reply sends it instead). At the card's left is
+a column of keys in the game's style, a disc with a letter and the
+name in red: **Open**, **Read** or **Unread**, **Archive** and
+**Delete** - Panel view's row menu without Snooze, and the bin. Delete
 takes what the chat leaves behind too, no second ask. A key the
-chat cannot take now (DELETE or ARCHIVE while it works, waits on you or
-runs in a terminal; READ on a chat that is neither running nor open in
+chat cannot take now (Delete or Archive while it works, waits on you or
+runs in a terminal; Read on a chat that is neither running nor open in
 a VS Code tab) sends
 nothing: it blinks three times, fast, and stays dim while the card is
 up. A stage tag's card has the same keys.
 
-The keys' letters are the game's and the keyboard's: **F** OPEN (ASK on
-a gauge's card), **R** READ or UNREAD, **Z** ARCHIVE, **X** DELETE.
+The keys' letters are the game's and the keyboard's: **F** Open (Ask on
+a gauge's card), **R** Read or Unread, **Z** Archive, **X** Delete.
 While the pointer rests on the card, those keys press them; anywhere
-else they type as ever. ARCHIVE and DELETE are **held**, by the mouse or
+else they type as ever. Archive and Delete are **held**, by the mouse or
 the key, for 0.8 s, and have a dim ring with a notch at its top round
 their discs: the ring lights from the notch round, and the chat goes as
 it closes. Let go before, and nothing is done. If another program
@@ -2107,7 +2243,7 @@ together piece by piece, a green shield pops in large and settles, the
 words type out behind a green block and the chat's title comes under
 them in glowing green capitals (two lines at most); it holds, then
 flickers out in steps, the shard and the header going last. With
-Animations off the banner shows still for the same time. Only a quest's DELETE key brings it: a delete from
+Animations off the banner shows still for the same time. Only a quest's Delete key brings it: a delete from
 Panel view's bin, a refused key, or `chatrm` from a shell does not. It never
 takes the pointer: a click on it lands on what is under it.
 
@@ -2119,7 +2255,8 @@ pops in and an outlined shield closes round it, the words type out
 behind a yellow block and the chat's title comes under them in white
 capitals; it holds, then the title flickers out, a block eats the words,
 a red bar eats the header back and the shard goes last. The chats there
-when the overlay starts or Character view comes back bring none. With
+when the overlay starts or Character view comes back bring none, nor does a
+closed chat you open again (one begun over 10 minutes before). With
 Animations off it shows still for the same time.
 
 The banners take turns, so none is cut short by the next: three at most,
@@ -2170,7 +2307,20 @@ stands in its place, and what was done before the overlay started, or while
 Character view was hidden, is not shown. With Animations off nothing types
 or fades.
 
-A quest archived with the ARCHIVE key under its card brings a **QUEST
+<a id="a-message-when-a-chat-finishes"></a>
+**A message when a chat finishes.** Where the banners stand, the game's new
+message comes up for about 7 seconds: the chat's title beside an envelope, and
+the first line of its last reply in a bubble, `Finished.` where none is found.
+Rest the pointer on it for that chat's card; it stays while you do, and takes
+no click. It comes for Claude, Codex, Antigravity and Copilot, wherever the
+chat runs. It does not come for a chat you stopped, one its limit cut off, one
+whose card is open, or one at work again by then. Banners and messages take
+turns. Keys and passwords in the line are hidden, but the rest of it is on your
+screen for anyone near: turn it off with **Show a message when a chat finishes**
+on the Settings window's Skin page. It makes no sound of its own. Character
+view only.
+
+A quest archived with the Archive key beside its card brings a **QUEST
 FAILED** banner in the same place, for about 6 seconds, as the game fails
 a job: NEW QUEST's banner in red, a cross in its shield. An archive from
 Panel view's row menu brings none.
@@ -2195,7 +2345,7 @@ style: collapse, the gear (it opens the menu, which has
 **Settings...**, as it does in Panel view), the queue's
 button and close (which minimizes to the tray). Drag
 the character to move the HUD; there is no lock to pin it. There is no edge to drag
-for rows (the Settings window's General page has them); collapse folds the quest list alone (above). Switching to Character
+for rows (the Settings window's General page has them); collapse puts the HUD away (above). Switching to Character
 view, or back to Panel view, is a short fade, always. With the Settings
 window's **Animations** Off - or As Windows, and Windows' **Animation
 effects** off (Settings, Accessibility, Visual effects) - the box comes
@@ -2219,7 +2369,24 @@ asking anything more: a box is held as long as it takes to read, and a
 click on it hurries it. When the talk's last box is done it
 closes. Esc, a click anywhere else or another click on the character closes
 it early, and a second click on the character opens the questions again.
-The built-in skin asks the first three plainly; a skin pack can write its
+Keep clicking and it minds: the third quick click gets a line instead of the
+questions, the fifth an angry one, and after the tenth it takes no clicks for
+30 seconds. With its lines muted, every click just opens or closes the
+questions.
+
+The character also has a word for what the PC does, one line each:
+
+- **After a restart**, or after the PC was off: in place of the day's first
+  greeting. The overlay has to start with Windows for it to come then.
+- **As the PC goes off**: last words, on the screen only for the seconds Windows
+  takes to close the programs. Signing out has none.
+- **After a sleep** of 5 minutes or more, once you are back.
+- **Once a day while Windows Update waits for a restart.**
+- **At the first start of a new version.**
+
+On a Mac there is none as it goes off, nor for an update waiting.
+
+The built-in skin asks the first three questions plainly; a skin pack can write its
 own, with the user's own lines in them (docs/skin-pack.md, `dialog`).
 
 The token figures are summed from the Claude transcripts by the native
@@ -2253,7 +2420,7 @@ overlay asks Claude's usage endpoint itself, the same one `/usage` asks:
 
 In the native panel, a click on a gauge asks - press and let go without
 moving; drag from it and the panel moves instead. That is Panel view; in
-Character view the gauge cards let clicks through, and the ASK key under
+Character view the gauge cards let clicks through, and the Ask key beside
 a gauge card's hover card asks. While the ask is out Panel view's
 gauges' fills pulse, fading between about half and full over a second, and
 stand still when the answer is in; Character view's gauge cards vanish
@@ -2328,7 +2495,7 @@ where it last stopped. The first look at a 20 MB chat reads the last 256 KB.
 
 Settings live in `data/config.json` under `overlay`. `cyberdeck -Theme`,
 `-Opacity`, `-Width`, `-Rows`, `-Compact`, `-ChipDelay`, `-Recent`,
-`-UsageView`, `-Hotkey`, `-ConsoleHotkey`, `-NextHotkey`, `-AutoStart`, `-LiveUsage`,
+`-UsageView`, `-Hotkey`, `-NextHotkey`, `-AutoStart`, `-LiveUsage`,
 `-CopilotUsage`, `-CodexUsage` and `-AntigravityUsage` set theirs and apply
 them at once; after editing the file by hand, `cyberdeck -Stop` and start it again. `-Width`, `-Rows`,
 `-ChipDelay` and `-Recent` refuse a value out of range and save nothing
@@ -2429,7 +2596,7 @@ Ask) on the Settings window's General page sets it.
 cyberdeck -Rows 12              # up to 12 chats before "+N more"
 cyberdeck -Compact on           # no prompt lines (-Print)
 cyberdeck -ChipDelay 250        # the open chip and card after a 250 ms rest
-cyberdeck -Recent 10            # ten chats not open under the rest; 0 for none
+cyberdeck -Recent 10            # ten chats not open, in -Print and on the phone; 0 for none
 ```
 
 | key | default | |
@@ -2437,18 +2604,19 @@ cyberdeck -Recent 10            # ten chats not open under the rest; 0 for none
 | `width` | 380 | 260–800, `cyberdeck -Width 460`; kept from older versions. The panel is as wide as a tile, whatever this says |
 | `maxRows` | 8 | 1–30; the rest become `+3 more · 2 idle`, and so do the rows that would run past the screen's bottom from wherever the panel sits. The oldest idle chats go first, whichever folder they are in; each folder's newest stays longer than those, and a chat that needs you, is cut off, is at work or has finished unread stays longest. The panel's top or bottom edge (kept as you let go), the settings box or the slider on the Settings window's General page, or `cyberdeck -Rows 12` |
 | `opacity` | 0.94 | 0.3–1; the settings box's slider, the slider on the Settings window's General page (by 5 %), or `cyberdeck -Opacity 85`. In Character view it fades the gauge and quest windows, the tags and the bar, never the character |
-| `hudSize` | 150 | 50–200 (%); the **HUD size** slider on the Settings window's Skin page stops at 50, 100, 150 and 200. Scales Character view's HUD (card, speech box, gauges, quests, pickup log, QUEST COMPLETE, NEW QUEST and QUEST FAILED banners) against the monitor's scale; 150 is the game's size. Panel view, menus and chips are not scaled |
-| `characterSize` | 150 | 50–200 (%); **Character size** on the Skin page, the same four. Scales Character view's stage (the character and its tags), as `hudSize` does the HUD; the bar over it stays at the default size |
+| `hudSize` | 100 | 25–200 (%); the **HUD size** slider on the Settings window's Skin page goes by 25. Scales Character view's HUD (card, speech box, gauges, quests, mode key, pickup log, a finished chat's message, QUEST COMPLETE, NEW QUEST and QUEST FAILED banners) against the monitor's scale; 150 is the game's size. Panel view, menus and chips are not scaled |
+| `characterSize` | 100 | 25–200 (%); **Character size** on the Skin page, the same steps. Scales Character view's stage (the character and its tags), as `hudSize` does the HUD; the bar over it stays at the default size |
 | `animations` | `on` | `on`, `off` or `windows`; **Animations** on the Settings window's General page. Whether the native panel moves: `on` whatever Windows says, `off` never, `windows` as Windows' own Animation effects. The look switch's short fade plays either way |
-| `panelLines` | `off` | `on` or `off`; **Show speech lines in Panel view** on the Settings window's General page. `on` shows your picked skin's line (in Panel view too, where the rest stays the built-in's) in a card beside the tile panel in Panel view, folded or not, every part of the line at once; a click on it puts it away. Character view is not changed, its quest list folded or not. Lines can name your chats |
+| `panelLines` | `off` | `on` or `off`; **Show speech lines in Panel view** on the Settings window's General page. `on` shows your picked skin's line (in Panel view too, where the rest stays the built-in's) in a card beside the tile panel in Panel view, folded or not, every part of the line at once; a click on it puts it away. Character view is not changed, collapsed or not. Lines can name your chats |
 | `sounds` | `ask` | `ask`, `on` or `off`; **Sounds** on the Settings window's General page. `ask` plays them, and the character asks once whether to keep them (**Sounds**, above) |
-| `soundVolume` | 50 | 5–100 (%); the **Sound volume** slider under it |
+| `soundPack` | `character` | a sound pack's id, or `character` for the worn skin's own sounds; the **Sound pack** dropdown |
+| `soundVolume` | 50 | 5–100 (%); the **Sound volume** slider |
+| `toasts` | `on` | `on` or `off`; **Show a message when a chat finishes** on the Settings window's Skin page: [the message](#a-message-when-a-chat-finishes) in Character view. Panel view has none |
 | `theme` | `vscode` | `vscode` follows VS Code's colour theme ("The VS Code theme", above); a theme already picked stays, and a word not known draws `dark`. `dark` is the cyber look: blue-black with cyan lines, project names and accent (a faint cyan under the pointer), warm white text, gold for what waits on you and warns, red for cut off and errors, mint green for work in Panel view (cyan in Character view), the chats' titles in a condensed face (Bahnschrift) in the console; `light` is the plain one and `system` follows the OS; `cyberdeck -Theme system` |
 | `prompts` | `true` | `false`: compact rows - in `-Print` no prompt lines, one line a chat, good for screen sharing. The panel's row is its tile alone either way. `cyberdeck -Compact on` |
 | `chipDelayMs` | 400 | 100–3000; how long the pointer rests on a row before its open chip and card come (the short card; it expands when the pointer moves onto it); `cyberdeck -ChipDelay 250` |
-| `recent` | 5 | 0–20; how many chats not open the Recent list shows, 0 for none - in the panel, `-Print` and the phone board alike; the panel's top or bottom edge stretched past the open chats (kept as you let go), the settings box (off, 5, 10) or the Settings window's General page, or `cyberdeck -Recent 10` |
+| `recent` | 5 | 0–20; how many chats not open the Recent list shows, 0 for none - in `-Print`, on the phone board and in a Mac's panel (Windows lists them in the Queue view, always up to 20); the Settings window's General page (Off, 5, 10), `cyberdeck -Recent 10`, or on a Mac the panel's edge stretched past the open chats |
 | `hotkey` | `Ctrl+Alt+Shift+O` | `cyberdeck -Hotkey Ctrl+Win+F9`; `none` for no key |
-| `consoleHotkey` | `Ctrl+Alt+Shift+Q` | opens the queue's column, or brings it forward when another window covers it; again while it is in front, closes it; `cyberdeck -ConsoleHotkey none` for no key |
 | `nextHotkey` | `Ctrl+Alt+Shift+U` | opens the next chat that needs you (**The next chat that needs you**, above); `cyberdeck -NextHotkey none` for no key. Held by another program, a balloon says so, and the clicks on a project's title and on the folded panel still work |
 | `cutOff` | `true` | `false`: no cut-off rows; the scan for them still runs while `autoContinue` asks, or auto-continue is on for anything, and stops with all off |
 | `autoStart` | `true` on Windows, `false` on macOS | with every new shell and VS Code window; `"vscode"`: with every VS Code window, never a shell; `cyberdeck -AutoStart on\|off\|vscode`, or **Chat Manager: Overlay: start by itself...** in VS Code's command palette |

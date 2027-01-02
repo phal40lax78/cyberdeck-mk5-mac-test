@@ -72,10 +72,12 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 name = "chatq-speech"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "loqui-g2p",
  "ort",
  "serde_json",
  "sha2",
+ "tinyasr",
  "zip",
 ]
 
@@ -486,6 +488,10 @@ dependencies = [
  "syn",
  "unicode-ident",
 ]
+
+[[package]]
+name = "tinyasr"
+version = "0.1.0"
 
 [[package]]
 name = "tinyvec"

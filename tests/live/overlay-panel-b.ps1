@@ -35,7 +35,7 @@ panel-lines-plate    Lines in Panel view / dark look: the card beside the panel
 row-menu             0.12.6          swipe open, dots menu, unread, snooze, archive
 panel-tiles          S23.20-25, S30.6, S30.19, S33.20
 panel-move-placement S33.21          the left edge, the place kept over a restart
-recent-list          S33.16          a closed tab heads Recent, Off, 10, cyberdeck -Recent
+recent-list          S33.16          a closed tab heads the snapshot's Recent, its card, Off, 10, cyberdeck -Recent
 parked-job-row       S38.6           a job answered in its chat is skipped
 settings-box-placement S42.7         the menu at the screen's top and foot
 
@@ -112,7 +112,7 @@ function Wait-PbFor {
     }
 }
 
-# the window of drawn.pos[i] (0 panel, 1 edges, 2 bar, 3 chip, 4 card, 11 aside, 12 notes, 13.. menu levels)
+# the window of drawn.pos[i] (0 panel, 1 edges, 2 bar, 3 chip, 4 card, 11 aside, 12 notes, 13 log, 14 mode key, 15 strip, 16.. menu levels)
 function Get-PbWin {
     param($Ov, [int]$Index = 0, [switch]$Visible, $Pid1)
     $u = Get-LiveUi $Ov
@@ -397,13 +397,23 @@ function Invoke-PbPs {
     [pscustomobject]@{ Exit = $p.ExitCode; Out = $so.Result; Err = $se.Result }
 }
 
+# a closed chat's card, as the Queue view's pencil brings it: its row in console-write.json, then the drive's `write`.
+# The panel lists no closed chat, so there is no row to rest on.
+function Show-PbCard {
+    param($Rig, $Ov, [string]$SessionId)
+    $row = (Get-PbRow $Rig $SessionId).Row
+    [IO.File]::WriteAllText((Join-Path $Rig.Data 'console-write.json'), (ConvertTo-Json $row -Depth 12 -Compress))
+    $null = Send-PbDrive $Ov 'write' -SettleMs 300
+    Wait-PbFor $Ov { (Get-LiveUi $Ov).drawn.chip -eq [string]$row.key } 8000 -NoSnap
+}
+
 # S23.4: the settings picks, by the panel's drive (the menu no longer holds them: prefs::drive_pick)
 $sc['panel-settings-box.1'] = @{ What = 'S23.4: the gear opens the menu; opacity and theme picks reach config.json and redraw, System follows Windows read-only, the foreground stays put'; Run = {
         $id = 'panel-settings-box.1'
         $rig = New-PbRig 'settings' @{ recent = 3; theme = 'dark'; opacity = 1.0 }
         $null = New-PbChat $rig 'settings chat' 'setproj' 40
         $ov = Start-PbHost $rig @{ disguise = $true }
-        $null = Wait-PbFor $ov { [int](Get-LiveUi $ov).drawn.recent -ge 1 } 30000 -NoSnap
+        $null = Wait-PbFor $ov { @((Get-PbSnap $rig).recent | Where-Object { $_ }).Count -ge 1 } 30000 -NoSnap
         $fg0 = Get-LiveForeground
         $u = Get-LiveUi $ov
         Check $id ($u.drawn.theme -eq 'dark' -and [double]$u.drawn.opacity -eq 1.0) "start from config.json: theme $($u.drawn.theme), look $($u.drawn.look), opacity $($u.drawn.opacity)"
@@ -469,7 +479,7 @@ $sc['panel-settings-box.1'] = @{ What = 'S23.4: the gear opens the menu; opacity
         Remove-PbRig $rig } }
 
 # S23.8: the hotkey (no lock in the native panel)
-$sc['panel-lock-hotkey.1'] = @{ What = 'S23.8: no lock any more - the hotkey hides and shows the panel, the queue and view chords reach their verbs, a bar drag and a tile pull both move it'; Run = {
+$sc['panel-lock-hotkey.1'] = @{ What = 'S23.8: no lock any more - the hotkey hides and shows the panel, the tray''s Open queue and the view chord reach their verbs, a bar drag and a tile pull both move it'; Run = {
         $id = 'panel-lock-hotkey.1'
         $rows = @((New-LiveRow -Title 'hot one' -Status idle -Project 'hot1'), (New-LiveRow -Title 'hot two' -Status busy -Project 'hot2'))
         $ov = Start-PbPanel 'hotkey' -Rows $rows
@@ -499,9 +509,9 @@ $sc['panel-lock-hotkey.1'] = @{ What = 'S23.8: no lock any more - the hotkey hid
         $u = Get-LiveUi $ov
         $b = @($u.drawn.pos[0])
         Check $id ($b[1] -ne $to[1] -and -not (Test-PbCmd $ov '(?m) delete ')) "a tile pulled down moves the panel: y $($to[1]) -> $($b[1]) and no delete was sent"
-        # the other chords
-        $null = Send-PbDrive $ov 'hotkey console' -SettleMs 500
-        Check $id (Test-PbCmd $ov '(?m) queue-show$') "the console chord opens the queue, sent as queue-show: $((Get-PbCmd $ov) -replace '\s+', ' ')"
+        # the tray's Open queue (the queue has no chord), then the view chord
+        $null = Send-PbDrive $ov 'menu console' -SettleMs 500
+        Check $id (Test-PbCmd $ov '(?m) queue-show$') "the tray's Open queue opens the queue, sent as queue-show: $((Get-PbCmd $ov) -replace '\s+', ' ')"
         $hud0 = [bool](Get-LiveUi $ov).drawn.hud
         $null = Send-PbDrive $ov 'hotkey disguise' -SettleMs 3000
         $hud1 = [bool](Get-LiveUi $ov).drawn.hud
@@ -520,7 +530,7 @@ $sc['panel-swipe-delete.1'] = @{ What = 'swipe to delete: both ways, short sprin
         $k1 = $rows[0].key; $k2 = $rows[1].key; $kb = $rows[2].key; $k4 = $rows[3].key; $kr = $recent[0].key
         $swipe = { param($k, $dx) $null = Send-PbDrive $ov "row-press $k" -SettleMs 150; $null = Send-PbDrive $ov "row-move $k $dx 0" -SettleMs 300; $null = Send-PbDrive $ov 'row-release' -SettleMs 700 }
         $u = Get-LiveUi $ov
-        Check $id (@($u.drawn.items) -contains $k1 -and @($u.drawn.items) -contains $kr) "the tiles and the Recent line are drawn: $(@($u.drawn.items).Count) items"
+        Check $id (@($u.drawn.items) -contains $k1 -and @($u.drawn.items) -notcontains $kr) "the tiles are drawn, the closed chat is not: $(@($u.drawn.items).Count) items"
         # short of the kill distance: springs back, nothing is open, nothing sent
         & $swipe $k1 15
         $null = Send-PbDrive $ov 'bin-click' -SettleMs 300
@@ -564,11 +574,6 @@ $sc['panel-swipe-delete.1'] = @{ What = 'swipe to delete: both ways, short sprin
         $st1 = Get-PbWin $ov 0 -Visible
         $u = Get-LiveUi $ov
         Check $id (@($u.drawn.items).Count -lt $n0 -and $st1.H -lt $st0.H) "the rows closed up: $n0 -> $(@($u.drawn.items).Count) items, the stage $($st0.H) -> $($st1.H) px high"
-        # a Recent line goes the same way
-        & $swipe $kr 120
-        $null = Send-PbDrive $ov 'bin-click' -SettleMs 300
-        $ok = Wait-PbFor $ov { @((Get-LiveUi $ov).drawn.items) -notcontains $kr } 6000
-        Check $id ($ok -and (Test-PbCmd $ov "(?m) delete $([regex]::Escape($kr))$")) "a Recent line swiped and its red block: 'delete $kr' sent"
         # up or down drags the panel, never deletes
         $before = @((Get-LiveUi $ov).drawn.pos[0])
         $null = Send-PbDrive $ov "row-press $k4" -SettleMs 150
@@ -802,17 +807,17 @@ $sc['row-menu.1'] = @{ What = 'row menu: swipe open and the dots open the menu, 
         Hand $id 'row menu by hand: the grey block and the menu under it as looked at (goldens panel-swipe-open and menu-row), the real Esc and a click elsewhere shutting the menu'
         $null = Stop-LiveOverlay $ov } }
 
-$sc['row-menu.2'] = @{ What = 'row menu on the host: Mark unread puts the dot on an open tab, Snooze hides a chat and says so until HH:mm, the Snoozed tray item wakes it, Archive moves the chat into data/archive'; Run = {
+$sc['row-menu.2'] = @{ What = 'row menu on the host: Mark unread puts the dot on an open tab, Snooze hides a chat and says so until HH:mm, the Snoozed tray item wakes it, a closed chat''s card archives it into data/archive'; Run = {
         $id = 'row-menu.2'
         $rig = New-PbRig 'rowmenu-host' @{ recent = 5 }
         $tabA = New-PbChat $rig 'menu tab chat' 'rmTab' 10
         $snz = New-PbChat $rig 'menu snooze me' 'rmSnz' 40
         $arc = New-PbChat $rig 'menu archive me' 'rmArc' 50
         $fake = Start-PbFakeProc $rig 'nodehost'
-        $null = Write-PbTabs $rig $fake @($tabA)
+        $null = Write-PbTabs $rig $fake @($tabA, $snz)
         $ov = Start-PbHost $rig @{ disguise = $true }
-        $ok = Wait-PbFor $ov { (Get-PbRow $rig $tabA.Id).List -eq 'rows' -and (Get-PbRow $rig $snz.Id) -and (Get-PbRow $rig $arc.Id) -and @((Get-LiveUi $ov).drawn.items) -contains [string](Get-PbRow $rig $snz.Id).Row.key } 40000 -NoSnap
-        Check $id $ok "the host lists the open tab ($((Get-PbRow $rig $tabA.Id).List)) and the two Recent chats ($((Get-PbRow $rig $snz.Id).List), $((Get-PbRow $rig $arc.Id).List)), the panel draws them"
+        $ok = Wait-PbFor $ov { (Get-PbRow $rig $tabA.Id).List -eq 'rows' -and (Get-PbRow $rig $snz.Id).List -eq 'rows' -and (Get-PbRow $rig $arc.Id) -and @((Get-LiveUi $ov).drawn.items) -contains [string](Get-PbRow $rig $snz.Id).Row.key } 40000 -NoSnap
+        Check $id $ok "the host lists the two open tabs ($((Get-PbRow $rig $tabA.Id).List), $((Get-PbRow $rig $snz.Id).List)), which the panel draws, and the closed chat ($((Get-PbRow $rig $arc.Id).List))"
         # unread on an open tab
         $ka = [string](Get-PbRow $rig $tabA.Id).Row.key
         Invoke-PbSwipeOpen $ov $ka 120
@@ -820,7 +825,7 @@ $sc['row-menu.2'] = @{ What = 'row menu on the host: Mark unread puts the dot on
         $null = Send-PbDrive $ov "menu unread $ka" -SettleMs 400
         $ok = Wait-PbFor $ov { (Get-PbRow $rig $tabA.Id).Row.unread -eq $true } 20000 -NoSnap
         Check $id $ok "Mark unread on the open tab's row: the host's snapshot has unread $((Get-PbRow $rig $tabA.Id).Row.unread)"
-        # snooze a Recent chat for an hour
+        # snooze the other open tab for an hour
         $ks = [string](Get-PbRow $rig $snz.Id).Row.key
         $t0 = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         Invoke-PbSwipeOpen $ov $ks 120
@@ -840,17 +845,16 @@ $sc['row-menu.2'] = @{ What = 'row menu on the host: Mark unread puts the dot on
         $null = Send-PbDrive $ov "menu unsnooze s:$($snz.Id)" -SettleMs 500
         $ok = Wait-PbFor $ov { (Get-PbRow $rig $snz.Id) -and @((Get-PbSnap $rig).header.snoozed).Count -eq 0 } 25000 -NoSnap
         Check $id $ok "the Snoozed item's pick wakes it: back in $((Get-PbRow $rig $snz.Id).List), header.snoozed $(@((Get-PbSnap $rig).header.snoozed).Count)"
-        # archive the other Recent chat
+        # archive the closed chat, on its card
         $kc = [string](Get-PbRow $rig $arc.Id).Row.key
-        Invoke-PbSwipeOpen $ov $kc 120
-        $null = Send-PbDrive $ov 'more-click' -SettleMs 400
-        $null = Send-PbDrive $ov "menu archive $kc" -SettleMs 400
+        $up = Show-PbCard $rig $ov $arc.Id
+        Check $id $up "the closed chat's card comes up (drawn.chip $((Get-LiveUi $ov).drawn.chip))"
+        $null = Send-PbDrive $ov 'click away:archive' -SettleMs 400
         $ok = Wait-PbFor $ov { -not (Test-Path -LiteralPath $arc.Path) } 40000 -NoSnap
         $arch = Join-Path $rig.Data 'archive'
         Check $id ($ok -and (Test-Path -LiteralPath $arch)) "Archive: the transcript left the project folder and data\archive exists ($(@(Get-ChildItem -LiteralPath $arch -Recurse -File -ErrorAction SilentlyContinue).Count) files)"
-        # the panel drops the row once the host lets go; the host's own Recent list is a slower scan (panel-a's delete-chip.1 waits it out), so it is not asked of it here
-        $gone = Wait-PbFor $ov { @((Get-LiveUi $ov).drawn.items) -notcontains $kc } 60000
-        Check $id $gone "and the panel's row is off its list (the host's Recent scan is slow to let go: it still has it in '$((Get-PbRow $rig $arc.Id).List)')"
+        $gone = Wait-PbFor $ov { (Get-LiveUi $ov).drawn.chip -ne $kc } 10000
+        Check $id $gone "and its card went with it (drawn.chip '$((Get-LiveUi $ov).drawn.chip)')"
         Hand $id 'row menu by hand: archiving a chat open in a real VS Code tab closes that tab (extension.js closeTabs, extension-check.js; the host side here is the archived reload request, tests/sections/archive.ps1), the tray balloon and its Snoozed (1) submenu as Windows draws them (this run has no tray; the menu verb is picked through the drive)'
         Remove-PbRig $rig } }
 
@@ -922,41 +926,30 @@ $sc['panel-tiles.1'] = @{ What = 'S23.20: a full screen (the drive''s stand-in f
         Hand $id 'S23.20 by hand: a real video, game or slideshow in full screen (the shell''s SHQueryUserNotificationState answering for real) and the tray icon staying (no tray in this run: CHATQ_NOTRAY)'
         $null = Stop-LiveOverlay $ov } }
 
-# S23.21: the edges, Recent lines, the Recent choice
-$sc['panel-tiles.2'] = @{ What = 'S23.21: the bottom and top edge drags stretch the panel into Recent lines, capped at twenty and floored at none, config.json keeps the count; the Recent choice in the menu lines up with it'; Run = {
+# S23.21: the edges; closed chats are the Queue view's
+$sc['panel-tiles.2'] = @{ What = 'S23.21: the bottom and top edge drags change the open rows alone: no closed chat is ever drawn and config.json keeps its recent; the Recent choice still reaches config.json and the snapshot'; Run = {
         $id = 'panel-tiles.2'
-        $rig = New-PbRig 'edges' @{ recent = 5 }
+        $rig = New-PbRig 'edges' @{ recent = 5; maxRows = 8 }
+        $tabs = @(foreach ($i in 1..3) { New-PbChat $rig "edge tab $i" "edgeTab$i" (5 + $i) })
         foreach ($i in 1..13) { $null = New-PbChat $rig "edge chat $i" "edge$i" (20 + $i) }
+        $fake = Start-PbFakeProc $rig 'nodehost'
+        $null = Write-PbTabs $rig $fake $tabs
         $ov = Start-PbHost $rig @{ disguise = $true }
-        $null = Wait-PbFor $ov { @((Get-PbSnap $rig).recent).Count -ge 5 -and [int](Get-LiveUi $ov).drawn.recent -ge 5 } 40000 -NoSnap
+        $ok = Wait-PbFor $ov { @((Get-PbSnap $rig).recent).Count -eq 5 -and [int](Get-LiveUi $ov).drawn.rows -eq 3 } 40000 -NoSnap
         $u = Get-LiveUi $ov
-        Check $id ([int]$u.drawn.recent -eq 5) "start: $($u.drawn.recent) Recent lines (config recent 5), recentCount $($u.drawn.recentCount)"
-        $null = Send-PbDrive $ov 'edge s 2000' -SettleMs 300
-        $ok = Wait-PbFor $ov { [int](Get-PbConfig $rig).overlay.recent -gt 5 } 10000 -NoSnap
-        $c = [int](Get-PbConfig $rig).overlay.recent
-        Check $id ($ok -and $c -le 20) "the bottom edge dragged far down: config.json recent $c (stops at twenty)"
-        $null = Wait-PbFor $ov { [int](Get-LiveUi $ov).drawn.recent -eq $c } 20000 -NoSnap
-        $u = Get-LiveUi $ov
-        Check $id ([int]$u.drawn.recent -eq $c -and [int]$u.drawn.recentCount -eq $c) "the panel draws $($u.drawn.recent) Recent lines, the menu's recentCount $($u.drawn.recentCount)"
-        $null = Wait-LiveMs $ov 3000
-        $null = Send-PbDrive $ov 'edge s -3000' -SettleMs 300
-        $ok = Wait-PbFor $ov { [int](Get-PbConfig $rig).overlay.recent -lt $c } 10000 -NoSnap
-        $c2 = [int](Get-PbConfig $rig).overlay.recent
-        Check $id ($ok -and $c2 -ge 0) "the bottom edge dragged far up: config.json recent $c2 (not below none)"
-        $null = Wait-PbFor $ov { [int](Get-LiveUi $ov).drawn.recentCount -eq $c2 } 20000 -NoSnap
-        $null = Wait-LiveMs $ov 3000
+        Check $id ($ok -and [int]$u.drawn.recent -eq 0 -and [int]$u.drawn.recentCount -eq 0) "start: $($u.drawn.rows) open rows, the snapshot has $(@((Get-PbSnap $rig).recent).Count) closed chats and the panel draws $($u.drawn.recent)"
+        foreach ($d in 's 2000', 's -3000', 'n -120') {
+            $null = Send-PbDrive $ov "edge $d" -SettleMs 300
+            # a change would be in config.json within a second or two
+            $null = Wait-LiveMs $ov 4000
+            $c = (Get-PbConfig $rig).overlay
+            $u = Get-LiveUi $ov
+            Check $id ([int]$c.recent -eq 5 -and [int]$u.drawn.recent -eq 0) "edge $($d): config.json recent $($c.recent), as it was, $($u.drawn.recent) closed chats drawn; $($u.drawn.rows) open rows, maxRows $($c.maxRows)"
+        }
         $null = Send-PbDrive $ov 'menu recent:10' -SettleMs 300
         $ok = Wait-PbFor $ov { [int](Get-PbConfig $rig).overlay.recent -eq 10 } 10000 -NoSnap
-        $null = Wait-PbFor $ov { [int](Get-LiveUi $ov).drawn.recent -eq 10 } 25000 -NoSnap
-        $u = Get-LiveUi $ov
-        Check $id ($ok -and [int]$u.drawn.recent -eq 10 -and [int]$u.drawn.recentCount -eq 10) "the menu's Recent 10: config.json recent $((Get-PbConfig $rig).overlay.recent), $($u.drawn.recent) lines drawn"
-        $before = [int]$u.drawn.recent
-        $null = Wait-LiveMs $ov 3000
-        $null = Send-PbDrive $ov 'edge n -120' -SettleMs 300
-        $null = Wait-LiveMs $ov 3000
-        $c3 = [int](Get-PbConfig $rig).overlay.recent
-        $u = Get-LiveUi $ov
-        Check $id ($c3 -ge 0 -and $c3 -le 20) "the top edge dragged: config.json recent $c3, the panel $($u.drawn.recent) lines (stays within none to twenty)"
+        $ok2 = Wait-PbFor $ov { @((Get-PbSnap $rig).recent).Count -eq 10 } 25000 -NoSnap
+        Check $id ($ok -and $ok2 -and [int](Get-LiveUi $ov).drawn.recent -eq 0) "Recent 10: config.json recent $((Get-PbConfig $rig).overlay.recent), $(@((Get-PbSnap $rig).recent).Count) in the snapshot, $((Get-LiveUi $ov).drawn.recent) drawn"
         Hand $id 'S23.21 by hand: the real mouse drag of an edge with its cursor and hint line (goldens edges-hint-*.png), and the dragged edge following the pointer pixel for pixel'
         Remove-PbRig $rig } }
 
@@ -1067,7 +1060,7 @@ $sc['panel-tiles.5'] = @{ What = 'S23.24: a rest on a row brings its chip up wit
         $null = Stop-LiveOverlay $ov } }
 
 # S23.25: tile-alone rows
-$sc['panel-tiles.6'] = @{ What = 'S23.25: tile rows keep one pitch, Recent lines are dot lines, the usage gauge has its card, a press without a pull is a click and moves nothing'; Run = {
+$sc['panel-tiles.6'] = @{ What = 'S23.25: tile rows keep one pitch, a closed chat is not drawn, the usage gauge has its card, a press without a pull is a click and moves nothing'; Run = {
         $id = 'panel-tiles.6'
         $mk = { param($n) @(1..$n | ForEach-Object { New-LiveRow -Title "tile row $_" -Status idle -Project 'tr' }) }
         $recent = @((New-LiveRow -Title 'dot line one' -Status idle -Project 'rd1' -Kind recent), (New-LiveRow -Title 'dot line two' -Status idle -Project 'rd2' -Kind recent))
@@ -1082,7 +1075,7 @@ $sc['panel-tiles.6'] = @{ What = 'S23.25: tile rows keep one pitch, Recent lines
         $pitch = ($wb.H - $wa.H) / 3.0
         $scale = $wa.W / 136.0
         Check $id ($wa.W -eq $wb.W -and $pitch / $scale -ge 36 -and $pitch / $scale -le 50) ("each added tile adds {0:N1} px, {1:N1} units at the panel's scale {2:N2} (a tile alone is 36 units tall); the panel is {3} px wide for 3 and 6 rows" -f $pitch, ($pitch / $scale), $scale, $wa.W)
-        Check $id ([int]$u.drawn.recent -eq 2) "the two Recent chats are $($u.drawn.recent) dot lines under the tiles"
+        Check $id ([int]$u.drawn.recent -eq 0) "of the snapshot's two closed chats $($u.drawn.recent) are drawn"
         $null = Send-PbDrive $ov 'hover usage:claude' -SettleMs 100
         $up = Wait-PbFor $ov { $x = Get-LiveUi $ov; $x.drawn.chip -eq 'usage:claude' } 6000
         $u = Get-LiveUi $ov
@@ -1190,8 +1183,8 @@ $sc['panel-tiles.9'] = @{ What = 'S33.20: the icon at a tile''s left differs by 
         $null = Stop-LiveOverlay $ov
         Remove-PbRig $rig } }
 
-# item 16: a closed tab heads Recent, the chip opens it, Recent off and ten, cyberdeck -Recent 0
-$sc['recent-list.1'] = @{ What = 'item 16: a chat whose tab closed heads Recent within seconds, a rest on it and a click on open asks the editor for its folder, Recent off empties the list, 10 lists ten, cyberdeck -Recent 0 turns it off in config.json'; Run = {
+# item 16: a closed tab heads the snapshot's Recent, its card opens it, Recent off and ten, cyberdeck -Recent 0
+$sc['recent-list.1'] = @{ What = 'item 16: a chat whose tab closed heads the snapshot''s Recent within seconds and is not drawn on the panel, its card''s open asks the editor for its folder, Recent off empties the list, 10 lists ten, cyberdeck -Recent 0 turns it off in config.json'; Run = {
         $id = 'recent-list.1'
         $rig = New-PbRig 'recentlist' @{ recent = 5 }
         $tab = New-PbChat $rig 'closing tab chat' 'rlTab' 4
@@ -1199,40 +1192,40 @@ $sc['recent-list.1'] = @{ What = 'item 16: a chat whose tab closed heads Recent 
         $fake = Start-PbFakeProc $rig 'nodehost'
         $null = Write-PbTabs $rig $fake @($tab)
         $ov = Start-PbHost $rig @{ disguise = $true }
-        $ok = Wait-PbFor $ov { (Get-PbRow $rig $tab.Id).List -eq 'rows' -and [int](Get-LiveUi $ov).drawn.recent -ge 5 } 40000 -NoSnap
-        $u = Get-LiveUi $ov
-        Check $id ($ok -and [int]$u.drawn.recent -eq 5) "start: the tab is an open row ($((Get-PbRow $rig $tab.Id).List)), Recent shows $($u.drawn.recent) lines"
-        # the tab closes: its file goes empty, the chat is the newest Recent line
+        $n = { @((Get-PbSnap $rig).recent | Where-Object { $_ }).Count }
+        $ok = Wait-PbFor $ov { (Get-PbRow $rig $tab.Id).List -eq 'rows' -and (& $n) -eq 5 } 40000 -NoSnap
+        Check $id $ok "start: the tab is an open row ($((Get-PbRow $rig $tab.Id).List)), the snapshot's Recent has $(& $n)"
+        # the tab closes: its file goes empty, the chat is the newest of Recent
         $null = Write-PbTabs $rig $fake @()
         $watch = [Diagnostics.Stopwatch]::StartNew()
         $ok = Wait-PbFor $ov { $r = Get-PbRow $rig $tab.Id; $r -and $r.List -eq 'recent' -and $r.Index -eq 0 } 20000 -NoSnap
         Check $id ($ok -and $watch.ElapsedMilliseconds -le 8000) "the tab closed: the chat heads the host's Recent after $($watch.ElapsedMilliseconds) ms ($((Get-PbRow $rig $tab.Id).List) #$((Get-PbRow $rig $tab.Id).Index))"
         $key = [string](Get-PbRow $rig $tab.Id).Row.key
-        $ok = Wait-PbFor $ov { @((Get-LiveUi $ov).drawn.items) -contains $key } 20000 -NoSnap
-        Check $id $ok "the panel draws it ($key)"
-        # a rest on it, a click on open: the code stub is asked for its folder
-        $null = Send-PbDrive $ov "hover $key" -SettleMs 100
-        $up = Wait-PbFor $ov { (Get-LiveUi $ov).drawn.chip -eq $key } 8000 -NoSnap
+        $ok = Wait-PbFor $ov { [int](Get-LiveUi $ov).drawn.rows -eq 0 } 20000 -NoSnap
+        $u = Get-LiveUi $ov
+        Check $id ($ok -and @($u.drawn.items) -notcontains $key -and [int]$u.drawn.recent -eq 0) "the panel draws neither it nor another closed chat ($($u.drawn.recent) drawn)"
+        # its card, a click on open: the code stub is asked for its folder
+        $up = Show-PbCard $rig $ov $tab.Id
         $null = Send-PbDrive $ov 'click open' -SettleMs 300
         $ok = Wait-PbFor $ov { (Test-Path -LiteralPath $rig.CodeCalls) -and (Read-LiveFile $rig.CodeCalls) -match 'rlTab' } 180000 -NoSnap
-        Check $id ($up -and $ok) "a rest on the Recent line, a click on open: chip up $up, the editor asked to open the folder rlTab"
+        Check $id ($up -and $ok) "its card, a click on open: card up $up, the editor asked to open the folder rlTab"
         $null = Send-PbDrive $ov 'hover -' -SettleMs 1500
         # Recent off empties it
         $null = Send-PbDrive $ov 'menu recent:off' -SettleMs 300
         $ok = Wait-PbFor $ov { [int](Get-PbConfig $rig).overlay.recent -eq 0 } 10000 -NoSnap
-        $null = Wait-PbFor $ov { [int](Get-LiveUi $ov).drawn.recent -eq 0 } 25000 -NoSnap
-        Check $id ($ok -and [int](Get-LiveUi $ov).drawn.recent -eq 0) "Recent off: config.json recent $((Get-PbConfig $rig).overlay.recent), $((Get-LiveUi $ov).drawn.recent) lines drawn"
+        $ok2 = Wait-PbFor $ov { (& $n) -eq 0 } 25000 -NoSnap
+        Check $id ($ok -and $ok2) "Recent off: config.json recent $((Get-PbConfig $rig).overlay.recent), $(& $n) in the snapshot"
         $null = Wait-LiveMs $ov 3000
         # ten lists ten
         $null = Send-PbDrive $ov 'menu recent:10' -SettleMs 300
         $ok = Wait-PbFor $ov { [int](Get-PbConfig $rig).overlay.recent -eq 10 } 10000 -NoSnap
-        $null = Wait-PbFor $ov { [int](Get-LiveUi $ov).drawn.recent -eq 10 } 25000 -NoSnap
-        Check $id ($ok -and [int](Get-LiveUi $ov).drawn.recent -eq 10) "Recent 10: config.json recent $((Get-PbConfig $rig).overlay.recent), $((Get-LiveUi $ov).drawn.recent) lines drawn"
+        $ok2 = Wait-PbFor $ov { (& $n) -eq 10 } 25000 -NoSnap
+        Check $id ($ok -and $ok2) "Recent 10: config.json recent $((Get-PbConfig $rig).overlay.recent), $(& $n) in the snapshot"
         # the command line does the same as the menu
         $r = Invoke-PbPs $rig 'recentzero' 'cyberdeck -Recent 0' -TimeoutSec 120
         $ok = Wait-PbFor $ov { [int](Get-PbConfig $rig).overlay.recent -eq 0 } 10000 -NoSnap
-        $null = Wait-PbFor $ov { [int](Get-LiveUi $ov).drawn.recent -eq 0 } 25000 -NoSnap
-        Check $id ($ok -and [int](Get-LiveUi $ov).drawn.recent -eq 0) "cyberdeck -Recent 0: config.json recent $((Get-PbConfig $rig).overlay.recent), $((Get-LiveUi $ov).drawn.recent) lines drawn (exit $($r.Exit) $($r.Err.Trim()))"
+        $ok2 = Wait-PbFor $ov { (& $n) -eq 0 } 25000 -NoSnap
+        Check $id ($ok -and $ok2) "cyberdeck -Recent 0: config.json recent $((Get-PbConfig $rig).overlay.recent), $(& $n) in the snapshot (exit $($r.Exit) $($r.Err.Trim()))"
         Hand $id 'item 16 by hand: the timing of a real tab close in VS Code (the extension rewrites open-tabs/<pid>.json, extension.js; the fixture file stands in), and the order and filters of the Recent scan are collect/tests/recent.rs'
         Remove-PbRig $rig } }
 
@@ -1405,7 +1398,7 @@ $sc['settings-box-placement.1'] = @{ What = 'item 7: with the panel at the scree
             $null = Send-PbDrive $ov 'menu-key right' -SettleMs 500
             $u = Get-LiveUi $ov
             if (-not $u.drawn.menu.sub) { $null = Send-PbDrive $ov 'menu-key right' -SettleMs 1200; $u = Get-LiveUi $ov }
-            $levels = @(14..15 | Where-Object { @($u.drawn.visible)[$_] })
+            $levels = @(16..17 | Where-Object { @($u.drawn.visible)[$_] })
             $wins = @($levels | ForEach-Object { Get-PbWin $ov $_ -Visible })
             $out = @($wins | Where-Object { -not (& $inside $_) })
             Check $id ($u.drawn.menu.open -and $levels.Count -ge 2 -and $wins.Count -eq $levels.Count -and $out.Count -eq 0 -and $u.drawn.menu.sub) "at the $place the menu and its Skin submenu are open ($($levels.Count) menu windows, lit $(@($u.drawn.menu.lit) -join '/'), sub $($u.drawn.menu.sub)) and every one of them is on the screen$(if ($out) { ' - outside: ' + (($out | ForEach-Object { Format-LiveWindow $_ }) -join ' | ') })"

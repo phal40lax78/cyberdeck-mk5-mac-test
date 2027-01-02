@@ -36,6 +36,8 @@ void drawn(int x1, int y1, int x2, int y2);
 void painter(Layer layer, Draw draw);            // and all of it is to be drawn
 void dirty(Layer layer);                         // all of it
 void dirty(Layer layer, const lv_area_t& flat);  // this part
+// Drawn last, over whatever both layers have: `area` is all it takes. Null: no more of it.
+void cover(Draw draw, const lv_area_t& area);
 // What is drawn in `flat` moves down by `dy` whole pixels, up below 0; only what
 // comes in at its end is drawn. It adds up until the layer is drawn next. One area
 // for each layer; what is marked in it before a slide has to be marked again.

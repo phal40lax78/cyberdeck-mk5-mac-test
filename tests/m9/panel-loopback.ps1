@@ -11,6 +11,10 @@ stops only the process it started.
 #>
 param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string]$Data, [double]$Minutes = 0)
 $ErrorActionPreference = 'Stop'
+$Data = [IO.Path]::GetFullPath($Data).TrimEnd('\')
+# the panel looks for the console's pick under the parent of its data folder,
+# so the folder is one named data
+if ((Split-Path $Data -Leaf) -ne 'data') { $Data = Join-Path $Data 'data' }
 if (Test-Path -LiteralPath $Data) { Remove-Item -LiteralPath $Data -Recurse -Force }
 New-Item -ItemType Directory -Force $Data | Out-Null
 $drive = Join-Path $Data 'drive'
@@ -22,6 +26,7 @@ $script:n = 0
 $script:events = @()
 $script:header = @{}
 $script:commands = @()
+$script:recent = @()
 
 function Write-Snap {
     $script:n++
@@ -29,7 +34,7 @@ function Write-Snap {
     $row = [ordered]@{ key = "s:$sid"; provider = 'claude'; kind = 'session'; status = 'idle'; where = 'here'; sessionId = $sid; title = "loop $($script:n % 7)"; cwd = 'C:\nowhere\m9-loop-leaf' }
     $snap = [ordered]@{
         schema = 1; version = '0.0.0'; pid = $PID; at = $now; header = $script:header; counts = @{}; config = @{}
-        commands = @($script:commands); rows = @(@($row) + @(1..11 | ForEach-Object { [ordered]@{ key = "s:$sid-$_"; kind = 'session'; status = 'idle'; where = 'here'; sessionId = "$sid-$_"; title = "more $_"; cwd = 'C:\nowhere\m9-loop-leaf' } })); recent = @(); recentMore = @(); events = @($script:events)
+        commands = @($script:commands); rows = @(@($row) + @(1..11 | ForEach-Object { [ordered]@{ key = "s:$sid-$_"; kind = 'session'; status = 'idle'; where = 'here'; sessionId = "$sid-$_"; title = "more $_"; cwd = 'C:\nowhere\m9-loop-leaf' } })); recent = @($script:recent); recentMore = @(); events = @($script:events)
         ui = [ordered]@{ spin = $false; console = $script:console; closing = $script:closing; script = ''; claudeHome = (Join-Path $Data 'claude'); tabs = @() }
     }
     $tmp = Join-Path $Data 'overlay.json.tmp'
@@ -214,11 +219,10 @@ try {
             $ok = Wait-For { (Get-Cmd) -match "(?m) $($c[1])$" }
             Check "$($c[0]): $($c[1]) sent" $ok (Get-Cmd)
         }
-        # the queue's column: its hotkey opens it (a driven run sees no
-        # front, so it closes none), the bar's button closes it
-        Send-Drive 'hotkey console'
+        # the queue's column: the menu's item opens it, the bar's button closes it
+        Send-Drive 'menu console'
         $ok = Wait-For { (Get-Sent 'queue-show') -eq 1 -and @((Get-Ui).queueAt).Count -eq 4 }
-        Check 'hotkey console: queue-show sent, the column''s place said, kept open' ($ok -and (Get-State).queue) "$(Get-Cmd) / $(ConvertTo-Json (Get-Ui) -Compress -Depth 6)"
+        Check 'menu console: queue-show sent, the column''s place said, kept open' ($ok -and (Get-State).queue) "$(Get-Cmd) / $(ConvertTo-Json (Get-Ui) -Compress -Depth 6)"
         Send-Drive 'click max'
         $ok = Wait-For { $u = Get-Ui; (Get-Sent 'queue-hide') -eq 1 -and $u -and $null -eq $u.queueAt }
         Check 'click max with the column open: queue-hide sent, no place said, kept closed' ($ok -and -not (Get-State).queue) "$(Get-Cmd) / $(ConvertTo-Json (Get-Ui) -Compress -Depth 6)"
@@ -262,10 +266,10 @@ try {
         $script:closing = $true
         $ok = Wait-For { $u = Get-Ui; $u -and -not $u.drawn.shown -and -not (Get-PanelWin) }
         Check 'closing by hand: the panel hidden' $ok (ConvertTo-Json (Get-Ui).drawn -Compress -Depth 4)
-        $was = Get-Sent 'console-key'
-        Send-Drive 'hotkey console'
-        $ok = Wait-For { (Get-Sent 'console-key') -gt $was }
-        Check 'the queue''s hotkey while closing: console-key sent, the host''s to take the close back' $ok (Get-Cmd)
+        $was = Get-Sent 'console'
+        Send-Drive 'menu console'
+        $ok = Wait-For { (Get-Sent 'console') -gt $was }
+        Check 'the queue''s menu item while closing: console sent, the host''s to take the close back' $ok (Get-Cmd)
         $was = ([regex]::Matches((Get-Cmd), '(?m) show$')).Count
         Send-Drive 'tray-left'
         $ok = Wait-For { ([regex]::Matches((Get-Cmd), '(?m) show$')).Count -gt $was }
@@ -322,6 +326,33 @@ try {
         }
         $ok = Wait-For { $u = Get-Ui; $u -and @($u.drawn.items) -notcontains "s:$sid" }
         Check 'Snooze: the row is gone from the panel' $ok (ConvertTo-Json (Get-Ui).drawn.items -Compress)
+        # a closed chat is not on the panel; the Queue view's pencil brings its card, whose bin asks first
+        $rid = [guid]::NewGuid().ToString()
+        $rkey = "recent:$rid"
+        $closed = [ordered]@{ key = $rkey; provider = 'claude'; kind = 'recent'; status = 'idle'; where = ''; sessionId = $rid; title = 'closed one'; cwd = 'C:\nowhere\m9-loop-leaf' }
+        $script:recent = @($closed)
+        Write-Snap
+        Start-Sleep -Milliseconds 1500
+        $u = Get-Ui
+        Check 'a closed chat in the snapshot: the panel draws none' ($u.drawn.recent -eq 0 -and @($u.drawn.items) -notcontains $rkey) (ConvertTo-Json $u.drawn.items -Compress)
+        [IO.File]::WriteAllText((Join-Path $Data 'console-write.json'), (ConvertTo-Json $closed -Compress))
+        Send-Drive 'write'
+        $asked = Wait-For { (Get-Cmd) -match "(?m) card $rkey\r?$" }
+        [IO.File]::WriteAllText((Join-Path $Data 'card.json'), (ConvertTo-Json ([ordered]@{ key = $rkey; at = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+                        model = [ordered]@{ Project = 'm9-loop-leaf'; Title = 'closed one'; Label = ''; Tone = 'idle'; What = ''; Turns = @([ordered]@{ Who = 'YOU'; Text = 'the last words' }) } }) -Depth 6 -Compress))
+        $up = Wait-For { (Get-Ui).drawn.card -eq $rkey }
+        Check 'its card comes up, as the pencil brings it' ($asked -and $up) "asked $asked, card '$((Get-Ui).drawn.card)'"
+        Start-Sleep -Milliseconds 2000
+        $u = Get-Ui
+        Check 'its card stays, its box having the keys, with no pointer on it' ($u.drawn.card -eq $rkey) "card '$($u.drawn.card)', box $(ConvertTo-Json $u.drawn.compose -Compress)"
+        Send-Drive 'card-click away:delete'
+        Start-Sleep -Milliseconds 800
+        Check 'one click on its bin: nothing sent' ((Get-Cmd) -notmatch "(?m) delete $rkey\r?$") (Get-Cmd)
+        Send-Drive 'card-click away:delete'
+        # the card goes once its button's blink is over
+        $ok = Wait-For { $u = Get-Ui; (Get-Cmd) -match "(?m) delete $rkey\r?$" -and $u -and $u.drawn.card -ne $rkey }
+        Check 'a second while it asks: delete sent, the card gone' $ok "$(Get-Cmd) / card '$((Get-Ui).drawn.card)'"
+        $script:recent = @()
         # no minimize button now, and with no tray icon (none here) the X closes (sent above) rather than hides:
         # the hide is the hotkey's, as the tray click's
         Send-Drive 'hotkey'

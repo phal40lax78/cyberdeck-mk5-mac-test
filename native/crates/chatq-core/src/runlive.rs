@@ -17,7 +17,7 @@
 use crate::blockscan::ps_double;
 use crate::jobs::set_prop;
 use crate::jobstore::drop_held_mark;
-use crate::json::{get, ieq, to_ps_string, truthy};
+use crate::json::{eq_str, get, ieq, to_ps_string, truthy};
 use crate::live::background::{SDK_ENTRYPOINTS, print_live};
 use crate::live::transcript::find_transcript_in;
 use crate::live::types::Entry;
@@ -29,7 +29,7 @@ use chrono::{NaiveDateTime, Utc};
 use serde_json::{Value, json};
 use std::fs::OpenOptions;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 // ---------------------------------------------------------------- late window
@@ -125,6 +125,59 @@ pub fn adopt_agy_chat(job: &mut Value, session: &str, agy_home: &str) -> bool {
         changed = true;
     }
     changed
+}
+
+/// A new Codex chat has neither id nor rollout when it is queued. The job
+/// takes the id Codex's first line names (`thread`) and, once Codex has
+/// written it, the rollout's path: the name holds the time Codex started it,
+/// so the file is looked for, in the newest days of `<codex_home>/sessions`.
+/// Each only where the job has none. True where the job changed.
+pub fn adopt_codex_chat(job: &mut Value, thread: &str, codex_home: &str) -> bool {
+    if !ieq(&to_ps_string(get(Some(job), "provider")), "codex")
+        || !eq_str(get(Some(job), "kind"), "new")
+    {
+        return false;
+    }
+    let mut changed = false;
+    if to_ps_string(get(Some(job), "sessionId")).is_empty() && is_guid(thread) {
+        set_prop(job, "sessionId", json!(thread));
+        changed = true;
+    }
+    let sid = to_ps_string(get(Some(job), "sessionId"));
+    if !sid.is_empty()
+        && to_ps_string(get(Some(job), "path")).is_empty()
+        && let Some(p) = new_rollout(Path::new(codex_home), &sid)
+    {
+        set_prop(job, "path", json!(p.to_string_lossy()));
+        changed = true;
+    }
+    changed
+}
+
+/// `sessions/<year>/<month>/<day>/rollout-<time>-<id>.jsonl` in the three
+/// newest day folders: a run that started before midnight ends after it, and
+/// a clock set back leaves a day ahead.
+fn new_rollout(codex_home: &Path, id: &str) -> Option<PathBuf> {
+    let under = |dirs: Vec<PathBuf>| -> Vec<PathBuf> {
+        let mut all: Vec<PathBuf> = (dirs.iter())
+            .filter_map(|d| std::fs::read_dir(d).ok())
+            .flat_map(|r| r.flatten().map(|e| e.path()))
+            .collect();
+        all.sort();
+        all.reverse();
+        all
+    };
+    let newest = |mut dirs: Vec<PathBuf>, n| {
+        dirs.truncate(n);
+        dirs
+    };
+    let years = newest(under(vec![codex_home.join("sessions")]), 2);
+    let days = newest(under(newest(under(years), 2)), 3);
+    let end = format!("-{id}.jsonl");
+    under(days).into_iter().find(|p| {
+        let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
+        name.is_some_and(|n| n.starts_with("rollout-") && n.ends_with(&end))
+    })
 }
 
 /// A phone-made chat's neutral title (`titleHeld`) gives way to Claude's own,

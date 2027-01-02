@@ -23,19 +23,19 @@ static NULL: Value = Value::Null;
 
 /// The names of the window's `zones`, in its order (view.rs): the controls
 /// that have a tip, named by their id in [super::tips::TABLE] so a test hovers
-/// one and reads what it should say; the last four are the box's, whose tips
-/// go by the job picked.
-const ZONE_NAMES: [&str; 11] = [
-    "search", "folder", "browse", "name", "prompt", "whenbox", "send", "edit", "pencil", "plane",
-    "bin",
+/// one and reads what it should say; `edit` to `bin` and `boxclose` are the
+/// box's, whose tips go by what is in it.
+const ZONE_NAMES: [&str; 15] = [
+    "search", "folder", "browse", "name", "prompt", "whenbox", "send", "edit", "save", "plane",
+    "bin", "close", "boxclose", "plus", "gear",
 ];
 
 /// What the controls that come in numbers said (view.rs `zone-seen`): by key,
 /// where it is and the tip its element holds. The keys are `when-box`,
 /// `mode-box`, `model-box` (the closed
 /// dropdowns: their rows are drawn only while a list is open),
-/// `run-box:<1|2|3>` (the details' dropdowns), `folder-chip:<n>`,
-/// `unstage-x:<n>` and `row:<line's key>:<go, open, del, leave, all or plus>`. An element that goes says nothing, so a key whose control
+/// `run-box:<1|2|3>` (the details' dropdowns), `ai:<n>`, `folder-chip:<n>`,
+/// `unstage-x:<n>` and `row:<line's key>:<go, write, del, leave or all>`. An element that goes says nothing, so a key whose control
 /// is no longer there is let go when read ([seen_is_live]).
 pub(super) type Seen = std::collections::BTreeMap<String, (Zone, String)>;
 
@@ -45,22 +45,25 @@ fn seen_is_live(ui: &super::view::ConsoleWindow, key: &str) -> bool {
     use slint::Model;
     let (kind, rest) = key.split_once(':').unwrap_or((key, ""));
     let inside = |rows: usize| rest.parse::<usize>().is_ok_and(|n| n < rows);
+    // behind the form's gear
+    let geared = ui.get_is_new() && ui.get_gear_open();
     match kind {
-        "when-box" => ui.get_is_new() && ui.get_when_rows().row_count() > 0,
-        "mode-box" => ui.get_is_new() && ui.get_mode_rows().row_count() > 0,
-        "model-box" => ui.get_is_new() && ui.get_model_rows().row_count() > 0,
+        "when-box" => geared && ui.get_when_rows().row_count() > 0,
+        "mode-box" => geared && ui.get_mode_rows().row_count() > 0,
+        "model-box" => geared && ui.get_model_rows().row_count() > 0,
         "run-box" => match rest {
             "1" => ui.get_run_rows_1().row_count() > 0,
             "2" => ui.get_run_rows_2().row_count() > 0,
             "3" => ui.get_run_rows_3().row_count() > 0,
             _ => false,
         },
+        "ai" => ui.get_is_new() && inside(ui.get_ais().row_count()),
         "folder-chip" => ui.get_is_new() && inside(ui.get_recent_folders().row_count()),
         "unstage-x" => inside(ui.get_staged().row_count()),
         "row" => rest.rsplit_once(':').is_some_and(|(line, _)| {
-            // the queue's: a chat cut off, a project's heading, and, with
-            // nothing searched for, the buttons of the chats cut off together
-            let queued = |r: &super::view::QueueRow| (r.cut || r.head) && r.id == line;
+            // the queue's: a chat cut off or closed, and, with nothing
+            // searched for, the buttons of the chats cut off together
+            let queued = |r: &super::view::QueueRow| r.chat && r.id == line;
             if ui.get_search().is_empty() {
                 (line == "head:cutoff" && !ui.get_cut_all_tip().is_empty())
                     || ui.get_queue_rows().iter().any(|r| queued(&r))
@@ -597,7 +600,7 @@ mod tests {
     /// The tip each fixed zone's element holds is the one its name says, read
     /// from the element (`zone-tips`): a control wired to another's tip, or to
     /// none, is told apart. The box's controls show only with a job
-    /// picked, so they hold none here.
+    /// picked, so they hold none here, nor does a gear.
     #[test]
     fn each_fixed_zone_holds_the_tip_its_name_says() {
         use slint::Model;
@@ -608,7 +611,7 @@ mod tests {
         assert_eq!(held.len(), ZONE_NAMES.len());
         for (n, got) in ZONE_NAMES.iter().zip(&held) {
             let want = super::super::tips::held(&ui, n).unwrap_or_default();
-            let boxed = ["edit", "pencil", "plane", "bin"].contains(n);
+            let boxed = ["edit", "save", "plane", "bin", "boxclose", "gear"].contains(n);
             let want = if boxed { String::new() } else { want };
             assert_eq!(got, &want, "the tip of zone {n}");
         }
@@ -633,6 +636,8 @@ mod tests {
         ui.set_when_rows(rows(3));
         assert!(!seen_is_live(&ui, "when-box"), "the form is not open");
         ui.set_is_new(true);
+        assert!(!seen_is_live(&ui, "when-box"), "its gear is shut");
+        ui.set_gear_open(true);
         assert!(seen_is_live(&ui, "when-box"));
         ui.set_mode_rows(rows(2));
         assert!(seen_is_live(&ui, "mode-box"));

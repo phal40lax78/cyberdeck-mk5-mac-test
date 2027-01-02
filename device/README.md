@@ -173,9 +173,9 @@ menus, which send nothing, `demo 23` the charging ring, `demo 24` the clock,
 its chat's card (at rest, picked, held, sending, show-only, four long ones at
 their top and scrolled, answered), `demo 48` takes the first alert away,
 `demo 49` fills the usage ring, `demo 50` to `53` show the Panel firmware in the PC's
-colours, dark, light and high contrast, `demo 29` is PWR, `demo 30` only tells how the screen stands, and `demo 31` to `33`
+colours, dark, light and high contrast, `demo 54` shows the bar of **Listen**, its next look each time, `demo 29` is PWR, `demo 30` only tells how the screen stands, and `demo 31` to `33`
 stand for **Always on** at Off, Plugged in and Always until a restart; `hud::demo` has the rest).
-While samples are shown the word at the foot of the main screen is DEMO, and turning
+While samples are shown the word at the foot of the Alerts page is DEMO, and turning
 **USB debugging** off restarts the device. `wifi 0` leaves the network until `wifi 1`,
 `bus 80` runs the display's bus at 80 MHz for one start, and `crash` is a crash on purpose.
 `tools/shot.py` sends commands, then saves the screen as a PNG, the part

@@ -128,7 +128,8 @@ none, while the pack's character is on show; in Panel view, which shows
 Sparky, it does not. The user's own `data/sounds/<slot>.wav` goes before it.
 The file is named after its moment, such as `sounds/quest-new.wav`; the names
 are in [guide-overlay.md](guide-overlay.md), "Sounds". PCM, 16-bit, one or
-two channels, 5 seconds and 2 MB at most. How loud it plays is the slot's, not
+two channels, 5 seconds and 2 MB at most. A sound pack the user has chosen
+goes before it too (side-packs-spec.md). How loud it plays is the slot's, not
 the file's. One that cannot be played is passed over with a line in the log,
 `sound <path>: <why>`, and an import notes it. Ship only sounds that are yours
 to share. An overlay that does not know the folder leaves it out at an import.
@@ -201,7 +202,10 @@ to share. An overlay that does not know the folder leaves it out at an import.
   frame 0 of `ready` (`idle` without one). The default skin writes both: `tray`, the star's core,
   and `stills/tray.png`, the shard, which is what its tray shows.
 - `device`: how the desk device has the character, `{ "crop": [x, y, w, h],
-  "voice": { ... } }`, either or both. `crop` is in frame pixels, inside the frame: that part of every frame, the swap's too,
+  "voice": { ... }, "solid": 0.34 }`, any of the three. `solid`, 0 to 1
+  (default 1), is how solid the character's darkest parts are over a
+  background pack's picture (side-packs-spec.md); with
+  no background it changes nothing. `crop` is in frame pixels, inside the frame: that part of every frame, the swap's too,
   is what goes to the device, faded out at its edges. The device's picture is
   320x256, so a crop of that size is 1:1 and a smaller one is enlarged. Without
   it the whole frame goes, shrunk to fit.
@@ -215,11 +219,16 @@ to share. An overlay that does not know the folder leaves it out at an import.
   With `{ "kind": "speech", "voice": "am_echo", "filter": "metal" }` the lines are
   spoken in words instead, by a program on the PC
   ([native/speech](../native/speech/README.md), which has this one voice and this
-  one filter today), and only while the device is on WiFi. `voice` is required, `filter` is
+  one filter today), and only while the device is on WiFi. The pauses are made
+  after `.`, `!`, `?` and `:`, a shorter one after the colon, so write a line with
+  those where a speaker would take breath. `voice` is required, `filter` is
   not; both are 32 characters of `a-z`, `0-9` and `_` at most, or the pack does
-  not load. No release has that program yet. Without `voice` the device
+  not load. The program is in the Windows releases; what it needs, about 103 MB, the
+  user downloads on the Settings window's Desk device page, which offers it only for such a
+  skin. Until then, and without `voice`, the device
   has only its chime. An overlay older than the voice ignores it, and
-  does not load a pack whose `device` has no `crop`.
+  does not load a pack whose `device` has no `crop`; one older than `solid`
+  is the same with `solid`.
 - `fallback`: the face worn when a mood's atlas is missing or broken, as the
   prototype's `faceOf` (every missing face wears `ready`, or `idle` where
   the pack ships no `ready`). Must resolve to a shipped mood in one hop;
@@ -349,7 +358,8 @@ Slots are `{name}` and are the engine's: `{project} {chat} {minutes} {hours}
 {roast} {close} {readout} {habit} {grade} {comment} {times} {pct} {rest} {n}
 {attempt} {tool} {file} {prompt}`, the Brain status lines' `{where} {ms}`,
 plus the habit readouts' `{words} {cuts}
-{secs} {day} {lines} {chars} {first}`, the token report's `{tokens} {turns}
+{secs} {day} {lines} {chars} {first}`, the PC events' `{span} {version}`, the
+token report's `{tokens} {turns}
 {last} {change} {cost} {saved} {hour} {share} {model}` (the dialog's `tokens`
 report, below, which also fills `{project}`) and the weekly talk's
 `{tokens_week} {tokens_today} {cost_week} {cost_today}`, and the token events'
@@ -384,6 +394,35 @@ crashing or running out of memory; `restart` is VS Code restarted, reloaded or
 closed, where a line should not guess at a fault. Chats stopped by one restart
 are one line: give `restart` a `COALESCED` pool with `{count}`. A pack with no
 `restart` says its `crash` lines for one, as before.
+
+From 1.7.0 on the engine has these events too. A pack without one stays silent
+there, but for `questnew`, which then says the pack's `start` lines.
+
+| Event | When | Slots besides the chat's |
+| --- | --- | --- |
+| `questnew` | a chat new to the list and begun in the last 10 minutes, so no closed one opened again, in place of its `start`; several at once are its `COALESCED` pool | `{count}`, in that pool |
+| `questfail` | a chat is archived from the panel, the phone or the desk device | |
+| `flatline` | a provider's 5-hour window has run out, and no `cut` has told of it | `{provider}` `{reset_time}` `{hours}`, no chat |
+| `click3` `click5` `click10` | the third, fifth and tenth quick click on the character, or tap on the desk device; none is answered for 30 s after the tenth | `{count}`, no chat |
+| `swipe` `swipe3` | a slide on the desk device's character, which moves nothing there; `swipe3` from the third on | `{count}`, no chat |
+| `reboot` | the overlay's first start since the PC was restarted or switched on | `{span}`, no chat |
+| `shutdown` | Windows shuts down or restarts | none |
+| `wake` | the PC slept 5 minutes or more and the user is back | `{span}`, no chat |
+| `needreboot` | Windows Update waits for a restart, once a day | none |
+| `updated` | the overlay starts as another version than before | `{version}`, no chat |
+| `flatauto` `flatask` `flatout` | REBOOT AT RESET, ASK PER CHAT or JACK OUT picked on the FLATLINED menu; a click off it is the last | none |
+| `devreboot` `devoff` | Reboot or Power off held in the desk device's Settings | none |
+| `devup` | the desk device's first link with the PC since it started | none |
+
+`{span}` is a time in words: `25 minutes`, `3 hours`, `2 days`. At `reboot` it
+is how long the PC was off, which the overlay knows only when it saw the
+shutdown: give `reboot` a line without it. Of the greetings one is said:
+`reboot`, else `morning`, else `wake`, else `back`. `updated` is silent at a
+start that says `reboot`. A `shutdown` line stands only until Windows closes
+the overlay, a few seconds, so keep it short; the last words on the device stand
+3.5 s ([sysev.rs](../native/overlay/src/sysev.rs)).
+
+With no `click3` a pack's character takes any number of clicks as the dialog's.
 
 #### dialog
 
@@ -760,13 +799,13 @@ process, so a bad zip never reaches the long-running panel.
 **What a pack's .zip holds.** One pack, plain .zip, Stored or Deflate. The
 pack's root is the folder that holds `skin.json`, at any depth
 (`skin.json`, `my-pack/skin.json`, `a/b/skin.json`); a zip with two
-`skin.json` is refused. Only these 49 files are taken, and each is written
+`skin.json` is refused. Only these 50 files are taken, and each is written
 under its own name, whatever the zip calls it (the folder name in the zip is
 ignored; `skin.json`'s `id` names the pack): `skin.json`, `lines.json`,
 `moodmap.json`, `voice.md`, `LICENSE`, `NOTICE`, `stills/tray.png`, and
 `moods/<mood>.json` and `moods/<mood>.png` for the seven moods (idle, ready,
 pleased, sad, smug, angry, scared), and `moods/swap.json` and
-`moods/swap.png`, `device.cqs`, and `sounds/<slot>.wav` for the 25 moments
+`moods/swap.png`, `device.cqs`, and `sounds/<slot>.wav` for the 26 moments
 that can have a sound. Everything else is left out and listed
 afterwards (the first few names, then how many). `.git`, `__MACOSX`,
 `.DS_Store`, `Thumbs.db` and `desktop.ini` are skipped without a word.
@@ -934,7 +973,10 @@ and the other pictures, and put the result in the pack.
 
 **A frame:** the atlas cell over black in straight alpha, then
 scaled to fit 320x256, centred, by area average, the rest black; a
-320x256 baseline JPEG, 4:2:0, quality 80.
+320x256 baseline JPEG, 4:2:0, quality 80. With a background pack chosen the
+cell goes over that pack's picture instead, a mood's frames may be more, and
+`src` covers the background too (side-packs-spec.md,
+section 5). A `device.cqs` is then not used.
 
 **Limits:** 120 frames a mood, 48 KB a frame, 16 KB of manifest, 6 MB a file
 (3 MB for a device with 16 MB of flash), and an id of 32 characters at most.
@@ -1082,6 +1124,10 @@ Four pieces, each pure where it can be and tested with vectors in
    Panel view after {minutes} min.`; [App.disguise](../native/overlay/src/app.rs))
    are the panel's own; a poke, a drag, a return and an unmask skip the
    45 s gap.
+   `click3`, `click5` and `click10` are the user's own too, forced as a poke
+   is ([Clicks](../native/overlay/src/app/pointer.rs)); `questfail` is said
+   from the click, as `del` is. `questnew` waits up to 10 s for the chat's
+   title, as its banner does.
    `taskdone` and `taskfail` (1.6.39) are a VS Code task's end, each said
    once: passed (several at once say `{count}`, in its `COALESCED` pool) and
    failed, with the exit code as `{code}`. `{chat}` is the task's name,

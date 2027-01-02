@@ -392,6 +392,7 @@ impl Phone<'_, '_> {
         let state = replystate::read(&ctx.p.replies(), ctx.fl, Zone::Local).ok();
         let host = machine_name();
         let tag = self.job.as_deref();
+        let ais = probe::installed(ctx);
         let spent = self.live.sending(tag, None, |sender, carry| {
             sender.compose_body(carry, &c.cid, body, |cfg, body| {
                 let head = Header {
@@ -400,6 +401,7 @@ impl Phone<'_, '_> {
                     cid: &c.cid,
                     host: &host,
                     new_mode,
+                    ais: &ais,
                     compose,
                     down_per_day,
                     state: state.as_ref(),

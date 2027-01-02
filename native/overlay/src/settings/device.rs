@@ -25,7 +25,11 @@ use crate::device::ops::PROTO;
 use crate::device::update::{self, Ui};
 use crate::maint::pages::{Act, Choice, Kind, Row, Tone};
 use crate::packcli::{Overlay, overlay_state};
+use crate::packs::{self, Op, Said};
+use crate::sidepacks::{self, Kind as Pack};
 use crate::skin;
+
+use super::voice::{self, Getting, Got, Part, Press, Voice};
 
 /// How long `searching` goes on before the page says the device is away.
 const LATE_S: i64 = 60;
@@ -59,8 +63,12 @@ pub(crate) struct Seen {
     pub name: String,
     /// `follow` or a pack id
     pub skin: String,
+    /// `none` or a background pack's id
+    pub background: String,
     /// `normal`, `low`, `off`, or empty for the overlay's own
     pub chatter: String,
+    /// where the skin's voice is heard: device, pc or auto
+    pub speaks: String,
     /// minutes, 0 never
     pub rest: u32,
     /// `auto`, `wifi` or `ble`
@@ -75,6 +83,10 @@ pub(crate) struct Seen {
     pub packs: Vec<(String, String)>,
     /// the firmwares this version ships, as [Ui::ALL] has them, empty for none
     pub ships: [String; 2],
+    /// the voice of the skin it wears, None for one that does not speak
+    pub voice: Option<Voice>,
+    /// speech to text is downloaded; None where this PC has no program for it
+    pub hears: Option<bool>,
 }
 
 #[derive(Default)]
@@ -104,6 +116,13 @@ pub(crate) struct Device {
     forgetting: bool,
     /// an op is out
     busy: bool,
+    /// the voice, or speech to text, is being downloaded
+    getting: Option<Getting>,
+    /// the background packs, data/backgrounds/: read on a visit, as
+    /// reading one decodes its picture
+    pub backgrounds: Vec<sidepacks::Pack>,
+    /// a background pack's child is out
+    pub packing: bool,
     /// the footer's status line
     pub status: String,
 }
@@ -125,7 +144,9 @@ impl Device {
         // a pick is shown until its op has answered, not what it replaces
         if self.busy {
             seen.skin.clone_from(&self.seen.skin);
+            seen.background.clone_from(&self.seen.background);
             seen.chatter.clone_from(&self.seen.chatter);
+            seen.speaks.clone_from(&self.seen.speaks);
             seen.rest = self.seen.rest;
             seen.carrier.clone_from(&self.seen.carrier);
         }
@@ -420,7 +441,17 @@ impl Device {
             if let Some(row) = self.work_row() {
                 out.push(row);
             }
+            if let Some(voice) = &self.seen.voice {
+                out.extend(voice.rows(self.getting.as_ref()));
+                if voice.there {
+                    out.push(self.speaks_row(&voice.name));
+                }
+            }
         }
+        if let Some(there) = self.seen.hears {
+            out.extend(voice::hear_rows(there, self.getting.as_ref()));
+        }
+        out.push(self.background_row());
         out.push(self.chatter_row());
         out.push(self.carrier_row());
         out.push(self.addr_row());
@@ -472,6 +503,30 @@ impl Device {
                 })
                 .collect(),
             ..Row::new(Kind::Choice, "Chatter").tip("Chatter on the device")
+        }
+    }
+
+    fn speaks_row(&self, name: &str) -> Row {
+        let choices = [
+            ("device", "The device"),
+            ("pc", "This PC"),
+            ("auto", "Headphones on this PC, else the device"),
+        ];
+        let tip = format!(
+            "Where {name}'s voice is heard. While it is heard on this PC the device is silent, its chime too. The voice has to be on in the device's Settings. Its loudness here is the overlay's sound volume."
+        );
+        Row {
+            id: "dev-speaks".into(),
+            choices: choices
+                .into_iter()
+                .map(|(id, text)| Choice {
+                    id: format!("dev-speaks:{id}"),
+                    text: text.into(),
+                    on: id == self.seen.speaks,
+                    ..Choice::default()
+                })
+                .collect(),
+            ..Row::new(Kind::Choice, "Voice plays on").tip(&tip)
         }
     }
 
@@ -560,6 +615,119 @@ impl Device {
             choices,
             ..Row::new(Kind::Choice, "Skin").tip("Skin on the device")
         }
+    }
+
+    /// What is behind the character: a dropdown of the background packs, with
+    /// the icons of their .zip. Export and Remove are for the one chosen.
+    fn background_row(&self) -> Row {
+        let chosen = self
+            .backgrounds
+            .iter()
+            .find(|p| p.id == self.seen.background);
+        let one = |id: &str, text: &str| Choice {
+            id: format!("dev-bg:{id}"),
+            text: text.to_string(),
+            on: id == self.seen.background,
+            ..Choice::default()
+        };
+        let mut choices = vec![one(sidepacks::NONE, "None")];
+        let loads = self.backgrounds.iter().filter(|p| p.broken.is_none());
+        choices.extend(loads.map(|p| one(&p.id, &p.name)));
+        if !choices.iter().any(|c| c.on) {
+            // one that is gone or does not load: nothing is behind it
+            let why = if chosen.is_some() {
+                "does not load"
+            } else {
+                "not found"
+            };
+            let gone = format!("{} ({why})", self.seen.background);
+            choices.push(one(&self.seen.background, &gone));
+        }
+        let free = !self.busy && !self.packing;
+        let act = |id: &str, icon, tip: &str, on: bool| Act {
+            id: id.to_string(),
+            icon,
+            tip: tip.to_string(),
+            enabled: on && free,
+        };
+        Row {
+            id: "dev-bg".into(),
+            acts: vec![
+                act(
+                    "dev-bg-import",
+                    "plus",
+                    "Import background pack...: a .zip",
+                    true,
+                ),
+                act(
+                    "dev-bg-export",
+                    "export",
+                    "Export the chosen background pack as a .zip",
+                    chosen.is_some_and(|p| p.broken.is_none()),
+                ),
+                act(
+                    "dev-bg-remove",
+                    "bin",
+                    "Remove the chosen background pack, kept in data\\backgrounds\\.replaced",
+                    chosen.is_some(),
+                ),
+            ],
+            choices,
+            ..Row::new(Kind::Choice, "Background").tip("Behind the character on the device")
+        }
+    }
+
+    /// What one of the background's icons asks of the pack child.
+    pub fn pack_press(&self, id: &str) -> Option<Op> {
+        let row = self.background_row();
+        if !row.acts.iter().any(|a| a.id == id && a.enabled) {
+            return None;
+        }
+        let chosen = self.seen.background.clone();
+        let op = match id {
+            "dev-bg-import" => Op::Import,
+            "dev-bg-export" => Op::Export(chosen),
+            "dev-bg-remove" => Op::Remove(chosen),
+            _ => return None,
+        };
+        Some(Op::Side(Pack::Background, Box::new(op)))
+    }
+
+    /// The pack child's answer: said in the status line. The `set` op to run
+    /// for one that came in, which is picked, and for the chosen one that
+    /// went.
+    pub fn packed(
+        &mut self,
+        op: &Op,
+        code: Option<i32>,
+        stdout: &str,
+        data: &Path,
+    ) -> Option<Value> {
+        self.packing = false;
+        let to = match packs::said(op, code, stdout, data) {
+            Said::Wear { id, text } => {
+                self.status = text;
+                Some(id)
+            }
+            Said::Gone { text } | Said::Updated { text } => {
+                self.status = text;
+                match op {
+                    Op::Side(_, op) if **op == Op::Remove(self.seen.background.clone()) => {
+                        Some(sidepacks::NONE.to_string())
+                    }
+                    _ => None,
+                }
+            }
+            Said::Say { text, .. } => {
+                self.status = text;
+                None
+            }
+            Said::Quiet => None,
+        }?;
+        // sent even where it is the one chosen: its files are new
+        self.seen.background.clone_from(&to);
+        self.busy = true;
+        Some(json!({"op": "set", "background": to}))
     }
 
     /// How the pack on its way is, or what came of the last one.
@@ -699,6 +867,56 @@ impl Device {
         Some(ask)
     }
 
+    /// A download's button pressed. An op that is out is not in its way.
+    pub fn press_voice(&mut self, id: &str) -> Option<Press> {
+        let press = match (id, &mut self.getting) {
+            ("dev-voice-get", None) => Press::Get(Part::Voice),
+            ("dev-voice-hear", None) => Press::Get(Part::Hear),
+            ("dev-voice-stop", Some(g)) if !g.stopping => {
+                g.stopping = true;
+                Press::Stop
+            }
+            _ => return None,
+        };
+        if let Press::Get(what) = press {
+            self.getting = Some(Getting {
+                what,
+                ..Getting::default()
+            });
+        }
+        self.status.clear();
+        Some(press)
+    }
+
+    /// What the download says.
+    pub fn voice_got(&mut self, got: Got) {
+        match got {
+            Got::Far(got, of) => {
+                if let Some(g) = &mut self.getting {
+                    (g.got, g.of) = (got, of);
+                }
+            }
+            Got::End(end) => {
+                let was = self.getting.take().unwrap_or_default();
+                match end {
+                    Ok(()) => {
+                        self.status = match was.what {
+                            Part::Voice => {
+                                "The voice is here. Turn on Voice in the device's Settings."
+                            }
+                            Part::Hear => {
+                                "Speech to text is here. Turn on Listen in the device's Settings."
+                            }
+                        }
+                        .into();
+                    }
+                    Err(why) if !was.stopping => self.status = why,
+                    Err(_) => {}
+                }
+            }
+        }
+    }
+
     /// One of a row's choices picked: shown at once, and read back from
     /// config.json when the op has answered.
     fn pick(&mut self, id: &str) -> Option<Value> {
@@ -710,6 +928,10 @@ impl Device {
             return None;
         }
         match id.split_once(':')? {
+            ("dev-bg", background) => {
+                self.seen.background = background.into();
+                Some(json!({"op": "set", "background": background}))
+            }
             ("dev-skin", skin) => {
                 self.seen.skin = skin.into();
                 Some(json!({"op": "set", "skin": skin}))
@@ -719,6 +941,10 @@ impl Device {
             ("dev-chatter", level) => {
                 self.seen.chatter = level.into();
                 Some(json!({"op": "set", "chatter": level}))
+            }
+            ("dev-speaks", speaks) => {
+                self.seen.speaks = speaks.into();
+                Some(json!({"op": "set", "speaks": speaks}))
             }
             ("dev-carrier", carrier) => {
                 self.seen.carrier = carrier.into();
@@ -882,9 +1108,17 @@ pub(crate) fn read(
         paired: block["id"].is_string() && block["key"].is_object(),
         name: block["name"].as_str().unwrap_or("Desk device").into(),
         skin: block["skin"].as_str().unwrap_or("follow").into(),
+        background: block["background"]
+            .as_str()
+            .unwrap_or(sidepacks::NONE)
+            .into(),
         chatter: match block["chatter"].as_str() {
             Some(c @ ("normal" | "low" | "off")) => c.into(),
             _ => String::new(),
+        },
+        speaks: match block["speaks"].as_str() {
+            Some(s @ ("pc" | "auto")) => s.into(),
+            _ => "device".into(),
         },
         rest: block["rest"]
             .as_u64()
@@ -904,6 +1138,8 @@ pub(crate) fn read(
         state,
         packs,
         ships,
+        voice: None,
+        hears: None,
     }
 }
 
@@ -986,7 +1222,9 @@ pub(crate) mod tests {
             paired: true,
             name: "chatq-abcde".into(),
             skin: "follow".into(),
+            background: "none".into(),
             chatter: String::new(),
+            speaks: "device".into(),
             rest: 10,
             carrier: "auto".into(),
             addr: String::new(),
@@ -997,6 +1235,8 @@ pub(crate) mod tests {
                 ("fox".into(), "Fox".into()),
             ],
             ships: ["0.1.0".into(), "0.1.0".into()],
+            voice: None,
+            hears: Some(false),
         }
     }
 
@@ -1519,6 +1759,84 @@ pub(crate) mod tests {
         );
     }
 
+    /// The voice of a skin that speaks: offered, its download followed while
+    /// the rest of the page works on, stopped, and gone from the page once here.
+    #[test]
+    fn a_skins_voice_is_downloaded_from_the_page() {
+        let mut d = paired(0);
+        assert_eq!(d.press_voice("dev-chatter"), None);
+        let ids = |d: &Device| -> Vec<String> {
+            let rows = d.rows().into_iter().map(|r| r.id);
+            rows.filter(|id| id.starts_with("dev-voice")).collect()
+        };
+        d.seen.hears = None;
+        assert!(ids(&d).is_empty(), "a skin with no voice");
+        let voice = |there| {
+            Some(Voice {
+                name: "Fox".into(),
+                there,
+            })
+        };
+        d.seen.voice = voice(false);
+        assert_eq!(ids(&d), ["dev-voice-get"]);
+        assert_eq!(d.press_voice("dev-voice-stop"), None, "none runs");
+        assert_eq!(
+            d.press_voice("dev-voice-get"),
+            Some(Press::Get(Part::Voice))
+        );
+        assert_eq!(d.press_voice("dev-voice-get"), None, "one at a time");
+        assert_eq!(d.press_voice("dev-voice-hear"), None, "of either");
+        assert_eq!(ids(&d), ["dev-voice-stop"]);
+        assert!(d.press("dev-chatter:low").is_some());
+        d.voice_got(Got::Far(50, 100));
+        assert_eq!(row(&d, "dev-voice-stop").text, "Stop the download");
+        assert!(
+            d.rows()
+                .iter()
+                .any(|r| r.level == Some(50) && r.text == "Fox's voice")
+        );
+        assert_eq!(d.press_voice("dev-voice-stop"), Some(Press::Stop));
+        assert!(!row(&d, "dev-voice-stop").enabled, "until it has ended");
+        assert_eq!(d.press_voice("dev-voice-stop"), None);
+        assert_eq!(d.press_voice("dev-voice-get"), None);
+        d.voice_got(Got::End(Err("The download was stopped.".into())));
+        assert_eq!(
+            (ids(&d), d.status.as_str()),
+            (vec!["dev-voice-get".into()], "")
+        );
+        d.press_voice("dev-voice-get");
+        d.voice_got(Got::End(Err("No room.".into())));
+        assert_eq!(d.status, "No room.");
+        d.press_voice("dev-voice-get");
+        d.voice_got(Got::End(Ok(())));
+        assert!(!d.rows().iter().any(|r| r.id == "dev-speaks"));
+        d.seen.voice = voice(true);
+        assert!(ids(&d).is_empty());
+        assert!(d.status.starts_with("The voice is here."));
+        // and where it is heard can be picked
+        assert!(row(&d, "dev-speaks").choices[0].on);
+        d.busy = false;
+        let set = d.press("dev-speaks:auto");
+        assert_eq!(set, Some(json!({"op": "set", "speaks": "auto"})));
+        assert!(row(&d, "dev-speaks").choices[2].on);
+    }
+
+    /// Speech to text: offered with any skin, in a panel-only build too, and
+    /// gone from the page once here.
+    #[test]
+    fn speech_to_text_is_downloaded_from_the_page() {
+        let mut d = paired(0);
+        d.panel_only = true;
+        assert!(row(&d, "dev-voice-hear").enabled);
+        let press = d.press_voice("dev-voice-hear");
+        assert_eq!(press, Some(Press::Get(Part::Hear)));
+        assert!(row(&d, "dev-voice-stop").enabled);
+        d.voice_got(Got::End(Ok(())));
+        d.seen.hears = Some(true);
+        assert!(d.rows().iter().all(|r| !r.id.starts_with("dev-voice")));
+        assert!(d.status.contains("Turn on Listen"));
+    }
+
     #[test]
     fn forget_is_asked_about_first() {
         let mut d = paired(0);
@@ -1628,5 +1946,52 @@ pub(crate) mod tests {
         assert!(has(&d, "cannot be read"));
         d.take(s, t + chrono::Duration::seconds(BAD_S + 2));
         assert!(!has(&d, "cannot be read"));
+    }
+
+    fn background(id: &str) -> sidepacks::Pack {
+        sidepacks::Pack {
+            id: id.into(),
+            name: format!("{id} name"),
+            version: "1".into(),
+            broken: None,
+        }
+    }
+
+    /// The Background row: None and the packs, an import that picks and a
+    /// removal of the chosen one that lets go.
+    #[test]
+    fn a_background_is_picked_imported_and_let_go() {
+        let mut d = paired(0);
+        d.backgrounds = vec![background("city")];
+        let r = row(&d, "dev-bg");
+        assert_eq!(r.shown(), "None");
+        let texts: Vec<&str> = r.choices.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(texts, ["None", "city name"]);
+        assert_eq!(d.pack_press("dev-bg-export"), None);
+        assert_eq!(d.pack_press("dev-bg-remove"), None);
+        let side = |op| Op::Side(Pack::Background, Box::new(op));
+        assert_eq!(d.pack_press("dev-bg-import"), Some(side(Op::Import)));
+        assert_eq!(
+            d.press("dev-bg:city"),
+            Some(json!({"op": "set", "background": "city"}))
+        );
+        d.answered("set", Ok(json!({"ok": true, "say": "Saved."}).to_string()));
+        let remove = side(Op::Remove("city".into()));
+        assert_eq!(d.pack_press("dev-bg-remove"), Some(remove.clone()));
+
+        let out = json!({"outcome": "removed", "name": "City", "kept": ".replaced/city-1"});
+        let set = d.packed(&remove, Some(0), &out.to_string(), Path::new("data"));
+        assert_eq!(set, Some(json!({"op": "set", "background": "none"})));
+        d.answered("set", Ok(json!({"ok": true, "say": "Saved."}).to_string()));
+
+        let import = side(Op::Import);
+        let out = json!({"outcome": "imported", "id": "night", "name": "Night", "version": "1"});
+        let set = d.packed(&import, Some(0), &out.to_string(), Path::new("data"));
+        assert_eq!(set, Some(json!({"op": "set", "background": "night"})));
+        assert_eq!(d.status, "Using Night 1.");
+        d.answered("set", Ok(json!({"ok": true, "say": "Saved."}).to_string()));
+        // a cancel changes nothing
+        let out = json!({"outcome": "cancelled"}).to_string();
+        assert_eq!(d.packed(&import, Some(4), &out, Path::new("data")), None);
     }
 }

@@ -74,6 +74,9 @@ slint::slint! {
         // its x and y stay its place's
         hops: bool,
         lift: length,
+        // which of a typing line's three dots it is, 0 for none (`type_dots`):
+        // each has a `lift` of its own
+        dot: int,
     }
 
     export component Scene inherits Window {
@@ -301,7 +304,7 @@ slint::slint! {
     }
 }
 
-fn color(argb: u32) -> slint::Color {
+pub(crate) fn color(argb: u32) -> slint::Color {
     slint::Color::from_argb_encoded(argb)
 }
 
@@ -543,6 +546,26 @@ pub fn hop(scene: &Scene, lift: f64) {
     }
 }
 
+/// Whether a typing line's dots are in the scene.
+pub fn types(scene: &Scene) -> bool {
+    scene.get_prims().iter().any(|p| p.dot > 0)
+}
+
+/// The scene's typing dots drawn `lift(which)` units above their place, the
+/// rest of the list left alone: as the picture drawn at that moment has them.
+pub fn type_dots(scene: &Scene, lift: impl Fn(i32) -> f64) {
+    let model = scene.get_prims();
+    for i in 0..model.row_count() {
+        if let Some(mut p) = model.row_data(i).filter(|p| p.dot > 0) {
+            let to = lift(p.dot) as f32;
+            if p.lift != to {
+                p.lift = to;
+                model.set_row_data(i, p);
+            }
+        }
+    }
+}
+
 /// `prims` cut to the box (x, y, w, h), units: what lies outside it is not
 /// drawn, nor takes the pointer. Cut twice, to what both boxes share.
 pub fn cut(prims: &mut [Prim], (x, y, w, h): (f64, f64, f64, f64)) {
@@ -700,7 +723,7 @@ pub fn same(a: &Prim, b: &Prim) -> bool {
             b.opacity, b.cap, b.join, b.clip_x, b.clip_y, b.clip_w, b.clip_h,
         )
         && (a.boxed, a.bx, a.by, a.bw, a.bh) == (b.boxed, b.bx, b.by, b.bw, b.bh)
-        && (a.layer, a.breath, a.hops, a.lift) == (b.layer, b.breath, b.hops, b.lift)
+        && (a.layer, a.breath, a.hops, a.lift, a.dot) == (b.layer, b.breath, b.hops, b.lift, b.dot)
 }
 
 pub fn show(scene: &Scene, new: Vec<Prim>) {

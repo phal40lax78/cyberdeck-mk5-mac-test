@@ -1,7 +1,8 @@
 // Builds what the package carries besides the extension itself: payload/ -
 // the loader and exactly the parts its list names, the native exe (the panel
 // and the watcher in one) where CHATQ_OVERLAY_EXE names it, with the console
-// program chatq-cli.exe beside it (stageBin), the
+// program chatq-cli.exe and the speech program chatq-speech.exe beside it
+// (stageBin), the
 // Mac's where CHATQ_OVERLAY_MAC_EXE names it (stageMac), and build.json, the
 // stamp of the commit and changes it was built from (stamp), whether the
 // Windows exe is the watcher too, and which Mac exe it carries - and the two files the Marketplace
@@ -86,6 +87,7 @@ const TARGET = 'x86_64-pc-windows-msvc';
 const BOARD = 'esp32s3-175c';
 const NOTICES = 'THIRD-PARTY-NOTICES.html';
 const CLI = 'chatq-cli.exe';
+const SPEECH = 'chatq-speech.exe';
 
 // An x64 Windows exe: MZ, then the PE header where e_lfanew points, its
 // machine AMD64. Pure.
@@ -121,8 +123,8 @@ function exeVersion(exe, args) {
 // version (chatqd has no version answer without a root); anything else fails
 // the build, and nothing is written. o.facts.watcher is then set, for
 // build.json. With
-// CHATQ_REQUIRE_BIN=1 - CI's package and publish - a missing exe, chatq-cli.exe
-// or notices fail it too; without, a local build warns and packs no exe: the panel will
+// CHATQ_REQUIRE_BIN=1 - CI's package and publish - a missing exe, chatq-cli.exe,
+// chatq-speech.exe or notices fail it too; without, a local build warns and packs no exe: the panel will
 // not start on Windows, and there is no watcher. Throws what
 // fails; returns the folder staged, or null when nothing was.
 // The desk device's firmware, where tools/pack.ps1 put it in the folder beside
@@ -164,6 +166,16 @@ function stageBin(payload, version, env, o) {
         if (required) throw new Error('no ' + CLI + ' beside ' + exe + ' (CHATQ_REQUIRE_BIN=1) - native\\stage.ps1 builds it');
         warn('no ' + CLI + ' beside ' + exe + ' - packing without it; chatqlog, chatrun, chatruns, chatconsole and chatusage will say it is missing');
     }
+    // the program that makes a skin's spoken lines (native/speech), which the
+    // overlay starts from beside its own exe. It says no version
+    const speech = path.join(path.dirname(exe), SPEECH);
+    const hasSpeech = fs.existsSync(speech);
+    if (hasSpeech) {
+        if (!isWinX64Exe(fs.readFileSync(speech))) throw new Error(speech + ' is not an x64 Windows exe');
+    } else {
+        if (required) throw new Error('no ' + SPEECH + ' beside ' + exe + ' (CHATQ_REQUIRE_BIN=1) - native\\stage.ps1 builds it');
+        warn('no ' + SPEECH + ' beside ' + exe + ' - packing without it; the desk device says no words');
+    }
     const notices = path.join(path.dirname(exe), NOTICES);
     const hasNotices = fs.existsSync(notices);
     if (!hasNotices) {
@@ -174,6 +186,7 @@ function stageBin(payload, version, env, o) {
     fs.mkdirSync(to, { recursive: true });
     fs.copyFileSync(exe, path.join(to, 'chatq-overlay.exe'));
     if (hasCli) fs.copyFileSync(cli, path.join(to, CLI));
+    if (hasSpeech) fs.copyFileSync(speech, path.join(to, SPEECH));
     if (hasNotices) fs.copyFileSync(notices, path.join(to, NOTICES));
     const board = path.join(path.dirname(path.dirname(path.resolve(exe))), BOARD);
     if (fs.existsSync(board)) fs.cpSync(board, path.join(payload, 'bin', version, BOARD), { recursive: true });

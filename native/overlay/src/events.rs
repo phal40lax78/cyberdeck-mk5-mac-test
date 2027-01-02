@@ -11,6 +11,10 @@
 //
 // - start, queue, resume: a row goes to work - from a queued job (its seq
 //   queued at the last look), from a cut-off, else from anything;
+// - questnew: a chat new to the list, at work or idle, by the rule its NEW
+//   QUEST banner has (card::arrivals), once it has its title or
+//   card::TITLE_WAIT on. It is said in place of that chat's start; one that
+//   comes queued, waiting or cut off says that instead;
 // - m5, m20, m30: a row at work that long, each once, the longest only;
 // - wait, perm, ques: a row goes waiting (a job to needs-input); perm when
 //   the detail says permission, ques when it says question; one re-nag 10
@@ -27,6 +31,8 @@
 //   each once a window, only the highest crossed in one look, never at a
 //   limit; reset when any window seen before rolls over (its reset moves
 //   on);
+// - flatline: a 5h window seen before runs out, once a window, unless a cut
+//   has told of it;
 // - weekly: the week window passes a new 5% step (WEEK_STEP), once a step
 //   and not at a limit; the dialog's weekly talk, not a line (app.rs);
 // - reload: a reload ask comes up; one re-nag 30 minutes on;
@@ -53,6 +59,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use chrono::NaiveDate;
 use serde_json::Value;
 
+use crate::card::TITLE_WAIT;
 use crate::clock::{self, ms_of};
 use crate::model::{eq, get, is_in, list, n, s, t};
 use crate::talk::{Period, Vars, count_words, money, period};
@@ -64,8 +71,8 @@ pub const WEEK_STEP: i64 = 5;
 /// news.
 pub const STALE_MS: i64 = 10 * MIN;
 /// Coalesced: the same event from several chats in one look is one line.
-pub const COAL: [&str; 7] = [
-    "start", "done", "cut", "resume", "del", "restart", "taskdone",
+pub const COAL: [&str; 8] = [
+    "start", "questnew", "done", "cut", "resume", "del", "restart", "taskdone",
 ];
 const WORK: [&str; 2] = ["busy", "running"];
 const WAIT: [&str; 2] = ["waiting", "needs-input"];
@@ -91,6 +98,14 @@ pub struct Row {
     pub job: String,
     /// a VS Code task's failures in a row, from 2 on; else 0
     pub fails: i64,
+    /// a line of Recent: not on the list, so the list has not shown it
+    pub recent: bool,
+    /// a tab no process holds: an old chat, never a new one
+    pub tab: bool,
+    /// its title is its first prompt still (the host's `titled`)
+    pub untitled: bool,
+    /// a closed chat opened again ([Watch::mark_old])
+    pub old: bool,
 }
 
 impl Row {
@@ -188,6 +203,10 @@ impl Look {
                 seq: job.and_then(|j| ms_of(get(j, "seq"))),
                 job: job.map_or(String::new(), |j| s(j, "state").to_lowercase()),
                 fails: n(r, "fails"),
+                recent: eq(&s(r, "kind"), "recent"),
+                tab: t(r, "tab"),
+                untitled: get(r, "titled").and_then(Value::as_bool) == Some(false),
+                old: false,
             }
         };
         // a VS Code task is no chat: only its end is spoken of
@@ -305,7 +324,7 @@ pub struct Ev {
     /// the user's own doing - a poke, a drag, a return - not the desk's:
     /// no 45 s gap before it (pick::Engine::pump)
     pub user: bool,
-    /// said now, past the gates: three quick pokes (app/pointer.rs Pokes)
+    /// said now, past the gates: a poke, a click too many (app/pointer.rs)
     pub force: bool,
     /// a demo's `fire` (app/demo.rs): forced, and past the day cap too,
     /// which it leaves as it was, so a take spends none of the real day's
@@ -344,6 +363,46 @@ fn about(id: &'static str, r: &Row) -> Ev {
 /// click, not from the host's answer: a delete the host refuses or does not
 /// finish comes back as its warn, which replaces the line on the slot.
 pub fn deleted(r: &Value) -> Ev {
+    gone("del", r)
+}
+
+/// A chat archived, its quest failed: said as [deleted] is.
+pub fn archived(r: &Value) -> Ev {
+    gone("questfail", r)
+}
+
+/// The user's hand on the character, `id` a click or a swipe too many, the
+/// `n`th in a row: said now.
+pub fn handled(id: &'static str, n: i64) -> Ev {
+    Ev {
+        n: Some(n),
+        user: true,
+        force: true,
+        ..ev(id)
+    }
+}
+
+/// Something of the PC's own (sysev.rs): news about the user's desk, so with
+/// no 45 s gap before it. `span`: how long it took, where that is known.
+pub fn system(id: &'static str, span: Option<String>) -> Ev {
+    Ev {
+        user: true,
+        slots: span.map(|s| ("span", s)).into_iter().collect(),
+        ..ev(id)
+    }
+}
+
+/// A length of time in words, for {span}: "25 minutes", "3 hours", "2 days".
+pub fn span(ms: i64) -> String {
+    let (n, unit) = match ms / MIN {
+        m @ ..60 => (m.max(1), "minute"),
+        m @ ..2880 => ((m + 30) / 60, "hour"),
+        m => ((m + 720) / 1440, "day"),
+    };
+    format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
+}
+
+fn gone(id: &'static str, r: &Value) -> Ev {
     Ev {
         chat: Some(Row {
             key: s(r, "key"),
@@ -353,7 +412,7 @@ pub fn deleted(r: &Value) -> Ev {
             ..Row::default()
         }),
         user: true,
-        ..ev("del")
+        ..ev(id)
     }
 }
 
@@ -384,12 +443,18 @@ struct Win {
     top: i64,
     /// the week's last step said, percent / WEEK_STEP
     step: i64,
+    /// it has run out, and that is told or was no news
+    out: bool,
 }
 
 /// What skWatch remembers between looks.
 #[derive(Debug, Default)]
 pub struct Watch {
     seen: Option<BTreeMap<String, Seen>>,
+    /// every chat the list has shown
+    known: BTreeSet<String>,
+    /// the new chats whose title is waited for, each since when
+    naming: BTreeMap<String, i64>,
     /// the ended VS Code tasks of the last look, by key
     ended: BTreeSet<String>,
     /// the queued seqs at the last look
@@ -507,6 +572,22 @@ impl Watch {
         self.last_work
     }
 
+    /// The rows of `look`, read from `snap`, that the list has not shown:
+    /// the closed chats opened again among them marked, by the banner's rule
+    /// (card::old_chat). Before [Watch::diff], which reads no file.
+    pub fn mark_old(&self, look: &mut Look, snap: &Value) {
+        if self.seen.is_none() {
+            return;
+        }
+        let rows = list(snap, "rows");
+        for r in &mut look.rows {
+            if !r.recent && !r.tab && !self.known.contains(&r.key) {
+                let row = rows.iter().find(|v| s(v, "key") == r.key);
+                r.old = row.is_some_and(|v| crate::card::old_chat(snap, v));
+            }
+        }
+    }
+
     /// The events from the last look to `look` at `now`, epoch ms. The
     /// first look is the baseline, and says none.
     pub fn diff(&mut self, look: &Look, now: i64) -> Vec<Ev> {
@@ -520,11 +601,16 @@ impl Watch {
             let ps = p.map(|p| p.status.as_str());
             let fresh = p.is_some() || r.since.is_none_or(|s| now - s <= STALE_MS);
             let jk = job_key(r);
+            let sent = r.seq.is_some_and(|q| self.queued.contains(&q));
+            let plain = r.working() || r.status == "idle";
+            let new = !r.recent && !r.tab && !r.old && !self.known.contains(&r.key);
+            if new && fresh && plain && !sent {
+                self.naming.insert(r.key.clone(), now);
+            }
             if ps != Some(r.status.as_str()) {
                 if r.working() {
                     if fresh {
-                        let queued = r.seq.is_some_and(|q| self.queued.contains(&q));
-                        if queued {
+                        if sent {
                             let n = look.rows.iter().filter(|x| x.queued()).count() as i64;
                             evs.push(Ev {
                                 n: Some(n),
@@ -532,7 +618,7 @@ impl Watch {
                             });
                         } else if ps == Some("cutoff") {
                             evs.push(about("resume", r));
-                        } else {
+                        } else if !self.naming.contains_key(&r.key) {
                             evs.push(about("start", r));
                         }
                         self.jobs.insert(jk.clone(), [false; 3]);
@@ -567,11 +653,7 @@ impl Watch {
                             }
                         }
                         _ => {
-                            let k = format!(
-                                "{}@{}",
-                                r.provider.to_lowercase(),
-                                r.resets_at.unwrap_or(0)
-                            );
+                            let k = cut_of(&r.provider, r.resets_at);
                             if self.cut_key.get(&k).is_none_or(|at| *at == now) {
                                 self.cut_key.insert(k, now);
                                 evs.push(Ev {
@@ -626,6 +708,18 @@ impl Watch {
                 }
             }
         }
+        self.naming.retain(|key, at| {
+            let Some(r) = look.rows.iter().find(|r| &r.key == key) else {
+                return false;
+            };
+            if r.untitled && now - *at < TITLE_WAIT {
+                return true;
+            }
+            if r.working() || r.status == "idle" {
+                evs.push(about("questnew", r));
+            }
+            false
+        });
         for (r, code) in &look.tasks {
             let fresh = r.since.is_none_or(|s| now - s <= STALE_MS);
             if fresh && !self.ended.contains(&r.key) {
@@ -634,7 +728,11 @@ impl Watch {
         }
         self.remember(look);
         for u in &look.usage {
-            let f = self.uw.entry(win_key(u)).or_default();
+            // one first seen empty has not run out now
+            let f = self.uw.entry(win_key(u)).or_insert_with(|| Win {
+                out: u.limited,
+                ..Win::default()
+            });
             if f.win != u.resets_at {
                 // a window first seen now is not a rollover; nor is a reset
                 // that moved later before it came: an unused window (Codex's
@@ -650,7 +748,18 @@ impl Watch {
                     win: u.resets_at,
                     top: passed(&look.usage_at, u.percent),
                     step: u.percent / WEEK_STEP,
+                    out: f.out && u.limited,
                 };
+            }
+            if u.window == "5h" && u.limited && !f.out {
+                f.out = true;
+                if !self.cut_key.contains_key(&cut_of(&u.provider, u.resets_at)) {
+                    evs.push(Ev {
+                        usage: Some(u.clone()),
+                        hours: hours_of(&u.window),
+                        ..ev("flatline")
+                    });
+                }
             }
             // only the highest threshold crossed speaks, as the alert does
             let h = passed(&look.usage_at, u.percent);
@@ -803,6 +912,7 @@ impl Watch {
                         passed(&look.usage_at, u.percent)
                     },
                     step: u.percent / WEEK_STEP,
+                    out: u.limited,
                 },
             );
         }
@@ -815,6 +925,8 @@ impl Watch {
     }
 
     fn remember(&mut self, look: &Look) {
+        let listed = look.rows.iter().filter(|r| !r.recent);
+        self.known.extend(listed.map(|r| r.key.clone()));
         self.seen = Some(
             look.rows
                 .iter()
@@ -837,6 +949,11 @@ impl Watch {
             .filter_map(|r| r.seq)
             .collect();
     }
+}
+
+/// What a cut-off is told once for: its provider and when it resets.
+fn cut_of(provider: &str, resets_at: Option<i64>) -> String {
+    format!("{}@{}", provider.to_lowercase(), resets_at.unwrap_or(0))
 }
 
 fn win_key(u: &Usage) -> String {
@@ -1166,6 +1283,131 @@ mod tests {
         assert_eq!(after("crash", "restart"), ["crash", "restart"]);
     }
 
+    /// A chat new to the list is questnew in place of its start, once it has
+    /// its title or TITLE_WAIT on. One the list has shown, a tab, a Recent
+    /// line, an old chat, one from the queue and one that waits are not.
+    #[test]
+    fn a_new_chat_is_questnew_and_not_start() {
+        let known = row("s:1", "idle", T0);
+        let first = |r: &Value| {
+            let mut w = Watch::default();
+            w.diff(&look(&snap(vec![known.clone()])), T0);
+            let e = w.diff(&look(&snap(vec![known.clone(), r.clone()])), T0 + 1000);
+            (w, ids(&e))
+        };
+        let (mut w, e) = first(&row("s:2", "busy", T0 + 1000));
+        assert_eq!(e, ["questnew"]);
+        w.diff(&look(&snap(vec![known.clone()])), T0 + 2000);
+        let back = snap(vec![known.clone(), row("s:2", "busy", T0 + 3000)]);
+        assert_eq!(ids(&w.diff(&look(&back), T0 + 3000)), ["start"], "known");
+        assert_eq!(first(&row("s:2", "idle", T0 + 1000)).1, ["questnew"]);
+        assert_eq!(first(&row("s:2", "waiting", T0 + 1000)).1, ["wait"]);
+        assert!(
+            first(&row("s:2", "idle", T0 - STALE_MS)).1.is_empty(),
+            "old"
+        );
+
+        let mut r = row("s:2", "busy", T0 + 1000);
+        r["titled"] = json!(false);
+        let (mut w, e) = first(&r);
+        assert!(e.is_empty(), "no title yet: {e:?}");
+        let all = snap(vec![known.clone(), r.clone()]);
+        assert!(w.diff(&look(&all), T0 + 2000).is_empty());
+        let e = w.diff(&look(&all), T0 + 1000 + TITLE_WAIT);
+        assert_eq!(ids(&e), ["questnew"]);
+        let (mut w, _) = first(&r);
+        r["titled"] = json!(true);
+        r["title"] = json!("Its name");
+        let all = snap(vec![known.clone(), r]);
+        let e = w.diff(&look(&all), T0 + 2000);
+        assert_eq!(ids(&e), ["questnew"]);
+        assert_eq!(e[0].chat.as_ref().unwrap().title, "Its name");
+        assert!(w.diff(&look(&all), T0 + 3000).is_empty(), "once");
+
+        // a closed chat opened again: quiet, or its start where it works
+        for (status, want) in [("idle", vec![]), ("busy", vec!["start"])] {
+            let mut r = row("s:2", status, T0 + 1000);
+            r["provider"] = json!("codex");
+            r["sessionId"] = json!("01a2c97e-fd9e-7881-8529-498a440886e5");
+            let mut w = Watch::default();
+            w.diff(&look(&snap(vec![known.clone()])), T0);
+            let all = snap(vec![known.clone(), r]);
+            let mut l = look(&all);
+            w.mark_old(&mut l, &all);
+            assert_eq!(ids(&w.diff(&l, T0 + 1000)), want, "{status}");
+        }
+
+        let mut tab = row("s:2", "idle", T0 + 1000);
+        tab["tab"] = json!(true);
+        assert!(first(&tab).1.is_empty());
+        let mut recent = row("r:2", "idle", T0 + 1000);
+        recent["kind"] = json!("recent");
+        assert!(first(&recent).1.is_empty());
+
+        let mut w = Watch::default();
+        let mut job = row("q:5", "queued", T0);
+        job["seq"] = json!(5);
+        job["job"] = json!({ "seq": 5, "state": "queued" });
+        w.diff(&look(&snap(vec![job.clone()])), T0);
+        job["key"] = json!("s:9");
+        job["status"] = json!("busy");
+        job["job"]["state"] = json!("running");
+        assert_eq!(ids(&w.diff(&look(&snap(vec![job])), T0 + 1000)), ["queue"]);
+    }
+
+    /// A 5h window that runs out is flatline once, about its provider; not
+    /// one first seen empty, a week's, nor one a cut has told of.
+    #[test]
+    fn a_limit_reached_is_flatline_once_a_window() {
+        let r1 = T0 + 60 * MIN;
+        let u = |label: &str, limited: bool, reset: i64, rows: Vec<Value>| {
+            let mut v = snap(rows);
+            v["header"]["usage"] = json!([{ "provider": "Claude", "windows": [{ "label": label,
+                "percent": if limited { 100 } else { 10 }, "limited": limited, "resetsAt": reset }] }]);
+            look(&v)
+        };
+        let mut w = Watch::default();
+        w.diff(&u("5h", false, r1, vec![]), T0);
+        let e = w.diff(&u("5h", true, r1, vec![]), T0 + 1);
+        assert_eq!(ids(&e), ["flatline"]);
+        let about = e[0].usage.as_ref().unwrap();
+        assert_eq!(
+            (about.provider.as_str(), about.resets_at),
+            ("Claude", Some(r1))
+        );
+        w.diff(&u("5h", false, r1, vec![]), T0 + 2);
+        assert!(
+            w.diff(&u("5h", true, r1, vec![]), T0 + 3).is_empty(),
+            "once"
+        );
+        let r2 = r1 + 5 * 60 * MIN;
+        w.diff(&u("5h", false, r2, vec![]), r1 + 1);
+        assert_eq!(
+            ids(&w.diff(&u("5h", true, r2, vec![]), r1 + 2)),
+            ["flatline"]
+        );
+
+        let mut w = Watch::default();
+        w.diff(&look(&snap(vec![])), T0);
+        assert!(
+            w.diff(&u("5h", true, r1, vec![]), T0 + 1).is_empty(),
+            "first seen"
+        );
+        let mut w = Watch::default();
+        w.diff(&u("week", false, r1, vec![]), T0);
+        assert!(
+            w.diff(&u("week", true, r1, vec![]), T0 + 1).is_empty(),
+            "a week's"
+        );
+
+        let mut cut = row("s:1", "cutoff", T0 + 1);
+        cut["stop"] = json!("limit");
+        cut["resetsAt"] = json!(r1);
+        let mut w = Watch::default();
+        w.diff(&u("5h", false, r1, vec![row("s:1", "busy", T0)]), T0);
+        assert_eq!(ids(&w.diff(&u("5h", true, r1, vec![cut]), T0 + 1)), ["cut"]);
+    }
+
     /// Usage: 75 then 90 said once a window; at a limit no u90; every
     /// window says reset as it rolls over, with its hours, however full it
     /// got; a window first seen after the baseline, nothing.
@@ -1186,7 +1428,8 @@ mod tests {
         let e = w.diff(&look(&u(91, false, r1)), T0 + 3);
         assert_eq!(ids(&e), ["u90"]);
         assert_eq!(e[0].usage.as_ref().unwrap().percent, 91);
-        assert!(w.diff(&look(&u(100, true, r1)), T0 + 4).is_empty());
+        let e = w.diff(&look(&u(100, true, r1)), T0 + 4);
+        assert_eq!(ids(&e), ["flatline"]);
         let e = w.diff(&look(&u(2, false, r1 + 5 * 60 * MIN)), r1 + 1);
         assert_eq!(ids(&e), ["reset"]);
         assert_eq!(e[0].hours, Some(5));
@@ -1262,10 +1505,13 @@ mod tests {
             ids(&w.diff(&look(&u(at.clone(), 96, false)), T0 + 1)),
             ["u90"]
         );
-        // at a limit nothing, and the limit's crossing is not owed after
+        // at a limit only its own event, and no crossing is owed after
         let mut w = Watch::default();
         w.diff(&look(&u(at.clone(), 10, false)), T0);
-        assert!(w.diff(&look(&u(at.clone(), 100, true)), T0 + 1).is_empty());
+        assert_eq!(
+            ids(&w.diff(&look(&u(at.clone(), 100, true)), T0 + 1)),
+            ["flatline"]
+        );
         assert!(w.diff(&look(&u(at.clone(), 97, false)), T0 + 2).is_empty());
         // one threshold: the one is the top
         let mut w = Watch::default();
@@ -1605,6 +1851,9 @@ mod tests {
             ("c:1", "claude", "proj")
         );
         assert_eq!(c.title, "c:1");
+        let e = archived(&row("c:1", "idle", T0));
+        assert_eq!(ids(std::slice::from_ref(&e)), ["questfail"]);
+        assert!(e.user && e.chat.is_some());
     }
 
     fn look_tokens(week: i64, last: i64) -> Tokens {

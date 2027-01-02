@@ -259,6 +259,20 @@ impl Talk {
             .flatten()
     }
 
+    /// The turn after this one, if it is the skin's: after a node's last, the
+    /// first of the node it chains to. Not past rows, whose pick is not known, nor
+    /// into a report, which is built as its node is entered.
+    pub fn next_turn(&self, d: &Dialog) -> Option<String> {
+        let t = match self.turns.get(self.i + 1) {
+            Some(t) => t,
+            None if self.replies.is_empty() && self.vars.is_empty() => {
+                d.nodes.get(self.go.as_ref()?)?.say.first()?
+            }
+            None => return None,
+        };
+        (!t.you).then(|| t.text.clone())
+    }
+
     #[cfg(test)]
     pub fn stage(&self) -> Stage {
         self.stage
@@ -318,6 +332,14 @@ impl Talk {
     /// When the box next changes on its own.
     pub fn wake(&self) -> Option<i64> {
         self.due()
+    }
+
+    /// What is on show stays until `t` at least: it is still being said. The hub
+    /// waiting on a pick has no time to move.
+    pub fn stay(&mut self, t: i64) {
+        if let Some(due) = self.due() {
+            self.at += (t - due).max(0);
+        }
     }
 
     /// Row `i` picked: held lit from now. Only on the hub's last turn, or
@@ -1042,33 +1064,7 @@ fn tokens(f: &Facts) -> Items {
     out
 }
 
-/// A token count as it is spoken, new: Format-ChatUsageCount's steps
-/// (usagehist::format_count: `12.3k` to 99.9k, `123k` to 999k, `4.1M`, `123M`)
-/// carried on to `B` from a billion, a trailing `.0` dropped (`45k`, not
-/// `45.0k`).
-pub(crate) fn count_words(n: i64) -> String {
-    let n = n.max(0);
-    if n < 1000 {
-        return n.to_string();
-    }
-    let units = [(1_000, "k"), (1_000_000, "M"), (1_000_000_000, "B")];
-    for (i, (div, unit)) in units.into_iter().enumerate() {
-        // 99.95 and 999.5 of the unit: where the rounding of one step
-        // reaches the next
-        if n < div * 9995 / 100 {
-            let t = (n * 10 + div / 2) / div;
-            return if t % 10 == 0 {
-                format!("{}{unit}", t / 10)
-            } else {
-                format!("{}.{}{unit}", t / 10, t % 10)
-            };
-        }
-        if n < div * 9995 / 10 || i == units.len() - 1 {
-            return format!("{}{unit}", (n + div / 2) / div);
-        }
-    }
-    unreachable!("the last unit takes every count")
-}
+pub(crate) use chatq_core::gear::count_words;
 
 /// A cost as it is spoken, new: `$3.20` under ten dollars, whole dollars
 /// with thousands commas from ten (`$1,234`), never `$0.00` for a cost
@@ -1475,6 +1471,30 @@ mod tests {
         // and one past the whole chain closes the talk
         let mut gone = into(&d, 1);
         assert_eq!(gone.tick(&d, &facts(&snap, t0 + 10_000_000)), Step::Close);
+    }
+
+    #[test]
+    fn a_turn_that_is_still_said_stays_and_none_after_it_is_skipped() {
+        let d = dialog(&Skin::default());
+        let mut t = Talk::open(&d, 0);
+        t.turns = ["One.", "Two."]
+            .map(|s| Turn {
+                you: false,
+                text: s.into(),
+            })
+            .to_vec();
+        assert_eq!(t.next_turn(&d).as_deref(), Some("Two."));
+        let snap = Value::Null;
+        t.stay(100);
+        assert_eq!(t.wake(), Some(hold_ms(4)), "never sooner");
+        t.stay(9_000);
+        assert_eq!(t.tick(&d, &facts(&snap, 8_999)), Step::Stay);
+        assert_eq!(t.tick(&d, &facts(&snap, 9_000)), Step::Moved);
+        assert!(t.blank());
+        t.tick(&d, &facts(&snap, 9_000 + TALK_GAP_MS));
+        assert_eq!((t.turn(), t.next_turn(&d)), ("Two.", None));
+        t.stay(99_000);
+        assert_eq!(t.wake(), None, "the hub waits for a pick");
     }
 
     /// A long box is held by its length: 150 ms and 90 a character.

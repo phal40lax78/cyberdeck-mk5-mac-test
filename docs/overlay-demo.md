@@ -152,7 +152,9 @@ for a deleted chat, not a finished one.
 
 `--fire` takes one of: `start queue resume perm ques wait done o529 crash
 restart cut del m5 m20 m30 reset u75 u90 weekly reload allidle morning late back
-talk poke drag unmask tokfirst tokheavy tokday taskdone taskfail`. The
+talk poke drag unmask tokfirst tokheavy tokday taskdone taskfail questnew
+questfail flatline click3 click5 click10 swipe swipe3 reboot shutdown wake
+needreboot updated flatauto flatask flatout devreboot devoff devup`. The
 words after the event name the chat (title, project or key) or the usage window (`5h`, `week`, or a provider) that the
 line is about. With no words, it uses the first chat and the first
 window. If the skin has no line for that event, nothing is said. The three
@@ -208,21 +210,21 @@ off on the overlay, but a director still playing would turn it on again
 with its next step.
 
 **The pointer's part, with no mouse.** A `drive` line fakes the pointer, so
-a scene can hover a quest and click the keys under its card. It wins over
+a scene can hover a quest and click the keys beside its card. It wins over
 your real mouse until `hover -` or the scene's end, which gives the mouse
 back.
 
 | You want | Command |
 |---|---|
 | A quest's card up (its objective tracker) | `--drive "hover demo:house"` (the quest's key; Character view) |
-| Click DELETE: QUEST COMPLETE | `--drive "key key:delete"` (the card must be up first) |
-| Click ARCHIVE: QUEST FAILED | `--drive "key key:archive"` |
+| Click Delete: QUEST COMPLETE | `--drive "key key:delete"` (the card must be up first) |
+| Click Archive: QUEST FAILED | `--drive "key key:archive"` |
 | Stop hovering | `--drive "hover -"` |
 
 Give the card about a second after the hover before a `key` line: the
 overlay brings it up by the pointer's rest. In a scene file, put them in
 steps with `after` between (see [Scene files](#scene-files)). The key
-lines act as a click on the key; the real DELETE and ARCHIVE are held
+lines act as a click on the key; the real Delete and Archive are held
 for a moment, and these are not.
 
 **The menu's triggers, one at a time.** `--triggers` lists the same keys
@@ -357,9 +359,9 @@ without playing it.
   patch for it). Your real chats are not affected by it; a click on one
   of them still goes to the host, so click only the speech box during a
   take.
-- **A made-up chat's keys.** The card's ARCHIVE needs the chat to be a
+- **A made-up chat's keys.** The card's Archive needs the chat to be a
   Claude chat with a session: give the row `"provider": "claude"` (the
-  default) and a non-empty `"sessionId"`. DELETE needs it not to be busy
+  default) and a non-empty `"sessionId"`. Delete needs it not to be busy
   or waiting, and not to run in a terminal (`"where"` not `terminal` or
   `run`); the default row is idle, here. A scene's `chats` (and a step's
   `chat`) can set `sessionId` and `cwd`.

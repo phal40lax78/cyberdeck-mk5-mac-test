@@ -28,13 +28,14 @@ use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
 use super::addr::OtherAddr;
-use super::config::{Carrier, DeviceCfg};
+use super::config::{Carrier, DeviceCfg, Speaks};
 use super::fake::{FIRMWARE, Fake, FakeCable, FakeOpts, small_skin};
 use super::link::{self, Opts, Timing};
+use super::pcsound::Output;
+use super::pcsound::fake::FakePc;
 use super::relay::{self, Relay, Why};
-use super::speaker;
 use super::update::Ui;
-use super::{Stop, ops, pack, req, tcp, testkit, update};
+use super::{Stop, hearer, ops, pack, req, speaker, tcp, testkit, update};
 
 const KEY: [u8; 32] = [7; 32];
 const ID: &str = "abcdefghij";
@@ -46,8 +47,10 @@ fn cfg(key: [u8; 32]) -> DeviceCfg {
         key: Some(Zeroizing::new(key)),
         carrier: Carrier::Auto,
         skin: "follow".into(),
+        background: "none".into(),
         chatter: None,
         rest: 10,
+        speaks: Speaks::Device,
         addr: Vec::new(),
         logins: HashMap::new(),
     }
@@ -83,6 +86,19 @@ impl Running {
         ssh: Option<relay::Caller>,
         timing: Timing,
     ) -> Running {
+        // one that is not asked: no test's line is heard on this PC
+        let pc = FakePc::new(Output::None);
+        Running::heard(paths, addr, cfg, ssh, timing, &pc)
+    }
+
+    fn heard(
+        paths: &OverlayPaths,
+        addr: SocketAddr,
+        cfg: DeviceCfg,
+        ssh: Option<relay::Caller>,
+        timing: Timing,
+        pc: &FakePc,
+    ) -> Running {
         let stop = Stop::default();
         let opts = Opts {
             paths: paths.clone(),
@@ -95,6 +111,8 @@ impl Running {
             firmware: paths.data().join("fw"),
             open: slow_open,
             speech: Some(speaker::stand_in),
+            pc: pc.pc(),
+            hearing: Some(hearer::stand_in),
         };
         let s = stop.clone();
         let handle = thread::spawn(move || {
@@ -1674,6 +1692,198 @@ fn a_line_is_said_when_the_device_asks_for_it() {
     thread::sleep(Duration::from_millis(700));
     assert_eq!(bodies(&fake, "sound").len(), n);
     assert!(bodies(&fake, "sound-end").is_empty());
+    link.finish();
+}
+
+/// Headphones on the PC: the lines are heard there, the device is told so and
+/// gets no sound. Taken off under a line, the rest of it goes to the device.
+#[test]
+fn a_line_is_heard_in_the_pcs_headphones() {
+    let fake = Fake::start(FakeOpts::new(KEY));
+    let (data, paths) = folder("voice-pc");
+    speaker::stand_in_parts(&data);
+    write_overlay(&paths, 1, "x");
+    small_skin(&data, "talker");
+    let file = data.join("skins/talker/skin.json");
+    let mut skin: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    skin["device"] = json!({"voice": {"kind": "speech", "voice": "am_echo", "filter": "metal"}});
+    std::fs::write(&file, skin.to_string()).unwrap();
+    let mut c = cfg(KEY);
+    (c.skin, c.speaks) = ("talker".into(), Speaks::Auto);
+    let pc = FakePc::new(Output::Other);
+    let link = Running::heard(&paths, fake.addr(), c, None, Timing::REAL, &pc);
+    let told = fake.wait_for("cfg", s(5)).expect("a cfg");
+    let of = |b: &Value| (b["speech"] == true, b["pc"] == true);
+    assert_eq!(of(&told), (true, false), "the PC has speakers");
+
+    pc.set(Output::Worn);
+    let last = || of(&bodies(&fake, "cfg").pop().unwrap());
+    assert!(wait_until(s(5), || last() == (true, true)));
+    let long = format!("{}.", "a".repeat(80)); // 20 s, on a slow PC too more than all below
+    fake.send(&json!({"t": "speak", "id": -2, "text": long}));
+    assert!(wait_until(s(5), || pc.bytes() > 0));
+    thread::sleep(Duration::from_millis(500));
+    assert!(bodies(&fake, "sound").is_empty(), "none of it is sent");
+
+    pc.set(Output::Other);
+    assert!(wait_until(s(2), || !bodies(&fake, "sound").is_empty()));
+    assert_eq!((last(), pc.stops()), ((true, false), 1));
+
+    // put on again, they have the rest, and a device that wants silence stops it
+    let was = pc.bytes();
+    pc.set(Output::Worn);
+    assert!(wait_until(s(5), || last() == (true, true)));
+    assert!(wait_until(s(5), || pc.bytes() > was));
+    fake.send(&json!({"t": "speak", "id": 0}));
+    assert!(wait_until(s(2), || pc.stops() == 2));
+    link.finish();
+}
+
+/// What the user says to the device: its words come back, a newer recording
+/// takes the older one's place, a session that ends drops it, and nothing of it
+/// is in the data folder.
+#[test]
+fn a_recording_comes_back_as_words() {
+    let fake = Fake::start(FakeOpts::new(KEY));
+    let (data, paths) = folder("voice-heard");
+    write_overlay(&paths, 1, "x");
+    let link = Running::start(&paths, fake.addr(), KEY, Timing::REAL);
+    let told = fake.wait_for("cfg", s(5)).expect("a cfg");
+    assert_eq!(told["hear"], false, "its parts are not there yet");
+    let mic = |id: i64, kind: u8| {
+        let mut pcm = [0x5A; 4096];
+        pcm[0] = kind;
+        fake.send(&json!({"t": "mic", "id": id, "pcm": b64url_encode(&pcm)}));
+    };
+    mic(1, 1);
+    hearer::stand_in_parts(&data);
+    let hears = || {
+        let last = bodies(&fake, "cfg").pop();
+        last.is_some_and(|c| c["hear"] == true)
+    };
+    assert!(wait_until(s(5), hears));
+    assert!(bodies(&fake, "heard").is_empty());
+
+    mic(2, 1);
+    let first = fake.wait_for("heard", s(5)).expect("its words");
+    let want = json!({"t": "heard", "id": 2, "text": "One.", "end": false});
+    assert_eq!(first, want);
+    // that one has not ended, and another begins
+    mic(3, 5);
+    fake.send(&json!({"t": "mic-end", "id": 3}));
+    let want = json!({"t": "heard", "id": 3, "text": "4096.", "end": true});
+    let over = || bodies(&fake, "heard").contains(&want);
+    assert!(wait_until(s(5), over), "{:?}", bodies(&fake, "heard"));
+    let of_2 = |v: &&Value| v["id"] == 2;
+    assert_eq!(bodies(&fake, "heard").iter().filter(of_2).count(), 1);
+    // under way as the session ends
+    mic(4, 6);
+    mic(4, 1);
+    link.finish();
+    assert!(bodies(&fake, "heard").iter().all(|v| v["id"] != 4));
+
+    let (sound, sent) = ([0x5A; 64], b64url_encode(&[0x5A; 48]));
+    let mut dirs = vec![data];
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(d).unwrap().flatten() {
+            if e.path().is_dir() {
+                dirs.push(e.path());
+                continue;
+            }
+            let b = std::fs::read(e.path()).unwrap();
+            for part in [&sound[..], sent.as_bytes(), b"One.", b"4096."] {
+                let has = b.windows(part.len()).any(|w| w == part);
+                assert!(!has, "{:?}", e.path());
+            }
+        }
+    }
+}
+
+/// The menu's box is said when the device asks for it, and stays until it was; a
+/// pick cuts it off. The firmware's own words are said too.
+#[test]
+fn the_menu_and_the_devices_own_words_are_said() {
+    let fake = Fake::start(FakeOpts::new(KEY));
+    let (data, paths) = folder("voice-menu");
+    testkit::quiet_clock(&data, chrono::Utc::now().timestamp_millis());
+    speaker::stand_in_parts(&data);
+    write_overlay(&paths, 1, "x");
+    small_skin(&data, "talker");
+    let dir = data.join("skins/talker");
+    let mut skin: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("skin.json")).unwrap()).unwrap();
+    skin["device"] = json!({"voice": {"kind": "speech", "voice": "am_echo", "filter": "metal"}});
+    std::fs::write(dir.join("skin.json"), skin.to_string()).unwrap();
+    // the stand-in's sound: 4 s for the first box, 10 s for the second
+    let (one, two) = ("a".repeat(16) + ".", "b".repeat(40) + ".");
+    let lines = json!({"dialog": {"you": "V", "say": format!("{one}\n{two}"),
+        "rows": [{"t": "Go on.", "kind": "main", "go": "a"}],
+        "nodes": {"a": {"say": ["slow."]}}}});
+    std::fs::write(dir.join("lines.json"), lines.to_string()).unwrap();
+    let mut c = cfg(KEY);
+    c.skin = "talker".into();
+    let link = Running::with(&paths, fake.addr(), c, None, Timing::REAL);
+    assert!(fake.wait_for("cards", s(5)).is_some(), "{:?}", types(&fake));
+
+    // the menu's first box is made before anyone opens it
+    let kept = || std::fs::read_dir(data.join("speech/said")).map_or(0, Iterator::count);
+    assert!(wait_until(s(5), || kept() == 1));
+    assert!(bodies(&fake, "sound").is_empty(), "and not sent");
+
+    fake.send(&json!({"t": "speak", "id": -2, "text": "Hi."}));
+    assert_eq!(fake.wait_for("sound", s(5)).expect("its words")["id"], -2);
+    assert!(fake.wait_for("sound-end", s(5)).is_some());
+
+    let boxed = |text: &str| {
+        bodies(&fake, "talk")
+            .into_iter()
+            .find(|b| b["text"] == text)
+    };
+    let sounds = |id: &Value| {
+        let of = bodies(&fake, "sound");
+        of.iter().filter(|b| b["id"] == *id).count()
+    };
+    fake.send(&json!({"t": "talk", "do": "open"}));
+    assert!(
+        wait_until(s(5), || boxed(&one).is_some()),
+        "{:?}",
+        types(&fake)
+    );
+    let first = boxed(&one).unwrap()["say"].clone();
+    fake.send(&json!({"t": "speak", "id": first}));
+    assert!(wait_until(s(5), || sounds(&first) > 0));
+    let t0 = std::time::Instant::now();
+    assert!(wait_until(s(9), || boxed(&two).is_some()));
+    let took = t0.elapsed();
+    assert!(
+        took > Duration::from_millis(3800),
+        "still being said: {took:?}"
+    );
+
+    let second = boxed(&two).unwrap()["say"].clone();
+    fake.send(&json!({"t": "speak", "id": second}));
+    let rows = || {
+        let last = bodies(&fake, "talk").pop().unwrap();
+        (!last["rows"].as_array().unwrap().is_empty()).then(|| last["n"].clone())
+    };
+    assert!(wait_until(s(9), || rows().is_some() && sounds(&second) > 0));
+    fake.send(&json!({"t": "talk", "do": "pick", "n": rows().unwrap(), "row": 0}));
+    thread::sleep(Duration::from_millis(400));
+    let n = sounds(&second);
+    thread::sleep(Duration::from_millis(700));
+    assert_eq!(sounds(&second), n, "cut off");
+
+    // 0.7 s in the making, and made while the user's own words were on show
+    assert!(wait_until(s(5), || boxed("slow.").is_some()));
+    let third = boxed("slow.").unwrap()["say"].clone();
+    let t0 = std::time::Instant::now();
+    fake.send(&json!({"t": "speak", "id": third}));
+    assert!(wait_until(s(5), || sounds(&third) > 0));
+    assert!(
+        t0.elapsed() < Duration::from_millis(500),
+        "{:?}",
+        t0.elapsed()
+    );
     link.finish();
 }
 

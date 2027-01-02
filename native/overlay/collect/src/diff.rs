@@ -70,6 +70,7 @@ pub const MASKS: &[&str] = &[
     // ... nor says a chat at work went quiet: it reads no open calls
     "rows[*].quiet",
     "rows[*].modeSaid",
+    "rows[*].modelSaid",
     // ... has no sys
     "header.sys",
     // ... and no snoozed chats

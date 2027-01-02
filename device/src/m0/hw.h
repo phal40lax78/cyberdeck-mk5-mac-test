@@ -73,6 +73,8 @@ void buttonsReport();
 // PWR (the AXP2101's own key) when a short press ends.
 enum class Button { None, Boot, Pwr };
 Button buttonPressed();
+// BOOT is down, as buttonPressed() last saw it.
+bool bootDown();
 
 // Cuts the board's power in the AXP2101, as PWR held for 4 s does; a press of PWR
 // starts it again. Returns only if that did not work.
@@ -80,6 +82,8 @@ void powerOff();
 
 // Writes the ES8311's registers, {address, value} each. False: it did not answer.
 bool codec(const uint8_t (*regs)[2], size_t n);
+// The same of the ES7210, the microphones' chip.
+bool microphones(const uint8_t (*regs)[2], size_t n);
 
 // The panel's sleep and wake. The picture must be drawn again after a wake.
 void screenOn(bool on);

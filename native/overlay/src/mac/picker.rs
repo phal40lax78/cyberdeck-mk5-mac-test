@@ -37,6 +37,9 @@ impl Picker {
     pub fn new() -> Picker {
         Picker
     }
+
+    /// Its Open window names no kind of file, so there is nothing to change.
+    pub fn any_pack(&mut self) {}
 }
 
 impl packcli::Ui for Picker {

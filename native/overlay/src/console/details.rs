@@ -15,7 +15,9 @@
 // job. Requeue goes through the act
 // `console-job` (send.rs), and the choices of a waiting job are lines of this
 // list, a dropdown each: When, its place in the queue, then Mode and Model, or
-// a Codex job's Sandbox (K46). The text box and its buttons are not lines: a
+// a Codex job's Sandbox (K46). A line that is `more` is behind the box's gear
+// (D36): what the job says or asks is there at once, its folder, choices, acts,
+// files and history when the gear is open. The text box and its buttons are not lines: a
 // box that edits cannot be one of a list's one-height rows, so the window holds
 // it over the list (queue.rs, view.rs), and [words] says what it is for.
 
@@ -86,6 +88,8 @@ pub struct Line {
     pub right_mark: &'static str,
     /// what the line shortens or leaves out, on the pointer's rest
     pub tip: String,
+    /// shown only while the box's gear is open
+    pub more: bool,
 }
 
 impl Line {
@@ -103,7 +107,12 @@ impl Line {
             right: String::new(),
             right_mark: "",
             tip: String::new(),
+            more: false,
         }
+    }
+
+    fn behind_gear(self) -> Line {
+        Line { more: true, ..self }
     }
 }
 
@@ -424,6 +433,14 @@ pub fn words(job: &Value) -> Option<Words> {
     }
 }
 
+/// [words] of a job whose chat is there to write to (`there`,
+/// [Facts::chat_there]): a new chat's job has its chat's id from the start,
+/// and no chat before its first run has made it.
+pub fn text_for(job: &Value, there: bool) -> Option<Words> {
+    let unborn = s(job, "kind").eq_ignore_ascii_case("new") && !there;
+    words(job).filter(|w| *w == Words::Prompt || !unborn)
+}
+
 /// The box's top line for `job`: where it stands is `status`, the words at its
 /// own time, not the queue's ETA. The bin cancels a run, takes back the
 /// continue auto-continue queued, and removes any other job; `asking` is a bin
@@ -432,7 +449,10 @@ pub fn head(job: &Value, status: &Status, short: Short, f: &Facts, asking: bool)
     let id = s(job, "id");
     let auto = state_in(job, &["queued"]) && get(job, "auto").is_some_and(truthy);
     let mut bin = if auto {
-        btn("Don't continue", format!("dontjob:{id}"), &f.dont_tip)
+        Btn {
+            icon: "dont",
+            ..btn("Don't continue", format!("dontjob:{id}"), &f.dont_tip)
+        }
     } else if state_in(job, &["running"]) {
         btn("Cancel", format!("cancel:{id}"), super::tips::CANCEL)
     } else {
@@ -611,7 +631,8 @@ pub(super) fn row(btns: Vec<Btn>) -> Line {
 
 /// The line of buttons for `job`, by its state: what can be done to it now
 /// besides its bin and its words (none, no line), and under it the dropdowns
-/// of a job that waits.
+/// of a job that waits. All behind the gear, but the acts of a job whose box
+/// has no text: they are what its box is for.
 fn buttons<Tz: TimeZone>(job: &Value, f: &Facts, now: NaiveDateTime, zone: &Tz) -> Vec<Line> {
     let id = s(job, "id");
     let state = s(job, "state").to_ascii_lowercase();
@@ -658,11 +679,14 @@ fn buttons<Tz: TimeZone>(job: &Value, f: &Facts, now: NaiveDateTime, zone: &Tz) 
     }
     let mut out = Vec::new();
     if !acts.is_empty() {
-        out.push(row(acts));
+        out.push(Line {
+            more: text_for(job, f.chat_there).is_some(),
+            ..row(acts)
+        });
     }
     if state == "queued" {
-        out.push(when(job, f.now_asked, now, zone));
-        out.extend(run_as(job));
+        out.push(when(job, f.now_asked, now, zone).behind_gear());
+        out.extend(run_as(job).into_iter().map(Line::behind_gear));
     }
     out
 }
@@ -758,7 +782,11 @@ pub fn build<Tz: TimeZone>(
     now: NaiveDateTime,
     zone: &Tz,
 ) -> Vec<Line> {
-    let mut out = vec![where_line(job)];
+    // where it runs is part of what a request asks
+    let mut out = vec![Line {
+        more: f.asks.is_empty(),
+        ..where_line(job)
+    }];
     for a in &f.asks {
         ask_lines(a, a.key() == f.sure, cols, zone, &mut out);
     }
@@ -786,6 +814,7 @@ pub fn build<Tz: TimeZone>(
             mark: "clip",
             right: f.file_size.clone(),
             tip: f.files.clone(),
+            more: true,
             ..Line::text(f.file_names.as_str(), "faint", 11.0)
         });
     }
@@ -805,7 +834,7 @@ pub fn build<Tz: TimeZone>(
             );
         }
     }
-    out.extend(history(job, now, zone));
+    out.extend(history(job, now, zone).into_iter().map(Line::behind_gear));
     out
 }
 
@@ -1098,6 +1127,55 @@ mod tests {
         let mut x = job("done");
         x["provider"] = json!("other");
         assert_eq!(words(&x), None);
+    }
+
+    /// What is there with the gear shut: what holds a waiting job, a run's
+    /// request with the folder it is asked in, a reply; no choice, act, file or
+    /// history, but the acts of a job whose box has no text.
+    #[test]
+    fn a_shut_gear_leaves_what_the_job_says_and_asks() {
+        let shut = |j: &Value, f: &Facts| -> Vec<String> {
+            let l: Vec<Line> = built(j, f).into_iter().filter(|l| !l.more).collect();
+            texts(&l)
+        };
+        let mut j = job("queued");
+        j["history"] = json!([{ "at": "2026-11-30T00:40:00Z", "state": "queued" }]);
+        let files = Facts {
+            files: "1 file (1 KB): a.png".into(),
+            file_names: "a.png".into(),
+            ..Facts::default()
+        };
+        assert!(shut(&j, &files).is_empty());
+        assert!(built(&j, &files).len() > 4);
+        let behind = Facts {
+            behind: "2".into(),
+            ..Facts::default()
+        };
+        assert_eq!(
+            shut(&j, &behind),
+            ["waits for #2, which is running in this chat"]
+        );
+        let until = 1_795_914_000_000 + 17 * 60_000;
+        let asks = Facts {
+            asks: vec![crate::permit::drawn("j1", "r1", &["git push"], until)],
+            ..Facts::default()
+        };
+        assert_eq!(
+            shut(&job("running"), &asks),
+            [
+                "claude",
+                "Asks to run Bash, until 10:17",
+                "Allow once | Deny",
+                "git push"
+            ]
+        );
+        let mut d = job("done");
+        d["result"] = json!({ "excerpt": "all green" });
+        assert_eq!(shut(&d, &Facts::default()), ["all green"]);
+        // a new chat's first run failed before it made the chat
+        let mut n = job("failed");
+        n["kind"] = json!("new");
+        assert_eq!(shut(&n, &Facts::default()), ["Requeue"]);
     }
 
     #[test]

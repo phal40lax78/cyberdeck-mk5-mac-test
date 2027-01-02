@@ -764,10 +764,11 @@ fn the_antigravity_chat_is_kept_once_and_a_second_look_changes_nothing() {
     let mut io = RunWorld::new(&mut h, &c);
     let mut st = St::new();
     // an init that named no id (a failure before init): the job stays fresh
-    keep_agy_chat(&mut io, ID, &st);
+    let agy = Cli::Antigravity;
+    keep_new_chat(&mut io, agy, ID, &st);
     assert!(job_file(&c)["sessionId"].is_null());
     st.session = json!(AGY_ID);
-    keep_agy_chat(&mut io, ID, &st);
+    keep_new_chat(&mut io, agy, ID, &st);
     let once = job_file(&c);
     assert_eq!(once["sessionId"], AGY_ID, "{once}");
     assert!(
@@ -777,7 +778,7 @@ fn the_antigravity_chat_is_kept_once_and_a_second_look_changes_nothing() {
     // a job edited meanwhile keeps its edit
     edit_job(&c, |j| j["title"] = json!("renamed"));
     st.session = json!("6c6c6c6c-6c6c-4c6c-8c6c-6c6c6c6c6c6c");
-    keep_agy_chat(&mut io, ID, &st);
+    keep_new_chat(&mut io, agy, ID, &st);
     let twice = job_file(&c);
     assert_eq!(twice["sessionId"], AGY_ID, "{twice}");
     assert_eq!(twice["path"], once["path"]);
@@ -788,7 +789,7 @@ fn the_antigravity_chat_is_kept_once_and_a_second_look_changes_nothing() {
         j["sessionId"] = Value::Null;
         j["path"] = Value::Null;
     });
-    keep_agy_chat(&mut io, ID, &st);
+    keep_new_chat(&mut io, agy, ID, &st);
     assert!(job_file(&c)["sessionId"].is_null());
 }
 
@@ -835,6 +836,66 @@ fn the_init_line_keeps_the_antigravity_chat_before_the_run_ends() {
         "{j}"
     );
     cell.finish(&mut RunWorld::new(&mut h, &c), &Disk, &mut w);
+}
+
+const CODEX_INIT: &str =
+    r#"{"type":"thread.started","thread_id":"6f708192-6666-4f66-8f66-ffffffffff06"}"#;
+
+/// A new Codex chat's first run names no thread, and the job has the id from
+/// Codex's first line on: a run cut there is resumed, not made again. The
+/// rollout is looked for again at the end, when Codex has written it.
+#[test]
+fn a_new_codex_run_gives_the_job_its_id_at_the_first_line_and_its_file_at_the_end() {
+    let c = ctx("codex-new");
+    queue_job(&c, "say hi");
+    let home = Path::new(&c.args.root).join("codex");
+    edit_job(&c, |j| {
+        j["provider"] = json!("codex");
+        j["home"] = json!(home.to_string_lossy());
+    });
+    let events = Log::default();
+    let asked = Rc::default();
+    let mut spawn = once(Scripted::new(7014, &[CODEX_INIT], true, &events), &asked);
+    let mut h = StubHost::new(&c);
+    let mut w = WatchState::default();
+    let a = Pick {
+        id: ID,
+        seq: SEQ,
+        was: None,
+        alerts: &[],
+    };
+    let queue = Events::new();
+    let started = start(
+        &mut RunWorld::new(&mut h, &c),
+        &queue,
+        &mut spawn,
+        &Disk,
+        &mut w,
+        &a,
+    );
+    let Started::Go(mut cell) = started else {
+        panic!("the run did not start: {:?}", h.seen.dlog);
+    };
+    let args = &cell.plan.launch.args;
+    assert!(!args.iter().any(|x| x == "resume"), "{args:?}");
+    while let Some(ev) = queue.wait(Duration::ZERO) {
+        if let Ev::Line(_, line) = ev {
+            cell.line(&mut RunWorld::new(&mut h, &c), &line);
+        }
+    }
+    let j = job_file(&c);
+    assert_eq!(j["sessionId"], AGY_ID, "{j}");
+    assert!(j.get("path").is_none_or(Value::is_null), "{j}");
+    assert!(!chatq_core::runcarry::fresh_chat(&j));
+    let day = home.join("sessions").join("2026").join("12").join("31");
+    fs::create_dir_all(&day).unwrap();
+    fs::create_dir_all(home.join("sessions/2026/12/30")).unwrap();
+    fs::write(day.join("rollout-2026-12-31T23-59-01-other.jsonl"), "{}\n").unwrap();
+    let rollout = day.join(format!("rollout-2026-12-31T23-59-00-{AGY_ID}.jsonl"));
+    fs::write(&rollout, "{}\n").unwrap();
+    cell.finish(&mut RunWorld::new(&mut h, &c), &Disk, &mut w);
+    let j = job_file(&c);
+    assert_eq!(j["path"], rollout.to_string_lossy().as_ref(), "{j}");
 }
 
 /// The job's file with `edit` made to it.
@@ -1529,8 +1590,10 @@ fn a_real_run_ends_with_its_exit() {
 const CHAT: &str = "11111111-2222-4333-8444-555555555555";
 
 /// `j1` as a prompt for a chat that is at work in this test's own process,
-/// under a config dir of its own.
+/// under a config dir of its own, with `live.claude` on.
 fn queue_for_open_chat(c: &mut Ctx) {
+    fs::create_dir_all(Path::new(&c.p.config()).parent().unwrap()).unwrap();
+    fs::write(c.p.config(), r#"{"live": {"claude": true}}"#).unwrap();
     // not a process named claude
     c.seams.alive = Some(true);
     queue_job(c, "do it");
@@ -1591,6 +1654,24 @@ fn a_prompt_for_a_chat_at_work_goes_into_it() {
     );
     let seen_in = fs::read(Path::new(&c.args.root).join("fake/rec/stdin.bin")).unwrap();
     assert_eq!(seen_in, b"do it");
+}
+
+/// The default: the job waits for the chat, to run as the user's own prompt.
+#[test]
+fn a_prompt_for_a_chat_at_work_waits_where_its_way_in_is_off() {
+    let mut c = ctx("live-off");
+    queue_for_open_chat(&mut c);
+    fs::write(c.p.config(), "{}").unwrap();
+    let mut h = StubHost::new(&c);
+    let args = live_go(&c, &mut h, "exit 0\n");
+    assert!(args.is_empty(), "nothing is started: {args:?}");
+    let j = job_file(&c);
+    assert_eq!(
+        (&j["state"], &j["attempts"]),
+        (&json!("queued"), &Value::Null)
+    );
+    assert!(j["deferUntil"].is_string(), "{j}");
+    assert_eq!(j["liveOff"], Value::Null);
 }
 
 /// One try: the job is back as it was, and the next look waits for the chat.

@@ -65,9 +65,8 @@ pub struct Item {
     pub sub: Vec<Item>,
 }
 
-/// The hotkeys' ids: the panel's, the console's and the views' switch.
+/// The hotkeys' ids: the panel's and the views' switch.
 pub const MAIN: i32 = 1;
-pub const CONSOLE: i32 = 2;
 pub const DISGUISE: i32 = 3;
 /// nextHotkey's: the next chat that needs you (app/next.rs). After the
 /// card keys, as Tray::keys is indexed by id.

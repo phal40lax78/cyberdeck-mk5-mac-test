@@ -2,8 +2,10 @@
 // commands, as the collector lists them (the model's `Daemons`,
 // chatq_overlay_collect::daemons). Character view draws them as the Breach
 // Protocol screen's DAEMONS: a line of code slots while folded, a row for
-// each opened out. Panel view says the same in the card's plain grid. Drawn
-// before the talk's prims, so it never scrolls. A chat's running agents are
+// each opened out. Panel view says the same in the card's plain grid. The
+// tool call the chat makes is not one of them: it is the chat typing, at the
+// talk's foot (phone::typing). Drawn before the talk's prims, so it never
+// scrolls. A chat's running agents are
 // also pips by its clock in the quest list ([pips]) and dots under its tile's
 // icon (panel::draw_tile), its commands' after them ([marks], [lift],
 // [breathing]).
@@ -22,12 +24,14 @@ use crate::scene::{self, Draw, Font, Measure, Prim};
 /// card comes up folded.
 pub const KEY: &str = "daemons";
 
-const LIME: u32 = 0xFFCFFF58;
-const LIME_DIM: u32 = 0xFF93AD4D;
-const INK: u32 = 0xFFEEF6D8;
-const CYAN: u32 = 0xFF4FE3E6;
+/// The breach screen's own: its words, its thin lines and fake print, a
+/// daemon's name and the codes, the panel, and the block behind the code
+/// that is next.
+const LIME: u32 = 0xFFD0F858;
+const LIME_DIM: u32 = 0xFF889838;
+const INK: u32 = 0xFFE8E8E8;
 const PLATE: u32 = 0xFF100F1A;
-const SLOT: u32 = 0xFF0D3338;
+const SLOT: u32 = 0xFF1C2044;
 const PIP: u32 = 0xFF7FEDEB;
 
 const CUT: f64 = 7.0;
@@ -60,7 +64,7 @@ struct Task {
     clock: String,
 }
 
-fn is_agent(kind: &str) -> bool {
+pub fn is_agent(kind: &str) -> bool {
     kind == "agent" || kind == "workflow"
 }
 
@@ -143,7 +147,9 @@ fn context(v: &Value) -> String {
     out
 }
 
-fn code(kind: &str, model: &str) -> String {
+/// The letters of one's slot: its model's two, WF for a workflow, none for
+/// a command.
+pub fn code(kind: &str, model: &str) -> String {
     let family = model.split(' ').next().unwrap_or_default();
     match (kind, family) {
         ("workflow", _) => "WF".into(),
@@ -279,37 +285,27 @@ fn chevron(d: &mut Draw, cx: f64, cy: f64, up: bool, color: u32) {
     d.add_opt(scene::path(&v, 0, color, 1.5, false, false));
 }
 
-/// A slot of the breach screen, `side` square: its model's letters over a
-/// lime line, or empty and dashed for a command.
+/// A slot of the breach screen, `side` square: its model's letters on a code's
+/// block, or empty and dashed for a command.
 fn slot(d: &mut Draw, m: &dyn Measure, t: &Task, x: f64, y: f64, side: f64, face: &'static str) {
     if t.code.is_empty() {
         let edge = art::dashed_rrect(x + 0.5, y + 0.5, side - 1.0, side - 1.0, 0.0, 3.0, 2.25);
         d.add_opt(scene::path(&edge, 0, LIME_DIM, 1.0, false, false));
         return;
     }
-    d.add(scene::rect(x, y, side, side, 0.0, SLOT, CYAN, 1.2));
-    let f = Font::new(side * 0.55).weight(600).face(face);
+    d.add(scene::rect(x, y, side, side, 0.0, SLOT, 0, 0.0));
+    let f = Font::new(side * 0.6).weight(500).face(face);
     let w = width(m, &t.code, f);
     put(
         d,
         m,
         &t.code,
         x + (side - w) / 2.0,
-        y + side * 0.46,
-        CYAN,
+        y + side / 2.0,
+        INK,
         f,
         false,
     );
-    d.add(scene::rect(
-        x + 2.4,
-        y + (side * 0.86).floor(),
-        side - 4.8,
-        1.2,
-        0.0,
-        LIME,
-        0,
-        0.0,
-    ));
 }
 
 fn breach(
@@ -322,7 +318,7 @@ fn breach(
 ) -> (f64, f64) {
     let face = hud::face(m);
     let f = |size: f64| Font::new(size).face(face);
-    let caps = f(12.5).weight(600);
+    let caps = f(12.5).weight(500);
     let shown = list.len().min(ROWS);
     let more = list.len() - shown;
     let h = if open {
@@ -332,7 +328,7 @@ fn breach(
     };
     let head = if open { HEAD_H } else { FOLDED_H };
     let frame = art::chamfer(0.5, y + 0.5, INNER - 1.0, h - 1.0, CUT, 0.0, 0.0, 0.0);
-    d.add_opt(scene::path(&frame, PLATE, LIME, 1.0, false, false));
+    d.add_opt(scene::path(&frame, PLATE, LIME_DIM, 1.0, false, false));
     let cy = y + head / 2.0;
     let slots = PAD + put(d, m, "DAEMONS", PAD, cy, LIME, caps, false) + MINI_GAP;
     let mark = (INNER - 13.0, cy);
@@ -366,7 +362,7 @@ fn breach(
         INNER - 2.0,
         1.0,
         0.0,
-        hud::alpha(LIME, 0.35),
+        LIME_DIM,
         0,
         0.0,
     ));
@@ -393,7 +389,7 @@ fn breach(
             false,
         );
         let under = fitted(m, &t.under, f(11.0), INNER - 8.0 - NAME_X);
-        put(d, m, &under, NAME_X, foot, LIME_DIM, f(11.0), false);
+        put(d, m, &under, NAME_X, foot, LIME, f(11.0), false);
         ry += ROW_H;
     }
     if more > 0 {

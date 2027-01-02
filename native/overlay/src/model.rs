@@ -12,6 +12,7 @@
 use crate::clock::{self, Wall};
 use crate::talk::count_words;
 use chatq_core::board;
+pub use chatq_core::gear::{branch_parts, context_figures, context_left};
 use serde_json::{Value, json};
 
 /// The middle dot the overlay joins its words with ($script:ChatqDot).
@@ -340,7 +341,7 @@ pub fn row_watch_job(row: &Value) -> String {
 
 /// A "(new chat)" row of Character view's quest list (hud::new_key): no chat
 /// of the snapshot's, so it has no actions, no details for the host to read,
-/// and `row_openable` says no; its card is its one key, NEW CHAT.
+/// and `row_openable` says no; its card is whose chat to open (app/newchat.rs).
 pub fn row_new(row: &Value) -> bool {
     row.is_object() && eq(&s(row, "kind"), "newchat")
 }
@@ -1589,10 +1590,10 @@ pub fn quiet(row: &Value) -> Option<Quiet> {
     })
 }
 
-/// `QUIET 14m`, the panel's own age words, moving by the minute.
+/// `NO RESPONSE 14m`, the panel's own age words, moving by the minute.
 pub fn quiet_words(q: &Quiet, now_ms: i64) -> String {
     format!(
-        "QUIET {}",
+        "NO RESPONSE {}",
         chatq_overlay_collect::words::chat_age(now_ms - q.since)
     )
 }
@@ -1685,65 +1686,6 @@ pub fn card_words(row: &Value, what: &str) -> String {
         return String::new();
     }
     w
-}
-
-/// The percent of a chat's context left before its ceiling, floored, and
-/// the tone it takes: `warning` at 30 or less, `critical` at 10 or less, else
-/// none. None with no ceiling, where no percent is honest.
-pub fn context_left(row: &Value) -> Option<(i64, Option<&'static str>)> {
-    let c = get(row, "ctx")?;
-    let used = get(c, "used")?.as_i64()?;
-    let ceiling = get(c, "ceiling")?.as_i64().filter(|&n| n > 0)?;
-    // a turn overshoots the ceiling: none left, not less than none
-    let left = ((ceiling - used).max(0) * 100 / ceiling).min(100);
-    let tone = match left {
-        ..=10 => Some("critical"),
-        11..=30 => Some("warning"),
-        _ => None,
-    };
-    Some((left, tone))
-}
-
-/// row["branch"] apart: the branch's name, or the commit's 7 hex digits with
-/// true for a detached HEAD; None with no branch. The collector writes the
-/// words (context.rs branch_words), which -Print and the phone's board keep.
-pub fn branch_parts(row: &Value) -> Option<(String, bool)> {
-    let words = s(row, "branch");
-    if words.is_empty() {
-        return None;
-    }
-    Some(match words.strip_prefix("detached at ") {
-        Some(hex) => (hex.to_string(), true),
-        None => (
-            words.strip_prefix("branch ").unwrap_or(&words).to_string(),
-            false,
-        ),
-    })
-}
-
-/// A chat's context as its card's marks say it (context_words says it in
-/// words, for the tooltip).
-pub struct ContextFigures {
-    /// the share of the ceiling used, 1 at most; None with no ceiling
-    pub used: Option<f64>,
-    /// that ceiling is where the chat compacts
-    pub compacts: bool,
-    /// `190k / 250k`, or `155k` with no ceiling
-    pub figures: String,
-}
-
-pub fn context_figures(row: &Value) -> Option<ContextFigures> {
-    let c = get(row, "ctx")?;
-    let used = get(c, "used")?.as_i64()?;
-    let ceiling = get(c, "ceiling").and_then(Value::as_i64).filter(|&n| n > 0);
-    Some(ContextFigures {
-        used: ceiling.map(|of| (used.max(0) as f64 / of as f64).min(1.0)),
-        compacts: ceiling.is_some() && t(c, "compacts"),
-        figures: match ceiling {
-            Some(of) => format!("{} / {}", count_words(used), count_words(of)),
-            None => count_words(used),
-        },
-    })
 }
 
 /// What a chat's card says of its context; empty with no figure.
@@ -1982,7 +1924,7 @@ pub fn said_notice(kind: &str, tone: &str, text: &str, about: &str) -> Value {
 
 /// Why a chat needs the user, the most urgent first: what the next-chat walk
 /// takes (app/next.rs), what gives a project's title its click, and what a
-/// folded title's mark says (card::quest_folded).
+/// folded title's mark says (card::quest_list).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Need {
     Waiting,

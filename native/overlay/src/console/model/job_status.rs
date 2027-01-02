@@ -42,15 +42,28 @@ pub struct Short {
     pub text: String,
 }
 
-/// The mark of a job's state, "" for one this version does not know.
+impl Short {
+    /// What stands at the row's end: the figure beside the mark, or, with no
+    /// mark, `words` whole.
+    pub fn figure<'a>(&'a self, words: &'a str) -> &'a str {
+        if self.mark.is_empty() {
+            words
+        } else {
+            &self.text
+        }
+    }
+}
+
+/// The mark of a job's state, "" for one that says its words: one that was
+/// skipped, whose barred circle would be a chat cut off, and one this version
+/// does not know.
 pub fn state_mark(state: &str) -> &'static str {
     match state.to_ascii_lowercase().as_str() {
         "queued" => "queued",
         "running" => "run",
         "needs-input" => "waiting",
         "done" => "done",
-        "failed" => "failed",
-        "skipped" => "cut",
+        "failed" => "error",
         _ => "",
     }
 }
@@ -229,7 +242,7 @@ pub fn job_short<Tz: TimeZone>(job: &Value, eta: &str, now: NaiveDateTime, zone:
             held_for(job)
         }
         "queued" if field(job, "auto").is_some_and(truthy) => {
-            mark = "again";
+            mark = "resume";
             if eta.is_empty() {
                 "after the reset".to_string()
             } else {
@@ -338,8 +351,8 @@ mod tests {
             is("queued", "14:30")
         );
         let auto = json!({ "state": "queued", "auto": true });
-        assert_eq!(of(auto.clone(), ""), is("again", "after the reset"));
-        assert_eq!(of(auto, "13:00"), is("again", "13:00"));
+        assert_eq!(of(auto.clone(), ""), is("resume", "after the reset"));
+        assert_eq!(of(auto, "13:00"), is("resume", "13:00"));
         let held = |why: &str, note: &str| {
             json!({ "state": "queued", "auto": true, "deferWhy": why, "deferNote": note,
                 "deferUntil": "2026-11-30T12:00:00Z" })
@@ -357,7 +370,7 @@ mod tests {
             assert_eq!(of(held(why, note), "13:00"), is("hold", text), "{why}");
         }
         // a busy chat is no hold the row says: the continue's own mark stays
-        assert_eq!(of(held("busy", ""), "13:00"), is("again", "13:00"));
+        assert_eq!(of(held("busy", ""), "13:00"), is("resume", "13:00"));
         assert_eq!(
             of(
                 json!({ "state": "running", "startedAt": "2026-11-30T09:41:00Z" }),
@@ -373,8 +386,8 @@ mod tests {
             of(ended("needs-input"), ""),
             is("waiting", "the chat is gone")
         );
-        assert_eq!(of(ended("failed"), ""), is("failed", "the chat is gone"));
-        assert_eq!(of(ended("skipped"), ""), is("cut", "the chat is gone"));
+        assert_eq!(of(ended("failed"), ""), is("error", "the chat is gone"));
+        assert_eq!(of(ended("skipped"), ""), is("", "the chat is gone"));
         assert_eq!(of(ended("done"), ""), is("done", "09:10"));
         assert_eq!(of(json!({ "state": "parked" }), ""), is("", "parked"));
     }

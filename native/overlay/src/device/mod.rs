@@ -24,6 +24,10 @@
 //            native/vectors/device-talk.json
 //   speaker  the lines said aloud: the speech program, and its sound on its way
 //            (spec 9.5, "Speech")
+//   said     the sound made of them, kept
+//   pcsound  them on this PC instead: what it plays on, and the player
+//   hearer   the user's own voice made words of by the same program (spec 9.5,
+//            "Listening")
 //   demo     Demo mode's scene, from the overlay to the link (spec 9.7)
 //   ev       what happened to a chat, for the device's banners (spec 6.4)
 //   addr     the address rules, the other address, the test address, the
@@ -69,14 +73,17 @@ pub mod ev;
 #[cfg(test)]
 pub mod fake;
 pub mod frame;
+pub mod hearer;
 pub mod link;
 #[cfg(test)]
 mod ltests;
 pub mod ops;
 pub mod pack;
 pub mod packets;
+pub mod pcsound;
 pub mod relay;
 pub mod req;
+mod said;
 pub mod seal;
 pub mod session;
 pub mod snap;
@@ -206,6 +213,8 @@ pub fn main(data: String) -> i32 {
         firmware: update::folder(),
         open: crate::open_native::start,
         speech: speaker::real(),
+        pc: pcsound::real(&paths, fl),
+        hearing: hearer::real(),
     };
     // The link runs on a thread, and this one watches for the stop. A stop
     // that lands in a name lookup, a dial or a handshake can take up to

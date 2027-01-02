@@ -18,7 +18,7 @@ ArduinoJson::Allocator* psramAllocator();
 bool parseBody(const uint8_t* body, size_t n, JsonDocument& doc);
 
 // an unknown `t` is ignored
-enum class Msg : uint8_t { Unknown, Snap, Time, Cfg, Ack, File, FileEnd, Rm, Card, Ev, Cards, Say, SayEnd, Sound, SoundEnd, Talk, TalkEnd, CrashOk };
+enum class Msg : uint8_t { Unknown, Snap, Time, Cfg, Ack, File, FileEnd, Rm, Card, Ev, Cards, Say, SayEnd, Sound, SoundEnd, Heard, Talk, TalkEnd, CrashOk };
 Msg msgType(JsonObjectConst msg);
 
 constexpr int kRows = 128;  // the PC sends what a frame holds, which is about as many
@@ -31,6 +31,7 @@ constexpr int kNotes = 3;
 constexpr int kTodos = 12;
 constexpr int kTurns = 60;  // 10, and 10 for each of the PC's 5 pages of earlier talk
 constexpr int kSkins = 8;
+constexpr int kDaemons = 6;
 
 // limits in characters; a text of n characters needs textSize(n) bytes
 constexpr size_t textSize(size_t chars) { return chars * 4 + 1; }
@@ -43,12 +44,17 @@ constexpr size_t kReloadChars = 120;
 constexpr size_t kWindowChars = 40;
 constexpr size_t kNoteChars = 60;
 constexpr size_t kLabelChars = 12;
+constexpr size_t kNowChars = 16;
 constexpr size_t kSayChars = 80;
 constexpr size_t kHostChars = 64;
 constexpr size_t kTodoChars = 60;
 constexpr size_t kTurnChars = 400;
 constexpr size_t kToolChars = 16;
 constexpr size_t kWhatChars = 40;
+constexpr size_t kDaemonChars = 40;
+constexpr size_t kUsageSayChars = 32;
+constexpr size_t kModelChars = 24;
+constexpr size_t kBranchChars = 40;
 constexpr size_t kSkinChars = 16;
 constexpr size_t kWordSize = 17;  // an enumeration's word, 16 ASCII characters
 constexpr size_t kKeySize = 401;  // a row's key: 400 ASCII characters at most
@@ -84,6 +90,7 @@ struct Usage {
   int64_t expLen;    // ms, the whole line; above 0 whenever expReset is
   int level;         // the badge's number, 0 from a PC that sends none
   int back;          // of `windows`, the one whose reset is said; -1: none, or not sent
+  char say[textSize(kUsageSayChars)];  // that reset in the PC's words, "" when not sent
   int windowCount;
   UsageWindow windows[kWindows];
 };
@@ -102,7 +109,7 @@ struct Row {
   // from clockFrom; with neither there is no clock.
   int64_t clockFrom, clockTo;  // 0 when there is none
   bool unread;
-  bool quiet;  // at work and silent: the work sign takes a '?'
+  bool quiet;  // at work and silent: the work sign is dim, an hourglass after the title
   uint8_t acts;
 };
 
@@ -181,6 +188,8 @@ struct Cfg {
   bool hasMute;  // false: the mute row is not drawn
   bool mute;
   bool speech;  // the PC can say this skin's lines
+  bool pc;      // and they are heard there: no sound comes, and none is made here
+  bool hear;    // it can make words of what the microphone hears
   bool hasLook;  // false: a PC that sends none, and what is worn stays
   Look look;
 };
@@ -221,6 +230,28 @@ struct ShownAsk {
   int64_t at;               // when it was asked, epoch ms, 0 when not said
 };
 
+// One of a chat's agents, workflows and commands still out.
+struct Daemon {
+  char code[textSize(2)];  // its model's two letters, WF for a workflow; "" for a command
+  char text[textSize(kDaemonChars)];
+  int64_t from;  // epoch ms, 0 when not known
+};
+
+// What a chat works with: its model, mode, branch and context. Each is "" when
+// the PC does not say it.
+struct Gear {
+  char model[textSize(kModelChars)];
+  char mode[textSize(kNowChars)];
+  bool loose;      // the mode asks for nothing
+  char branch[textSize(kBranchChars)];
+  bool detached;   // `branch` is a commit's digits
+  char used[kWordSize];   // of the context, "190k"
+  char limit[kWordSize];  // and where it ends
+  int pct;                // the share used, -1 with no limit
+  char tone[kWordSize];   // warning or critical
+  bool compacts;          // the chat compacts at the limit
+};
+
 // One chat's hover card, the answer to the verb `card`. About 150 KB: psAlloc it.
 struct Card {
   char key[kKeySize];
@@ -230,11 +261,16 @@ struct Card {
   Turn turns[kTurns];            // oldest first
   char old[kWordSize];           // before them: more, start, full or failed; "" when the PC cannot say
   int pages;                     // of earlier talk that are in turns
-  char label[textSize(kLabelChars)];  // NOW, RUNNING, WAITS, CUT OFF, QUEUED, STOPPED or FINISHED
+  char label[textSize(kNowChars)];  // NOW, RUNNING, WAITS, CUT OFF, QUEUED, STOPPED, FINISHED or NO RESPONSE 14m
   char tone[kWordSize];          // busy, wait, idle, queued or cut
   char tool[textSize(kToolChars)];
   char what[textSize(kWhatChars)];
   int64_t from;                  // epoch ms, 0 when not known
+  char who[textSize(kLabelChars)];  // the chat is with Claude, Codex, ...; "" from an older PC
+  int daemonsAll;                // how many are out; daemons holds the first of them
+  int daemonCount;
+  Daemon daemons[kDaemons];
+  Gear gear;
   ShownAsk ask;
 };
 
@@ -301,7 +337,9 @@ constexpr size_t kBoxChars = 240;  // and the menu's words
 constexpr size_t kNameChars = 24;
 constexpr size_t kRowChars = 60;
 
-constexpr size_t kSoundMax = 4096;  // the most bytes of speech in one `sound`
+constexpr size_t kSoundMax = 4096;  // the most bytes of speech in one `sound`, and in one `mic`
+constexpr size_t kMicBody = (kSoundMax * 4 + 2) / 3 + 64;  // what writeMic() needs for that
+constexpr size_t kHeardChars = 200;  // the last of a recording's words: no more are shown
 
 // about 12 KB: psAlloc it
 struct Say {
@@ -328,6 +366,7 @@ struct Talk {
   int rowCount;
   TalkRow rows[kTalkRows];
   int lit;  // the picked row, -1: none
+  int64_t say;  // the id to ask for the sound of `text` by, 0: it is not said
 };
 
 // a `file` offer (spec 6.4). Its bytes come as kind 2 frames.
@@ -363,6 +402,16 @@ bool readTalk(JsonObjectConst msg, Talk& out);
 // `id`, or `pcm` is not that many whole samples at most as b64url, or none.
 bool readSound(JsonObjectConst msg, int64_t& id, int16_t* out, size_t& n);
 bool readSoundEnd(JsonObjectConst msg, int64_t& id);
+
+// What the PC made of a recording (9.5, "Listening"): all of its words so far.
+struct Heard {
+  int64_t id;
+  bool end;    // no more will come
+  bool first;  // `text` is all of them: nothing was left out before it
+  char text[textSize(kHeardChars)];
+  char why[textSize(kSayChars)];  // why it was lost, "" when it was not
+};
+bool readHeard(JsonObjectConst msg, Heard& out);
 // false: no integer `n`, no `name`, a `size` that is no count of bytes, or a
 // `sha256` that is not 64 hex digits
 bool readOffer(JsonObjectConst msg, Offer& out);
@@ -428,7 +477,10 @@ size_t writeAns(const Ans& a, char* out, size_t cap);
 size_t writeSaid(int64_t id, const char* how, char* out, size_t cap);
 // `n` and `row` below 0 are left out
 size_t writeTalk(const char* what, int64_t n, int row, char* out, size_t cap);
-size_t writeSpeak(int64_t id, char* out, size_t cap);
+size_t writeSpeak(int64_t id, const char* text, char* out, size_t cap);  // `text` "": left out
+// `n` samples, kSoundMax bytes at most
+size_t writeMic(int64_t id, const int16_t* pcm, size_t n, char* out, size_t cap);
+size_t writeMicEnd(int64_t id, bool drop, char* out, size_t cap);  // `drop`: called off
 size_t writePong(char* out, size_t cap);
 size_t writeFileGo(int64_t n, char* out, size_t cap);
 size_t writeFileOk(int64_t n, const char* why, char* out, size_t cap);  // "": stored

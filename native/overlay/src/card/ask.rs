@@ -8,18 +8,24 @@ use chatq_core::transcript::{net_trim, squash};
 use serde_json::{Value, json};
 
 use super::{
-    Bubbles, In, META_MARK, MSG_BEVEL, MSG_PAD_X, MSG_PAD_Y, MSG_TAIL_H, MSG_W, MsgBox,
-    bubble_frame, key_text, say_hit, view_mark,
+    Bubbles, In, META_MARK, MSG_GAP, MSG_PAD_X, MSG_PAD_Y, MSG_TAIL_H, MSG_W, MsgBox, bubble_frame,
+    key_text, ring_arc, say_hit, view_mark,
 };
 use crate::art::Shape;
 use crate::card::INNER;
-use crate::hud::alpha;
+use crate::hud::{SAY_FACE, alpha};
 use crate::model::{self, eq, is_in, s};
 use crate::scene::{self, Draw, Font, Measure, Prim};
 
-/// The room over the bubble for "Hold to send", kept whether it says it or
-/// not, so nothing moves when the last pick is made.
-pub(super) const HINT_H: f64 = 15.0;
+/// The bubble's foot, for "Hold to send", kept whether it says it or not, so
+/// nothing moves when the last pick is made.
+pub(super) const HINT_H: f64 = 16.0;
+// its ring: the radius of the line's middle, the line, and the words to it
+const RING_R: f64 = 4.4;
+const RING_W: f64 = 1.6;
+const RING_GAP: f64 = 5.0;
+/// Character view's hint with the pointer off the bubble.
+const HINT_INK: u32 = 0xFF5F_9C86;
 // a row's mark and the words beside it
 const LEAD: f64 = 15.0;
 const END: &str = "Go ahead with that.";
@@ -52,6 +58,8 @@ pub struct AskView {
     pub picks: Vec<Vec<usize>>,
     /// how far the hold has come, 0 to 1
     pub held: f64,
+    /// the pointer is on the bubble
+    pub over: bool,
     pub sent: Sent,
     /// the small dim line under the bubble, "" for none
     pub why: String,
@@ -72,8 +80,14 @@ impl AskView {
     }
 
     /// A press on the bubble counts.
-    fn live(&self) -> bool {
+    pub(super) fn live(&self) -> bool {
         !self.rid.is_empty() && self.sent == Sent::No
+    }
+
+    /// The bubble has a foot for the hint: not one that shows the choices
+    /// only, nor the answer Claude took.
+    fn has_foot(&self) -> bool {
+        !self.rid.is_empty() && self.sent != Sent::Done
     }
 
     /// The words before a question's rows.
@@ -207,8 +221,8 @@ fn words(out: &mut Vec<Prim>, x: f64, y: f64, w: f64, h: f64, t: &str, ink: u32,
     out.push(scene::text(x, y, w, h, t, ink, f, true, 0, 0));
 }
 
-/// The bubble of choices, `bw` wide at (bx, top); `live` takes its hits and
-/// shows its gauge. Its height, the tail not included.
+/// The bubble of choices, `bw` wide at (bx, top); `live` takes its hits. Its
+/// height, the tail not included.
 pub(super) fn choices(
     d: &mut Draw,
     m: &dyn Measure,
@@ -302,6 +316,9 @@ pub(super) fn choices(
         );
     }
     at += h;
+    if v.has_foot() {
+        at += HINT_H;
+    }
     let bh = at + MSG_PAD_Y - top;
     let mb = MsgBox {
         x: bx,
@@ -310,25 +327,6 @@ pub(super) fn choices(
         h: bh,
     };
     bubble_frame(d, mb, true, bub.sent_fill, bub.sent_edge);
-    if live && v.held > 0.0 {
-        let g = (bw * v.held.min(1.0)).clamp(MSG_BEVEL, bw - 1.0);
-        let foot = top + bh;
-        let gauge = Shape::poly(&[
-            (bx, top),
-            (bx + g, top),
-            (bx + g, foot),
-            (bx + MSG_BEVEL, foot),
-            (bx, foot - MSG_BEVEL),
-        ]);
-        d.add_opt(scene::path(
-            &gauge,
-            alpha(bub.sent_edge, 0.38),
-            0,
-            0.0,
-            false,
-            false,
-        ));
-    }
     for p in out {
         d.add(p);
     }
@@ -343,9 +341,45 @@ pub(super) fn choices(
     bh
 }
 
-/// The waiting question's block from `y`: the hint's room, the bubble and
-/// the line saying why. Its height, and the hint's prims, which a talk
-/// scrolled into the bubble pins at its view's top.
+/// "Hold to send" and its ring, ending at `right`: the ring fills as the
+/// bubble is held, and both are brighter under the pointer.
+fn hold_hint(d: &mut Draw, bub: &Bubbles, v: &AskView, (right, mid): (f64, f64)) {
+    let (quiet, lit, f) = if bub.hud {
+        let f = Font::new(11.2).weight(500).face(SAY_FACE);
+        (HINT_INK, bub.sent_ink, f)
+    } else {
+        (bub.dim, bub.sent_ink, Font::new(10.0))
+    };
+    let r = RING_R + RING_W / 2.0;
+    let (cx, side) = (right - r, 2.0 * r);
+    let track = alpha(bub.sent_edge, 0.35);
+    d.add(scene::rect(
+        cx - r,
+        mid - r,
+        side,
+        side,
+        r,
+        0,
+        track,
+        RING_W,
+    ));
+    let arc = if bub.hud { bub.sent_ink } else { bub.sent_edge };
+    ring_arc(d, (cx, mid), RING_R, v.held.min(1.0), arc, RING_W);
+    let ink = if v.over || v.held > 0.0 { lit } else { quiet };
+    let w = cx - r - RING_GAP;
+    key_text(d, 0.0, mid, w, "Hold to send", ink, f, 2);
+}
+
+/// The hint in the bubble's foot: its prims, and its top (HINT_H tall), for a
+/// talk that cuts the bubble short to stand it at its view's foot.
+#[derive(Clone)]
+pub(super) struct Hint {
+    pub prims: Range<usize>,
+    pub y: f64,
+}
+
+/// The waiting question's block from `y`: the bubble, the hint in its foot
+/// and the line saying why. Its height, and the hint.
 pub(super) fn block(
     d: &mut Draw,
     m: &dyn Measure,
@@ -353,36 +387,36 @@ pub(super) fn block(
     bub: &Bubbles,
     v: &AskView,
     y: f64,
-) -> (f64, Range<usize>) {
+) -> (f64, Hint) {
     let f10 = Font::new(10.0);
-    let from = d.prims.len();
-    if !v.rid.is_empty() {
-        match v.sent {
-            Sent::No if v.ready() => {
-                let ink = if bub.hud { 0xFF5E_F6FF } else { bub.sent_edge };
-                let mid = y + HINT_H / 2.0 - 0.5;
-                key_text(d, 0.0, mid, INNER, "Hold to send", ink, f10, 2);
-            }
-            Sent::Sending => {
-                let (x, top) = (INNER - META_MARK, y + (HINT_H - META_MARK) / 2.0);
-                view_mark(
-                    d,
-                    bub.hud,
-                    "hold",
-                    x,
-                    top,
-                    META_MARK,
-                    inp.look.argb("faint"),
-                );
-                say_hit(d, inp, "sending\u{2026}", x, top, META_MARK, META_MARK);
-            }
-            _ => {}
-        }
-    }
-    let hint = from..d.prims.len();
     let bw = INNER * MSG_W;
-    let top = y + HINT_H;
+    let top = y + MSG_GAP;
     let bh = choices(d, m, bub, v, (INNER - bw, top, bw), v.live());
+    let from = d.prims.len();
+    let hint_y = top + bh - MSG_PAD_Y - HINT_H;
+    let right = INNER - MSG_PAD_X;
+    let mid = hint_y + HINT_H / 2.0 + 1.0;
+    match v.sent {
+        Sent::No if v.live() && v.ready() => hold_hint(d, bub, v, (right, mid)),
+        Sent::Sending if v.has_foot() => {
+            let (x, top) = (right - META_MARK, mid - META_MARK / 2.0);
+            view_mark(
+                d,
+                bub.hud,
+                "hold",
+                x,
+                top,
+                META_MARK,
+                inp.look.argb("faint"),
+            );
+            say_hit(d, inp, "sending\u{2026}", x, top, META_MARK, META_MARK);
+        }
+        _ => {}
+    }
+    let hint = Hint {
+        prims: from..d.prims.len(),
+        y: hint_y,
+    };
     let mut at = top + bh + MSG_TAIL_H;
     if !v.why.is_empty() {
         let h = m.size(&v.why, f10, Some(INNER), 0).1;

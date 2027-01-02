@@ -1,6 +1,6 @@
 //! The card's words, each a pure function pinned by the `overlay-card`
 //! vector: [excerpt], [limit_text], [card_time], [json_text], [tool_arg],
-//! [card_arg], [card_stamp] and [card_prompt].
+//! [card_arg], [card_stamp] and [card_prompt]; [spoken] is Rust's own.
 //!
 //! A transcript window is a `&str` and a position in it a byte offset; the
 //! limits PowerShell counts in UTF-16 units go through [units].
@@ -52,8 +52,7 @@ static HEADER: LazyLock<Regex> =
 /// `$ChatOverlayControlRx`, `[\p{Cc}\p{Cf}-[\s\u200D]]`, as .NET sees it: one
 /// UTF-16 unit at a time, so a character past the BMP (a flag's tag
 /// characters are `\p{Cf}`) is left whole. The white space of the class stays:
-/// a tab or a line feed is the words' own, and the ones that reach the card
-/// are squashed already. U+200D joins an emoji's parts.
+/// a line feed is the words' own ([spoken]). U+200D joins an emoji's parts.
 static CONTROL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"[[[\p{Cc}\p{Cf}]--[\s\x{200D}]]&&[\x{0}-\x{FFFF}]]").expect("control regex")
 });
@@ -114,9 +113,10 @@ fn code_line(block: &str) -> String {
     format!("[code, {n} line{}]", if n == 1 { "" } else { "s" })
 }
 
-/// A reply as the card shows it, all of it. Each paragraph is one line, one
-/// blank line between them, a header's `#` marks dropped; a fenced block is
-/// one line of its own, `[code, N lines]`, as the phone's chat view draws it.
+/// A reply as the card shows it, all of it. Its line breaks are kept, one
+/// blank line between paragraphs, a header's `#` marks dropped; a fenced
+/// block is one line of its own, `[code, N lines]`, as the phone's chat view
+/// draws it.
 /// The twin of [excerpt] for a card that scrolls: nothing is cut for length.
 pub fn whole(text: &str) -> String {
     if text.is_empty() {
@@ -126,7 +126,7 @@ pub fn whole(text: &str) -> String {
         format!("\n\n{}\n\n", code_line(&c[0]))
     });
     PARA.split(&t)
-        .map(|p| net_trim(&squash(&HEADER.replace_all(p, ""))).to_string())
+        .map(|p| spoken(&HEADER.replace_all(p, "")))
         .filter(|p| !p.is_empty())
         .collect::<Vec<_>>()
         .join("\n\n")
@@ -157,6 +157,24 @@ pub fn card_time(ms: Option<i64>, now: NaiveDateTime, zone: Zone) -> Result<Stri
 /// `$s -replace '\s+', ' '` then `.Trim()`
 fn flat(s: &str) -> String {
     net_trim(&squash(s)).to_string()
+}
+
+/// Words as the card shows them, the user's or a reply's: the line breaks as
+/// they were written, at most one blank line in a row, the spaces of a line
+/// run together. A break is often all that ends a sentence there.
+pub fn spoken(s: &str) -> String {
+    let mut out = String::new();
+    let mut gap = "";
+    for l in s.split('\n').map(flat) {
+        if l.is_empty() {
+            gap = if out.is_empty() { "" } else { "\n\n" };
+            continue;
+        }
+        out.push_str(gap);
+        out.push_str(&l);
+        gap = "\n";
+    }
+    out
 }
 
 /// Whether `s` ends in a hex digit run of at most 3, a `u`, and a `\`: the
@@ -412,8 +430,8 @@ pub fn card_prompt(t: &str, start: usize, end: usize, typed: bool, fl: Flavour) 
             }
         }
     }
-    let p = flat(&words.join(" "));
-    if p.is_empty() || (!typed && is_noise_in(&p, fl)) {
+    let p = spoken(&words.join(" "));
+    if p.is_empty() || (!typed && is_noise_in(&flat(&p), fl)) {
         return None;
     }
     Some(p)
@@ -637,11 +655,11 @@ mod tests {
 
     #[test]
     fn wholes() {
-        // paragraphs kept, one blank line between, `#` marks dropped, a
-        // fence one line of its own
+        // line breaks kept, one blank line between paragraphs, `#` marks
+        // dropped, a fence one line of its own
         assert_eq!(
             whole("# Head\n\nfirst\nline two\r\n\r\n\r\n```rust\na\nb\n```\n\nsecond"),
-            "Head\n\nfirst line two\n\n[code, 2 lines]\n\nsecond"
+            "Head\n\nfirst\nline two\n\n[code, 2 lines]\n\nsecond"
         );
         // a fence in the middle of a paragraph stands apart
         assert_eq!(
@@ -653,7 +671,9 @@ mod tests {
         assert_eq!(whole("```\n\n```"), "[code, 1 line]");
         assert_eq!(whole("```x```"), "[code, 1 line]");
         // an unclosed fence is only text, as in excerpt
-        assert_eq!(whole("a\n```\nb"), "a ``` b");
+        assert_eq!(whole("a\n```\nb"), "a\n```\nb");
+        // a list, its marks and its spaces
+        assert_eq!(whole("Ran:\r\n- a  b\r\n  - c\r\n"), "Ran:\n- a b\n- c");
         assert_eq!(whole(""), "");
         assert_eq!(whole(" \n\n "), "");
         // no length cap
@@ -687,6 +707,25 @@ mod tests {
         // an offset past 14:00 is refused
         let off = r#""timestamp":"2026-10-15T01:00:00+15:00""#;
         assert_eq!(card_stamp(off, 0, off.len(), false, FL), None);
+    }
+
+    #[test]
+    fn the_users_line_breaks_are_kept() {
+        assert_eq!(spoken("check it\nalso, that"), "check it\nalso, that");
+        assert_eq!(spoken("\n a  b \r\n\tc\r\n \r\n\r\n\nd\n\n"), "a b\nc\n\nd");
+        assert_eq!(spoken(" \n "), "");
+        let t = r#"{"message":{"content":"anything missing\nalso, more"}}"#;
+        assert_eq!(
+            card_prompt(t, 0, t.len(), true, FL).as_deref(),
+            Some("anything missing\nalso, more")
+        );
+        // noise is known by its words, wherever its lines break
+        let noise = r#"{"message":{"content":"Caveat: The\nmessages below"}}"#;
+        let one = r#"{"message":{"content":"Caveat: The messages below"}}"#;
+        assert_eq!(
+            card_prompt(noise, 0, noise.len(), false, FL),
+            card_prompt(one, 0, one.len(), false, FL)
+        );
     }
 
     #[test]

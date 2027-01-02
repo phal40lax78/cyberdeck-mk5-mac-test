@@ -181,7 +181,7 @@
         "fn": "whole",
         "text": "# Title\n\nfirst para\nsecond line\n\n```rust\ncode\nfenced\n```\n\nlast  words"
       },
-      "expect": "Title\n\nfirst para second line\n\n[code, 2 lines]\n\nlast words"
+      "expect": "Title\n\nfirst para\nsecond line\n\n[code, 2 lines]\n\nlast words"
     },
     {
       "name": "whole: W2 CRLF paragraphs and a CRLF fence",
@@ -211,7 +211,7 @@
     {
       "name": "whole: W7 an unclosed fence is text",
       "input": {"kind": "fn", "fn": "whole", "text": "a\n```\nb"},
-      "expect": "a ``` b"
+      "expect": "a\n```\nb"
     },
     {"name": "whole: W8 empty", "input": {"kind": "fn", "fn": "whole", "text": ""}, "expect": ""},
     {
@@ -3494,7 +3494,7 @@
       },
       "expect": {
         "path": "t.jsonl",
-        "prompt": {"text": "the job's own prompt in two lines", "at": 1792039200000},
+        "prompt": {"text": "the job's own prompt\nin two lines", "at": 1792039200000},
         "known": null
       }
     },
@@ -3534,7 +3534,7 @@
       },
       "expect": {
         "path": null,
-        "prompt": {"text": "the job's own prompt in two lines", "at": 1792039200000},
+        "prompt": {"text": "the job's own prompt\nin two lines", "at": 1792039200000},
         "known": null
       }
     },
@@ -4711,7 +4711,7 @@
         "Tasks": null,
         "Todos": null,
         "Turns": [
-          {"Who": "YOU", "At": "13:40", "Text": "the job's own prompt in two lines"},
+          {"Who": "YOU", "At": "13:40", "Text": "the job's own prompt\nin two lines"},
           {"Who": "CLAUDE", "At": "13:52", "Text": "Reading the panel first."},
           {"Who": "CALL", "At": "13:53", "Tool": "Read", "What": "src/overlay-windows.ps1"},
           {"Who": "CALL", "At": "13:54", "Tool": "Grep", "What": "Show-ChatOverlayChip"},
@@ -6339,7 +6339,7 @@
         "Tasks": null,
         "Todos": null,
         "Turns": [
-          {"Who": "YOU", "At": "13:40", "Text": "the job's own prompt in two lines"},
+          {"Who": "YOU", "At": "13:40", "Text": "the job's own prompt\nin two lines"},
           {"Who": "CLAUDE", "At": "13:52", "Text": "Reading the panel first."},
           {"Who": "CALL", "At": "13:53", "Tool": "Read", "What": "src/overlay-windows.ps1"},
           {"Who": "CALL", "At": "13:54", "Tool": "Grep", "What": "Show-ChatOverlayChip"},
@@ -6397,7 +6397,7 @@
         "Tasks": null,
         "Todos": null,
         "Turns": [
-          {"Who": "YOU", "At": "13:40", "Text": "the job's own prompt in two lines"},
+          {"Who": "YOU", "At": "13:40", "Text": "the job's own prompt\nin two lines"},
           {"Who": "CALL", "At": "13:55", "Tool": "Bash", "What": "git status --short"},
           {"Who": "CLAUDE", "At": "13:55", "Text": "All clean.\n\nNothing to commit."}
         ]
@@ -6677,7 +6677,7 @@
         "Tasks": null,
         "Todos": null,
         "Turns": [
-          {"Who": "YOU", "At": "13:40", "Text": "the job's own prompt in two lines"},
+          {"Who": "YOU", "At": "13:40", "Text": "the job's own prompt\nin two lines"},
           {"Who": "CALL", "At": "13:55", "Tool": "Bash", "What": "git status --short"},
           {"Who": "CLAUDE", "At": "13:55", "Text": "All clean.\n\nNothing to commit."}
         ]

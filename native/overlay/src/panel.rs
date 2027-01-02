@@ -49,6 +49,11 @@ const CLOCK_GAP: f64 = 7.0;
 const FAINT: Font = Font::new(11.0);
 const LETTER: Font = Font::new(9.0).bold();
 
+/// Whether the panel lists closed chats under its rows. Not where the Queue
+/// view has them, which is Windows alone: a Mac has no Queue view.
+/// `overlay.recent` still counts them for the phone's board and `-Print`.
+pub const RECENT: bool = cfg!(not(windows));
+
 /// The least the height cap may be (App::cap): the frame and one row -
 /// the drawn row's height, 42 for none.
 pub fn cap_floor(row_h: f64) -> f64 {
@@ -595,8 +600,9 @@ pub fn build(inp: &Input, m: &dyn Measure) -> Built {
             st.push(d);
         }
     }
-    // Recent: the snapshot's recent, then recentMore, overlay.recent of
-    // them, as many as fit; none, and the header goes too
+    // Recent, where the panel has it (RECENT): the snapshot's recent, then
+    // recentMore, overlay.recent of them, as many as fit; none, and the
+    // header goes too
     let mut recent = model::list(snap, "recent");
     recent.extend(model::list(snap, "recentMore"));
     recent.truncate(usize::try_from(inp.recent).unwrap_or(0));
@@ -1067,7 +1073,7 @@ fn draw(inp: &Input, st: &Stack, line: f64) -> Built {
 }
 
 /// `prims` moved `dy` units down, their boxes (scene::cut) with them.
-fn shift_y(prims: &mut [Prim], dy: f64) {
+pub(crate) fn shift_y(prims: &mut [Prim], dy: f64) {
     for p in prims {
         p.y += dy as f32;
         if p.boxed {
@@ -2758,6 +2764,8 @@ mod tests {
         let (scene_, win) = scene::golden::scene();
         let m = scene::Measurer::new(&scene_);
         let mut inp = input(s);
+        // as App::recent_count has it
+        inp.recent = if RECENT { inp.recent } else { 0 };
         set(&mut inp);
         let b = build(&inp, &m);
         let (w, h) = (b.width as u32, b.height as u32);

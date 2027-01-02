@@ -1698,6 +1698,98 @@ sc('phone-marks.1', [], 'the short states as marks: sending, sent, earlier messa
     t.noErrors();
 });
 
+sc('phone-motion.1', [], 'an open chat moves as the game\'s phone does: who is typing with its dots in turn, a sent message sliding past its place with the choices gone while it goes, the new messages sliding in when the chat stops; nothing moves under reduced motion - with screenshots', async (t) => {
+    const pc = t.pc(), ph = await t.phone({ scheme: 'dark', time: { poll: 8, big: 10 } });
+    await t.pair(ph, pc);
+    const read = (...texts) => answerOf({ from: 5000, parts: texts.map((x) => ({ t: 'text', s: x })) });
+    const stopped = (o) => { const b = boardOf(); Object.assign(b.open[1], { state: 'idle', jobs: [], age: iso(Date.now()) }, o); b.queue = []; return b; };
+    // every frame's shift of the newest thing sel finds, until it has been still for 300 ms
+    const watch = (pg, sel) => pg.eval('(() => { const r = window.__slide = { y: [], done: false }; let still = 0; const step = () => { const all = document.querySelectorAll(' + JSON.stringify(sel) + '), e = all[all.length - 1]; if (e) { const m = getComputedStyle(e).transform; const y = m === "none" ? 0 : new DOMMatrix(m).m42; r.y.push(Math.round(y * 10) / 10); if (y === 0) { still = still || performance.now(); if (performance.now() - still > 300) { r.done = true; return; } } else still = 0; } requestAnimationFrame(step); }; requestAnimationFrame(step); })()');
+    const slid = async (pg, text) => {
+        await pg.waitFor('window.__slide.done', 9000, 'the slide of ' + text);
+        const y = await pg.eval('window.__slide.y'), from = Math.max(...y), past = Math.min(...y);
+        t.ok(from > 15 && from <= 41 && past <= -5 && past >= -8 && y[y.length - 1] === 0, text + ': from under its place, a little past it, at rest', y.filter((v, i) => i === 0 || v !== y[i - 1]).join(' '));
+    };
+    pc.board = boardOf(); pc.list = listOf(); pc.read = read('First.');
+    const pg = await t.tab(ph, '');
+    await boardUp(pg);
+    await tapText(pg, '#bList .row', 'Parser ' + HANGUL + ' rewrite');
+    await pg.waitFor('document.getElementById("cAnswer").getAttribute("data-state") === "shown"', 8000, 'the answer');
+    t.eq([await vis(pg, 'cTyping'), await txt(pg, 'cTyping'), await cs(pg, '#cTyping i', 'animationName'), await pg.eval('document.getElementById("cTyping").classList.contains("msg")')], [true, 'Claude is typing', 'dotup', true], 'a chat at work: "Claude is typing" in a bubble, its dots moving');
+    const dots = await pg.eval('new Promise((res) => { const seen = [0, 0, 0], ds = document.querySelectorAll("#cTyping i"), end = performance.now() + 1500; const step = () => { ds.forEach((d, i) => { const m = getComputedStyle(d).transform; if (m !== "none" && new DOMMatrix(m).m42 < -3) seen[i] = 1; }); if (performance.now() < end) requestAnimationFrame(step); else res(seen); }; step(); })');
+    t.eq(dots, [1, 1, 1], 'each of the three rises');
+    await pg.eval('document.getElementById("cTalk").scrollTop = 1e6');
+    await t.shot(pg, 'typing');
+
+    // sent: held while it goes
+    await pg.type('#cText', 'and the next one');
+    await pg.eval('(() => { const real = window.fetch; window.fetch = (u, o) => o && o.method === "POST" ? new Promise((res, rej) => { window.__go = () => { window.fetch = real; real(u, o).then(res, rej); }; }) : real(u, o); })()');
+    const n = pc.got.length;
+    await watch(pg, '#cSent > *');
+    await pg.tap('#cSend');
+    await pg.waitFor('!!window.__go', 5000, 'the send');
+    await slid(pg, 'the sent message');
+    t.eq([await attr(pg, 'cTalk', 'data-sending'), await cs(pg, '#cActs > *', 'visibility')], ['', 'hidden'], 'while it goes the choices are out of sight');
+    await t.shot(pg, 'sending');
+    await pg.eval('window.__go()');
+    await pc.after(n, (e) => e.act === 'send');
+    await pg.waitFor('!!document.querySelector("#cSent .sstate .ic-done")', 8000, 'the bubble sent');
+    t.eq([await attr(pg, 'cTalk', 'data-sending'), await cs(pg, '#cActs > *', 'visibility')], [null, 'visible'], 'sent: they are back');
+
+    // the chat stops, having answered it
+    await watch(pg, '#cAnswer .came');
+    pc.read = read('First.', 'Second, just now.');
+    pc.board = stopped({ prompt: 'and the next one' });
+    await slid(pg, 'the new message');
+    t.eq([await vis(pg, 'cTyping'), await vis(pg, 'cSent'), await txt(pg, 'cPrompt')], [false, false, 'and the next one'], 'it stopped: no one types, and what was sent stands over the answer');
+    t.ok(await pg.eval('document.documentElement.scrollWidth <= innerWidth'), 'nothing wider than the page');
+    await t.shot(pg, 'answered');
+    await pg.eval('document.documentElement.setAttribute("data-look", "panel")');
+    await t.shot(pg, 'answered-panel');
+    await pg.eval('document.documentElement.removeAttribute("data-look")');
+
+    // less motion asked for
+    await pg.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }, { name: 'prefers-reduced-motion', value: 'reduce' }] });
+    await pg.type('#cText', 'once more');
+    await watch(pg, '#cSent > *');
+    await pg.tap('#cSend');
+    await pg.waitFor('window.__slide.done', 9000, 'the still message');
+    t.eq(await pg.eval('window.__slide.y.every((y) => y === 0)'), true, 'under prefers-reduced-motion the sent message does not move');
+    t.noErrors();
+});
+
+sc('phone-motion.2', [], 'an alert\'s page follows its chat once something is sent from it: no one types before, then the sent message, "Claude is typing" in a bubble under it, and the new answer sliding in with what was sent over it - with screenshots', async (t) => {
+    const pc = t.pc(), ph = await t.phone({ scheme: 'dark', time: { poll: 8, big: 10 } });
+    await t.pair(ph, pc);
+    const read = (text) => answerOf({ id8: '2b3c4d5e', from: 5000, parts: [{ t: 'text', s: text }] });
+    const atRest = (o) => { const b = boardOf(); Object.assign(b.open[1], { state: 'idle', jobs: [], age: iso(Date.now()) }, o); b.queue = []; return b; };
+    const aid = pc.newAid();
+    pc.publish(aid, read('First.'));
+    pc.board = boardOf(); pc.list = listOf();
+    const pg = await t.tab(ph, pc.alertLink({ aid: aid, event: 'done', seq: '14', title: 'Parser ' + HANGUL + ' rewrite', job: 'done', full: true, at: Math.floor(Date.now() / 1000) }));
+    await pg.waitFor('document.getElementById("answer").getAttribute("data-state") === "shown"', 10000, 'the alert\'s answer');
+    t.eq(await vis(pg, 'aTyping'), false, 'the chat is at work, but nothing was sent from here: no one types');
+    const n = pc.got.length;
+    await pg.type('#text', 'and the next one');
+    await pg.tap('#send');
+    await pc.after(n, (e) => e.act !== 'board');
+    await pg.waitFor('!!document.querySelector("#aSent .sstate .ic-done")', 8000, 'the bubble sent');
+    await pg.waitFor('!document.getElementById("aTyping").hidden', 9000, 'the typing bubble');
+    t.eq([await txt(pg, 'aTyping'), await cs(pg, '#aTyping i', 'animationName'), await pg.eval('document.getElementById("aTyping").classList.contains("msg")')], ['Claude is typing', 'dotup', true], 'sent and at work: "Claude is typing", a bubble with its dots moving');
+    t.ok(await pg.eval('document.getElementById("aTyping").getBoundingClientRect().top > document.getElementById("aSent").getBoundingClientRect().top'), 'under what was sent');
+    await pg.eval('document.getElementById("aTalk").scrollTop = 1e6');
+    await t.shot(pg, 'typing');
+    pc.read = read('Second, just now.');
+    pc.board = atRest({ prompt: 'and the next one' });
+    await pg.waitFor('document.getElementById("aTyping").hidden && document.getElementById("answer").textContent.indexOf("Second, just now.") >= 0', 15000, 'the new answer');
+    t.eq([await vis(pg, 'aSent'), await txt(pg, 'aPrompt')], [false, 'and the next one'], 'it stopped: what was sent stands over the answer');
+    t.ok(await pg.eval('document.documentElement.scrollWidth <= innerWidth'), 'nothing wider than the page');
+    await t.shot(pg, 'answered');
+    await pg.eval('document.documentElement.setAttribute("data-look", "panel")');
+    await t.shot(pg, 'answered-panel');
+    t.noErrors();
+});
+
 sc('reply-typing.1', [], 'with the keyboard up (390x420, 390x360) Claude\'s answer stays open in the talk, which scrolls, and the box and Send are on screen - an alert page and a chat view, dark and light', async (t) => {
     const long = Array.from({ length: 40 }, (_, i) => 'Paragraph ' + (i + 1) + ': the parser now reads ' + HANGUL + ' tokens, keeps the position of each one and hands them to the next step without copying.').join('\n\n');
     for (const scheme of ['dark', 'light']) {

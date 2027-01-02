@@ -283,6 +283,7 @@ Msg msgType(JsonObjectConst msg) {
   if (!strcmp(t, "say-end")) return Msg::SayEnd;
   if (!strcmp(t, "sound")) return Msg::Sound;
   if (!strcmp(t, "sound-end")) return Msg::SoundEnd;
+  if (!strcmp(t, "heard")) return Msg::Heard;
   if (!strcmp(t, "talk")) return Msg::Talk;
   if (!strcmp(t, "talk-end")) return Msg::TalkEnd;
   if (!strcmp(t, "crash-ok")) return Msg::CrashOk;
@@ -322,6 +323,7 @@ void readSnap(JsonObjectConst m, Snapshot& s) {
     }
     to.level = constrain(u["lv"] | 0, 0, 99);
     to.back = u["back"] | -1;
+    copyText(to.say, sizeof(to.say), u["say"], kUsageSayChars);
     for (JsonObjectConst w : u["w"].as<JsonArrayConst>()) {
       if (to.windowCount == kWindows) break;
       UsageWindow& win = to.windows[to.windowCount++];
@@ -456,6 +458,8 @@ void readCfg(JsonObjectConst m, Cfg& c) {
   c.hasMute = m["mute"].is<bool>();
   c.mute = m["mute"] | false;
   c.speech = m["speech"] | false;
+  c.pc = c.speech && (m["pc"] | false);
+  c.hear = m["hear"] | false;
   c.hasLook = readLook(m["look"], c.look);
 }
 
@@ -479,11 +483,32 @@ bool readCard(JsonObjectConst m, Card& c) {
   copyWord(c.old, m["old"]["s"]);
   c.pages = m["old"]["n"] | 0;
   JsonObjectConst now = m["now"];
-  copyText(c.label, sizeof(c.label), now["label"], kLabelChars);
+  copyText(c.label, sizeof(c.label), now["label"], kNowChars);
   copyWord(c.tone, now["tone"]);
   copyText(c.tool, sizeof(c.tool), now["tool"], kToolChars);
   copyText(c.what, sizeof(c.what), now["what"], kWhatChars);
   c.from = now["from"].as<int64_t>();
+  copyText(c.who, sizeof(c.who), m["who"], kLabelChars);
+  for (JsonObjectConst d : m["daemons"]["list"].as<JsonArrayConst>()) {
+    if (c.daemonCount == kDaemons) break;
+    Daemon& to = c.daemons[c.daemonCount++];
+    copyText(to.code, sizeof(to.code), d["c"], 2);
+    copyText(to.text, sizeof(to.text), d["t"], kDaemonChars);
+    to.from = d["from"].as<int64_t>();
+  }
+  c.daemonsAll = std::max<int>(m["daemons"]["n"] | 0, c.daemonCount);
+  JsonObjectConst gear = m["gear"], ctx = gear["ctx"];
+  Gear& g = c.gear;
+  copyText(g.model, sizeof(g.model), gear["m"], kModelChars);
+  copyText(g.mode, sizeof(g.mode), gear["w"], kNowChars);
+  g.loose = gear["loose"] | false;
+  copyText(g.branch, sizeof(g.branch), gear["b"], kBranchChars);
+  g.detached = gear["det"] | false;
+  copyWord(g.used, ctx["u"]);
+  copyWord(g.limit, ctx["of"]);
+  g.pct = ctx["pct"] | -1;
+  copyWord(g.tone, ctx["tone"]);
+  g.compacts = ctx["c"] | false;
   JsonObjectConst ask = m["ask"];
   if (questionsOk(ask["q"])) {
     readQuestions(ask["q"].as<JsonArrayConst>(), c.ask.q, c.ask.count);
@@ -557,6 +582,25 @@ bool readSound(JsonObjectConst m, int64_t& id, int16_t* out, size_t& n) {
 
 bool readSoundEnd(JsonObjectConst m, int64_t& id) { return readSayEnd(m, id); }
 
+bool readHeard(JsonObjectConst m, Heard& h) {
+  memset(&h, 0, sizeof(h));
+  if (!m["id"].is<int64_t>() || !m["text"].is<const char*>()) return false;
+  h.id = m["id"];
+  h.end = m["end"] | false;
+  // the newest words are at the end
+  const char* s = m["text"];
+  size_t chars = 0;
+  for (const char* p = s; *p; p++) chars += (*p & 0xC0) != 0x80;
+  h.first = chars <= kHeardChars;
+  for (; chars > kHeardChars; chars--) {
+    do s++;
+    while ((*s & 0xC0) == 0x80);
+  }
+  strlcpy(h.text, s, sizeof(h.text));
+  copyShown(h.why, m["why"], kSayChars);
+  return true;
+}
+
 bool readTalk(JsonObjectConst m, Talk& t) {
   memset(&t, 0, sizeof(t));
   if (!m["n"].is<int64_t>() || !m["text"].is<const char*>() || !m["rows"].is<JsonArrayConst>()) return false;
@@ -572,6 +616,7 @@ bool readTalk(JsonObjectConst m, Talk& t) {
   copyShown(t.name, m["name"], kNameChars);
   copyShown(t.text, m["text"], kBoxChars);
   t.lit = m["lit"] | -1;
+  t.say = m["say"] | static_cast<int64_t>(0);
   return true;
 }
 
@@ -715,10 +760,29 @@ size_t writeTalk(const char* what, int64_t n, int row, char* out, size_t cap) {
   return finish(doc, out, cap);
 }
 
-size_t writeSpeak(int64_t id, char* out, size_t cap) {
+size_t writeSpeak(int64_t id, const char* text, char* out, size_t cap) {
   JsonDocument doc(psramAllocator());
   doc["t"] = "speak";
   doc["id"] = id;
+  if (*text) doc["text"] = text;
+  return finish(doc, out, cap);
+}
+
+// By hand: a document would hold the sound twice over.
+size_t writeMic(int64_t id, const int16_t* pcm, size_t n, char* out, size_t cap) {
+  const size_t bytes = n * 2, chars = (bytes * 4 + 2) / 3;
+  const int head = snprintf(out, cap, "{\"t\":\"mic\",\"id\":%lld,\"pcm\":\"", static_cast<long long>(id));
+  if (!n || bytes > kSoundMax || head < 0 || head + chars + 3 > cap) return 0;
+  b64urlEncode(reinterpret_cast<const uint8_t*>(pcm), bytes, out + head);
+  memcpy(out + head + chars, "\"}", 3);
+  return head + chars + 2;
+}
+
+size_t writeMicEnd(int64_t id, bool drop, char* out, size_t cap) {
+  JsonDocument doc(psramAllocator());
+  doc["t"] = "mic-end";
+  doc["id"] = id;
+  if (drop) doc["drop"] = true;
   return finish(doc, out, cap);
 }
 

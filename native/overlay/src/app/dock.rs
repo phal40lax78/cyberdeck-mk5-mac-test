@@ -29,9 +29,6 @@ pub(super) struct Column {
     pub(super) at: Option<[i32; 4]>,
     /// the window it was last put at, and where: not put there twice
     put: Option<(isize, Rect)>,
-    /// a test's (and a driven run's) foreground window, in the real one's
-    /// place
-    pub(super) front: Option<isize>,
 }
 
 /// Where the column goes: its corner and height, screen pixels, and whether
@@ -118,6 +115,11 @@ impl App {
     /// layout runs it, so the column follows a drag.
     pub(super) fn queue_place(&mut self) {
         let up = self.queue_up();
+        // Mini mode's clocks opened out for a look: it stays where it is, and
+        // the list goes over it
+        if up && self.quests_open && self.column.put.is_some() {
+            return;
+        }
         let window = up
             .then(|| win32::other_window(self.host.console_win))
             .flatten();
@@ -222,26 +224,6 @@ impl App {
         } else {
             self.queue_open(None);
         }
-    }
-
-    /// The console's hotkey: up and in front it closes, up behind another
-    /// window it comes forward, closed it opens.
-    pub(super) fn queue_key(&mut self) {
-        if self.queue_up() && self.queue_in_front() {
-            self.queue_close();
-        } else {
-            self.queue_open(None);
-        }
-    }
-
-    /// The column has the foreground. A driven run looks at no real window.
-    fn queue_in_front(&self) -> bool {
-        let front = match self.column.front {
-            Some(w) => w,
-            None if self.drive.is_some() => 0,
-            None => win32::foreground().0 as isize,
-        };
-        self.host.console_win != 0 && front == self.host.console_win
     }
 }
 
@@ -418,31 +400,6 @@ mod tests {
         assert!(!a.st.queue && !saved(&a) && !a.queue_mark().open);
     }
 
-    /// The hotkey opens a closed column, brings forward one behind another
-    /// window and closes the one in front.
-    #[test]
-    fn the_hotkey_closes_only_a_column_in_front() {
-        let mut a = shown("queue-key");
-        a.host.console_win = 77;
-        a.column.front = Some(77);
-        a.act("queue key", false);
-        assert_eq!(took(&a), ["queue-show"], "closed: opened, front or not");
-        a.column.front = Some(5);
-        a.act("queue key", false);
-        assert_eq!(took(&a), ["queue-show"], "behind: brought forward");
-        assert!(a.st.queue);
-        a.column.front = Some(77);
-        a.act("queue key", true);
-        assert_eq!(took(&a), ["queue-hide"]);
-        assert!(!a.st.queue);
-        // a driven run with no stand-in sees no front at all
-        a.st.queue = true;
-        a.column.front = None;
-        a.drive = Some(a.data.join("drive"));
-        a.act("queue key", false);
-        assert_eq!(took(&a), ["queue-show"]);
-    }
-
     /// `queue on` unhides and unfolds the panel for the column and says one
     /// word; `queue off` closes it, and is answered even with nothing up.
     #[test]
@@ -469,7 +426,7 @@ mod tests {
     }
 
     /// While the panel is closing by hand the host takes the close back: the
-    /// panel's own asks go to it as the console's verbs. A column gone then
+    /// panel's own asks go to it as the console's verb. A column gone then
     /// is still closed.
     #[test]
     fn a_closing_panel_asks_the_host_to_take_the_close_back() {
@@ -477,8 +434,7 @@ mod tests {
         a.host.closing = true;
         a.act("queue on", false);
         a.act("queue toggle", false);
-        a.act("queue key", false);
-        assert_eq!(took(&a), ["console", "console", "console-key"]);
+        assert_eq!(took(&a), ["console", "console"]);
         assert!(!a.st.queue, "the host's `queue on` opens it");
         a.act("queue on", true);
         assert!(took(&a).is_empty());

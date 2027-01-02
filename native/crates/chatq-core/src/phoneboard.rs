@@ -25,8 +25,9 @@ use crate::live::transcript::{find_transcript_in, slug_in};
 use crate::movedon::job_mark;
 use crate::paths::{Paths, folder_key, join};
 use crate::permit::network_path;
-use crate::phonejob::{limit_phone_mode, phone_sandbox_ok};
+use crate::phonejob::{limit_phone_mode, new_chat_mode, phone_sandbox_ok};
 use crate::phonelist::{capped_mode, own_mode};
+use crate::provider::Cli;
 use crate::replystate::{Pick, ReplyState};
 use crate::reserve::Hold;
 use crate::runlaunch::codex_run_sandbox;
@@ -501,7 +502,8 @@ impl Rows<'_, '_> {
         Ok((h, Some(provider)))
     }
 
-    /// `m`, `mc`, `known` for a row whose chat's mode was read, then `acts`.
+    /// `m`, `mc`, `known` for a row whose chat's mode was read, `gear` for
+    /// what its card says of its model, branch and context, then `acts`.
     fn mode_and_acts(&self, r: &Value, row: &mut Value) -> Result<(), String> {
         let fl = self.c.source.snap_fl(self.c.fl);
         let m = field(r, "mode", fl)?;
@@ -511,6 +513,13 @@ impl Rows<'_, '_> {
             row["m"] = mode.into();
             row["mc"] = capped.into();
             row["known"] = true.into();
+        }
+        if let Some(mut gear) = crate::gear::gear(r) {
+            // the mode as the phone would run it: one brought down asks
+            if r["modeSaid"]["loose"] == true && row["mc"] == false {
+                gear["loose"] = true.into();
+            }
+            row["gear"] = gear;
         }
         let sid = field(r, "sessionId", fl)?;
         let (cwd, status) = (field(r, "cwd", fl)?, field(r, "status", fl)?);
@@ -618,7 +627,7 @@ pub fn is_guid(s: &str) -> bool {
             .all(|(p, n)| p.len() == n && p.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
-pub(crate) fn first8(s: &str) -> String {
+pub fn first8(s: &str) -> String {
     let u: Vec<u16> = s.encode_utf16().take(8).collect();
     String::from_utf16_lossy(&u)
 }
@@ -1223,6 +1232,8 @@ pub struct Header<'a> {
     pub host: &'a str,
     /// the reply config's `NewMode`, `Compose` and `DownPerDay`
     pub new_mode: &'a str,
+    /// the AIs installed here, which + New chat can start
+    pub ais: &'a [Cli],
     pub compose: bool,
     pub down_per_day: i32,
     /// data/replies.json, None where it does not read
@@ -1241,7 +1252,13 @@ pub fn complete_header(body: &mut Value, h: &Header) {
     body["ref"] = h.cid.into();
     body["ts"] = h.now.timestamp_millis().into();
     body["host"] = String::from_utf16_lossy(&host).into();
-    body["newMode"] = limit_phone_mode(h.new_mode, &cap, "").mode.into();
+    let new_mode = limit_phone_mode(h.new_mode, &cap, "").mode;
+    let ais: Vec<Value> = h
+        .ais
+        .iter()
+        .map(|ai| json!({"p": ai.name(), "m": new_chat_mode(*ai, &new_mode)}))
+        .collect();
+    body["newMode"] = new_mode.into();
     body["cap"] = cap.into();
     let always =
         ieq(&to_ps_string(get(rp, "listen")), "always") && h.state.is_some_and(|s| s.standing);
@@ -1271,6 +1288,11 @@ pub fn complete_header(body: &mut Value, h: &Header) {
             Some(l) => m.insert("look".into(), l),
             None => m.remove("look"),
         };
+        if ais.is_empty() {
+            m.remove("ais");
+        } else {
+            m.insert("ais".into(), ais.into());
+        }
     }
 }
 
@@ -1525,6 +1547,28 @@ mod tests {
         assert_eq!(body["open"][0]["mc"], true);
     }
 
+    /// A row says its chat's model, branch and context; its mode is loose only
+    /// where the phone's limit lets it stay so.
+    #[test]
+    fn an_open_rows_gear_is_its_chats() {
+        let mut r = row(A, "claude", "idle");
+        r["modelSaid"] = "Opus 5.6".into();
+        r["branch"] = "branch main".into();
+        r["mode"] = "bypassPermissions".into();
+        r["modeSaid"] = json!({"word": "Bypass", "loose": true});
+        let snap = json!({"rows": [r, row(B, "claude", "idle")]});
+        let body = convert_snap(&snap, &[]);
+        let open = body["open"].as_array().unwrap();
+        let of = |h: &str| {
+            open.iter()
+                .find(|o| h.starts_with(o["id8"].as_str().unwrap()))
+                .unwrap()
+        };
+        assert_eq!(of(A)["mc"], true, "capped");
+        assert_eq!(of(A)["gear"], json!({"m": "Opus 5.6", "b": "main"}));
+        assert!(of(B).get("gear").is_none());
+    }
+
     /// Another AI's dot is marked as Claude's is: the overlay keeps both.
     #[test]
     fn another_ais_dot_is_marked_and_any_other_programs_refused() {
@@ -1611,7 +1655,8 @@ mod tests {
                     cfg,
                     cid: "tnref0",
                     host: "pc",
-                    new_mode: "plan",
+                    new_mode: "auto",
+                    ais: &[Cli::Claude, Cli::Codex],
                     compose: false,
                     down_per_day: 0,
                     state: None,
@@ -1624,6 +1669,13 @@ mod tests {
         let mut body = json!({});
         header(&mut body, &json!({"reply": {"tunnel": "my-pc_2"}}));
         assert_eq!(body["tunnel"], "https://vscode.dev/tunnel/my-pc_2");
+        // each AI with what a new chat of it runs in, under the cap
+        let cap = json!({"reply": {"maxMode": "plan"}});
+        header(&mut body, &cap);
+        assert_eq!(
+            body["ais"],
+            json!([{"p": "claude", "m": "plan"}, {"p": "codex", "m": "read-only"}])
+        );
         header(&mut body, &json!({"reply": {}}));
         assert!(body.get("tunnel").is_none(), "{body}");
     }

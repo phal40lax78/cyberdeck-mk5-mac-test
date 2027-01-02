@@ -127,6 +127,18 @@ def flatlined(o):
     tone(o, 0.17, 0.77, 990.8, 990.8, 0.25, 0.8)
 
 
+def level_up(o):
+    # a swell, a fifth that climbs three times as the badge's chevron does,
+    # and a glitter falling off its top
+    noise(o, 0, 0.2, 300, 5000, 0.5, 2, seed=21)
+    tone(o, 0, 0.2, 98, 146.8, 0.8, 2, fm=0.8)
+    for i, f in enumerate((440.0, 587.3, 880.0)):
+        tone(o, 0.04 + i * 0.09, 0.32, f, f, 0.6, 4, fm=1.0)
+        tone(o, 0.04 + i * 0.09, 0.32, f * 1.5, f * 1.5, 0.4, 4)
+    for i, f in enumerate((3520.0, 2637.0, 1760.0)):
+        tone(o, 0.48 + i * 0.05, 0.09, f, f, 0.3, 4, fm=0.5)
+
+
 def created(o):
     noise(o, 0, 0.02, 2500, 10000, 0.5, seed=17)
     for start, f in ((0, 784.0), (0.05, 1174.7)):
@@ -152,6 +164,7 @@ SOUNDS = {
     "quest-new": (0.61, quest_new),
     "quest-failed": (0.65, quest_failed),
     "flatlined": (0.95, flatlined),
+    "level-up": (0.68, level_up),
     "created": (0.16, created),
     "deleted": (0.22, deleted),
 }

@@ -4,11 +4,11 @@
 //! line of Claude's does, so [super::tail] reads all four with one window,
 //! one paging and one cache.
 
-use crate::index::read_codex_prompt;
+use super::words::spoken;
 use crate::tail::{net_trim, squash};
 use chatq_core::json::{get, truthy};
 use chatq_core::time::{Flavour, Zone, date_of_in};
-use chatq_core::transcript::{Rec, agy_text};
+use chatq_core::transcript::{Rec, agy_said, codex_said};
 use serde_json::Value;
 
 /// One thing a line says.
@@ -118,7 +118,9 @@ fn codex(line: &str, fl: Flavour, zone: Zone) -> Option<Line> {
     let items = match word(p, "type") {
         "message" => match word(p, "role") {
             // a tag first is Codex's own: the environment, a turn cut short
-            "user" => read_codex_prompt(line, fl, zone)
+            "user" => Rec::parse(line.as_bytes(), fl, zone)
+                .and_then(|mut rec| codex_said(&mut rec, fl))
+                .map(|s| spoken(&s))
                 .filter(|s| !s.is_empty() && !s.starts_with('<'))
                 .map(Item::You)
                 .into_iter()
@@ -181,7 +183,7 @@ fn copilot(kind: &str, line: &str, fl: Flavour, zone: Zone) -> Option<Line> {
     match kind {
         "user.message" => {
             if !said.is_empty() {
-                items.push(Item::You(said.to_string()));
+                items.push(Item::You(spoken(said)));
             }
         }
         "assistant.message" => {
@@ -223,7 +225,7 @@ fn antigravity(line: &str, fl: Flavour, zone: Zone) -> Option<Line> {
     match word(o, "type") {
         "USER_INPUT" => {
             let mut rec = Rec::parse(line.as_bytes(), fl, zone)?;
-            let you = agy_text(&mut rec, fl);
+            let you = spoken(&agy_said(&mut rec, fl));
             if !you.is_empty() {
                 items.push(Item::You(you));
             }

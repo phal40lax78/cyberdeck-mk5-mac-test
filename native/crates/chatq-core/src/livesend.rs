@@ -34,6 +34,14 @@ pub const UNSURE: u8 = 81;
 /// Exit code: it reached the chat, whose turn did not end.
 pub const CUT: u8 = 82;
 
+/// `live.claude` in config.json, which `chatq -LiveIn` and the Settings window
+/// set: a prompt goes into a Claude chat at work. Off until it is set, as the
+/// chat is told that the prompt is another session's, so it takes no approval
+/// from it. Off, the job waits for the chat and runs as the user's own prompt.
+pub fn on(cfg: &Value) -> bool {
+    get(get(Some(cfg), "live"), "claude") == Some(&Value::Bool(true))
+}
+
 /// The way into an open chat.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Way {
@@ -404,6 +412,20 @@ mod tests {
     use crate::probe::Proc;
     use crate::stream::St;
     use crate::time::Flavour;
+
+    #[test]
+    fn claudes_way_is_off_until_it_is_set() {
+        for off in [
+            json!({}),
+            json!({"live": {}}),
+            json!({"live": {"claude": null}}),
+            json!({"live": {"claude": false}}),
+            json!({"live": {"chatsIn": ["claude"]}}),
+        ] {
+            assert!(!on(&off), "{off}");
+        }
+        assert!(on(&json!({"live": {"claude": true, "chatsIn": []}})));
+    }
 
     #[test]
     fn only_a_plain_prompt_with_the_chats_own_settings_goes_in() {

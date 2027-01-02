@@ -218,15 +218,18 @@ void powerOff() {
   delay(1000);
 }
 
-bool codec(const uint8_t (*regs)[2], size_t n) {
+static bool writeRegs(uint8_t chip, const uint8_t (*regs)[2], size_t n) {
   Bus bus;
   for (size_t i = 0; i < n; i++) {
-    Wire.beginTransmission(DAC_ES8311_ADDR);
+    Wire.beginTransmission(chip);
     Wire.write(regs[i], 2);
     if (Wire.endTransmission() != 0) return false;
   }
   return true;
 }
+
+bool codec(const uint8_t (*regs)[2], size_t n) { return writeRegs(DAC_ES8311_ADDR, regs, n); }
+bool microphones(const uint8_t (*regs)[2], size_t n) { return writeRegs(ADC_ES7210_ADDR, regs, n); }
 
 int batteryPercent() {
   if (!g_pmuOk) return -1;
@@ -548,9 +551,12 @@ static bool pinChanged(int pin, int& level, int& raw, uint32_t& since) {
   return true;
 }
 
+static int boot = 1;  // BOOT's level, 0 while it is down
+bool bootDown() { return !boot; }
+
 Button buttonPressed() {
   static bool begun = false;
-  static int boot = 1, bootRaw = 1, pwr = 1, pwrRaw = 1;
+  static int bootRaw = 1, pwr = 1, pwrRaw = 1;
   static uint32_t bootSince = 0, pwrSince = 0, pmuMs = 0;
   if (!begun) {
     begun = true;

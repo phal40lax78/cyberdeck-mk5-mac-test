@@ -208,7 +208,7 @@ mod tests {
     use slint::Model;
 
     use super::super::stage::Content;
-    use super::super::{GAUGE, PANEL, QUESTS, SAY, rect_of, test_app};
+    use super::super::{CardAt, GAUGE, PANEL, QUESTS, SAY, rect_of, test_app};
     use super::*;
     use crate::card::daemons::{HOP_LIFT, lift};
     use crate::hud;
@@ -362,6 +362,7 @@ mod tests {
                     still: false,
                     new_at: None,
                     opening: None,
+                    folded: &Default::default(),
                 },
                 &a.m,
             );
@@ -443,11 +444,12 @@ mod tests {
                 now_ms: NOW,
                 opacity: 1.0,
                 scale: 1.0,
-                cap_h: 1040.0 - hud::QUEST_TOP - hud::QUEST_MARGIN,
+                cap_h: 1040.0 - hud::QUEST_TOP - crate::modekey::CLEAR,
                 signs: &Default::default(),
                 still: true,
                 new_at: None,
                 opening: None,
+                folded: &Default::default(),
             },
             &a.m,
         );
@@ -483,6 +485,71 @@ mod tests {
                 .collect();
             assert_eq!(hit, [key], "{title}: {pt:?}");
         }
+    }
+
+    /// The middle of the card `c`'s key `id`, screen pixels: its disc is in the
+    /// middle of its hit (card::keys). Its letter's box is taller than the
+    /// letter.
+    fn key_mid(c: &CardAt, id: &str) -> f64 {
+        let hit = c.prims.iter().find(|p| p.kind == 3 && p.id == id);
+        let hit = hit.expect("the key");
+        f64::from(c.at.1) + f64::from(hit.y + hit.h / 2.0)
+    }
+
+    /// The New chat key is level with the box of its row, high and low on
+    /// the screen, though the bent row slants and the key's card does not.
+    #[test]
+    fn the_new_chat_key_is_level_with_its_bent_row() {
+        for (name, folder) in [("new-top", "c:/w/forge"), ("new-low", "c:/w/ledger")] {
+            let mut a = hud_app(name, (700, 400));
+            a.quest_new_at = Some((folder.to_string(), crate::card::Spot::Top));
+            a.redraw_hud(NOW);
+            a.pos[QUESTS] = a.bent_at[QUESTS].unwrap();
+            a.visible[QUESTS] = true;
+            let key = hud::new_key(folder);
+            let e = a.entries().into_iter().find(|e| e.key == key).unwrap();
+            a.chip.st.key = e.key.clone();
+            a.chip.entry = Some(e);
+            let c = a.card_target().expect("the key");
+            let key_y = key_mid(&c, "key:open");
+            let y = a.quest_new_mark.expect("the row's box");
+            let row_y = f64::from(a.pos[QUESTS].1) + y;
+            assert!((key_y - row_y).abs() <= 1.5, "{name}: {key_y} {row_y}");
+            // and that is where the row's box is drawn, the last thing before
+            // its words: they stand higher or lower, as the row slants
+            let prims = prims_of(&a, QUESTS);
+            let words = |p: &Prim| p.kind == 2 && p.text == "(new chat)";
+            let words = prims.iter().position(words).expect("the row");
+            let row_box = prims[..words].iter().rfind(|p| p.kind == 2);
+            let row_box = row_box.expect("its box");
+            let drawn = f64::from(row_box.y + row_box.h / 2.0);
+            assert!((drawn - y).abs() <= 1.5, "{name}: {drawn} {y}");
+        }
+    }
+
+    /// A gauge's Ask key is level with its 5h reading, though the bent gauge
+    /// slants down to its right end and the key does not, and its card stands
+    /// by the key, from the key's top.
+    #[test]
+    fn the_ask_key_is_level_with_its_gauges_reading() {
+        let mut a = hud_app("ask-level", (700, 400));
+        a.pos[GAUGE] = a.bent_at[GAUGE].unwrap();
+        a.visible[GAUGE] = true;
+        let usage = |e: &crate::chip::Entry| e.row["kind"] == "usage";
+        let e = a.entries().into_iter().find(usage).expect("the gauge");
+        a.chip.st.key = e.key.clone();
+        a.chip.entry = Some(e);
+        let c = a.card_target().expect("the key");
+        let key_y = key_mid(&c, "key:ask");
+        let key = c.prims.iter().find(|p| p.id == "key:ask").unwrap();
+        let title = c.prims.iter().find(|p| p.kind == 1 && p.text == "USAGE");
+        let title = title.expect("its card");
+        assert!(title.x > key.x + key.w && title.y >= key.y, "{title:?}");
+        let prims = prims_of(&a, GAUGE);
+        let five = outlined(&prims, "5H").or_else(|| runs(&prims, "5H").map(|r| &r[0]));
+        let five = five.expect("the reading");
+        let five = f64::from(a.pos[GAUGE].1) + f64::from(five.y + five.h / 2.0);
+        assert!((key_y - five).abs() <= 5.0, "{key_y} {five}");
     }
 
     /// The gauge window at the top left would have been carried off the top

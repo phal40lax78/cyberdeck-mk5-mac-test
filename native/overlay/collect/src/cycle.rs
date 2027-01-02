@@ -153,6 +153,7 @@ pub const HOST_OWN: &[&str] = &[
     "rows[*].branch",
     "rows[*].quiet",
     "rows[*].modeSaid",
+    "rows[*].modelSaid",
     "header.sys",
     "header.snoozed",
     "header.keychainHeld",
@@ -1032,6 +1033,12 @@ pub fn pass(
     } else {
         Vec::new()
     };
+
+    // 18a. a Codex chat VS Code only keeps loaded is a closed one: Recent's
+    open.retain(|r| {
+        !(eq_str(r.get("provider"), crate::codex_live::PROVIDER)
+            && codex.parked(&to_ps_string(r.get("sessionId")), &ctx.unread.unread, at))
+    });
 
     // 19. rows; the chat's age reads the clock itself
     let ri = RowsIn {

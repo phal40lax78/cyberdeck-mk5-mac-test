@@ -16,27 +16,33 @@ use super::view::{ConsoleWindow, Tips};
 
 /// the search box's: what a click on a find does is this console's own
 pub const SEARCH: &str =
-    "Search all chats: every word, in the title or the project. A chat clicked opens its card.";
+    "Search all chats: every word, in the title or the project. A chat clicked opens.";
 /// the prompt's: the form's is a new chat's alone
 pub const PROMPT: &str = "The new chat's first message. Ctrl+Enter sends; paste files or a screenshot to send them with it";
 /// the folder box's `-Tip`
 pub const FOLDER: &str = "The folder the new chat works in - or drop a folder here";
 /// Send's `-Tip`
 pub const SEND: &str = "Ctrl+Enter";
-/// the + of a project's heading, and the two its menu has (the task's is the
-/// panel's own); on the panel the same + opens a chat in VS Code
-pub const PLUS: &str = "Queue a new chat or a VS Code task in this project";
-pub const NEWIN: &str = "Queue a prompt into a new Claude chat";
-/// the task's, where no window is on the folder
-pub const NOTASK: &str = "No VS Code window is open on this folder";
+/// the + beside the search box, and its menu's New chat (a task's is the
+/// panel's own)
+pub const PLUS: &str = "Queue a new chat or a VS Code task";
+pub const NEWIN: &str = "Queue a prompt into a new chat";
 /// the box's bin over a run; [REMOVE] over any other job
 pub const CANCEL: &str = "Stop the run - it is marked failed";
 /// the box's paper plane: over a waiting job, over any other
 pub const PLANE_NOW: &str =
     "Send it now: to the front of the queue, in the words that stand here (Ctrl+Enter)";
 pub const PLANE_WRITE: &str = "Send this to the chat (Ctrl+Enter)";
-/// the box's pencil
-pub const PENCIL: &str = "Save the change - it keeps its place in the queue";
+/// the box's Save, there once its text is not the file's
+pub const SAVE: &str = "Save the change - it keeps its place in the queue";
+/// the gear of the new chat's form, and of a job's box
+pub const GEAR: &str = "Name, when, mode and model";
+pub const GEAR_BOX: &str = "More of this job: its folder, choices and history";
+/// a chat's pencil: a click on its line opens it
+pub const WRITE: &str = "Write to this chat, in its card";
+/// the window's x, and the box's
+pub const CLOSE: &str = "Close";
+pub const BOXCLOSE: &str = "Close (Esc) - what is written here is kept";
 /// Browse's `-Tip`
 pub const BROWSE: &str = "Pick the folder the new chat works in";
 /// the Name box's `-Tip`
@@ -85,6 +91,8 @@ pub const TABLE: &[(&str, &str)] = &[
     ("whenbox", WHENBOX),
     ("edit", EDIT),
     ("queuetask", crate::model::TASK_QUEUE_TIP),
+    ("close", CLOSE),
+    ("plus", PLUS),
 ];
 
 /// The window's tips set, once, before it is shown.
@@ -96,16 +104,20 @@ pub fn apply(ui: &ConsoleWindow) {
     t.set_send(SEND.into());
     t.set_plus(PLUS.into());
     t.set_newin(NEWIN.into());
-    t.set_notask(NOTASK.into());
     t.set_plane_now(PLANE_NOW.into());
     t.set_plane_write(PLANE_WRITE.into());
-    t.set_pencil(PENCIL.into());
+    t.set_save(SAVE.into());
+    t.set_gear(GEAR.into());
+    t.set_gear_box(GEAR_BOX.into());
     t.set_edit_write(EDIT_WRITE.into());
     t.set_browse(BROWSE.into());
     t.set_name(NAME.into());
     t.set_whenbox(WHENBOX.into());
     t.set_edit(EDIT.into());
     t.set_queuetask(crate::model::TASK_QUEUE_TIP.into());
+    t.set_write(WRITE.into());
+    t.set_close(CLOSE.into());
+    t.set_boxclose(BOXCLOSE.into());
 }
 
 /// What the window holds for tip `id`, as Slint has it: what a hover would
@@ -123,6 +135,8 @@ pub fn held(ui: &ConsoleWindow, id: &str) -> Option<String> {
             "whenbox" => t.get_whenbox(),
             "edit" => t.get_edit(),
             "queuetask" => t.get_queuetask(),
+            "close" => t.get_close(),
+            "plus" => t.get_plus(),
             _ => return None,
         }
         .to_string(),
@@ -156,7 +170,7 @@ mod tests {
         let want = [
             (
                 "search",
-                "Search all chats: every word, in the title or the project. A chat clicked opens its card.",
+                "Search all chats: every word, in the title or the project. A chat clicked opens.",
             ),
             (
                 "prompt",
@@ -178,6 +192,8 @@ mod tests {
                 "queuetask",
                 "Bring the VS Code window to the front with its list of tasks, to pick what runs next.",
             ),
+            ("close", "Close"),
+            ("plus", "Queue a new chat or a VS Code task"),
         ];
         assert_eq!(TABLE.len(), want.len());
         // no header, so no tip for what it had; and no theme chips: the

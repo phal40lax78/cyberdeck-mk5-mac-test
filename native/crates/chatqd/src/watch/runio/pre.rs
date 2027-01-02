@@ -540,6 +540,9 @@ impl PreIo for RunWorld<'_> {
     }
 
     fn live_into(&mut self, job: &Value, act: &LiveAction) -> Option<i32> {
+        if !livesend::on(&self.live.config()) {
+            return None;
+        }
         let e = livesend::holder(&act.live)?;
         if !livesend::takes(job, &PreIo::read_prompt(self, job)?) {
             return None;

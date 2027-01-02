@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.7.0 — every AI's chats are handled like Claude's, the overlay has sounds, and Settings says less
+## 1.8.0 — a new chat can be any AI's, and the desk device hears you and speaks in your earbuds
 
 ## 1.6.46 — A new GitHub home, cyberdeck-mk5
 

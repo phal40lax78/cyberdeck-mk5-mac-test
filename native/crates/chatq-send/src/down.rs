@@ -32,6 +32,7 @@ use chatq_core::json::{eq_str, eq_true, get, ieq, parse_tolerant_in, to_ps_strin
 use chatq_core::live::tail::{get_string, open_read};
 use chatq_core::log::add_log_line_in;
 use chatq_core::paths::Paths;
+use chatq_core::phoneboard::first8;
 use chatq_core::replyacts::{compose_unanswered, dated};
 use chatq_core::replyconfig::{self, ReplyConfig};
 use chatq_core::replystate::{self, DownKind, Pick};
@@ -1814,6 +1815,10 @@ pub fn send_reply_text(
     body.insert("ts".into(), cx.now.timestamp_millis().into());
     body.insert("event".into(), event.into());
     body.insert("title".into(), to_ps_string(get(Some(job), "title")).into());
+    // the chat as its board row names it: the page follows it once something
+    // is sent from the alert
+    let sid = to_ps_string(get(Some(job), "sessionId"));
+    body.insert("id8".into(), first8(&sid).into());
     body.insert(
         "at".into(),
         turn.as_ref()

@@ -40,6 +40,8 @@ pub struct Picker {
     /// the hidden topmost window every picker and box is owned by; null
     /// where Windows gave none (they then have no owner)
     owner: HWND,
+    /// what the Open and Save windows call their .zip files
+    filter: &'static str,
 }
 
 impl Picker {
@@ -70,7 +72,15 @@ impl Picker {
             )
         }
         .unwrap_or_default();
-        Picker { owner }
+        Picker {
+            owner,
+            filter: "Skin pack (*.zip)",
+        }
+    }
+
+    /// For a sound or a background pack's run.
+    pub fn any_pack(&mut self) {
+        self.filter = "Pack (*.zip)";
     }
 
     /// One picker: the Open window, or the Save window offering `name`.
@@ -80,7 +90,7 @@ impl Picker {
         let title = wide(title);
         let ext = wide("zip");
         // pairs of a label and its pattern, closed by a second zero
-        let mut filter = wide("Skin pack (*.zip)");
+        let mut filter = wide(self.filter);
         filter.extend(wide("*.zip"));
         filter.push(0);
         // room for the longest path Windows has

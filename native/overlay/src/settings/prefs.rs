@@ -17,7 +17,7 @@ use std::time::Instant;
 use chatq_core::hooklive::{self, Homes, Tool};
 use chatq_core::json::ieq;
 use chatq_core::time::Flavour;
-use chatq_core::{configfile, launch};
+use chatq_core::{configfile, launch, livesend};
 use chatq_overlay_collect::actions::{self, ActEnv, Out};
 use chatq_overlay_collect::config::{Plat, config_value, read_overlay_config};
 use chatq_overlay_collect::paths::{self, OverlayPaths};
@@ -30,6 +30,7 @@ use crate::packcli::{Overlay, overlay_state};
 use crate::packget::{self, OFFERS, Offer, offer, size_words};
 use crate::packs::{self, Op, Said};
 use crate::prefs::{HOLD_FOR, Holds, Key, spec};
+use crate::sidepacks::{self, Kind as PackKind};
 use crate::skin;
 use crate::sound::Slot;
 use crate::trayicon::{self, Art};
@@ -42,7 +43,7 @@ const NO_DEMO: &str = "Windows only";
 const VS_UNSENT: &str = "No colours from VS Code yet: run Developer: Reload Window there.";
 
 /// A row's name in its choices' ids (`theme:light`), and its key.
-const ROWS: [(&str, Key); 12] = [
+const ROWS: [(&str, Key); 14] = [
     ("theme", Key::Theme),
     ("recent", Key::Recent),
     ("cut", Key::Auto),
@@ -55,6 +56,8 @@ const ROWS: [(&str, Key); 12] = [
     ("hudSize", Key::HudSize),
     ("sounds", Key::Sounds),
     ("volume", Key::Volume),
+    ("soundPack", Key::SoundPack),
+    ("toasts", Key::Toasts),
 ];
 
 /// What the two pages read.
@@ -69,6 +72,8 @@ pub(crate) struct Seen {
     /// menu's does
     pub disguised: bool,
     pub packs: Vec<skin::Pack>,
+    /// the sound packs, data/sound-packs/
+    pub sound_packs: Vec<sidepacks::Pack>,
     /// Demo mode can run here: its console is Windows' own
     pub demo: bool,
     /// no data/vscode-theme.json: VS Code has sent no colours, and the theme
@@ -76,6 +81,8 @@ pub(crate) struct Seen {
     pub vs_unsent: bool,
     /// `live.chatsIn`: the CLIs whose open chats take a queued prompt
     pub live: Vec<Tool>,
+    /// Claude's own of it ([livesend::on])
+    pub live_claude: bool,
 }
 
 /// The packs' faces by id, and the offers'.
@@ -91,6 +98,8 @@ pub(crate) enum Effect {
     /// a CLI's tick: `chatq -LiveIn`'s work, done here ([live]) with an
     /// overlay or without, which has no verb for it
     Live(Tool, bool),
+    /// Claude's tick of the same ([live_claude])
+    LiveClaude(bool),
     /// a sound at this volume, %, played by the window itself
     Play(i32),
     /// data/skins/ read again
@@ -112,6 +121,8 @@ pub(crate) struct Prefs {
     pub status: String,
     /// a pack child is out
     pub busy: bool,
+    /// the kind of pack the last child was about
+    pub out: Option<PackKind>,
     /// the last pack child brought a pack in, or a newer one
     pub came: bool,
     /// kept through a read ([look]); one that is not here has no picture
@@ -209,6 +220,12 @@ impl Prefs {
                 ..Row::new(Kind::Tick, name).tip(&tip)
             });
         }
+        let tip = "A queued prompt goes into a Claude chat at work, as a message from another session: the chat takes no approval from it. Unticked, it waits for the chat and runs as your own prompt.";
+        out.push(Row {
+            id: "live:claude".into(),
+            on: self.seen.live_claude,
+            ..Row::new(Kind::Tick, "Claude").tip(tip)
+        });
         out.push(Row::gap());
         out.push(Row::head("Appearance"));
         out.push(self.choice("theme", "Theme"));
@@ -219,7 +236,8 @@ impl Prefs {
         }
         out.push(self.choice("opacity", "Panel opacity"));
         out.push(self.choice("rows", "Panel rows"));
-        out.push(self.choice("recent", "Recent chats shown"));
+        let recent = "How many closed chats the phone's board and cyberdeck -Print list. The Queue view always lists its own.";
+        out.push(self.choice("recent", "Recent chats shown").tip(recent));
         // a panel-only build keeps animations as config.json says, unoffered
         if !self.panel_only {
             out.push(self.choice("animations", "Animations"));
@@ -228,6 +246,7 @@ impl Prefs {
         out.push(self.on_off("lines", Key::PanelLines, lines));
         let when = "A short sound as a card opens, a chat asks, a prompt is sent, the usage limit resets or a quest is finished. Silent while the overlay is hidden.";
         out.push(self.on_off("sounds", Key::Sounds, "Sounds").tip(when));
+        out.push(self.sound_pack_row());
         out.push(Row {
             acts: vec![Act {
                 id: "play".into(),
@@ -237,6 +256,40 @@ impl Prefs {
             }],
             ..self.choice("volume", "Sound volume")
         });
+    }
+
+    /// The chosen sound pack: a dropdown of those on disk, with the icons of
+    /// its .zip. Export and Remove are for the one chosen.
+    fn sound_pack_row(&self) -> Row {
+        let id = self.holds.get(Key::SoundPack, &self.seen.cfg);
+        let chosen = self.seen.sound_packs.iter().find(|p| p.id == id.text());
+        let act = |id: &str, icon, tip: &str, on: bool| Act {
+            id: id.to_string(),
+            icon,
+            tip: tip.to_string(),
+            enabled: on && !self.busy,
+        };
+        let loads = chosen.is_some_and(|p| p.broken.is_none());
+        let tip = "A sound pack's sounds play whatever character is worn. Your own files in data\\sounds go first.";
+        Row {
+            acts: vec![
+                act("sound-import", "plus", "Import sound pack...: a .zip", true),
+                act(
+                    "sound-export",
+                    "export",
+                    "Export the chosen sound pack as a .zip",
+                    loads,
+                ),
+                act(
+                    "sound-remove",
+                    "bin",
+                    "Remove the chosen sound pack, kept in data\\sound-packs\\.replaced",
+                    chosen.is_some(),
+                ),
+            ],
+            ..self.choice("soundPack", "Sound pack")
+        }
+        .tip(tip)
     }
 
     /// An on or off setting. A press of it is its `<id>:on` or `<id>:off`.
@@ -331,6 +384,7 @@ impl Prefs {
         out.push(Row::gap());
         out.push(self.choice("charSize", "Character size"));
         out.push(self.choice("hudSize", "HUD size"));
+        out.push(self.on_off("toasts", Key::Toasts, "Show a message when a chat finishes"));
         out.push(Row::gap());
         let demo = Row::button("demo", "Demo mode", self.seen.demo && !down && !other);
         out.push(if !self.seen.demo {
@@ -361,10 +415,15 @@ impl Prefs {
         };
         let slides = slides(key);
         let on = spec(key).id_of(&self.holds.get(key, &self.seen.cfg));
-        let mut offered = offered(key);
+        let mut offered = self.offered(key);
         if !offered.iter().any(|c| c.0 == on) {
             let words = match key {
                 Key::Opacity | Key::Volume => format!("{on}%"),
+                // one that is chosen and not there is the character's own
+                Key::SoundPack => match self.seen.sound_packs.iter().find(|p| p.id == on) {
+                    Some(p) => format!("{} (does not load)", p.name),
+                    None => format!("{on} (not found)"),
+                },
                 _ => on.clone(),
             };
             let at = match on.parse::<i64>() {
@@ -391,6 +450,28 @@ impl Prefs {
             choices,
             ..Row::new(kind, label)
         }
+    }
+
+    /// What a key's row offers: [offered], but for the sound packs, which
+    /// are read from disk.
+    fn offered(&self, key: Key) -> Vec<(String, String, &'static str)> {
+        if key != Key::SoundPack {
+            return offered(key);
+        }
+        let own = (
+            sidepacks::CHARACTER.to_string(),
+            "Character's own".to_string(),
+            "",
+        );
+        let packs = self.seen.sound_packs.iter().filter(|p| p.broken.is_none());
+        std::iter::once(own)
+            .chain(packs.map(|p| (p.id.clone(), p.name.clone(), "")))
+            .collect()
+    }
+
+    /// The chosen sound pack, what was picked here over `cfg`'s.
+    pub fn sound_pack(&self, cfg: &Value) -> String {
+        self.holds.get(Key::SoundPack, cfg).text().to_string()
     }
 
     /// `sounds` and `soundVolume`: what was picked here, else `cfg`'s.
@@ -424,6 +505,17 @@ impl Prefs {
             "demo" if on && self.seen.demo => vec![Effect::Send("demo".into())],
             "import" => self.pack(Op::Import),
             "folder" => vec![Effect::Folder],
+            "sound-import" => self.pack(Op::Side(PackKind::Sound, Box::new(Op::Import))),
+            "sound-export" | "sound-remove" => {
+                let chosen = self.sound_pack(&self.seen.cfg);
+                let there = self.seen.sound_packs.iter().find(|p| p.id == chosen);
+                let op = match there {
+                    Some(p) if id == "sound-remove" => Op::Remove(p.id.clone()),
+                    Some(p) if p.broken.is_none() => Op::Export(p.id.clone()),
+                    _ => return Vec::new(),
+                };
+                self.pack(Op::Side(PackKind::Sound, Box::new(op)))
+            }
             // with the sounds off too: it is heard before they are turned on
             "play" => {
                 let volume = self.holds.get(Key::Volume, &self.seen.cfg).int();
@@ -454,6 +546,7 @@ impl Prefs {
                     self.picked = Some((pack.to_string(), now));
                     vec![Effect::Send(format!("skin {pack}"))]
                 }
+                Some(("live", "claude")) => vec![Effect::LiveClaude(!self.seen.live_claude)],
                 Some(("live", word)) => Tool::of(word)
                     .map(|t| Effect::Live(t, !self.seen.live.contains(&t)))
                     .into_iter()
@@ -468,12 +561,17 @@ impl Prefs {
         let Some(&(_, key)) = ROWS.iter().find(|r| r.0 == name) else {
             return Vec::new();
         };
-        let sp = spec(key);
-        if !offered(key).iter().any(|c| c.0 == choice)
-            || sp.id_of(&self.holds.get(key, &self.seen.cfg)) == choice
+        if !self.offered(key).iter().any(|c| c.0 == choice)
+            || spec(key).id_of(&self.holds.get(key, &self.seen.cfg)) == choice
         {
             return Vec::new();
         }
+        self.put(key, choice, now)
+    }
+
+    /// `choice` sent to the overlay and held, or written with none running.
+    fn put(&mut self, key: Key, choice: &str, now: Instant) -> Vec<Effect> {
+        let sp = spec(key);
         let v = sp.val(choice);
         let verb = (sp.verb)(&v);
         if self.down() {
@@ -486,12 +584,14 @@ impl Prefs {
         }
     }
 
-    fn pack(&mut self, op: Op) -> Vec<Effect> {
+    /// The pack child for `op`, unless one is out.
+    pub fn pack(&mut self, op: Op) -> Vec<Effect> {
         if self.busy {
-            self.status = packs::BUSY_WORDS.into();
+            self.status = packs::busy_words(&op).into();
             return Vec::new();
         }
         self.busy = true;
+        self.out = Some(op.kind());
         vec![Effect::Pack(op)]
     }
 
@@ -503,7 +603,8 @@ impl Prefs {
     /// The pack child could not be run.
     pub fn not_started(&mut self, op: &Op, why: &str) {
         self.busy = false;
-        self.status = format!("Could not start the skin pack {}: {why}", op.name());
+        let noun = op.kind().noun();
+        self.status = format!("Could not start the {noun} {}: {why}", op.name());
     }
 
     /// The pack child's answer: said in the status line, and a pack that
@@ -519,6 +620,11 @@ impl Prefs {
         self.busy = false;
         let said = packs::said(op, code, stdout, data);
         self.came = matches!(said, Said::Wear { .. } | Said::Updated { .. });
+        // a background's is Desk device's (device.rs), which is told by the
+        // shell
+        if let Op::Side(PackKind::Sound, op) = op {
+            return self.sound_answered(op, said, now);
+        }
         match said {
             Said::Wear { id, text } => {
                 if self.down() {
@@ -551,6 +657,29 @@ impl Prefs {
             }
             Said::Quiet => vec![Effect::Rescan],
         }
+    }
+
+    /// A sound pack's child: one that came in is picked, and the chosen one
+    /// that went lets go.
+    fn sound_answered(&mut self, op: &Op, said: Said, now: Instant) -> Vec<Effect> {
+        let mut fx = vec![Effect::Rescan];
+        match said {
+            Said::Wear { id, text } => {
+                self.status = text;
+                fx.extend(self.put(Key::SoundPack, &id, now));
+            }
+            Said::Gone { text } | Said::Updated { text } => {
+                self.status = text;
+                if let Op::Remove(gone) = op
+                    && *gone == self.sound_pack(&self.seen.cfg)
+                {
+                    fx.extend(self.put(Key::SoundPack, sidepacks::CHARACTER, now));
+                }
+            }
+            Said::Say { text, .. } => self.status = text,
+            Said::Quiet => {}
+        }
+        fx
     }
 }
 
@@ -633,19 +762,20 @@ pub(crate) fn pack_on_show(data: &Path) -> Option<PathBuf> {
 pub(crate) fn read(data: &Path) -> Seen {
     let cfg = read_cfg(data);
     let packs = skin::scan(data);
+    let sound_packs = sidepacks::scan(data, PackKind::Sound);
     let state = read_state(data);
+    let live = chatq_core::config::read_config(&data.join("config.json"), Flavour::Desktop);
     Seen {
         overlay: overlay_state(data),
         cfg,
         skin: crate::app::worn_skin(&state, &packs),
         disguised: crate::app::disguised(&state),
         packs,
+        sound_packs,
         demo: cfg!(windows),
         vs_unsent: !data.join("vscode-theme.json").exists(),
-        live: hooklive::tools_on(&chatq_core::config::read_config(
-            &data.join("config.json"),
-            Flavour::Desktop,
-        )),
+        live: hooklive::tools_on(&live),
+        live_claude: livesend::on(&live),
     }
 }
 
@@ -662,6 +792,42 @@ pub(crate) fn live(data: &Path, tool: Tool, on: bool) -> Vec<String> {
     };
     let exe = || launch::hooks_exe(&p, env!("CARGO_PKG_VERSION"), chrono::Utc::now());
     live_in(&p, &homes, &exe, tool, on)
+}
+
+/// Claude's tick, `live.claude`: no hook goes with it.
+pub(crate) fn live_claude(data: &Path, on: bool) -> Vec<String> {
+    let p = OverlayPaths::from_data(&data.to_string_lossy()).core;
+    let saved = configfile::change(&p, Flavour::Desktop, |map| {
+        let Some(block) = live_block(map) else {
+            return Ok(false);
+        };
+        let key = named(block, "claude");
+        if on {
+            block.insert(key, json!(true));
+        } else {
+            block.remove(&key);
+        }
+        Ok(true)
+    });
+    match saved {
+        Ok(_) => Vec::new(),
+        Err(e) => vec![format!("Not saved: {e}")],
+    }
+}
+
+/// The key of `m` that is `n` in any case, else `n`.
+fn named(m: &Map<String, Value>, n: &str) -> String {
+    let found = m.keys().find(|k| ieq(k, n));
+    found.map_or_else(|| n.to_string(), Clone::clone)
+}
+
+/// config.json's `live`, made where there is none.
+fn live_block(map: &mut Map<String, Value>) -> Option<&mut Map<String, Value>> {
+    let block = map.entry(named(map, "live")).or_insert_with(|| json!({}));
+    if !block.is_object() {
+        *block = json!({});
+    }
+    block.as_object_mut()
 }
 
 /// [live] over the folders and the chatqd given: `live.chatsIn`, then the
@@ -683,21 +849,13 @@ fn live_in(
     }
     let fl = Flavour::Desktop;
     let saved = configfile::change(p, fl, |map| {
-        let named = |m: &Map<String, Value>, n: &str| {
-            let found = m.keys().find(|k| ieq(k, n));
-            found.map_or_else(|| n.to_string(), Clone::clone)
-        };
         let had = hooklive::tools_on(&Value::Object(map.clone()));
         let list: Vec<&str> = Tool::ALL
             .into_iter()
             .filter(|t| if *t == tool { on } else { had.contains(t) })
             .map(Tool::word)
             .collect();
-        let block = map.entry(named(map, "live")).or_insert_with(|| json!({}));
-        if !block.is_object() {
-            *block = json!({});
-        }
-        let Some(block) = block.as_object_mut() else {
+        let Some(block) = live_block(map) else {
             return Ok(false);
         };
         let key = named(block, "chatsIn");
@@ -804,6 +962,8 @@ mod tests {
             demo: true,
             vs_unsent: false,
             live: Tool::ALL.to_vec(),
+            live_claude: false,
+            sound_packs: Vec::new(),
         }
     }
 
@@ -841,8 +1001,8 @@ mod tests {
     fn cfg() -> Value {
         json!({"theme": "dark", "recent": 5, "autoContinue": "ask",
             "autoContinueCrash": false, "opacity": 0.9, "maxRows": 8,
-            "animations": "on", "panelLines": "off", "hudSize": 150,
-            "characterSize": 150, "sounds": "ask", "soundVolume": 50})
+            "animations": "on", "panelLines": "off", "hudSize": 100,
+            "characterSize": 100, "sounds": "ask", "soundVolume": 50})
     }
 
     /// A label that is already a word has no mark beside it: no row of General
@@ -876,6 +1036,7 @@ mod tests {
                 (Kind::Tick, "live:antigravity"),
                 (Kind::Tick, "live:codex"),
                 (Kind::Tick, "live:copilotcli"),
+                (Kind::Tick, "live:claude"),
                 (Kind::Gap, ""),
                 (Kind::Head, ""),
                 (Kind::Choice, "theme"),
@@ -885,6 +1046,7 @@ mod tests {
                 (Kind::Choice, "animations"),
                 (Kind::Tick, "lines"),
                 (Kind::Tick, "sounds"),
+                (Kind::Choice, "soundPack"),
                 (Kind::Slider, "volume")
             ]
         );
@@ -963,7 +1125,10 @@ mod tests {
             assert_eq!(row(&rows, id).kind, Kind::Slider, "{id}");
             assert_eq!(
                 choices(&rows, id),
-                (vec!["50%", "100%", "150%", "200%"], "150%")
+                (
+                    vec!["25%", "50%", "75%", "100%", "125%", "150%", "175%", "200%"],
+                    "100%"
+                )
             );
         }
         assert!(rows.iter().all(|r| r.id != "lines"), "General has them");
@@ -1043,8 +1208,9 @@ mod tests {
             ("rows:30", "config maxRows 30"),
             ("animations:windows", "config animations windows"),
             ("lines:on", "config panelLines on"),
-            ("charSize:100", "config characterSize 100"),
+            ("charSize:75", "config characterSize 75"),
             ("hudSize:200", "config hudSize 200"),
+            ("toasts:off", "config toasts off"),
             ("pack:zed", "skin zed"),
         ] {
             assert_eq!(p.press(id, now), [Effect::Send(verb.into())], "{id}");
@@ -1103,7 +1269,8 @@ mod tests {
             "sounds:off",
             "volume:20",
             "charSize:50",
-            "hudSize:100",
+            "hudSize:125",
+            "toasts:off",
         ];
         let mut down = Prefs::new(false);
         let mut up = prefs(Overlay::On, json!({"autoContinueCrash": true}));
@@ -1211,6 +1378,30 @@ mod tests {
             p.press("live:copilotcli", now),
             [Effect::Live(Tool::Copilot, true)]
         );
+    }
+
+    #[test]
+    fn claudes_tick_is_off_until_it_is_set_and_leaves_the_others() {
+        let d = data(
+            "live-claude",
+            r#"{"live": {"chatsIn": ["codex"]}, "keep": 1}"#,
+        );
+        let mut p = Prefs::new(false);
+        let mut press = |want: bool| {
+            p.take(read(&d), Instant::now());
+            assert_eq!(row(&p.rows(PageId::General), "live:claude").on, !want);
+            let fx = p.press("live:claude", Instant::now());
+            assert_eq!(fx, [Effect::LiveClaude(want)]);
+            assert!(live_claude(&d, want).is_empty());
+        };
+        press(true);
+        let on = json!({"chatsIn": ["codex"], "claude": true});
+        assert_eq!(config(&d)["live"], on);
+        press(false);
+        let off = json!({"live": {"chatsIn": ["codex"]}, "keep": 1});
+        assert_eq!(config(&d), off);
+        fs::write(d.join("config.json"), "{not json").unwrap();
+        assert!(live_claude(&d, true)[0].starts_with("Not saved:"));
     }
 
     #[test]
@@ -1705,5 +1896,87 @@ mod tests {
         assert!(!noted(&p));
         p.press("theme:vscode", Instant::now());
         assert!(noted(&p));
+    }
+
+    fn sound_pack(id: &str, broken: bool) -> sidepacks::Pack {
+        sidepacks::Pack {
+            id: id.into(),
+            name: format!("{id} name"),
+            version: "1".into(),
+            broken: broken.then(|| "no sound".to_string()),
+        }
+    }
+
+    /// The dropdown's choices are the packs on disk that load; an import from
+    /// here picks the pack, and removing the chosen one lets it go.
+    #[test]
+    fn a_sound_pack_is_picked_imported_and_let_go() {
+        let now = Instant::now();
+        let mut s = seen(Overlay::On, cfg());
+        s.sound_packs = vec![sound_pack("mine", false), sound_pack("torn", true)];
+        let mut p = Prefs::new(false);
+        p.take(s, now);
+        let rows = p.rows(PageId::General);
+        assert_eq!(
+            choices(&rows, "soundPack"),
+            (vec!["Character's own", "mine name"], "Character's own")
+        );
+        assert!(act(&rows, "sound-import").enabled);
+        // nothing is chosen: nothing to export or remove
+        for id in ["sound-export", "sound-remove"] {
+            assert!(!act(&rows, id).enabled, "{id}");
+            assert_eq!(p.press(id, now), []);
+        }
+        assert_eq!(
+            p.press("soundPack:mine", now),
+            [Effect::Send("config soundPack mine".into())]
+        );
+        let rows = p.rows(PageId::General);
+        assert!(act(&rows, "sound-export").enabled);
+
+        let import = Op::Side(PackKind::Sound, Box::new(Op::Import));
+        assert_eq!(p.press("sound-import", now), [Effect::Pack(import.clone())]);
+        let out = json!({"outcome": "imported", "id": "new", "name": "New", "version": "1"});
+        let fx = p.answered(&import, Some(0), &out.to_string(), Path::new("data"), now);
+        assert_eq!(
+            fx,
+            [Effect::Rescan, Effect::Send("config soundPack new".into())]
+        );
+        assert_eq!(p.status, "Using New 1.");
+
+        p.press("soundPack:mine", now);
+        let remove = Op::Side(PackKind::Sound, Box::new(Op::Remove("mine".into())));
+        assert_eq!(p.press("sound-remove", now), [Effect::Pack(remove.clone())]);
+        let out = json!({"outcome": "removed", "name": "Mine", "kept": ".replaced/mine-1"});
+        let fx = p.answered(&remove, Some(0), &out.to_string(), Path::new("data"), now);
+        assert_eq!(
+            fx,
+            [
+                Effect::Rescan,
+                Effect::Send("config soundPack character".into())
+            ]
+        );
+    }
+
+    /// A chosen pack that is gone or does not load stays on show, to be
+    /// removed where there is something to remove.
+    #[test]
+    fn a_chosen_sound_pack_that_is_no_good_says_so() {
+        let now = Instant::now();
+        for (id, label, removes) in [
+            ("gone", "gone (not found)", false),
+            ("torn", "torn name (does not load)", true),
+        ] {
+            let mut c = cfg();
+            c["soundPack"] = json!(id);
+            let mut s = seen(Overlay::On, c);
+            s.sound_packs = vec![sound_pack("torn", true)];
+            let mut p = Prefs::new(false);
+            p.take(s, now);
+            let rows = p.rows(PageId::General);
+            assert_eq!(choices(&rows, "soundPack").1, label);
+            assert!(!act(&rows, "sound-export").enabled);
+            assert_eq!(act(&rows, "sound-remove").enabled, removes, "{id}");
+        }
     }
 }

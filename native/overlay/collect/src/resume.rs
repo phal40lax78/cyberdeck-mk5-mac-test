@@ -36,8 +36,11 @@ pub const NO_CODE_WAIT: Duration = Duration::from_secs(3);
 /// than [ANSWER_WAIT]. Under the extension's `newMaxAge` (45 s).
 pub const NEW_WAIT: Duration = Duration::from_secs(30);
 /// After a window claimed a new-chat request, how long it has to rewrite the
-/// answer to `opened` or `failed`: two tries, the tab settle and the recount.
-pub const NEW_OPEN_WAIT: Duration = Duration::from_secs(12);
+/// answer to `opened` or `failed`: for Claude two tries, the tab settle and
+/// the recount, for another AI its extension's start, Codex's over 11 s in a
+/// cold window. Over the extension's `newOther` (24 s), and with [NEW_WAIT]
+/// under the 60 s the overlay waits for any open.
+pub const NEW_OPEN_WAIT: Duration = Duration::from_secs(28);
 /// How often the answer is looked for.
 const POLL: Duration = Duration::from_millis(100);
 /// A claim or a temp file older than this is no one's any more.
@@ -446,6 +449,7 @@ pub fn folder_windows(data: &Path, cwd: &str, seams: &Seams, wall_now: NaiveDate
 pub struct Launch<'a> {
     /// whose chat it is, and so whose program runs it
     pub cli: Cli,
+    /// empty for a new chat: its program is started with no id
     pub sid: &'a str,
     pub cwd: &'a str,
     pub title: &'a str,
@@ -487,8 +491,12 @@ pub fn pick_claude(env: &clifind::Env) -> Option<(String, &'static str)> {
 /// How each AI's own program is asked to go on with the chat `sid` in a
 /// terminal, by its help: `claude --resume`, `codex resume`, agy's
 /// `--conversation` and Copilot CLI's `--resume=`, whose value has to be in
-/// the same word.
+/// the same word. With no `sid` it is a new chat, which each of the four
+/// starts when it is given nothing.
 pub fn resume_args(cli: Cli, sid: &str) -> Vec<String> {
+    if sid.is_empty() {
+        return Vec::new();
+    }
     let args: &[&str] = match cli {
         Cli::Claude => &["--resume", sid],
         Cli::Codex => &["resume", sid],
@@ -508,15 +516,14 @@ pub fn console_line(cli: Cli, exe: &str, sid: &str, comspec: &str) -> Result<Str
     }
     let args = resume_args(cli, sid);
     if exe.to_ascii_lowercase().ends_with(".exe") {
-        return Ok(crate::sys::spawn::command_line(exe, &args));
+        let line = crate::sys::spawn::command_line(exe, &args);
+        return Ok(line.trim_end().to_string());
     }
     if exe.contains(['"', '%']) {
         return Err("shim path");
     }
-    Ok(format!(
-        "\"{comspec}\" /d /v:off /s /c \"\"{exe}\" {}\"",
-        args.join(" ")
-    ))
+    let args: String = args.iter().map(|a| format!(" {a}")).collect();
+    Ok(format!("\"{comspec}\" /d /v:off /s /c \"\"{exe}\"{args}\""))
 }
 
 /// What a `codex` out of a VS Code extension is told besides [resume_args].
@@ -570,9 +577,10 @@ pub fn env_block(cli: Cli, parent: &[(String, String)], config_dir: &str) -> Vec
     out
 }
 
-/// The chat's own program going on with it ([resume_args]) in a console
-/// window of its own, in the chat's folder. To the `front` for a click at
-/// this PC; minimized, on the taskbar, for the phone's open.
+/// The chat's own program going on with it ([resume_args]), or starting a
+/// new one, in a console window of its own, in the chat's folder. To the
+/// `front` for a click at this PC; minimized, on the taskbar, for the
+/// phone's open.
 #[cfg(windows)]
 pub fn console(l: &Launch<'_>, front: bool) -> Started {
     use crate::paths;
@@ -610,7 +618,9 @@ pub fn console(l: &Launch<'_>, front: bool) -> Started {
             )
         })
         .collect();
-    let title = if l.title.is_empty() {
+    let title = if l.sid.is_empty() {
+        "new chat".to_string()
+    } else if l.title.is_empty() {
         l.sid.get(..8).unwrap_or(l.sid).to_string()
     } else {
         crate::words::format_title(l.title, 30)
@@ -913,10 +923,12 @@ mod tests {
 
     #[test]
     fn the_new_chat_waits_leave_the_extension_its_room() {
-        // newMaxAge is 45 s in extension.js: the claim wait stays under it, and
-        // the open wait is long enough for two tries, the settle and recount.
+        // newMaxAge is 45 s in extension.js and newOther 24 s: the claim wait
+        // stays under the one, the open wait over the other, and both
+        // together under the overlay's own 60 s.
         assert_eq!(NEW_WAIT, Duration::from_secs(30));
-        assert_eq!(NEW_OPEN_WAIT, Duration::from_secs(12));
+        assert_eq!(NEW_OPEN_WAIT, Duration::from_secs(28));
+        assert!(NEW_WAIT + NEW_OPEN_WAIT < Duration::from_secs(60));
         assert!(NEW_WAIT > ANSWER_WAIT);
     }
 
@@ -1238,6 +1250,22 @@ mod tests {
             line(Cli::CopilotCli, r"C:\x\copilot.cmd"),
             format!("\"cmd\" /d /v:off /s /c \"\"C:\\x\\copilot.cmd\" --resume={SID}\"")
         );
+    }
+
+    /// A new chat is the program alone; a shim's quotes hold with no word
+    /// after it.
+    #[test]
+    fn a_new_chat_is_each_ais_program_with_no_arguments() {
+        for cli in [Cli::Claude, Cli::Codex, Cli::Antigravity, Cli::CopilotCli] {
+            assert_eq!(
+                console_line(cli, r"C:\a b\x.exe", "", "cmd").unwrap(),
+                "\"C:\\a b\\x.exe\""
+            );
+            assert_eq!(
+                console_line(cli, r"C:\x\x.cmd", "", "cmd").unwrap(),
+                "\"cmd\" /d /v:off /s /c \"\"C:\\x\\x.cmd\"\""
+            );
+        }
     }
 
     #[test]

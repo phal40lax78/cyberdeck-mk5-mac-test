@@ -25,6 +25,7 @@ use crate::autoscan::{
 use crate::copilot;
 use crate::jobstore::{Info, NewRow};
 use crate::json::{get, ieq, parse_tolerant_in, truthy};
+use crate::live::index::read_tail;
 use crate::live::tail::read_chunk_in;
 use crate::paths::Paths;
 use crate::provider::Cli;
@@ -273,6 +274,17 @@ fn agy_info(p: &Paths, row: &NewRow, fl: Flavour) -> Option<Info> {
 static COPILOT_MODEL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#""(?:selectedModel|model)"\s*:\s*"([^"]+)""#).expect("copilot model regex")
 });
+
+/// The model the record of an Antigravity chat (`agy`) or a Copilot one at
+/// `path` names last: looked for in all of it (`whole`), or at its end alone.
+pub fn last_model(path: &Path, agy: bool, whole: bool, fl: Flavour) -> Option<String> {
+    let re = if agy { &AGY_MODEL } else { &COPILOT_MODEL };
+    if whole {
+        return find_tail_match(path, re, fl);
+    }
+    let t = read_tail(path, 262_144, fl)?;
+    re.captures_iter(&t).last().map(|m| m[1].to_string())
+}
 
 /// A Copilot CLI chat's info: the folder workspace.yaml names and the model of
 /// the last record that names one. No mode is recorded, so it is `default`.

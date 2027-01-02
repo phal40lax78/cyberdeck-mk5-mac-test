@@ -17,7 +17,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use chatq_overlay_collect::chip::{ChipIn, ChipSeams, Console, Step, show, show_new};
+use chatq_overlay_collect::chip::{
+    ChipIn, ChipSeams, Console, Step, show, show_new, show_new_console,
+};
 use chatq_overlay_collect::resume::{self, Launch, Started};
 
 use crate::{model, open, terminal};
@@ -72,10 +74,15 @@ pub fn caught() -> bool {
 
 /// A new, empty chat tab in the window on `i.cwd`, on the same thread and
 /// with the same panic rule as [start]: a panic before the write is a
-/// `Fallback`, after it `Done(1)`. There is no console seam: the extension's
+/// `Fallback`, after it `Done(1)`. With `console` it is the AI's own program
+/// in a terminal instead, and no window is asked; without it the extension's
 /// window is the only taker.
-pub fn start_new(i: ChipIn) -> Receiver<Step> {
-    let s = ChipSeams::real(Arc::new(window_exact), i.data.join("logs"));
+pub fn start_new(i: ChipIn, console: bool) -> Receiver<Step> {
+    let mut s = ChipSeams::real(Arc::new(window_exact), i.data.join("logs"));
+    if console {
+        s.console = console_seam(true);
+        return start_with(i, s, show_new_console);
+    }
     start_with(i, s, show_new)
 }
 

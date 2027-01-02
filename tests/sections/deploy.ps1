@@ -514,7 +514,7 @@ Section 'deploy'
         $dpPick = Get-DpPart @('Url', 'Version')
         $dpW = 'x86_64-pc-windows-msvc'
         $dpWinRel = Join-Path $dp 'win-rel'
-        foreach ($f in 'chatq-overlay.exe', 'chatq-cli.exe', 'THIRD-PARTY-NOTICES.html') { Write-DpFile (Join-Path $dpWinRel "in\$f") "new $f" }
+        foreach ($f in 'chatq-overlay.exe', 'chatq-cli.exe', 'chatq-speech.exe', 'THIRD-PARTY-NOTICES.html') { Write-DpFile (Join-Path $dpWinRel "in\$f") "new $f" }
         $dpWinZip = Join-Path $dpWinRel "chatq-overlay-1.2.3-$dpW.zip"
         Compress-Archive -Path (Join-Path $dpWinRel 'in\*') -DestinationPath $dpWinZip
         Write-DpFile (Join-Path $dpWinRel 'SHA256SUMS') "$((Get-FileHash -LiteralPath $dpWinZip -Algorithm SHA256).Hash.ToLowerInvariant())  chatq-overlay-1.2.3-$dpW.zip`n"
@@ -555,6 +555,9 @@ Section 'deploy'
         $dpWh = Invoke-DpWin 'held' '' "bin\1.2.3\$dpW\chatq-cli.exe"
         Check 'install.ps1 tries a rename a scanner holds again, until it goes' (
             (Read-DpFile (Join-Path $dpWh.Bin "1.2.3\$dpW\chatq-cli.exe")) -eq 'new chatq-cli.exe' -and $dpWh.Said -notmatch 'not downloaded again') $dpWh.Said
+        Check 'install.ps1 puts the speech program beside the overlay''s exe, and not in bin/current' (
+            (Read-DpFile (Join-Path $dpWh.Bin "1.2.3\$dpW\chatq-speech.exe")) -eq 'new chatq-speech.exe' -and
+            -not (Test-Path -LiteralPath (Join-Path $dpWh.Bin "current\$dpW\chatq-speech.exe"))) $dpWh.Said
 
         $dpK = Join-Path $dp 'kept'
         Write-DpFile (Join-Path $dpK "from\$dpLoader") (New-DpLoader '1.2.4')

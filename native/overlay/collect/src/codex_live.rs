@@ -35,6 +35,10 @@ pub const PROVIDER: &str = "codex";
 /// lock outlives its thread.
 const WALK: TimeDelta = TimeDelta::seconds(10);
 
+/// How long after its last turn a thread VS Code holds is still an open chat
+/// ([CodexState::parked]).
+const PARKED: TimeDelta = TimeDelta::hours(1);
+
 /// How far into a rollout its first prompt is looked for.
 const HEAD_MAX: u64 = 1024 * 1024;
 
@@ -267,6 +271,23 @@ impl CodexState {
         self.chats
             .iter()
             .any(|c| c.stopped && c.sid.eq_ignore_ascii_case(sid))
+    }
+
+    /// Whether the open chat `sid` is only kept loaded by VS Code: idle, read,
+    /// nothing of it out and no turn for [PARKED]. Codex's extension holds
+    /// every thread its sidebar has shown until the window reloads, and says
+    /// nowhere which one is on the screen, so a held rollout alone is no open
+    /// chat there. A terminal's goes as its program ends.
+    pub fn parked(&self, sid: &str, unread: &CiSet, now: Instant) -> bool {
+        let old = now.timestamp_millis() - PARKED.num_milliseconds();
+        self.chats.iter().any(|c| {
+            c.sid.eq_ignore_ascii_case(sid)
+                && c.place == "vscode"
+                && c.status == "idle"
+                && c.work.is_empty()
+                && c.since.is_some_and(|at| at < old)
+                && !unread.contains_key(&c.sid)
+        })
     }
 
     /// The open chats in VS Code, whose sidebar takes a job of theirs.

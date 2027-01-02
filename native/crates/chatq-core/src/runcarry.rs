@@ -961,11 +961,13 @@ pub struct CarryCx<'a> {
 }
 
 /// Whether a new chat's job has a chat that does not exist yet. An Antigravity
-/// chat has no id until agy's init line gives one
-/// ([crate::runlive::adopt_agy_chat] keeps it on the job at once): fresh is an
-/// empty `sessionId`, not a missing transcript.
+/// or Codex chat has no id until the run's first line gives one
+/// ([crate::runlive::adopt_agy_chat] and [crate::runlive::adopt_codex_chat]
+/// keep it on the job at once): fresh is an empty `sessionId`, not a missing
+/// transcript.
 pub fn fresh_chat(job: &Value) -> bool {
-    if eq_str(get(Some(job), "provider"), "antigravity") {
+    let provider = get(Some(job), "provider");
+    if eq_str(provider, "antigravity") || eq_str(provider, "codex") {
         return eq_str(get(Some(job), "kind"), "new")
             && to_ps_string(get(Some(job), "sessionId")).is_empty();
     }

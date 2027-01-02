@@ -64,6 +64,7 @@ const NOT_SOURCE = [
     'tests/fixtures/',            // captured service responses, not prose
     'tests/vectors/oracle/',      // frozen copies of the old implementation
     'native/overlay/vendor/',     // vendored crates: third-party
+    'native/speech/vendor/',      // the same
     'device/lib/',                // vendored Arduino libraries: third-party
     'design/',                    // a separate private repo
     'data/',                      // runtime data

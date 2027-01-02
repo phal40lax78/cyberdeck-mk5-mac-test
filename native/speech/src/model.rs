@@ -11,8 +11,8 @@ use ort::value::Tensor;
 use crate::serve::Speaker;
 use crate::{get, text};
 
-/// A little faster than the model's own pace: the user's choice.
-const SPEED: f32 = 1.1;
+/// Faster than the model's own pace: at 1.1 it was slow by ear.
+const SPEED: f32 = 1.2;
 
 /// The numbers a voice is, for one length of sentence.
 const STYLE: usize = 256;
@@ -136,8 +136,16 @@ mod tests {
         assert_eq!(say("VS Code restarted."), "vˌiˈɛs kˈOd ɹistˈɑɹTᵻd.");
         assert!(say("Mk.5").starts_with("mˈɑɹk fˈIv"), "{}", say("Mk.5"));
         assert!(say("2h 14m").contains("ˈWəɹz"), "{}", say("2h 14m"));
+        assert_eq!(say("Please wait."), "pliːz wˈAt.");
+        assert!(say("3.5B").ends_with("bˈɪljən"), "{}", say("3.5B"));
+        assert!(
+            say("GPT-5.5").ends_with("fˈIv pYnt fˈIv"),
+            "{}",
+            say("GPT-5.5")
+        );
         for s in [
             "cyberdeck-mk5 needs permission.",
+            "Please read data.json, README.md and the TODO at Wed 14:05.",
             "Claude limit resets at 14:09. 87% used, 3.5 GB left.",
             "exit 101, main.rs",
         ] {

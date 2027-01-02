@@ -1,5 +1,5 @@
 //! What speech needs and does not ship with: ONNX Runtime, the Kokoro model
-//! and its voices. Each is one published file, known by its size and SHA-256;
+//! and its voices; and to hear, TinyASR's models. Each is one published file, known by its size and SHA-256;
 //! other bytes are never used. The system's own curl fetches them, for the
 //! reason the overlay's collect/src/sys/http.rs gives: a firewall that lets
 //! out only named programs knows curl and not this one.
@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use flate2::read::GzDecoder;
 use sha2::{Digest, Sha256};
 
 pub const MODEL: &str = "kokoro-q8f16.onnx";
@@ -20,6 +21,11 @@ pub const RUNTIME: &str = if cfg!(windows) {
 } else {
     "libonnxruntime-1.32.0.dylib"
 };
+
+/// The models `hear` uses, named with their commit: a file that is there is not
+/// fetched again, so other ones need another name.
+pub const HEAR_MODEL: &str = "en-ru-uk-e536ec4.tzf";
+pub const HEAR_VAD: &str = "silero-vad-e536ec4.onnx";
 
 /// The file of the voice `name`.
 pub fn voice_file(name: &str) -> String {
@@ -33,8 +39,17 @@ pub struct Part {
     pub url: String,
     pub sha256: &'static str,
     pub bytes: u64,
-    /// the download is a zip, and this entry of it is the file
-    pub entry: Option<&'static str>,
+    pub packed: Packed,
+}
+
+/// How the download holds the file.
+#[derive(Clone, Copy)]
+pub enum Packed {
+    /// it is the file
+    No,
+    Gzip,
+    /// a zip, and this entry of it is the file
+    Zip(&'static str),
 }
 
 /// onnx-community's Kokoro-82M, at one commit, so its files stay these.
@@ -69,23 +84,45 @@ pub fn parts() -> Option<Vec<Part>> {
             url: url.into(),
             sha256,
             bytes,
-            entry: Some(entry),
+            packed: Packed::Zip(entry),
         },
         Part {
             name: voice_file("am_echo"),
             url: format!("{KOKORO}/voices/am_echo.bin"),
             sha256: "3968b92c3c4cd1c4416dbded36c13eaa388a90d5788d02a13e4d781f5f8cf3c3",
             bytes: 522_240,
-            entry: None,
+            packed: Packed::No,
         },
         Part {
             name: MODEL.into(),
             url: format!("{KOKORO}/onnx/model_q8f16.onnx"),
             sha256: "04c658aec1b6008857c2ad10f8c589d4180d0ec427e7e6118ceb487e215c3cd0",
             bytes: 86_033_585,
-            entry: None,
+            packed: Packed::No,
         },
     ])
+}
+
+/// Everything `hear` needs, on any computer. TinyASR's model for English
+/// has Russian and Ukrainian too.
+pub fn hear_parts() -> Vec<Part> {
+    const TINYASR: &str = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/e536ec4abc61625b162a37275b9bdb6b23c1cc5d/models";
+    vec![
+        Part {
+            name: HEAR_VAD.into(),
+            url: format!("{TINYASR}/silero_vad.onnx.gz"),
+            sha256: "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+            bytes: 1_936_861,
+            packed: Packed::Gzip,
+        },
+        Part {
+            name: HEAR_MODEL.into(),
+            url: format!("{TINYASR}/en-ru-uk.tzf.gz"),
+            sha256: "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53",
+            bytes: 33_400_935,
+            packed: Packed::Gzip,
+        },
+    ]
 }
 
 /// Set once the download is no longer wanted.
@@ -125,11 +162,11 @@ pub fn get(
                     "What came is not the file this version knows, so it was not used.".into(),
                 );
             }
-            match p.entry {
-                None => fs::rename(&part, &to).map_err(disk)?,
-                Some(entry) => {
+            match p.packed {
+                Packed::No => fs::rename(&part, &to).map_err(disk)?,
+                how => {
                     let out = dir.join(format!("{}.out", p.name));
-                    unpack(&part, entry, &out)?;
+                    unpack(&part, how, &out)?;
                     fs::rename(&out, &to).map_err(disk)?;
                     let _ = fs::remove_file(&part);
                 }
@@ -220,12 +257,18 @@ fn sha256(p: &Path) -> std::io::Result<String> {
     }
 }
 
-fn unpack(zip: &Path, entry: &str, out: &Path) -> Result<(), String> {
-    let bad = |e: &dyn std::fmt::Display| format!("The runtime could not be unpacked: {e}.");
-    let mut z = zip::ZipArchive::new(File::open(zip).map_err(|e| bad(&e))?).map_err(|e| bad(&e))?;
-    let mut from = z.by_name(entry).map_err(|e| bad(&e))?;
+fn unpack(part: &Path, how: Packed, out: &Path) -> Result<(), String> {
+    let bad = |e: &dyn std::fmt::Display| format!("What came could not be unpacked: {e}.");
+    let from = File::open(part).map_err(|e| bad(&e))?;
     let mut to = File::create(out).map_err(|e| bad(&e))?;
-    std::io::copy(&mut from, &mut to).map_err(|e| bad(&e))?;
+    match how {
+        Packed::No | Packed::Gzip => std::io::copy(&mut GzDecoder::new(from), &mut to),
+        Packed::Zip(entry) => {
+            let mut z = zip::ZipArchive::new(from).map_err(|e| bad(&e))?;
+            std::io::copy(&mut z.by_name(entry).map_err(|e| bad(&e))?, &mut to)
+        }
+    }
+    .map_err(|e| bad(&e))?;
     Ok(())
 }
 
@@ -285,7 +328,7 @@ mod tests {
         (url, asked)
     }
 
-    fn part(url: &str, body: &[u8], entry: Option<&'static str>) -> Part {
+    fn part(url: &str, body: &[u8], packed: Packed) -> Part {
         let sum: String = Sha256::digest(body)
             .iter()
             .map(|b| format!("{b:02x}"))
@@ -295,7 +338,7 @@ mod tests {
             url: url.into(),
             sha256: sum.leak(),
             bytes: body.len() as u64,
-            entry,
+            packed,
         }
     }
 
@@ -304,7 +347,7 @@ mod tests {
         let d = dir("once");
         let body = vec![7u8; 300_000];
         let (url, asked) = server(body.clone());
-        let p = [part(&url, &body, None)];
+        let p = [part(&url, &body, Packed::No)];
         let mut last = (0, 0);
         get(&d, &p, &Stop::default(), &mut |g, o| last = (g, o)).unwrap();
         assert_eq!(fs::read(d.join("f")).unwrap(), body);
@@ -326,7 +369,7 @@ mod tests {
         fs::write(d.join("f.part"), &body[..50_000]).unwrap();
         get(
             &d,
-            &[part(&url, &body, None)],
+            &[part(&url, &body, Packed::No)],
             &Stop::default(),
             &mut |_, _| {},
         )
@@ -341,7 +384,7 @@ mod tests {
         let (url, _) = server(vec![1; 1000]);
         let e = get(
             &d,
-            &[part(&url, &[2; 1000], None)],
+            &[part(&url, &[2; 1000], Packed::No)],
             &Stop::default(),
             &mut |_, _| {},
         )
@@ -358,7 +401,7 @@ mod tests {
         drop(l);
         let e = get(
             &d,
-            &[part(&url, b"x", None)],
+            &[part(&url, b"x", Packed::No)],
             &Stop::default(),
             &mut |_, _| {},
         )
@@ -375,7 +418,13 @@ mod tests {
         fs::write(d.join("f.part"), b"ab").unwrap();
         let stop = Stop::default();
         stop.set();
-        let e = get(&d, &[part(&url, b"abcd", None)], &stop, &mut |_, _| {}).unwrap_err();
+        let e = get(
+            &d,
+            &[part(&url, b"abcd", Packed::No)],
+            &stop,
+            &mut |_, _| {},
+        )
+        .unwrap_err();
         assert!(e.contains("stopped"), "{e}");
         assert_eq!(fs::read(d.join("f.part")).unwrap(), b"ab");
     }
@@ -393,7 +442,7 @@ mod tests {
         let (url, _) = server(body.clone());
         get(
             &d,
-            &[part(&url, &body, Some("a/lib"))],
+            &[part(&url, &body, Packed::Zip("a/lib"))],
             &Stop::default(),
             &mut |_, _| {},
         )
@@ -403,8 +452,26 @@ mod tests {
     }
 
     #[test]
+    fn a_model_comes_out_of_its_gz() {
+        let d = dir("gz");
+        let mut z = flate2::write::GzEncoder::new(Vec::new(), Default::default());
+        z.write_all(b"the model").unwrap();
+        let body = z.finish().unwrap();
+        let (url, _) = server(body.clone());
+        get(
+            &d,
+            &[part(&url, &body, Packed::Gzip)],
+            &Stop::default(),
+            &mut |_, _| {},
+        )
+        .unwrap();
+        assert_eq!(fs::read(d.join("f")).unwrap(), b"the model");
+        assert_eq!(fs::read_dir(&d).unwrap().count(), 1, "nothing else stays");
+    }
+
+    #[test]
     fn every_part_is_pinned() {
-        for p in parts().unwrap_or_default() {
+        for p in parts().unwrap_or_default().into_iter().chain(hear_parts()) {
             assert!(
                 p.url.starts_with("https://") && !p.url.contains("/main/"),
                 "{}",

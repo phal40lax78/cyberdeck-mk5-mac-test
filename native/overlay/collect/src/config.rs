@@ -30,8 +30,8 @@ pub struct OverlayConfig {
     pub max_rows: i32,
     /// `opacity`, [0.3, 1.0], 0.94
     pub opacity: f64,
-    /// `hudSize`, [50, 200], 150: Character view's HUD size, % (the panel
-    /// takes 50, 100, 150 or 200 and reads another as 150)
+    /// `hudSize`, [25, 200], 100: Character view's HUD size, % (the panel
+    /// takes a multiple of 25 and reads another as 100)
     pub hud_size: i32,
     /// `characterSize`, as `hudSize`: the stage and its bar
     pub character_size: i32,
@@ -39,10 +39,15 @@ pub struct OverlayConfig {
     pub animations: String,
     /// `panelLines`: on or off - the skin's lines written at the tile panel's foot, folded or in Panel view
     pub panel_lines: String,
+    /// `toasts`: on or off - Character view's message for a chat that finished
+    pub toasts: String,
     /// `sounds`: ask (on, the user not asked yet), on or off
     pub sounds: String,
     /// `soundVolume`, [5, 100], 50: %
     pub sound_volume: i32,
+    /// `soundPack`: a sound pack's id, or `character` (the default) for the
+    /// worn pack's own sounds
+    pub sound_pack: String,
     /// `theme`: dark, light, system or vscode; vscode where none is set,
     /// dark for a word it does not know
     pub theme: String,
@@ -52,8 +57,6 @@ pub struct OverlayConfig {
     pub chip_delay_ms: i32,
     /// `hotkey`; None (`$null`) for an empty list
     pub hotkey: Option<String>,
-    /// `consoleHotkey`, as `hotkey`
-    pub console_hotkey: Option<String>,
     /// `nextHotkey`, as `hotkey`
     pub next_hotkey: Option<String>,
     /// `autoStart`
@@ -158,19 +161,22 @@ pub fn overlay_config(cfg: &Value, plat: Plat, fl: Flavour) -> Option<OverlayCon
         width: int("width", 380, 260, 800)?,
         max_rows: int("maxRows", 8, 1, 30)?,
         opacity: dbl("opacity", 0.94, 0.3, 1.0)?,
-        hud_size: int("hudSize", 150, 50, 200)?,
-        character_size: int("characterSize", 150, 50, 200)?,
+        hud_size: int("hudSize", 100, 25, 200)?,
+        character_size: int("characterSize", 100, 25, 200)?,
         animations: word("animations", "on", &["on", "off", "windows"])?
             .unwrap_or_else(|| "on".into()),
         panel_lines: word("panelLines", "off", &["on", "off"])?.unwrap_or_else(|| "off".into()),
+        toasts: word("toasts", "on", &["on", "off"])?.unwrap_or_else(|| "on".into()),
         sounds: word("sounds", "ask", &["ask", "on", "off"])?.unwrap_or_else(|| "ask".into()),
         sound_volume: int("soundVolume", 50, 5, 100)?,
+        sound_pack: Some(text("soundPack", "character")?.to_lowercase())
+            .filter(|id| pack_id(id))
+            .unwrap_or_else(|| "character".into()),
         theme: word("theme", "vscode", &["dark", "light", "system", "vscode"])?
             .unwrap_or_else(|| "dark".into()),
         prompts: flag("prompts", true),
         chip_delay_ms: int("chipDelayMs", 400, 100, 3000)?,
         hotkey: text("hotkey", "Ctrl+Alt+Shift+O"),
-        console_hotkey: text("consoleHotkey", "Ctrl+Alt+Shift+Q"),
         next_hotkey: text("nextHotkey", "Ctrl+Alt+Shift+U"),
         auto_start: flag("autoStart", plat.windows),
         live_usage: flag("liveUsage", !plat.mac),
@@ -308,6 +314,15 @@ fn net_max(a: f64, b: f64) -> f64 {
     }
 }
 
+/// A pack's id, as a setting or a verb names it: [a-z0-9-], 64 at the most,
+/// so no path can hide in one.
+pub(crate) fn pack_id(id: &str) -> bool {
+    (1..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
 /// The snapshot's `config`: every key in [OverlayConfig]'s order. A
 /// NaN opacity or leakGB is the string pwsh 7's ConvertTo-Json writes
 /// (5.1 writes a bare `NaN`, which is no JSON).
@@ -321,13 +336,14 @@ pub fn config_value(c: &OverlayConfig) -> Value {
     m.insert("characterSize".into(), c.character_size.into());
     m.insert("animations".into(), c.animations.clone().into());
     m.insert("panelLines".into(), c.panel_lines.clone().into());
+    m.insert("toasts".into(), c.toasts.clone().into());
     m.insert("sounds".into(), c.sounds.clone().into());
     m.insert("soundVolume".into(), c.sound_volume.into());
+    m.insert("soundPack".into(), c.sound_pack.clone().into());
     m.insert("theme".into(), c.theme.clone().into());
     m.insert("prompts".into(), c.prompts.into());
     m.insert("chipDelayMs".into(), c.chip_delay_ms.into());
     m.insert("hotkey".into(), c.hotkey.clone().into());
-    m.insert("consoleHotkey".into(), c.console_hotkey.clone().into());
     m.insert("nextHotkey".into(), c.next_hotkey.clone().into());
     m.insert("autoStart".into(), c.auto_start.into());
     m.insert("liveUsage".into(), c.live_usage.into());

@@ -38,6 +38,7 @@ pub mod devicekey;
 pub mod fresh;
 pub mod fsx;
 pub mod gates;
+pub mod gear;
 pub mod handover;
 pub mod hooklive;
 pub mod hubrun;

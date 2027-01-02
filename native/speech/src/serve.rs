@@ -1,6 +1,6 @@
 //! The talk with the program that wants speech (README.md): a JSON line in
-//! for each thing to say, and out, for each sentence, a JSON line and the
-//! sentence's sound right after it.
+//! for each thing to say, and out, for each part of it, a JSON line and the
+//! part's sound right after it.
 
 use std::collections::HashSet;
 use std::io::{BufRead, Write};
@@ -16,14 +16,14 @@ use crate::{filter, text};
 /// memory with it. Starting again takes about 3 s.
 pub const IDLE: Duration = Duration::from_secs(300);
 
-/// What makes the sound of one sentence, at [filter::FROM].
+/// What makes the sound of one part of a line ([text::parts]), at [filter::FROM].
 pub trait Speaker {
     fn has(&self, voice: &str) -> bool;
     fn speak(&mut self, sentence: &str, voice: &str) -> Result<Vec<f32>, String>;
 }
 
 struct Say {
-    id: u64,
+    id: i64,
     voice: String,
     filter: String,
     text: String,
@@ -46,9 +46,9 @@ pub fn serve<S: Speaker>(
             let Ok(v) = serde_json::from_str::<Value>(&line) else {
                 continue;
             };
-            if let Some(id) = v["drop"].as_u64() {
+            if let Some(id) = v["drop"].as_i64() {
                 drops.lock().unwrap().insert(id);
-            } else if let Some(id) = v["say"].as_u64() {
+            } else if let Some(id) = v["say"].as_i64() {
                 let word = |k: &str| v[k].as_str().unwrap_or_default().to_string();
                 let _ = to.send(Say {
                     id,
@@ -82,19 +82,21 @@ pub fn serve<S: Speaker>(
             continue;
         }
         let mut wrong = None;
-        for s in text::sentences(&say.text) {
+        let parts = text::parts(&say.text);
+        for (i, s) in parts.iter().enumerate() {
             if *closed.lock().unwrap() {
                 return Ok(());
             }
             if dropped.lock().unwrap().contains(&id) {
                 break;
             }
-            match speaker.speak(&s, &say.voice) {
+            match speaker.speak(s, &say.voice) {
                 Ok(x) => {
-                    let pcm: Vec<u8> = filter::finish(x, &say.filter)
-                        .iter()
-                        .flat_map(|v| v.to_le_bytes())
-                        .collect();
+                    let mut sound = filter::finish(filter::trim(x), &say.filter);
+                    if i + 1 < parts.len() {
+                        sound.extend(filter::pause(s));
+                    }
+                    let pcm: Vec<u8> = sound.iter().flat_map(|v| v.to_le_bytes()).collect();
                     // dropped while it was being made: nobody wants it now
                     if !pcm.is_empty() && !dropped.lock().unwrap().contains(&id) {
                         tell(json!({ "id": id, "bytes": pcm.len() }), &pcm)?;
@@ -121,7 +123,7 @@ mod tests {
 
     use super::*;
 
-    /// Says each sentence as a tenth of a second of sound; "slow" takes a
+    /// Says each part as a tenth of a second of sound; "slow" takes a
     /// while, "bad" fails.
     struct Fake;
 
@@ -168,16 +170,18 @@ mod tests {
     }
 
     #[test]
-    fn a_line_comes_sentence_by_sentence() {
+    fn a_line_comes_part_by_part() {
         let (mut to, mut from, t) = start(LONG);
-        writeln!(to, r#"{{"say":7,"voice":"v","text":"One. Two."}}"#).unwrap();
-        for _ in 0..2 {
-            assert_eq!(
-                next(&mut from),
-                json!({"id": 7, "bytes": filter::TO / 10 * 2})
-            );
+        // a number below 0 is one like any other: the device's own words have them
+        writeln!(to, r#"{{"say":-7,"voice":"v","text":"One. Two."}}"#).unwrap();
+        // a pause after each but the last
+        for n in [
+            filter::TO / 10 + filter::pause("One.").len(),
+            filter::TO / 10,
+        ] {
+            assert_eq!(next(&mut from), json!({"id": -7, "bytes": n * 2}));
         }
-        assert_eq!(next(&mut from), json!({"id": 7, "end": true}));
+        assert_eq!(next(&mut from), json!({"id": -7, "end": true}));
         drop(to);
         t.join().unwrap().unwrap();
     }
@@ -234,7 +238,9 @@ mod tests {
 
     #[test]
     fn it_ends_when_its_owner_does() {
-        let (mut to, _from, t) = start(LONG);
+        let (mut to, mut from, t) = start(LONG);
+        // a pipe holds less than a sentence
+        std::thread::spawn(move || from.read_to_end(&mut Vec::new()));
         writeln!(
             to,
             r#"{{"say":1,"voice":"v","text":"slow. slow. slow. slow. slow. slow. slow. slow."}}"#

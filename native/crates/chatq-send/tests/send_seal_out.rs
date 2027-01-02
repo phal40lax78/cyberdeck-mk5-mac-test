@@ -176,7 +176,7 @@ fn whole_answers(d: &[u8], out: &mut Vec<Value>) {
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].0, Method::Put);
     let expected = json!({"v": 3, "kind": "reply", "ref": aid, "ts": now.timestamp_millis(),
-        "event": "done", "title": "docs", "at": "2026-10-15T11:59:30.0000000Z", "cut": 0,
+        "event": "done", "title": "docs", "id8": "s-1", "at": "2026-10-15T11:59:30.0000000Z", "cut": 0,
         "parts": [{"t": "text", "s": text}]});
     out.push(entry("down", d, aid, &expected.to_string(), &sent[0].1));
 

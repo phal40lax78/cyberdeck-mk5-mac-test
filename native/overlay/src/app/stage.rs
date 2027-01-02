@@ -40,6 +40,7 @@
 
 use std::time::Duration;
 
+use chatq_overlay_collect::paths::OverlayPaths;
 use slint::winit_030::winit;
 use slint::{ComponentHandle, TimerMode};
 
@@ -51,9 +52,13 @@ use super::{
     pointer, rect_of, sounds, with_app,
 };
 use crate::art::P;
-use crate::banner::Kind;
+use crate::banner::{Kind, toast};
+use crate::events::Look;
 use crate::hud::{self, Colours, Motion, Picker, Reply};
+use crate::modekey::{self, HudMode};
 use crate::model::{self, Rect, eq, s};
+use crate::panel::Item;
+use crate::prefs::Key;
 use crate::scene::{self, Prim};
 use crate::sound::Slot;
 use crate::{
@@ -192,8 +197,8 @@ fn key_of(c: winit::keyboard::KeyCode) -> Option<hud::Key> {
 
 impl App {
     /// The HUD shows: Character view, whatever skin is worn - the
-    /// built-in's mascot fit on the stage as a pack's is. Folded too: only
-    /// its quest list folds (card::quest_folded).
+    /// built-in's mascot fit on the stage as a pack's is. Collapsed too: the
+    /// character stays (App::hud_up).
     pub(super) fn hud_on(&self) -> bool {
         self.st.disguise.is_none()
     }
@@ -232,13 +237,20 @@ impl App {
         // scales the stage alone (App::want_scale)
         let sc = f64::from(self.scenes[BAR].window().scale_factor());
         let (w, h) = ((bar.w * sc).ceil() as i32, (bar.h * sc).ceil() as i32);
-        let [ax, ay, aw, _] = self.bar_art.unwrap_or(self.stage_marks.2);
-        // the art's edges as a share of the stage's own pixels, as the box
-        // is (say_layout); the bar's own size taken off in its pixels
+        let (r, art) = (self.rect, self.art_px());
+        (bar, ((art.right() - w).max(r.x), (art.y - h).max(r.y)))
+    }
+
+    /// The character's art on the screen as last drawn, or as it was when the
+    /// pointer came on it (App.bar_art): its edges as a share of the stage's
+    /// own pixels, as the box is (say_layout).
+    pub(super) fn art_px(&self) -> Rect {
+        let [ax, ay, aw, ah] = self.bar_art.unwrap_or(self.stage_marks.2);
         let r = self.rect;
-        let right = r.x + (f64::from(r.w) * (ax + aw) / hud::STAGE_W).round() as i32;
-        let art_top = r.y + (f64::from(r.h) * ay / hud::STAGE_H).round() as i32;
-        (bar, ((right - w).max(r.x), (art_top - h).max(r.y)))
+        let x = |v: f64| r.x + (f64::from(r.w) * v / hud::STAGE_W).round() as i32;
+        let y = |v: f64| r.y + (f64::from(r.h) * v / hud::STAGE_H).round() as i32;
+        let (left, top) = (x(ax), y(ay));
+        Rect::new(left, top, x(ax + aw) - left, y(ay + ah) - top)
     }
 
     /// The boot-in begins (hud::boot): the stage flickers up from its
@@ -319,44 +331,56 @@ impl App {
     }
 
     /// The banner that is over goes and the next begins. None does while
-    /// the overlay is hidden: it would run out unseen (the game holds its
-    /// notices behind a menu the same way). A new quest whose row has left
-    /// since is no news, and one titled since has that title.
+    /// the overlay or its HUD is hidden: it would run out unseen (the game
+    /// holds its notices behind a menu the same way). A new quest whose row
+    /// has left since is no news, and one titled since has that title.
     fn banner_next(&mut self, now: i64) {
-        if !self.shown {
+        if !self.shown || !self.hud_up() {
             return;
         }
-        if self
-            .banner
-            .as_ref()
-            .is_some_and(|(kind, _, _, at)| banner::over(*kind, now - at))
-        {
+        if self.banner.as_ref().is_some_and(|(kind, _, _, at)| {
+            banner::over(*kind, self.banner_held.unwrap_or(now) - at)
+        }) {
             self.banner = None;
         }
         while self.banner.is_none() && !self.banners.is_empty() {
             let (kind, key, mut title) = self.banners.remove(0);
-            if kind == Kind::New {
+            if matches!(kind, Kind::New | Kind::Message) {
                 let Some(row) = self.row_of(&key) else {
                     continue;
                 };
-                title = model::quest_title(row);
+                if kind == Kind::New {
+                    title = model::quest_title(row);
+                } else if working(&s(row, "status")) {
+                    // asked again since: its reply is no news
+                    continue;
+                }
             }
             self.banner = Some((kind, key, title, now));
-            self.sound(match kind {
-                Kind::New => Slot::QuestNew,
-                Kind::Done => Slot::Complete,
-                Kind::Failed => Slot::QuestFailed,
-            });
+            match kind {
+                Kind::New => self.sound(Slot::QuestNew),
+                Kind::Done => self.sound(Slot::Complete),
+                Kind::Failed => self.sound(Slot::QuestFailed),
+                // no sound: with several chats at work one ends all the time
+                Kind::Message => {}
+            }
         }
     }
 
-    /// The overlay hidden at `now`: the banner on stops where it is.
+    /// The overlay or its HUD hidden at `now`, or a toast rested on: the
+    /// banner on stops where it is, one held already where it was.
     pub(super) fn banner_hold(&mut self, now: i64) {
-        self.banner_held = self.banner.is_some().then_some(now);
+        let since = self.banner_held.unwrap_or(now);
+        self.banner_held = self.banner.is_some().then_some(since);
     }
 
-    /// The overlay shown again at `now`: the banner goes on from there.
+    /// The overlay and its HUD shown again at `now`: the banner goes on from
+    /// there.
     pub(super) fn banner_resume(&mut self, now: i64) {
+        if !self.hud_up() {
+            return;
+        }
+        self.toast_rest = false;
         if let Some(held) = self.banner_held.take()
             && let Some(b) = self.banner.as_mut()
         {
@@ -429,7 +453,59 @@ impl App {
                 self.glitch_start(now);
             }
         }
+        self.toast_finished();
         self.statuses = rows.into_iter().collect();
+    }
+
+    /// A chat that has just finished: its message toast asked for. Not the
+    /// one whose card is open, as the game says nothing of a message in the
+    /// talk you are in; and in a scene its made-up chats' alone.
+    fn toast_finished(&mut self) {
+        if !(self.hud_shown && self.pref(Key::Toasts).flag()) {
+            return;
+        }
+        let look = Look::of(&self.snap);
+        for r in &look.rows {
+            let was = self.statuses.get(&r.key).map(String::as_str);
+            let read = self.card.open && eq(&self.card.key, &r.key);
+            if look.finished(was, r) && !read && (self.cue.is_none() || super::made_up(&r.key)) {
+                self.toast_ask(&r.key);
+            }
+        }
+    }
+
+    /// The words of `key`'s last reply read off this thread, then its toast
+    /// (App::toast_put). A scene's row has its own `card`.
+    fn toast_ask(&mut self, key: &str) {
+        let Some(row) = self.row_of(key).cloned() else {
+            return;
+        };
+        if super::made_up(key) {
+            let said = model::get(&row, "card").and_then(toast::first_line);
+            return self.toast_put(key, said, ui::epoch_ms());
+        }
+        let paths = OverlayPaths::from_data(&self.data.to_string_lossy());
+        let home = crate::device::card::claude_home(&self.snap);
+        let key = key.to_string();
+        std::thread::spawn(move || {
+            let said = crate::device::card::model_of(&row, &paths, &home)
+                .and_then(|m| toast::first_line(&m));
+            let _ = slint::invoke_from_event_loop(move || {
+                with_app(move |a| a.toast_put(&key, said, ui::epoch_ms()));
+            });
+        });
+    }
+
+    /// The toast of a chat that finished, in its turn (App::banner_put): its
+    /// title and `said`, or that it finished where no words were found.
+    pub(super) fn toast_put(&mut self, key: &str, said: Option<String>, now: i64) {
+        let Some(row) = self.row_of(key).filter(|_| self.hud_shown) else {
+            return;
+        };
+        let said = said.unwrap_or_else(|| "Finished.".into());
+        let title = toast::title(&model::quest_title(row), &said);
+        self.banner_put(Kind::Message, key, title, now);
+        self.redraw();
     }
 
     /// The window between looks: the stage's corner from the panel's, or
@@ -481,6 +557,7 @@ impl App {
             self.banner = None;
             self.banners.clear();
             self.banner_held = None;
+            self.toast_item = None;
             self.begun_wait.clear();
             self.set_visible(DONE, false);
             // the log's file names and branches go with the view
@@ -542,7 +619,8 @@ impl App {
         }
     }
 
-    /// An EXP line's reset come: its badge plays the level-up, and the log
+    /// An EXP line's reset come: its badge plays the level-up, with its sound
+    /// where Character view's HUD is up, which has the badges, and the log
     /// says so, in either view. A level with no reset, of a provider with no
     /// 5h window, is no news: only its badge plays.
     pub(super) fn levels_step(&mut self, now_ms: i64) {
@@ -551,16 +629,42 @@ impl App {
         if !self.shown {
             return;
         }
+        let mut up = false;
         for u in model::active_usage(&self.snap) {
             let p = model::s(u, "provider").trim().to_lowercase();
             let five = crate::card::counts_five(u);
             let (Some(l), Some(o)) = (self.gauge_fx.levels.get(&p), was.get(&p)) else {
                 continue;
             };
-            if l.at == now_ms && o.at != now_ms && (five || l.to != o.to) {
+            if l.at != now_ms || o.at == now_ms {
+                continue;
+            }
+            up = true;
+            if five || l.to != o.to {
                 self.log.window(&p, five, now_ms);
             }
         }
+        if up && self.hud_shown && self.hud_up() {
+            self.sound(Slot::LevelUp);
+        }
+    }
+
+    /// A window of `provider` has begun anew: its sound, none where its
+    /// badge's level-up rang for the same, before it or now.
+    pub(super) fn reset_sound(&mut self, provider: &str, now_ms: i64) {
+        if self.hud_shown && self.hud_up() {
+            self.levels_step(now_ms);
+            let p = provider.trim().to_lowercase();
+            if self
+                .gauge_fx
+                .levels
+                .get(&p)
+                .is_some_and(|l| now_ms - l.at <= bars::LEVEL_NEAR)
+            {
+                return;
+            }
+        }
+        self.sound(Slot::Reset);
     }
 
     /// The pickup log drawn at the lower left of `work`: when it next
@@ -630,8 +734,12 @@ impl App {
         }
         self.spun = spin;
         let bars_now = bars::after(&self.gauge_fx.bars, &self.snap, now_ms);
-        // a 5 h window run out since: the flatline over the screen
-        if let Some(k) = flatlined::ran_out(&self.gauge_fx.bars, &bars_now).first() {
+        // a 5 h window run out since: the flatline over the screen, but not
+        // where the user put the HUD away
+        let up = self.hud_up();
+        if !up {
+            self.flat = None;
+        } else if let Some(k) = flatlined::ran_out(&self.gauge_fx.bars, &bars_now).first() {
             self.flat_start(k, now_ms);
         }
         self.gauge_fx.bars = bars_now;
@@ -716,6 +824,11 @@ impl App {
             self.quests_known.clear();
         }
         self.quests_known.extend(card::quest_keys(&self.snap));
+        if !up {
+            self.banner_hold(now_ms);
+        } else if self.shown {
+            self.banner_resume(now_ms);
+        }
         self.banner_next(now_ms);
         let bg = self.banner.as_ref().map(|(kind, key, title, at)| {
             (
@@ -768,8 +881,15 @@ impl App {
         if moved && self.shown {
             self.layout(self.pos[PANEL]);
         }
-        // the gauge window, drawn with the stage: its bars' own motion
-        let g = hud::gauges(
+        // the gauge window, drawn with the stage: its bars' own motion. In
+        // Mini mode one small gauge, till the pointer is on it
+        let mini = self.st.mode == HudMode::Mini;
+        let gauges = if mini && !self.gauges_open {
+            card::mini::gauge
+        } else {
+            hud::gauges
+        };
+        let g = gauges(
             &hud::GaugesIn {
                 snap: &self.snap,
                 c: &c,
@@ -802,18 +922,33 @@ impl App {
         let region: Vec<[f64; 4]> = g.region.iter().map(|r| b.rect(*r)).collect();
         self.region(GAUGE, &region);
         self.gauge_drawn = !g.prims.is_empty();
+        // Mini's small gauge has no reading, and opens under the pointer
+        let whole = !mini || self.gauges_open;
+        let marked = g
+            .items
+            .iter()
+            .filter(|it| whole && it.key.starts_with("usage"));
+        self.gauge_marks = marked
+            .map(|it| {
+                let [x, y, w, _] = it.rect;
+                let mark = b.rect([x + w, y + card::GAUGE_MID, 0.0, 0.0]);
+                (it.key.clone(), mark[1])
+            })
+            .collect();
         self.gauge_items = g.items.into_iter().map(|it| b.item(it)).collect();
         self.bent_at[GAUGE] = Some(b.origin);
         scene::show(&self.scenes[GAUGE], b.prims);
         // the quest window: the chats as the game's quests, drawn with the stage
         let qpx = f64::from(self.scenes[QUESTS].window().scale_factor());
-        let cap_h = f64::from(rect_of(self.work).h) / qpx - hud::QUEST_TOP - hud::QUEST_MARGIN;
+        // down to the mode key at the work area's bottom right
+        let cap_h = f64::from(rect_of(self.work).h) / qpx - hud::QUEST_TOP - modekey::CLEAR;
         // a new chat's open turns its row's mark: the wheel's step, which
         // App::frame draws the list anew for
         let spin = super::spin_step(self.ms());
         self.spin_drawn = self.quest_wheel().map(|_| spin);
-        let list = if self.st.collapsed {
-            card::quest_folded
+        // Mini mode's clocks, till the pointer is on them
+        let list = if mini && !self.quests_open {
+            card::mini::clocks
         } else {
             card::quest_list
         };
@@ -829,22 +964,24 @@ impl App {
                     still: !a.motion,
                     new_at: a.quest_new_at.as_ref().map(|(k, sp)| (k.as_str(), *sp)),
                     opening: a.quest_wheel().map(|k| (k, super::spin_turn(spin))),
+                    folded: &a.st.folded,
                 },
                 &a.m,
             )
         };
         let mut q = quests(self, cap_h);
         let margin = (hud::QUEST_MARGIN * qpx).round() as i32;
+        let end = work.bottom() - (modekey::CLEAR * qpx).round() as i32;
         // out from under the stage's marks, as its flat picture has them
         let mut size = ((q.w * qpx).ceil() as i32, (q.h * qpx).ceil() as i32);
         let mut corner = hud::quests_corner(work, size.0, qpx);
         let (top, foot) = hud::quests_clear(
             Rect::new(corner.0, corner.1, size.0, size.1),
             self.stage_marks_px(),
-            work.bottom() - margin,
+            end,
             margin,
         );
-        if top != corner.1 || foot != work.bottom() - margin {
+        if top != corner.1 || foot != end {
             q = quests(self, f64::from(foot - top) / qpx);
             size = ((q.w * qpx).ceil() as i32, (q.h * qpx).ceil() as i32);
             corner = (work.right() - size.0 - margin, top);
@@ -864,7 +1001,7 @@ impl App {
             self.bar_prims(&q.prims),
             size,
             corner,
-            Some((work.y + margin, work.bottom() - margin)),
+            Some((work.y + margin, end)),
             &|_, _| false,
         );
         self.size_px(QUESTS, b.size.0, b.size.1);
@@ -884,9 +1021,15 @@ impl App {
             .iter()
             .map(|(k, sp, r)| (k.clone(), *sp, b.moved(b.mid(*r))))
             .collect();
+        self.quest_new_mark = q.new_mark.map(|(x, y)| b.rect([x, y, 0.0, 0.0])[1]);
         self.quest_items = q.items.into_iter().map(|it| b.item(it)).collect();
         self.quest_titles = q
             .titles
+            .into_iter()
+            .map(|(k, r)| (k, b.moved(b.mid(r))))
+            .collect();
+        self.quest_folds = q
+            .folds
             .into_iter()
             .map(|(k, r)| (k, b.moved(b.mid(r))))
             .collect();
@@ -901,6 +1044,19 @@ impl App {
             ),
             None => (Vec::new(), banner::size(Kind::Done)),
         };
+        // a toast's box brings its chat's card, as a log line does
+        let toast = bg.as_ref().filter(|(_, b)| b.kind == Kind::Message);
+        let toast = toast.and_then(|(_, b)| {
+            let mut row = self.row_of(&b.key)?.clone();
+            row[picklog::MARK] = serde_json::Value::from(super::TOAST);
+            Some(Item {
+                key: b.key.clone(),
+                row,
+                rect: toast::rect(&self.m, self.face, &b.title),
+                tile: None,
+                tip: String::new(),
+            })
+        });
         let at = banner::corner(work, dpx);
         let b = self.bend(
             DONE,
@@ -911,11 +1067,12 @@ impl App {
             &|_, _| false,
         );
         self.size_px(DONE, b.size.0, b.size.1);
+        self.toast_item = toast.map(|it| b.item(it));
         self.bent_at[DONE] = Some(b.origin);
         scene::show(&self.scenes[DONE], b.prims);
         // the pickup log, a window of its own at the lower left; while a
         // scene is on, its made-up chats' lines alone
-        if self.shown {
+        if self.shown && up {
             let scene = self.cue.is_some();
             self.log.take(&self.snap, now_ms, !self.motion, &|key| {
                 !scene || super::made_up(key)
@@ -2275,13 +2432,13 @@ mod tests {
         assert!(!file.exists() && a.cue.is_none());
         assert_eq!(key(&mut a).as_deref(), Some("ask:c:1"));
     }
-    /// Folded in Character view, the stage, the gauges and their window stay
-    /// and only the quest list folds, to titles with no row to find. The same
-    /// flag is Panel view's strip, through a switch and back; unfolding boots
-    /// nothing in.
+    /// Collapsed in Character view, the character stays and its HUD goes, for
+    /// Panel view's strip beside it. The same flag is Panel view's strip,
+    /// through a switch and back; bringing the HUD back boots nothing in.
     #[test]
-    fn a_fold_folds_the_quest_list_alone() {
+    fn a_collapse_leaves_the_character_alone() {
         let mut a = super::super::test_app("fold-quests");
+        (a.started, a.cloak) = (true, true);
         a.shown = true;
         a.hud_shown = true;
         a.placed = true;
@@ -2307,23 +2464,25 @@ mod tests {
             chat("c", "waiting", "C:/w/forge"),
         ] })
         .into();
-        // App::redraw draws nothing before a run has started: the HUD by hand
-        let draw = |a: &mut App| a.redraw_hud(crate::ui::epoch_ms());
+        // App::redraw draws nothing before a snapshot was taken: by hand
+        let draw = |a: &mut App| {
+            a.redraw_hud(crate::ui::epoch_ms());
+            a.layout(a.pos[PANEL]);
+        };
         draw(&mut a);
         assert_eq!(a.quest_items.len(), 3);
-        assert!(!a.quest_spots.is_empty());
+        assert!(!a.quest_spots.is_empty() && a.visible[QUESTS] && a.visible[GAUGE]);
 
         let folded = |a: &App| {
             assert!(a.hud_on() && !a.strip() && a.hud_shown);
-            assert!(a.quest_items.is_empty() && a.quest_spots.is_empty());
-            assert!(a.quest_titles.len() == 1 && a.quest_drawn);
-            assert!(a.gauge_drawn && !a.gauge_items.is_empty());
+            assert!(!a.visible[QUESTS] && !a.visible[GAUGE]);
+            assert!(a.visible[super::super::STRIP]);
             assert!(a.entries().iter().all(|e| !e.quest));
         };
         a.set_collapsed(true);
         draw(&mut a);
         folded(&a);
-        // Panel view while folded: the strip, and back to the folded list
+        // Panel view while collapsed: the strip, and back to the character's
         a.placed = false;
         a.st.disguise = Some(0);
         a.switch_look(false);

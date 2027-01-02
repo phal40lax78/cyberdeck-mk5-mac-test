@@ -198,6 +198,7 @@ bool isCommand(const String& word) {
 // step back (spec 8.2).
 void onButton(hw::Button b) {
   if (b == hw::Button::None || !g_uiOk) return;
+  if (b == hw::Button::Boot && screens::listen()) return;
   if (ui::dark()) {
     ui::setDark(false);
   } else if (b == hw::Button::Pwr) {

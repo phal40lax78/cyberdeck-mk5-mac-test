@@ -487,7 +487,7 @@ void tapped(float x, float y) {
     }
     case Page::Usage: close(); return;
     case Page::Card:
-      if (!cardNewest(x, y)) close();
+      if (!cardNewest(x, y) && !cardDaemons(x, y)) close();
       return;
     case Page::Settings:
       if (!settingsTap(x, y, g_hooks)) close();
@@ -508,6 +508,10 @@ void tapped(float x, float y) {
 
 void touches() {
   const ui::Touch& t = ui::touch();
+  if (t.count != g_touches && listenTouched(t.x0, t.y0)) {
+    g_touches = t.count;
+    return;
+  }
   if (g.page == Page::Face && t.count != g_touches) return faceGone();
   if (t.count != g_touches) {
     g_touches = t.count;
@@ -681,6 +685,7 @@ void show(bool shown) {
   g_shown = shown;
   if (!shown) {
     letGo();
+    listenOff();
     if (g.page == Page::Face) faceGone();
     if (g.page == Page::Talk) gone();
     glass::leave();
@@ -754,6 +759,7 @@ void tick(const kit::Model& m, const cqlink::tcp::View& v, const char* foot) {
   transferTick(landed, air);
   if (g.page == Page::Permit) ringTick();
 
+  listenTick();
   // the grown gauges stand on the main screen itself
   glass::reveal(g_side, g.page == Page::Usage ? 0 : g.open);
   g_dark = g.open;
@@ -802,6 +808,7 @@ bool finished() {
 }
 
 bool back() {
+  if (listenShut()) return true;
   if (g.page == Page::Face) {
     faceGone();
     return true;
@@ -1102,6 +1109,7 @@ void demo(int step) {
     case 51:
     case 52:
     case 53: panel::sampleLook(step - 50); break;
+    case 54: listenDemo(); break;
     default: break;
   }
   Serial.printf("demo: page %d%s, open %.2f, slowest pass %lu ms, screen %s%s%s\n", static_cast<int>(g.page),

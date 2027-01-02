@@ -51,6 +51,13 @@ float chatSeen(float e);  // how much of that chat shows, 0 to 1
 pen::Sign signOf(const cqlink::Row& r);
 void clockOf(const cqlink::Row& r, char* out, size_t cap);     // "0h23", down "-0h23", "" with no clock
 void spanText(int64_t ms, bool down, char* out, size_t cap);   // "1h50", "1d06"
+inline void upText(int64_t from, char* out, size_t cap) {      // since then: "4:07", from an hour "1h50"; "" when not known
+  out[0] = 0;
+  if (!from || g.m.utcMs <= from) return;
+  const long s = static_cast<long>((g.m.utcMs - from) / 1000);
+  if (s < 3600) snprintf(out, cap, "%ld:%02ld", s / 60, s % 60);
+  else spanText(g.m.utcMs - from, false, out, cap);
+}
 void providerName(const cqlink::Usage& u, char* out, size_t cap);
 float rimX(float y);  // where a line at this height ends at the rim
 
@@ -140,7 +147,8 @@ void boxShade(lv_layer_t* l, float x, float y, float w, float h);  // the dark b
 void mainSnap();                // a new snapshot: what changed in it
 void mainTick();                // what is to be drawn again
 void drawMain(lv_layer_t* l);
-// hud_usb.cpp, for both views: the word at the foot of the main screen while USB debugging is on
+// hud_usb.cpp, for both views: the word at the foot of the Alerts page while USB debugging is on
+extern const lv_area_t kUsbArea;
 void usbTick();
 void usbDraw(lv_layer_t* l);
 void drawTitles(lv_layer_t* l);
@@ -155,14 +163,21 @@ int usageOrder(int i);          // the i-th gauge's provider: nearest its limit 
 bool limitedAt(int provider);
 const cqlink::UsageWindow* resetOf(const cqlink::Usage& u);  // the window it waits for, or null; its reset may be past or 0
 void say(const char* text);     // the character says it, for some seconds
+void say(const char* text, const char* mood);  // with this face, not the pleased one; mood: a literal
 bool saying();
-void sayStop();
+const char* sayMood();
+void sayStop();                 // the box goes, and what is heard of it
 void sayNow();                  // what it says when tapped
 
 // ---- hud_menu.cpp: the pages of all the usage and of the alerts
 // Panel view's firmware has of these drawAlerts, alertsOpen and alertsTick, in panel/pages.cpp.
-void drawHexes(lv_layer_t* l);  // Page::Ring
-void hexesTick();
+void drawStats(lv_layer_t* l);  // Page::Ring, a column of cards, one in the middle
+void statsTick();
+void statsOpen();               // at the first; then as the alerts' row, up and down
+void statsHold();
+void statsPull(float dy);
+void statsLet(float dy);
+void statsEase(float eased, bool held);
 void drawAlerts(lv_layer_t* l);  // Page::Alerts, a row of them, one in the middle
 void alertsTick();
 void alertsOpen();              // the row at its first
@@ -183,6 +198,7 @@ void cardClose();
 bool cardTick();                // false: the chat is gone
 void cardScroll(float dy);
 bool cardNewest(float x, float y);  // a tap on the button back to the newest      // since cardHold()
+bool cardDaemons(float x, float y);  // a tap on the line of what runs: opens it out, or folds it
 void cardHold();
 void cardMove(int rows);        // to another chat, `rows` from the one at cardHold()
 void cardLet();                 // the finger lifted
@@ -330,12 +346,19 @@ bool lineComes();               // one is shown, or kept for the screen to light
 void talkCover();               // a page or a banner comes over: the line ends, the menu closes
 bool lineOn();                  // a line of the PC's is on show
 void lineTap(uint32_t downAt);  // to the next box; on the last, it is dismissed
+bool lineAt(float y);           // its box is at this height
 void lineStop(const char* how);  // "done" or "dismissed", told to the PC
 void drawLine(lv_layer_t* l);
 const char* talkMood();         // the line's or the menu's, null with neither up
+void sayAloud(const char* text, const char* mood);  // the firmware's own words, if Voice is All
+void sayHush();                 // no more of them; a line's or the menu's sound goes on
+bool sayHeard();                // they are being said
+void voiceOff();                // nothing more is said, here or on the PC
+void voiceSample(const char* text);  // how loud the voice is now, for the settings
 const char* talkVoice();        // the character's name as the PC last said it, or ""
 void menuAsk();                 // a tap on the character: the menu, or the firmware's own words
 bool menuAsked();               // and it is on its way
+void talkHand(const char* what, int n);  // the n-th "poke" or "swipe" in a row, which the character minds; or its last words' "reboot" or "off"
 bool menuCame();                // what was asked for is there: open Page::Talk
 bool menuTick();                // the page is open; false: it is to close
 void menuLeft();                // the page is gone
@@ -345,6 +368,13 @@ void menuHold();
 void menuScroll(float dy);
 void drawTalk(lv_layer_t* l);
 bool talkDemo(int step);        // true: open Page::Talk
+
+// ---- hud_listen.cpp, for both views: a bar over all with what is said while BOOT is held
+bool listening();               // the key is down: nothing is said
+void listenTick();
+bool listenShut();                  // the bar goes, and a recording with it; false: there was none
+bool listenTouched(int x, int y);   // this touch is the bar's, which goes if it is done
+void listenDemo();                  // its next look
 
 // ---- hud_banner.cpp
 void bannerStart(const char* kind, const char* key, const char* title);

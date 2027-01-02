@@ -13,10 +13,13 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::time::SystemTime;
 
 use chatq_core::fsx::sha256_hex;
+use chatq_core::time::Flavour;
 use serde_json::{Map, Value, json};
 
+use crate::sidepacks::{self, Backdrop, Kind};
 use crate::skin::{self, AtlasMeta, Mood, Play, Skin};
 use crate::{anim, hud, look};
 
@@ -81,18 +84,55 @@ struct Source {
     src: String,
 }
 
-/// The pack `id` of the data folder as a `.cqs`. The Err is a sentence for
-/// the user. An unknown id is an Err, never the built-in skin.
+/// A background pack as the frames go over it: each of its own, the device's
+/// size.
+struct Behind {
+    meta: AtlasMeta,
+    frames: Vec<Vec<u8>>,
+}
+
+/// `device.background` of the data folder's config.json: `none` without one.
+fn chosen(data: &Path) -> String {
+    chatq_core::fsx::read_json(&data.join("config.json"), Flavour::Desktop)
+        .and_then(|c| c["device"]["background"].as_str().map(str::to_string))
+        .unwrap_or_else(|| sidepacks::NONE.to_string())
+}
+
+/// What tells that a background pack's files changed, without reading them.
+pub type Stamps = [Option<(SystemTime, u64)>; 3];
+
+/// The [Stamps] of the background pack `id`.
+pub fn stamps(data: &Path, id: &str) -> Stamps {
+    let dir = data.join(Kind::Background.folder()).join(id);
+    ["pack.json", "loop.json", "loop.png"].map(|name| {
+        let m = std::fs::metadata(dir.join(name)).ok()?;
+        Some((m.modified().ok()?, m.len()))
+    })
+}
+
+/// The pack `id` of the data folder as a `.cqs`, over the chosen background
+/// pack where one is there and loads. The Err is a sentence for the user. An
+/// unknown id is an Err, never the built-in skin.
 pub fn build(data: &Path, id: &str) -> Result<Pack, String> {
     let skin = load(data, id)?;
-    if let Some(p) = ready_made(&skin) {
+    let back = sidepacks::backdrop(data, &chosen(data));
+    // a skin's own device.cqs has no background in it
+    if back.is_none()
+        && let Some(p) = ready_made(&skin)
+    {
         return Ok(p);
     }
-    let source = read(&skin)?;
-    let whole = made(&skin, &source, QUALITY)?;
+    let source = read(&skin, back.as_ref())?;
+    let behind = back.map(|b| Behind {
+        frames: (0..b.meta.frames)
+            .map(|i| cover(b.sheet.as_bytes(), b.sheet.width() as usize, b.meta.clip(i)))
+            .collect(),
+        meta: b.meta,
+    });
+    let whole = made(&skin, &source, behind.as_ref(), QUALITY)?;
     if whole.bytes.len() > SMALL {
         for q in LESS {
-            let p = made(&skin, &source, q)?;
+            let p = made(&skin, &source, behind.as_ref(), q)?;
             if p.bytes.len() <= SMALL {
                 return Ok(p);
             }
@@ -101,8 +141,62 @@ pub fn build(data: &Path, id: &str) -> Result<Pack, String> {
     Ok(whole)
 }
 
+/// How long a background's own round is, in its steps.
+fn period(bg: &AtlasMeta) -> u64 {
+    match bg.play {
+        Play::Pingpong if bg.frames > 1 => 2 * u64::from(bg.frames - 1),
+        _ => u64::from(bg.frames),
+    }
+}
+
+/// A mood over a background: each frame written as (the mood's, the
+/// background's), and how they are played. The background goes round a whole
+/// number of times in one round of the mood, the nearest to its own pace and at
+/// least once. A pingpong mood is laid out whole and loops; where that is over
+/// the device's frames it stays a pingpong, and the background goes back with
+/// it.
+fn timeline(play: Play, frames: u32, fps: u32, bg: &AtlasMeta) -> (Vec<(u32, u32)>, Play) {
+    let turns = play == Play::Pingpong && frames > 1;
+    let whole = turns && u64::from(2 * (frames - 1)) <= skin::MAX_FRAMES;
+    let steps = if whole { 2 * (frames - 1) } else { frames };
+    let play = if turns && !whole {
+        Play::Pingpong
+    } else {
+        Play::Loop
+    };
+    let (n, period) = (u64::from(steps), period(bg));
+    // n / fps seconds against period / bg.fps, rounded
+    let own = u64::from(fps) * period;
+    let rounds = ((2 * n * u64::from(bg.fps) + own) / (2 * own)).max(1);
+    let frame = |i: u32| {
+        let mood = if whole {
+            anim::frame_at(Play::Pingpong, frames, u64::from(i))
+        } else {
+            i
+        };
+        let at = u64::from(i) * rounds * period / n;
+        (mood, anim::frame_at(bg.play, bg.frames, at))
+    };
+    ((0..steps).map(frame).collect(), play)
+}
+
+/// The same for the swap, which plays once into a mood's first frame: the
+/// background counts down to that frame's, at its own pace.
+fn countdown(frames: u32, fps: u32, bg: &AtlasMeta) -> Vec<(u32, u32)> {
+    let period = period(bg) as i64;
+    (0..frames)
+        .map(|i| {
+            let back = i64::from(frames - i);
+            let at = (-back * i64::from(bg.fps))
+                .div_euclid(i64::from(fps))
+                .rem_euclid(period);
+            (i, anim::frame_at(bg.play, bg.frames, at as u64))
+        })
+        .collect()
+}
+
 /// The pack at one JPEG quality.
-fn made(skin: &Skin, source: &Source, q: f32) -> Result<Pack, String> {
+fn made(skin: &Skin, source: &Source, behind: Option<&Behind>, q: f32) -> Result<Pack, String> {
     let Source {
         plate,
         sheets,
@@ -110,6 +204,7 @@ fn made(skin: &Skin, source: &Source, q: f32) -> Result<Pack, String> {
         src,
     } = source;
     let crop = skin.manifest.device;
+    let solid = skin.manifest.device_solid;
     let encoder = wic::Wic::new()?;
     let mut frames = Vec::new();
     let mut moods = Map::new();
@@ -118,15 +213,32 @@ fn made(skin: &Skin, source: &Source, q: f32) -> Result<Pack, String> {
         let meta = &skin.atlas(*mood).expect("a mood that loaded").meta;
         let sheet = anim::decode_straight(png, meta)
             .map_err(|e| format!("The skin's moods/{name}.png {e}."))?;
-        let play = match meta.play {
+        let (order, play) = match behind {
+            Some(b) => {
+                let (order, play) = timeline(meta.play, meta.frames, meta.fps, &b.meta);
+                (over(b, order), play)
+            }
+            None => (plain(meta), meta.play),
+        };
+        let play = match play {
             Play::Loop => "loop",
             Play::Pingpong => "pingpong",
         };
         moods.insert(
             name.into(),
-            json!({"first": frames.len(), "frames": meta.frames, "fps": meta.fps, "play": play}),
+            json!({"first": frames.len(), "frames": order.len(), "fps": meta.fps, "play": play}),
         );
-        encode(&encoder, &sheet, meta, crop, q, name, &mut frames)?;
+        encode(
+            &encoder,
+            &sheet,
+            meta,
+            &order,
+            crop,
+            solid,
+            q,
+            name,
+            &mut frames,
+        )?;
     }
     // one that does not decode is no swap, as on the stage
     let mut swap_clip = None;
@@ -135,7 +247,22 @@ fn made(skin: &Skin, source: &Source, q: f32) -> Result<Pack, String> {
         if let Ok(sheet) = anim::decode_straight(png, meta) {
             swap_clip =
                 Some(json!({"first": frames.len(), "frames": meta.frames, "fps": meta.fps}));
-            encode(&encoder, &sheet, meta, crop, q, skin::SWAP, &mut frames)?;
+            let order = match behind {
+                Some(b) => over(b, countdown(meta.frames, meta.fps, &b.meta)),
+                None => plain(meta),
+            };
+            let name = skin::SWAP;
+            encode(
+                &encoder,
+                &sheet,
+                meta,
+                &order,
+                crop,
+                solid,
+                q,
+                name,
+                &mut frames,
+            )?;
         }
     }
 
@@ -195,23 +322,49 @@ fn made(skin: &Skin, source: &Source, q: f32) -> Result<Pack, String> {
     })
 }
 
-/// Every frame of a sheet as a JPEG, onto `frames`.
+/// The frames of a sheet to write, each with what is behind it.
+type Order<'a> = Vec<(u32, Option<&'a [u8]>)>;
+
+/// Every frame of a sheet, nothing behind.
+fn plain<'a>(meta: &AtlasMeta) -> Order<'a> {
+    (0..meta.frames).map(|i| (i, None)).collect()
+}
+
+/// A timeline's frames with their pictures of the background.
+fn over(b: &Behind, order: Vec<(u32, u32)>) -> Order<'_> {
+    order
+        .into_iter()
+        .map(|(i, at)| (i, Some(b.frames[at as usize].as_slice())))
+        .collect()
+}
+
+/// The frames `order` names as JPEGs, onto `frames`.
+#[allow(clippy::too_many_arguments)]
 fn encode(
     encoder: &wic::Wic,
     sheet: &slint::SharedPixelBuffer<slint::Rgba8Pixel>,
     meta: &AtlasMeta,
+    order: &Order<'_>,
     crop: Option<[u32; 4]>,
+    solid: f64,
     q: f32,
     name: &str,
     frames: &mut Vec<Vec<u8>>,
 ) -> Result<(), String> {
-    for i in 0..meta.frames {
+    for &(i, behind) in order {
         let [x, y, w, h] = meta.clip(i);
         let clip = crop.map_or([x, y, w, h], |[cx, cy, cw, ch]| [x + cx, y + cy, cw, ch]);
-        let mut bgr = picture(sheet.as_bytes(), sheet.width() as usize, clip, GROUND);
-        if crop.is_some() {
-            fade(&mut bgr);
-        }
+        let (sheet_px, sheet_w) = (sheet.as_bytes(), sheet.width() as usize);
+        let bgr = match behind {
+            Some(behind) => laid(sheet_px, sheet_w, clip, solid, crop.is_some(), behind),
+            None => {
+                let mut bgr = picture(sheet_px, sheet_w, clip, GROUND);
+                if crop.is_some() {
+                    fade(&mut bgr);
+                }
+                bgr
+            }
+        };
         let jpeg = encoder.jpeg(&bgr, W as u32, H as u32, q)?;
         if jpeg.len() > MAX_FRAME {
             return Err(format!(
@@ -228,9 +381,10 @@ fn encode(
 // the link's, to tell whether the device's pack is this one
 pub fn src_of(data: &Path, id: &str) -> Result<String, String> {
     let skin = load(data, id)?;
-    match ready_made(&skin) {
+    let back = sidepacks::backdrop(data, &chosen(data));
+    match ready_made(&skin).filter(|_| back.is_none()) {
         Some(p) => Ok(p.src),
-        None => Ok(read(&skin)?.src),
+        None => Ok(read(&skin, back.as_ref())?.src),
     }
 }
 
@@ -291,7 +445,7 @@ fn load(data: &Path, id: &str) -> Result<Skin, String> {
     Ok(skin)
 }
 
-fn read(skin: &Skin) -> Result<Source, String> {
+fn read(skin: &Skin, back: Option<&Backdrop>) -> Result<Source, String> {
     let file = |rel: &str| {
         match &skin.dir {
             None => skin::builtin_file(rel).map(<[u8]>::to_vec),
@@ -343,6 +497,11 @@ fn read(skin: &Skin) -> Result<Source, String> {
     .into_bytes();
     for (name, bytes) in &files {
         over.extend(format!("{name} {}\n", bytes.len()).into_bytes());
+        over.extend_from_slice(bytes);
+    }
+    // only with one, so a pack with none has the src it had
+    for (name, bytes) in back.iter().flat_map(|b| &b.files) {
+        over.extend(format!("background {name} {}\n", bytes.len()).into_bytes());
         over.extend_from_slice(bytes);
     }
     let src = sha256_hex(&over)[..16].to_string();
@@ -436,6 +595,85 @@ fn picture(sheet: &[u8], sheet_w: usize, clip: [u32; 4], ground: u32) -> Vec<u8>
             .copy_from_slice(&scaled[row * dw * 3..][..dw * 3]);
     }
     out
+}
+
+/// A background's frame scaled to cover the device's and centred, BGR, over
+/// the ground colour where it is see-through.
+fn cover(sheet: &[u8], sheet_w: usize, clip: [u32; 4]) -> Vec<u8> {
+    let [x, y, w, h] = clip.map(|v| v as usize);
+    // the middle of the frame in the device's shape
+    let (cw, ch) = if w * H >= h * W {
+        (((h * W + H / 2) / H).clamp(1, w), h)
+    } else {
+        (w, ((w * H + W / 2) / W).clamp(1, h))
+    };
+    let [x, y, w, h] = [x + (w - cw) / 2, y + (h - ch) / 2, cw, ch];
+    let mut own = Vec::with_capacity(w * h * 3);
+    for row in y..y + h {
+        for p in sheet[(row * sheet_w + x) * 4..][..w * 4].as_chunks::<4>().0 {
+            let a = u32::from(p[3]);
+            let ground = [GROUND as u8, (GROUND >> 8) as u8, (GROUND >> 16) as u8];
+            for (c, b) in [p[2], p[1], p[0]].into_iter().zip(ground) {
+                own.push(((u32::from(c) * a + u32::from(b) * (255 - a) + 127) / 255) as u8);
+            }
+        }
+    }
+    area(&own, w, h, W, H)
+}
+
+/// How much of a pixel's alpha stays at `solid`, by how light its straight
+/// colour is: all of it for the lightest, `solid` of it for the darkest.
+fn kept(solid: f64, [r, g, b]: [u8; 3]) -> f64 {
+    let lum = (0.3 * f64::from(r) + 0.59 * f64::from(g) + 0.11 * f64::from(b)) / 255.0;
+    let t = ((lum - 0.12) / (0.85 - 0.12)).clamp(0.0, 1.0);
+    solid + (1.0 - solid) * t * t * (3.0 - 2.0 * t)
+}
+
+/// One frame of the character over `behind`, 320x256 BGR: its clip of the
+/// straight RGBA sheet, `solid` as far as its alpha goes, scaled and centred as
+/// [picture] has it; a crop's fade fades it and not what is behind.
+fn laid(
+    sheet: &[u8],
+    sheet_w: usize,
+    clip: [u32; 4],
+    solid: f64,
+    faded: bool,
+    behind: &[u8],
+) -> Vec<u8> {
+    let [x, y, w, h] = clip.map(|v| v as usize);
+    // the colour already times its alpha, and the alpha, scaled alike
+    let (mut own, mut alpha) = (Vec::with_capacity(w * h * 3), Vec::with_capacity(w * h * 3));
+    for row in y..y + h {
+        for p in sheet[(row * sheet_w + x) * 4..][..w * 4].as_chunks::<4>().0 {
+            let a = (f64::from(p[3]) * kept(solid, [p[0], p[1], p[2]])).round() as u32;
+            for c in [p[2], p[1], p[0]] {
+                own.push(((u32::from(c) * a + 127) / 255) as u8);
+                alpha.push(a as u8);
+            }
+        }
+    }
+    let (dw, dh, dx, dy) = fit(w, h);
+    let place = |from: &[u8]| {
+        let scaled = area(from, w, h, dw, dh);
+        let mut out = vec![0; W * H * 3];
+        for row in 0..dh {
+            out[((dy + row) * W + dx) * 3..][..dw * 3]
+                .copy_from_slice(&scaled[row * dw * 3..][..dw * 3]);
+        }
+        if faded {
+            fade(&mut out);
+        }
+        out
+    };
+    let (own, alpha) = (place(&own), place(&alpha));
+    own.iter()
+        .zip(&alpha)
+        .zip(behind)
+        .map(|((&c, &a), &b)| {
+            let under = (u32::from(b) * (255 - u32::from(a)) + 127) / 255;
+            (u32::from(c) + under).min(255) as u8
+        })
+        .collect()
 }
 
 /// The device's frame darkened to black over its outer [FADE] pixels.
@@ -1054,5 +1292,132 @@ mod tests {
         assert_eq!(at(0, 48), [24, 16, 136], "BGR, over the ground");
         assert_eq!(at(319, 207), [0x30, 0x20, 0x10]);
         assert_eq!(at(0, 208), [0x30, 0x20, 0x10]);
+    }
+
+    fn pick_background(data: &Path, id: &str) {
+        let cfg = json!({"device": {"background": id}});
+        std::fs::write(data.join("config.json"), cfg.to_string()).unwrap();
+    }
+
+    // a pack is encoded on Windows alone (wic)
+    #[cfg(windows)]
+    #[test]
+    fn a_background_changes_the_pack_and_none_leaves_it_as_it_was() {
+        use crate::sidepacks::tests::write_background;
+        let data = testkit::data_dir("pack-background");
+        small_pack(&data, "small", json!({}), 200);
+        let plain = build(&data, "small").unwrap();
+        // none, one that is not there and one that does not load
+        let dir = write_background(&data, "broken", "B", [0, 0, 255, 255]);
+        std::fs::remove_file(dir.join("loop.png")).unwrap();
+        for id in ["none", "gone", "broken", "..", "character"] {
+            pick_background(&data, id);
+            assert_eq!(build(&data, "small").unwrap(), plain, "{id}");
+            assert_eq!(src_of(&data, "small").unwrap(), plain.src, "{id}");
+        }
+
+        write_background(&data, "city", "City", [0, 0, 255, 255]);
+        pick_background(&data, "city");
+        let over = build(&data, "small").unwrap();
+        assert_ne!(over.src, plain.src);
+        assert_eq!(src_of(&data, "small").unwrap(), over.src);
+        // idle's two frames are one round of the background's two
+        assert_eq!(over.frames, 3);
+        write_background(&data, "city", "City", [0, 255, 0, 255]);
+        assert_ne!(src_of(&data, "small").unwrap(), over.src, "its art changed");
+
+        // the skin's own file has none in it, so it is not used with one
+        pick_background(&data, "none");
+        small_pack(&data, "small", json!({}), 90);
+        let own = build(&data, "small").unwrap();
+        small_pack(&data, "small", json!({}), 200);
+        std::fs::write(data.join("skins/small").join(READY), &own.bytes).unwrap();
+        assert_eq!(build(&data, "small").unwrap(), own);
+        pick_background(&data, "city");
+        assert_ne!(build(&data, "small").unwrap().src, own.src);
+        assert_ne!(src_of(&data, "small").unwrap(), own.src);
+    }
+
+    /// A background of `frames` at `fps`, for the timing alone.
+    fn loop_of(frames: u32, fps: u32, play: Play) -> AtlasMeta {
+        AtlasMeta {
+            frames,
+            fps,
+            w: 8,
+            h: 4,
+            cols: frames,
+            rows: 1,
+            play,
+        }
+    }
+
+    #[test]
+    fn a_background_goes_round_whole_times_in_a_moods_round() {
+        let bg = |order: &[(u32, u32)]| order.iter().map(|f| f.1).collect::<Vec<_>>();
+        let mood = |order: &[(u32, u32)]| order.iter().map(|f| f.0).collect::<Vec<_>>();
+        // 1.6 s of mood over a 1 s loop: two rounds, the nearest
+        let (order, play) = timeline(Play::Loop, 24, 15, &loop_of(8, 8, Play::Loop));
+        assert_eq!((order.len(), play), (24, Play::Loop));
+        assert_eq!(mood(&order), (0..24).collect::<Vec<_>>());
+        assert_eq!(bg(&order)[..6], [0, 0, 1, 2, 2, 3]);
+        assert_eq!(bg(&order)[12], 0, "the second round");
+        assert_eq!(bg(&order)[23], 7);
+        // much shorter than the background: still once round
+        let (order, _) = timeline(Play::Loop, 4, 15, &loop_of(8, 8, Play::Loop));
+        assert_eq!(bg(&order), [0, 2, 4, 6]);
+        // a pingpong mood is laid out whole and loops
+        let (order, play) = timeline(Play::Pingpong, 3, 4, &loop_of(4, 4, Play::Loop));
+        assert_eq!((mood(&order), play), (vec![0, 1, 2, 1], Play::Loop));
+        assert_eq!(bg(&order), [0, 1, 2, 3]);
+        // where that is too long it stays one, and the background goes back
+        let (order, play) = timeline(Play::Pingpong, 100, 10, &loop_of(10, 10, Play::Loop));
+        assert_eq!((order.len(), play), (100, Play::Pingpong));
+        assert_eq!(mood(&order)[99], 99);
+        // a pingpong background's round is there and back
+        let (order, _) = timeline(Play::Loop, 4, 4, &loop_of(3, 4, Play::Pingpong));
+        assert_eq!(bg(&order), [0, 1, 2, 1]);
+    }
+
+    #[test]
+    fn the_swap_counts_down_to_a_moods_first_frame() {
+        let order = countdown(4, 30, &loop_of(8, 15, Play::Loop));
+        assert_eq!(order, [(0, 6), (1, 6), (2, 7), (3, 7)]);
+    }
+
+    #[test]
+    fn solid_lets_the_dark_through_and_keeps_the_light() {
+        for (solid, dark) in [(0.0, 0.0), (0.34, 0.34), (1.0, 1.0)] {
+            assert!((kept(solid, [0, 0, 0]) - dark).abs() < 1e-9, "{solid}");
+            assert!((kept(solid, [255, 255, 255]) - 1.0).abs() < 1e-9, "{solid}");
+        }
+        let half = kept(0.0, [124, 124, 124]);
+        assert!(half > 0.4 && half < 0.6, "{half}");
+
+        // an opaque black character over white
+        let sheet = [0, 0, 0, 255].repeat(W * H);
+        let white = vec![255; W * H * 3];
+        let at = |solid: f64| laid(&sheet, W, [0, 0, 320, 256], solid, false, &white)[0];
+        assert_eq!((at(0.0), at(0.34), at(1.0)), (255, 168, 0));
+    }
+
+    /// A crop's fade fades the character; what is behind stays as it is.
+    #[test]
+    fn a_fade_takes_the_character_and_not_the_background() {
+        let sheet = [0, 0, 0, 255].repeat(W * H);
+        let white = vec![255; W * H * 3];
+        let out = laid(&sheet, W, [0, 0, 320, 256], 1.0, true, &white);
+        assert!(out[0] > 250, "{}", out[0]);
+        assert_eq!(out[(128 * W + 160) * 3], 0);
+    }
+
+    /// The middle of a wider frame covers the device's.
+    #[test]
+    fn a_background_covers_the_frame_from_its_middle() {
+        let (red, green) = ([255, 0, 0, 255], [0, 255, 0, 255]);
+        let row: Vec<u8> = (0..640)
+            .flat_map(|x| if (160..480).contains(&x) { green } else { red })
+            .collect();
+        let out = cover(&row.repeat(256), 640, [0, 0, 640, 256]);
+        assert!(out.as_chunks::<3>().0.iter().all(|p| *p == [0, 255, 0]));
     }
 }

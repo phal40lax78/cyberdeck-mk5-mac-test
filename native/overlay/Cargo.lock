@@ -662,7 +662,7 @@ dependencies = [
 
 [[package]]
 name = "chatq-cli"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "base64 0.22.1",
  "chatq-core",
@@ -683,7 +683,7 @@ dependencies = [
 
 [[package]]
 name = "chatq-core"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -703,7 +703,7 @@ dependencies = [
 
 [[package]]
 name = "chatq-overlay"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "aes",
  "block2 0.6.2",
@@ -741,7 +741,7 @@ dependencies = [
 
 [[package]]
 name = "chatq-overlay-collect"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "chatq-core",
  "chrono",
@@ -758,7 +758,7 @@ dependencies = [
 
 [[package]]
 name = "chatq-send"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -779,7 +779,7 @@ dependencies = [
 
 [[package]]
 name = "chatqd"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "chatq-core",
  "chatq-send",

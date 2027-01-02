@@ -1,8 +1,9 @@
 // The overlay's sounds (docs/sound-spec.md): a short WAV at a few moments,
-// each a slot. It is the user's own data/sounds/<slot>.wav, else the one the
-// pack worn brings (its sounds/<slot>.wav), else the built-in one (../sounds,
-// made by tools/make_sounds.py), which 13 slots have; the others are silent
-// without a file. Here: which sound may play (ranks and rate limits), the
+// each a slot. It is the user's own data/sounds/<slot>.wav, else the chosen
+// sound pack's (docs/side-packs-spec.md), else the one the skin pack worn
+// brings (its sounds/<slot>.wav), else the built-in one (../sounds, made by
+// tools/make_sounds.py), which 14 slots have; the others are silent without
+// a file. Here: which sound may play (ranks and rate limits), the
 // WAVs read and checked, and their loudness. Playing is the system's:
 // sound/win.rs, mac/sound.rs.
 
@@ -52,10 +53,11 @@ pub enum Slot {
     QuestNew,
     QuestFailed,
     Flatlined,
+    LevelUp,
 }
 
 impl Slot {
-    pub const ALL: [Slot; 25] = [
+    pub const ALL: [Slot; 26] = [
         Slot::CardOpen,
         Slot::CardClose,
         Slot::Press,
@@ -81,6 +83,7 @@ impl Slot {
         Slot::QuestNew,
         Slot::QuestFailed,
         Slot::Flatlined,
+        Slot::LevelUp,
     ];
 
     /// The name of its file, without `.wav`.
@@ -111,6 +114,7 @@ impl Slot {
             Slot::QuestNew => "quest-new",
             Slot::QuestFailed => "quest-failed",
             Slot::Flatlined => "flatlined",
+            Slot::LevelUp => "level-up",
         }
     }
 
@@ -128,6 +132,7 @@ impl Slot {
             Slot::QuestNew => include_bytes!("../sounds/quest-new.wav"),
             Slot::QuestFailed => include_bytes!("../sounds/quest-failed.wav"),
             Slot::Flatlined => include_bytes!("../sounds/flatlined.wav"),
+            Slot::LevelUp => include_bytes!("../sounds/level-up.wav"),
             Slot::Created => include_bytes!("../sounds/created.wav"),
             Slot::Deleted => include_bytes!("../sounds/deleted.wav"),
             _ => return None,
@@ -143,7 +148,8 @@ impl Slot {
             | Slot::Complete
             | Slot::QuestNew
             | Slot::QuestFailed
-            | Slot::Flatlined => 1,
+            | Slot::Flatlined
+            | Slot::LevelUp => 1,
             _ => 0,
         }
     }
@@ -181,7 +187,8 @@ impl Slot {
             | Slot::Complete
             | Slot::QuestNew
             | Slot::QuestFailed
-            | Slot::Flatlined => 0.7,
+            | Slot::Flatlined
+            | Slot::LevelUp => 0.7,
             Slot::Ask => 0.9,
         }
     }
@@ -347,8 +354,8 @@ fn read_own(path: &Path) -> Result<Pcm, String> {
 
 /// A slot's sound as last read.
 struct Loaded {
-    /// the user's file and the pack's, as they were then
-    files: [Stamp; 2],
+    /// the user's file, the chosen pack's and the worn one's, as they were
+    files: [Stamp; 3],
     /// None: no good file, and none built in
     pcm: Option<Pcm>,
 }
@@ -365,6 +372,8 @@ enum Out {
 pub struct Player {
     /// the user's own files: <data folder>/sounds
     dir: PathBuf,
+    /// the chosen sound pack's folder: `data/sound-packs/<id>`
+    chosen: Option<PathBuf>,
     /// the worn pack's: <its folder>/sounds
     pack: Option<PathBuf>,
     out: Out,
@@ -394,6 +403,7 @@ impl Player {
     fn with(data: &Path, out: Out) -> Player {
         Player {
             dir: data.join("sounds"),
+            chosen: None,
             pack: None,
             out,
             on: true,
@@ -409,8 +419,17 @@ impl Player {
         self.volume = volume.clamp(5, 100);
     }
 
+    /// The chosen sound pack, by its folder; None for the character's own.
+    /// Its sounds play where the user has no file, whatever is worn.
+    pub fn choose(&mut self, pack: Option<PathBuf>) {
+        if self.chosen != pack {
+            self.chosen = pack;
+            self.loaded = Default::default();
+        }
+    }
+
     /// The pack worn, by its folder; None for the built-in one. Its sounds
-    /// play where the user has no file.
+    /// play where neither the user nor the chosen pack has a file.
     pub fn wear(&mut self, pack: Option<&Path>) {
         let pack = pack.map(|p| p.join("sounds"));
         if self.pack != pack {
@@ -460,20 +479,21 @@ impl Player {
         }
     }
 
-    /// The slot's sound: the user's file, else the pack's, each read again
-    /// once it has changed, else the built-in one, if it has one.
+    /// The slot's sound: the user's file, else the chosen pack's, else the
+    /// worn pack's, each read again once it has changed, else the built-in
+    /// one, if it has one.
     fn load(&mut self, slot: Slot) -> Option<&Pcm> {
         let name = format!("{}.wav", slot.name());
-        let paths = [Some(&self.dir), self.pack.as_ref()].map(|d| d.map(|d| d.join(&name)));
+        let paths = [Some(&self.dir), self.chosen.as_ref(), self.pack.as_ref()]
+            .map(|d| d.map(|d| d.join(&name)));
         let files = paths.each_ref().map(|p| p.as_deref().and_then(stamp));
         let kept = &mut self.loaded[slot as usize];
         if kept.as_ref().is_none_or(|l| l.files != files) {
             let mut there = paths
                 .iter()
-                .flatten()
                 .zip(files)
-                .filter(|(_, f)| f.is_some());
-            let read = there.find_map(|(path, _)| {
+                .filter_map(|(path, file)| file.and(path.as_ref()));
+            let read = there.find_map(|path| {
                 read_own(path)
                     .map_err(|e| selflog::line(&format!("sound {}: {e}", path.display())))
                     .ok()
@@ -527,7 +547,7 @@ mod tests {
         (p, dir.join("sounds"), names)
     }
 
-    /// The 13 are there, as the spec sizes them: mono, 16-bit, under
+    /// The 14 are there, as the spec sizes them: mono, 16-bit, under
     /// 500 KB together, the ones under the pointer the shortest.
     #[test]
     fn the_built_in_sounds_are_good_and_small() {
@@ -536,7 +556,7 @@ mod tests {
             assert_eq!(slot as usize, i);
         }
         let ours = || Slot::ALL.into_iter().filter(|s| s.built_in().is_some());
-        assert_eq!(ours().count(), 13);
+        assert_eq!(ours().count(), 14);
         for slot in ours() {
             let wav = slot.built_in().unwrap();
             let p = Pcm::parse(wav).unwrap_or_else(|e| panic!("{}: {e}", slot.name()));
@@ -750,5 +770,36 @@ mod tests {
             p.set("on", given);
             assert_eq!(p.volume, kept);
         }
+    }
+
+    /// The user's file goes before the chosen sound pack's, that before the
+    /// worn skin's and that before the built-in one; a bad one gives way to
+    /// the next, and a pack that is not there is none.
+    #[test]
+    fn the_chosen_sound_pack_goes_between_yours_and_the_skins() {
+        let (mut p, own, _) = player("chosen");
+        let data = own.parent().unwrap();
+        let chosen = data.join("sound-packs/mine");
+        let skin = data.join("skins/a/sounds");
+        let wav = |n| pcm(1, 8000, n, 32767);
+        for (dir, n) in [(&chosen, 20), (&skin, 30), (&own, 10)] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("press.wav"), wav(n).wav(1.0)).unwrap();
+        }
+        let built_in = Pcm::parse(Slot::Press.built_in().unwrap()).unwrap();
+        p.wear(Some(&data.join("skins/a")));
+        p.choose(Some(chosen.clone()));
+        assert_eq!(p.load(Slot::Press), Some(&wav(10)));
+        std::fs::write(own.join("press.wav"), b"bad").unwrap();
+        assert_eq!(p.load(Slot::Press), Some(&wav(20)));
+        std::fs::write(chosen.join("press.wav"), b"bad one").unwrap();
+        assert_eq!(p.load(Slot::Press), Some(&wav(30)));
+        std::fs::write(skin.join("press.wav"), b"bad too!").unwrap();
+        assert_eq!(p.load(Slot::Press), Some(&built_in));
+        std::fs::write(skin.join("press.wav"), wav(30).wav(1.0)).unwrap();
+        std::fs::remove_dir_all(&chosen).unwrap();
+        assert_eq!(p.load(Slot::Press), Some(&wav(30)));
+        p.choose(None);
+        assert_eq!(p.load(Slot::Press), Some(&wav(30)));
     }
 }

@@ -44,8 +44,25 @@ bool finished();     // a chat has finished, said once: it lights the screen
 // The voice (hud_talk.cpp): whether an urgent line would be said aloud now, and
 // when one that is no small talk last was; 0 never.
 bool speaks();
+// The lines are heard on the PC: this device rings no chime.
+bool pcSpeaks();
 uint32_t spokeAt();
 bool talking();                                  // the question menu: what opens by itself may open over it
+
+// The talk key (hud_listen.cpp): it is on and the PC is there; BOOT goes down, and the
+// microphone is on; it is held, so this is no step back; it is let go, and with no
+// listenKeep() before what was heard is thrown away; called off.
+bool listenReady();
+void listenBegin();
+void listenKeep();
+void listenLet();
+void listenOff();
+
+#if !CHATQ_PANEL
+// The character's words before the board stops, `what` "reboot" or "off"; false: Mute,
+// and it says none. The caller gives them a moment.
+bool lastWords(const char* what);
+#endif
 
 void demo(int step);  // sample chats, for looking at the screens with no PC
 bool demoing();

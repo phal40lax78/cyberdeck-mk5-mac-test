@@ -43,7 +43,11 @@ void scrollTo(float to) {
   if (to == g_by) return;
   const int up = static_cast<int>(to - g_by);
   g_by = to;
-  glass::slide(glass::Over, kColumn, -up);
+  if (g.page != Page::Alerts || !ui::debugging()) return glass::slide(glass::Over, kColumn, -up);
+  lv_area_t above = kColumn, foot = kColumn;  // the USB mark stands in the last rows
+  above.y2 = kUsbArea.y1 - 1, foot.y1 = kUsbArea.y1;
+  glass::slide(glass::Over, above, -up);
+  glass::dirty(glass::Over, foot);
 }
 
 // once a pass: on to where it was thrown
@@ -362,6 +366,7 @@ void alertsOpen() {
 }
 
 void alertsTick() {
+  usbTick();
   if (!g_notes) return;
   coast();
   kit::Alert all[kit::kAlertMost];
@@ -387,11 +392,12 @@ void alertsTick() {
 
 void drawAlerts(lv_layer_t* l) {
   pen::fill(l, 0, 0, 466, 466, hue.frame);
-  if (!g_noteN) return pen::text(l, "no alerts", &font_m, kC, kC + 6, hue.dim, Al::Mid);
+  if (!g_noteN) pen::text(l, "no alerts", &font_m, kC, kC + 6, hue.dim, Al::Mid);
   for (int i = 0; i < g_noteN; i++) {
     const int y = topNow() + g_notes[i].y;
     if (pen::touches(l, pen::area(kCardX, y, kCardW, g_notes[i].h))) noteCard(l, g_notes[i], y);
   }
+  usbDraw(l);  // over a card that stands there
 }
 
 }  // namespace hud

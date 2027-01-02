@@ -82,6 +82,11 @@ const GUID = /^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/;
 //   newMaxAge      no tab opens for a new-chat request older than this: the
 //                  overlay waits 30 s for a window, so one that starts later
 //                  would open a tab nobody is waiting for
+//   newCommand     another AI's command for a new chat is waited for this
+//                  long: Copilot has its own only once it is signed in
+//   newOther       and its chat, from the start, this long: Codex's tab takes
+//                  over 11 s in a window just started. Under the overlay's
+//                  28 s (resume.rs NEW_OPEN_WAIT)
 //   tabFront       a Claude tab counts as in front, for the overlay's unread
 //                  dot (lookFront), once held this long in a focused window
 //   taskStart     a task the queue started has this long to be seen starting
@@ -99,7 +104,7 @@ const timing = {
     runPoll: 1000, runCheck: 5000, graceSeconds: 8, ackWindow: 2750, restoreHold: 4000,
     tabHold: 600000, carryWait: 60000, putBackWait: 30 * 60000, restartHold: 30000,
     procFresh: 10000, procTimeout: 5000, tabsSettle: 2000, leftSettle: 2000, leftGrace: 15000, pokeRetry: 5000, pokeRetries: 2, tabsEvery: 30000, tabFront: 1000,
-    closeOpenBy: 1500, closeAckWindow: 3750, newMaxAge: 45000, taskStart: 60000, taskStop: 10000, taskAskAge: 10000, taskRead: 4000, themeSettle: 300
+    closeOpenBy: 1500, closeAckWindow: 3750, newMaxAge: 45000, newCommand: 8000, newOther: 24000, taskStart: 60000, taskStop: 10000, taskAskAge: 10000, taskRead: 4000, themeSettle: 300
 };
 
 // chatManager.* first. For one release the old extension's chatManagerReload.*
@@ -288,7 +293,7 @@ function isTarget(req, aliveFn) {
     if (hp.length) return hp.includes(process.pid);
     // the chip's watch is an open too: it always gets a window; so is a new
     // chat, which only a window on exactly its folder takes
-    return req.kind === 'open' || req.kind === 'watch' || req.kind === 'newchat' ? isExactlyMine(req) : isMine(req);
+    return ['open', 'watch', 'newchat', 'newother'].includes(req.kind) ? isExactlyMine(req) : isMine(req);
 }
 
 function hasClaude() {
@@ -314,6 +319,9 @@ const texts = {
     noClaude: req => 'The Claude Code extension is not in this window, so ' + name(req) + ' cannot be opened here.',
     notOpened: req => name(req) + ' could not be opened. Chat Manager: Show log has the details.',
     noClaudeNew: 'The Claude Code extension is not in this window, so no new chat was opened.',
+    noOtherNew: ai => 'The ' + ai + ' extension is not in this window, so no new chat was opened.',
+    notReadyNew: ai => 'The ' + ai + ' extension is not ready for a new chat, so none was opened. Sign in to ' + ai + ' in this window, then try again.',
+    notOpenedNew: ai => 'A new ' + ai + ' chat could not be opened. Chat Manager: Show log has the details.',
     twoPlaces: req => name(req) + ' was also open in this window outside its tabs - most likely the side bar - so it now runs in two places. ' +
         (req.oldProcess === 'live' ? 'Type in the tab, and close the side bar\'s copy, which is idle.' : 'Type in the tab, and close the other.'),
     working: req => name(req) + ' is working outside the tabs here - most likely in the side bar - so it was not opened as a tab: that would start a second copy of it mid-answer. Click open again once it finishes.',
@@ -3761,7 +3769,7 @@ async function checkOpen(context, file, onlyRecent) {
 // no window can be told (hostPids empty, as on a Mac) the tab is brought
 // forward as before.
 async function checkOpenOne(context, req, file, onlyRecent) {
-    if (req.kind === 'newchat') return checkNewChat(context, req, onlyRecent);
+    if (req.kind === 'newchat' || req.kind === 'newother') return checkNewChat(context, req, onlyRecent);
     if (!isGuid(req.sessionId) || !req.id) return;
     if (req.kind !== 'open' && !(req.kind === 'watch' && validJobId(req.jobId))) return;
     if (wasSeen(context, OPEN_SEEN_KEY, req.id)) return;
@@ -3803,9 +3811,12 @@ async function checkOpenOne(context, req, file, onlyRecent) {
 // the window has not finished. 'new', 'given-up', 'elsewhere', 'failed',
 // 'noclaude', or undefined for a request that is not this window's to take.
 // The chat's own steps - listing it, a live run, a held process - are all
-// absent: there is no chat yet.
+// absent: there is no chat yet. Another AI's is kind 'newother' with its
+// provider (openOther).
 async function checkNewChat(context, req, onlyRecent) {
     if (!isGuid(req.id) || typeof req.cwd !== 'string' || !req.cwd) return;
+    const other = req.kind === 'newother';
+    if (other && !NEW_OTHER.has(req.provider)) return;
     if (wasSeen(context, OPEN_SEEN_KEY, req.id)) return;
     if (!isTarget(req)) return;
     const age = ageOf(req);
@@ -3815,16 +3826,59 @@ async function checkNewChat(context, req, onlyRecent) {
         log('new ' + id8 + ': ' + (isFinite(age) ? age : 'unknown') + ' ms old - not opened');
         return;
     }
-    if (!hasClaude()) {
+    if (!other && !hasClaude()) {
         vscode.window.showInformationMessage(texts.noClaudeNew);
         return 'noclaude';
     }
-    const other = claimOpen(req);
-    if (other && other.by === 'overlay') { log('new ' + id8 + ': the overlay gave up on it - nothing done here'); return 'given-up'; }
-    if (other) { log('new ' + id8 + ': taken by ' + (other.by === 'window' ? 'window ' + other.pid : 'a file that does not read') + ' - nothing done here'); return 'elsewhere'; }
-    // a window code -n just started: the Claude extension is given a moment
+    const taken = claimOpen(req);
+    if (taken && taken.by === 'overlay') { log('new ' + id8 + ': the overlay gave up on it - nothing done here'); return 'given-up'; }
+    if (taken) { log('new ' + id8 + ': taken by ' + (taken.by === 'window' ? 'window ' + taken.pid : 'a file that does not read') + ' - nothing done here'); return 'elsewhere'; }
+    // a window code -n just started: the AI's extension is given a moment
     if (onlyRecent) await sleep(timing.startupOpen);
-    return enqueue(() => openNew(req));
+    return enqueue(() => other ? openOther(req) : openNew(req));
+}
+
+// The other AIs' own commands for a new chat: Codex's is an editor tab,
+// Copilot's a terminal of Copilot CLI, Antigravity's its side bar.
+const NEW_OTHER = new Map([
+    ['codex', { ai: 'Codex', ext: 'openai.chatgpt', cmd: 'chatgpt.newCodexPanel' }],
+    ['antigravity', { ai: 'Antigravity', ext: 'google.google-antigravity', cmd: 'antigravity.startNewConversation' }],
+    ['copilotcli', { ai: 'Copilot', ext: 'GitHub.copilot-chat', cmd: 'github.copilot.cli.newSession' }]
+]);
+
+// A new chat of another AI: its extension activated, its command run. Opened
+// once the command is done or a tab or a terminal has come, whichever is
+// first: Codex's command has been seen not to settle with its tab open. What
+// went wrong is said in this window, and answered, so the overlay does not
+// wait it out. 'new' or 'failed'.
+async function openOther(req) {
+    const { ai, ext, cmd } = NEW_OTHER.get(req.provider);
+    const t0 = Date.now();
+    const say = 'new ' + req.id.slice(0, 8) + ': ' + req.provider + ' ';
+    const left = ms => Math.max(0, t0 + ms - Date.now());
+    const failed = (why, text) => {
+        log(say + why);
+        answerWhat(req, 'failed');
+        vscode.window.showInformationMessage(text);
+        return 'failed';
+    };
+    const found = vscode.extensions.getExtension(ext);
+    if (!found) return failed('has no extension here', texts.noOtherNew(ai));
+    Promise.resolve().then(() => found.activate()).catch(e => log(say + 'not activated: ' + (e && e.message)));
+    while (!(await vscode.commands.getCommands(true)).includes(cmd)) {
+        if (!left(timing.newCommand)) return failed('has no ' + cmd + ' command', texts.notReadyNew(ai));
+        await sleep(Math.min(timing.tabPoll * 5, left(timing.newCommand)));
+    }
+    const count = () => allTabs().length + (vscode.window.terminals || []).length;
+    const before = count();
+    let end;
+    Promise.resolve().then(() => vscode.commands.executeCommand(cmd)).then(() => { end = {}; }, e => { end = { e }; });
+    await waitFor(() => end || count() > before, left(timing.newOther));
+    if (end && end.e) return failed('refused: ' + end.e.message, texts.notOpenedNew(ai));
+    if (!end && count() <= before) return failed('did not open in time', texts.notOpenedNew(ai));
+    answerWhat(req, 'opened');
+    log(say + 'opened in ' + (Date.now() - t0) + ' ms');
+    return 'new';
 }
 
 // The claim's word, rewritten whole through a temp file beside it: the

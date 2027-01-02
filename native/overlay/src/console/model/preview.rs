@@ -125,7 +125,10 @@ pub fn send_preview(
     } else {
         bits.push("sends within a few seconds".to_string());
     }
-    if target.kind.eq_ignore_ascii_case("new") {
+    let other = ["codex", "antigravity", "copilotcli"];
+    if target.kind.eq_ignore_ascii_case("new") && other.iter().any(|p| is(&target.provider, p)) {
+        bits.push("a new chat, made by its first run".to_string());
+    } else if target.kind.eq_ignore_ascii_case("new") {
         bits.push(
             "a new chat - a VS Code window on that folder is offered a reload to pick it up"
                 .to_string(),

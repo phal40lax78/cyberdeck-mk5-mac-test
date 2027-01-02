@@ -951,7 +951,7 @@ pub const ICON_STROKE: f64 = 1.2;
 
 /// Every name `mark` draws, as the tests walk them.
 #[cfg(test)]
-pub const MARKS: [&str; 37] = [
+pub const MARKS: [&str; 40] = [
     "branch",
     "detached",
     "context",
@@ -964,6 +964,7 @@ pub const MARKS: [&str; 37] = [
     "queued",
     "done",
     "failed",
+    "error",
     "again",
     "chip",
     "clip",
@@ -989,6 +990,8 @@ pub const MARKS: [&str; 37] = [
     "open",
     "edit",
     "cross",
+    "resume",
+    "dont",
 ];
 
 /// The mark `name`, in the 10 x 10 box; a name that is none draws the refresh
@@ -1028,6 +1031,10 @@ pub fn mark(name: &str) -> Shape {
         "queued" => "M 8.9 5 A 3.9 3.9 0 1 1 1.1 5 A 3.9 3.9 0 1 1 8.9 5 Z M 5 2.8 L 5 5 L 6.8 6.1",
         // a tick
         "done" => "M 1.4 5.4 L 3.9 7.9 L 8.6 2.4",
+        // a ring with a cross: a job that failed
+        "error" => {
+            "M 8.9 5 A 3.9 3.9 0 1 1 1.1 5 A 3.9 3.9 0 1 1 8.9 5 Z M 3.6 3.6 L 6.4 6.4 M 6.4 3.6 L 3.6 6.4"
+        }
         // a processor and its pins: the model
         "chip" => {
             "M 2.4 2.4 L 7.6 2.4 L 7.6 7.6 L 2.4 7.6 Z M 3.8 0.7 L 3.8 2.4 M 6.2 0.7 L 6.2 2.4 M 3.8 7.6 L 3.8 9.3 M 6.2 7.6 L 6.2 9.3 M 0.7 3.8 L 2.4 3.8 M 0.7 6.2 L 2.4 6.2 M 7.6 3.8 L 9.3 3.8 M 7.6 6.2 L 9.3 6.2"
@@ -1072,6 +1079,12 @@ pub fn mark(name: &str) -> Shape {
         "arrow" => "M 0.9 5 L 9 5 M 5.8 1.9 L 9 5 L 5.8 8.1",
         // the way back
         "back" => "M 9.1 5 L 1 5 M 4.2 1.9 L 1 5 L 4.2 8.1",
+        // a bar and a triangle, a debugger's Continue: a chat cut off goes on
+        "resume" => "M 1.3 1.6 L 1.3 8.4 M 3.8 1.6 L 9 5 L 3.8 8.4 Z",
+        // the same struck out, with a gap each side of the stroke
+        "dont" => {
+            "M 0.8 9.2 L 9.2 0.8 M 1.3 1.6 L 1.3 6.15 M 3.8 3.65 L 3.8 1.6 L 5.04 2.41 M 8.12 4.43 L 9 5 L 4.81 7.74"
+        }
         "folder" => "M 1 8.6 L 1 1.8 L 3.9 1.8 L 4.9 3.1 L 9 3.1 L 9 8.6 Z",
         "search" => "M 7.2 4.2 A 3 3 0 1 1 1.2 4.2 A 3 3 0 1 1 7.2 4.2 Z M 6.4 6.4 L 9 9",
         "info" => {

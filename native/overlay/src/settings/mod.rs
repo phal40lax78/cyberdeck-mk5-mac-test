@@ -12,7 +12,8 @@
 // answers out, launch.rs how the
 // panel's menu and the console's chip start the window.
 //
-// Its pages are General and Skin (prefs.rs), Desk device (device.rs), the Phone alerts pages
+// Its pages are General and Skin (prefs.rs), Desk device (device.rs, and voice.rs for
+// its speech), the Phone alerts pages
 // (phone/page.rs and the model beside it do what they decide) and the
 // Maintenance pages (maint/pages.rs).
 //
@@ -30,6 +31,7 @@ pub mod pages;
 pub mod prefs;
 pub mod shell;
 pub mod view;
+mod voice;
 
 use std::fs::File;
 use std::path::{Component, Path, PathBuf};
@@ -276,6 +278,8 @@ pub enum Close {
 pub const WRITING: &str = "A write is running; the window closes when it has ended.";
 /// What a pack child that is out says to a close.
 pub const PACK_OUT: &str = "A skin pack job is still open; the window closes when it has ended.";
+/// The same for a sound or a background pack's.
+pub const SIDE_PACK_OUT: &str = "A pack job is still open; the window closes when it has ended.";
 
 /// The one close rule, on whatever page is shown: a running Maintenance
 /// write or a pack import or export refuses (the window is what wears an

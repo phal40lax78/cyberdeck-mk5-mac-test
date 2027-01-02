@@ -538,14 +538,18 @@ fn setting(key: &str, v: &Value) -> Result<Option<Value>, Fail> {
         "skin" => v
             .as_str()
             .is_some_and(|s| s == "follow" || config::valid_skin(s)),
+        "background" => v
+            .as_str()
+            .is_some_and(|s| s == crate::sidepacks::NONE || crate::sidepacks::valid(s)),
         // absent means the overlay's own level
         "chatter" if v.is_null() || v.as_str() == Some("") => return Ok(None),
         "chatter" => word(&["normal", "low", "off"]),
         "rest" => v.as_i64().is_some_and(|r| (0..=120).contains(&r)),
+        "speaks" => word(&["device", "pc", "auto"]),
         "addr" => return other_address(v),
         _ => {
             return Err(Fail::Usage(
-                "set takes carrier, skin, chatter, rest, addr and login.",
+                "set takes carrier, skin, background, chatter, rest, speaks, addr and login.",
             ));
         }
     };
@@ -595,7 +599,7 @@ fn set(env: &Env, ask: &Value) -> Result<Done, Fail> {
     }
     if changes.is_empty() && signs_in.is_none() {
         return Err(Fail::Usage(
-            "set takes carrier, skin, chatter, rest, addr and login.",
+            "set takes carrier, skin, background, chatter, rest, speaks, addr and login.",
         ));
     }
     edit_block(env, |d| {
@@ -1006,7 +1010,10 @@ mod tests {
             json!({"op": "set", "on": true}),
             json!({"op": "set", "carrier": "usb"}),
             json!({"op": "set", "skin": "../x"}),
+            json!({"op": "set", "background": "character"}),
+            json!({"op": "set", "background": "../x"}),
             json!({"op": "set", "chatter": "loud"}),
+            json!({"op": "set", "speaks": "phone"}),
             json!({"op": "set", "rest": 121}),
             json!({"op": "set", "rest": "5"}),
             json!({"op": "set", "rest": 5, "key": "x"}),
@@ -1106,12 +1113,12 @@ mod tests {
         let (a, exit, _) = run(
             &p,
             &cable,
-            json!({"op": "set", "carrier": "wifi", "skin": "ink", "rest": 0, "chatter": null}),
+            json!({"op": "set", "carrier": "wifi", "skin": "ink", "background": "city", "rest": 0, "chatter": null}),
         );
         assert_eq!((exit, a["linked"] == true), (0, false), "{a}");
         assert_eq!(
             block(&p),
-            json!({"id": "abcdefghij", "carrier": "wifi", "skin": "ink", "rest": 0})
+            json!({"id": "abcdefghij", "carrier": "wifi", "skin": "ink", "background": "city", "rest": 0})
         );
         // no link: no request left behind for a later one
         assert!(req::pending(&p).is_empty());
@@ -1123,6 +1130,8 @@ mod tests {
         assert_eq!(block(&p)["chatter"], "off");
         let ops: Vec<String> = req::pending(&p).into_iter().map(|r| r.op).collect();
         assert_eq!(ops, ["set"]);
+        let (_, exit, _) = run(&p, &cable, json!({"op": "set", "speaks": "auto"}));
+        assert_eq!((exit, &block(&p)["speaks"]), (0, &json!("auto")));
     }
 
     #[test]

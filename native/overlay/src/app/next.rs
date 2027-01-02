@@ -214,7 +214,7 @@ mod tests {
         a.said.as_ref().map_or("", |x| x.said.text.as_str())
     }
 
-    /// The drive's line goes the chord's way, past the catch-all `queue key`.
+    /// The drive's line goes the chord's way.
     #[test]
     fn the_keys_drive_line_reaches_the_walk() {
         let mut a = test_app("next-drive");

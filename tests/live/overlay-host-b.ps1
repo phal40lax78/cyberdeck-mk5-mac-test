@@ -350,6 +350,16 @@ function Wait-HbChats {
     Wait-HbFor { $ok = $true; foreach ($c in @($Chats)) { if (-not (Get-HbRow $Rig $c.Id)) { $ok = $false } }; $ok } $Timeout
 }
 
+# a closed chat's card, as the Queue view's pencil brings it: its row in console-write.json, then the drive's `write`.
+# The panel lists no closed chat, so there is no row to rest on.
+function Show-HbCard {
+    param($Rig, $Ov, [string]$SessionId)
+    $row = (Get-HbRow $Rig $SessionId).Row
+    [IO.File]::WriteAllText((Join-Path $Rig.Data 'console-write.json'), (ConvertTo-Json $row -Depth 12 -Compress))
+    $null = Send-HbDrive $Ov 'write' -SettleMs 300
+    Wait-HbFor { (Get-LiveUi $Ov).drawn.chip -eq [string]$row.key } 8000
+}
+
 # hover a row and wait for its chip
 function Send-HbHoverChip {
     param($Ov, [string]$Key)
@@ -696,7 +706,7 @@ $sc['panel-usage-refresh.1'] = @{ What = 'the gauge click: live usage off says s
         Stop-HbHost $rig2 } }
 
 # the acting verbs on the real host, each as a person's action comes to it in the panel
-$sc['overlay-act-verbs.1'] = @{ What = 'on the Rust host a swiped tile deleted by its red block, a reload ask answered, a setting changed, a row hovered for its card, Cut-off set to Continue: each done as PowerShell did, overlay.log with no helper step line'; Run = {
+$sc['overlay-act-verbs.1'] = @{ What = 'on the Rust host a closed chat deleted by its card''s bin, a reload ask answered, a setting changed, a row hovered for its card, Cut-off set to Continue: each done as PowerShell did, overlay.log with no helper step line'; Run = {
         $id = 'overlay-act-verbs.1'
         $rig = New-HbRig 'act' @{ recent = 5 } @{ autoContinue = 'ask' }
         $cdel = New-HbChat $rig 'act delete me' 'ad' 40
@@ -707,22 +717,20 @@ $sc['overlay-act-verbs.1'] = @{ What = 'on the Rust host a swiped tile deleted b
         $ov = Start-HbHost $rig @{ disguise = $true }
         Check $id (Wait-HbChats $rig @($cdel, $ccard)) "the host lists both chats: $((Get-HbRow $rig $cdel.Id).List), $((Get-HbRow $rig $ccard.Id).List)"
         $sid8 = $cdel.Id.Substring(0, 8)
-        # a chat with no process lists as a Recent line, keyed recent:<id>
+        # a chat with no process is a closed one, keyed recent:<id>, and is on no row of the panel
         $dkey = [string](Get-HbRow $rig $cdel.Id).Row.key
-        $null = Wait-HbFor { (Get-LiveUi $ov).drawn.items -contains $dkey } 10000
-        # delete: press the line, pull it past the kill distance, let go, click the red block it holds open
-        $null = Send-HbDrive $ov "row-press $dkey" -SettleMs 200
-        $null = Send-HbDrive $ov "row-move $dkey 70 0" -SettleMs 300
-        $null = Send-HbDrive $ov 'row-release' -SettleMs 800
-        $null = Send-HbDrive $ov 'bin-click' -SettleMs 300
+        Check $id (-not ((Get-LiveUi $ov).drawn.items -contains $dkey)) "delete: the closed chat ($dkey) is not drawn on the panel"
+        # delete: its card, as the Queue view's pencil brings it, and its bin, which asks first
+        Check $id (Show-HbCard $rig $ov $cdel.Id) "delete: its card comes up (drawn.chip $((Get-LiveUi $ov).drawn.chip))"
+        $null = Send-HbDrive $ov 'click away:delete' -SettleMs 1000
+        Check $id (Test-Path -LiteralPath $cdel.Path) 'delete: one click on its bin only asks'
+        $null = Send-HbDrive $ov 'click away:delete' -SettleMs 300
         $gone = Wait-HbFor { -not (Test-Path -LiteralPath $cdel.Path) } 90000
         $logged = Wait-HbFor { (Get-HbLogCount $rig "delete: $sid8 deleted") -ge 1 } 20000
-        Check $id $gone "delete: the swiped chat's transcript is gone from disk after the red block"
+        Check $id $gone "delete: the closed chat's transcript is gone from disk after a second click while it asks"
         Check $id $logged "delete: overlay.log says 'delete: $sid8 deleted': $(((Get-HbLog $rig) -split "`r?`n" | Where-Object { $_ -match 'delete' } | Select-Object -First 1))"
         Check $id ((Get-HbLogCount $rig 'ui: sent delete' 'overlay-panel.log') -ge 1) "delete: the panel's log shows the verb it sent ('ui: sent delete')"
-        $null = Wait-HbFor { -not ((Get-LiveUi $ov).drawn.items -contains $dkey) } 10000
-        $stay = Get-HbRow $rig $cdel.Id
-        Check $id (-not ((Get-LiveUi $ov).drawn.items -contains $dkey)) "delete: the panel shows the line gone and keeps it gone (the host's own snapshot still lists it in '$(if ($stay) { $stay.List } else { 'nothing' })', which the panel hides until the host's list drops it)"
+        Check $id (Wait-HbFor { (Get-LiveUi $ov).drawn.chip -ne $dkey } 10000) "delete: its card went with it (drawn.chip '$((Get-LiveUi $ov).drawn.chip)')"
         # a reload ask: a window's reload-pending file, answered by the chip's reload
         $pend = Join-Path $rig.Data 'reload-pending'
         New-Item -ItemType Directory -Force $pend | Out-Null
@@ -1101,7 +1109,7 @@ $sc['under-way-hold.2'] = @{ What = 'the memory restart held by the pointer is n
         Hand $id 'by hand: a run over an hour old and 50 MB over where it settled, with restartMB set to 1 and the pointer resting: "the memory restart is due - waiting: the panel under way", the 10 minute bound, then the restart; put restartMB back. Not reachable headless: a fresh host with restartMB 1 never restarts whether or not the hold works, so no live check here could fail on a regression' } }
 
 # Settings -> Animations
-$sc['settings-verbs.1'] = @{ What = 'the setting (a swiped Recent tile as the proxy): Animations On, Off and As Windows by the menu pick anim:<word>: config.json''s overlay.animations, no restart, the tile slides out (on) or goes at once (off), the pick kept across a restart; As Windows only for the branch this PC''s real setting selects; the HUD box slide and quest banner are HAND'; Run = {
+$sc['settings-verbs.1'] = @{ What = 'the setting (an open tab''s swiped tile as the proxy): Animations On, Off and As Windows by the menu pick anim:<word>: config.json''s overlay.animations, no restart, the tile slides out (on) or goes at once (off), the pick kept across a restart; As Windows only for the branch this PC''s real setting selects; the HUD box slide and quest banner are HAND'; Run = {
         $id = 'settings-verbs.1'
         if (-not ('HbSpi' -as [type])) { Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class HbSpi { [DllImport("user32.dll", SetLastError=true)] public static extern bool SystemParametersInfo(uint a, uint b, ref int c, uint d); }' }
         $v = 1
@@ -1109,12 +1117,18 @@ $sc['settings-verbs.1'] = @{ What = 'the setting (a swiped Recent tile as the pr
         $winOn = ($v -ne 0)
         $rig = New-HbRig 'anim' @{ recent = 5; animations = 'on' }
         $chats = @(1..4 | ForEach-Object { New-HbChat $rig "anim swipe $_" "an$_" (30 + $_) })
+        # open tabs of one window: the panel draws no closed chat
+        $winT = Start-HbFakeProc $rig 'nodehostT'
+        $null = Write-HbTabs $rig $winT $chats
+        # a chat in the tabs file before its row comes, and out of it once it is swiped away
+        $open = [Collections.ArrayList]@($chats)
         $ov = Start-HbHost $rig @{ disguise = $true }
-        Check $id (Wait-HbChats $rig $chats) "the host lists four Recent chats to swipe: $(@($chats | ForEach-Object { (Get-HbRow $rig $_.Id).List }) -join ', ')"
+        Check $id (Wait-HbFor { @($chats | Where-Object { (Get-HbRow $rig $_.Id).List -ne 'rows' }).Count -eq 0 } 40000) "the host lists four open tabs to swipe: $(@($chats | ForEach-Object { (Get-HbRow $rig $_.Id).List }) -join ', ')"
         $hostPid = $rig.Host.Id; $panelPid = $ov.PanelPid
         # a swipe to the red block and a click on it: whether the row is still drawn the instant it is sent (the 300 ms slide out) or gone at once
         $swipe = {
             param($chat)
+            $null = Wait-HbFor { (Get-HbRow $rig $chat.Id).List -eq 'rows' } 15000
             $k = [string](Get-HbRow $rig $chat.Id).Row.key
             $null = Wait-HbFor { (Get-LiveUi $ov).drawn.items -contains $k } 10000
             $null = Send-HbDrive $ov "row-press $k" -SettleMs 150
@@ -1124,6 +1138,8 @@ $sc['settings-verbs.1'] = @{ What = 'the setting (a swiped Recent tile as the pr
             $sw = [Diagnostics.Stopwatch]::StartNew()
             while ($sw.ElapsedMilliseconds -lt 8000 -and ((Get-LiveUi $ov).drawn.items -contains $k)) { Start-Sleep -Milliseconds 5 }
             [int]$sw.ElapsedMilliseconds
+            $open.Remove($chat)
+            $null = Write-HbTabs $rig $winT @($open)
         }
         $pick = {
             param($word, $cfg)
@@ -1137,6 +1153,8 @@ $sc['settings-verbs.1'] = @{ What = 'the setting (a swiped Recent tile as the pr
             $ms = & $swipe $chat
             for ($try = 2; $try -le 3 -and $ms -lt 250; $try++) {
                 $more = New-HbChat $rig "anim retry $try $([guid]::NewGuid().ToString('N').Substring(0, 4))" "ar$try$(Get-Random)" (40 + $try)
+                $null = $open.Add($more)
+                $null = Write-HbTabs $rig $winT @($open)
                 $null = Wait-HbChats $rig @($more)
                 $ms = & $swipe $more
             }
@@ -1157,6 +1175,8 @@ $sc['settings-verbs.1'] = @{ What = 'the setting (a swiped Recent tile as the pr
         Stop-HbHost $rig
         $ov = Start-HbHost $rig @{ disguise = $true }
         $chats2 = @(New-HbChat $rig 'anim swipe 5' 'an5' 36)
+        $null = $open.Add($chats2[0])
+        $null = Write-HbTabs $rig $winT @($open)
         $null = Wait-HbChats $rig $chats2
         Check $id ((Get-HbConfig $rig).overlay.animations -eq 'off') "after a restart config.json still says '$((Get-HbConfig $rig).overlay.animations)'"
         $s5 = & $swipe $chats2[0]

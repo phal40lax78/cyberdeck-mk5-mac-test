@@ -37,6 +37,8 @@ pub const WINDOWS: usize = 3;
 /// the device draws must not be unbounded.
 pub const LABEL: usize = 12;
 pub const WORD: usize = 16;
+/// A gauge's next reset, in words.
+pub const RESET: usize = 32;
 
 // Measured size (the 4 KB target of spec 8.1, which is a target; the hard
 // limit is BODY_PC_MAX, and the only cap on the rows): 12 rows with every text at its cap (titles of 64,
@@ -156,7 +158,7 @@ fn row(r: &Value) -> Value {
         "ck": { "from": clock.from, "to": clock.to },
         "acts": acts(r),
     });
-    // gone quiet: the work sign takes a '?'
+    // gone quiet: the work sign is dim, an hourglass after the title
     if model::quiet(r).is_some() {
         out["q"] = json!(1);
     }
@@ -166,7 +168,7 @@ fn row(r: &Value) -> Value {
 /// The gauges the panel shows, by its own rule: a provider with a row open,
 /// or spent in the last 5 hours. `now` is the file's own `at`, so one file
 /// makes one body.
-fn usage(file: &Value, now: i64) -> Vec<Value> {
+fn usage(file: &Value, now: i64, wall: Wall) -> Vec<Value> {
     model::active_usage(file)
         .into_iter()
         .take(PROVIDERS)
@@ -196,6 +198,7 @@ fn usage(file: &Value, now: i64) -> Vec<Value> {
                 "exp": card::exp_span(u, now)
                     .map(|(reset, len)| json!({ "reset": reset, "len": len })),
                 "back": back,
+                "say": cut(&card::reset_said(&all, now, wall), RESET),
                 "w": w,
             });
             if let Some(n) = card::level(u) {
@@ -328,7 +331,7 @@ pub fn build(file: &Value, stale: bool, mood: &str, wall: Wall) -> Value {
             "unread": model::n(counts, "unread"),
         },
         "mood": mood,
-        "usage": usage(file, model::n(file, "at")),
+        "usage": usage(file, model::n(file, "at"), wall),
         "rows": [],
         "more": 0,
         "ask": if stale { Value::Null } else { ask(header, model::n(file, "at"), wall) },

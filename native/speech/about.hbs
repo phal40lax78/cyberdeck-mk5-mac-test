@@ -1,0 +1,55 @@
+<h1 id="speech">chatq-speech.exe</h1>
+<p>chatq-speech.exe, on Windows beside chatq-overlay.exe, makes a skin's spoken
+lines for the desk device. It is a program of its own, built from these crates
+under these licences. Its own code is under the MIT License. Its source is in
+native/speech of the same repository, where Cargo.lock names every crate and its
+version.</p>
+<h2>Licence texts</h2>
+{{#each licenses}}
+<h3 id="speech-{{id}}-{{@index}}">{{name}}</h3>
+<p>Used by:</p>
+<ul>
+{{#each used_by}}
+<li>{{crate.name}} {{crate.version}}{{#if crate.repository}} - {{crate.repository}}{{/if}}</li>
+{{/each}}
+</ul>
+<pre>{{text}}</pre>
+{{/each}}
+<h2 id="speech-data">What loqui-g2p holds of others</h2>
+<p>The loqui-g2p crate, built into the exe, holds these, as its own NOTICE file
+says:</p>
+<ul>
+<li>Under the Apache License 2.0, whose text is above: the word lists of misaki
+0.9.4, unmodified, and its English rules, rewritten in Rust -
+https://github.com/hexgrad/misaki</li>
+<li>Under the Apache License 2.0: the models graphemes_to_phonemes_en_us and
+graphemes_to_phonemes_en_gb, unmodified -
+https://huggingface.co/PeterReid</li>
+<li>Under the MIT License: the rules of spaCy 3.8.16 for splitting English into
+words, as data - https://github.com/explosion/spaCy</li>
+</ul>
+<p>loqui-g2p is part of loqui, which is in part ported from open-speech -
+https://github.com/jeremy-windsor/open-speech - under the MIT License. The
+notice of spaCy and of open-speech:</p>
+<pre>The MIT License (MIT)
+
+Copyright (C) 2016-2026 ExplosionAI GmbH, 2016 spaCy GmbH, 2015 Matthew Honnibal
+Copyright (c) 2026 Jeremy Windsor
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.</pre>

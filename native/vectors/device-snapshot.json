@@ -159,6 +159,7 @@
             "asof": 1765843190000,
             "exp": {"reset": 1765850000000, "len": 18000000},
             "back": 0,
+            "say": "Resets at 01:53",
             "w": [
               {"l": "5h", "pct": 42, "reset": 1765850000000, "sev": "normal", "lim": false},
               {"l": "week", "pct": 18, "reset": null, "sev": "normal", "lim": false}
@@ -170,6 +171,7 @@
             "asof": 1765843000000,
             "exp": null,
             "back": null,
+            "say": "",
             "w": [{"l": "5h", "pct": 91, "reset": null, "sev": "critical", "lim": true}]
           }
         ],
@@ -1042,6 +1044,7 @@
             "asof": null,
             "exp": null,
             "back": null,
+            "say": "",
             "w": [
               {"l": "5h", "pct": 1, "reset": null, "sev": "normal", "lim": false},
               {"l": "week", "pct": 2, "reset": null, "sev": "warning", "lim": false},
@@ -1054,6 +1057,7 @@
             "asof": null,
             "exp": null,
             "back": null,
+            "say": "",
             "w": [
               {"l": "5h", "pct": 1, "reset": null, "sev": "normal", "lim": false},
               {"l": "week", "pct": 2, "reset": null, "sev": "warning", "lim": false},
@@ -1066,6 +1070,7 @@
             "asof": null,
             "exp": null,
             "back": null,
+            "say": "",
             "w": [
               {"l": "5h", "pct": 1, "reset": null, "sev": "normal", "lim": false},
               {"l": "week", "pct": 2, "reset": null, "sev": "warning", "lim": false},
@@ -1078,6 +1083,7 @@
             "asof": null,
             "exp": null,
             "back": null,
+            "say": "",
             "w": [
               {"l": "5h", "pct": 1, "reset": null, "sev": "normal", "lim": false},
               {"l": "week", "pct": 2, "reset": null, "sev": "warning", "lim": false},
@@ -1090,6 +1096,7 @@
             "asof": null,
             "exp": null,
             "back": null,
+            "say": "",
             "w": [
               {"l": "5h", "pct": 1, "reset": null, "sev": "normal", "lim": false},
               {"l": "week", "pct": 2, "reset": null, "sev": "warning", "lim": false},
@@ -1102,6 +1109,7 @@
             "asof": null,
             "exp": null,
             "back": null,
+            "say": "",
             "w": [
               {"l": "5h", "pct": 1, "reset": null, "sev": "normal", "lim": false},
               {"l": "week", "pct": 2, "reset": null, "sev": "warning", "lim": false},
@@ -4861,6 +4869,7 @@
             "asof": 1765843190000,
             "exp": {"reset": 1765861200000, "len": 18000000},
             "back": 0,
+            "say": "Resets at 05:00",
             "w": [
               {"l": "5h", "pct": 10, "reset": 1765861200000, "sev": "normal", "lim": false},
               {"l": "week", "pct": 10, "reset": 1765850400000, "sev": "normal", "lim": false}
@@ -4872,6 +4881,7 @@
             "asof": 1765843190000,
             "exp": {"reset": 1765843200001, "len": 18000000},
             "back": 0,
+            "say": "Resets at 00:00",
             "w": [
               {"l": "5H", "pct": 10, "reset": 1765843200001, "sev": "normal", "lim": false},
               {"l": "Week", "pct": 10, "reset": 1766203200000, "sev": "normal", "lim": false}
@@ -4883,6 +4893,7 @@
             "asof": 1765843190000,
             "exp": {"reset": 1766203200000, "len": 604800000},
             "back": null,
+            "say": "",
             "w": [{"l": "week", "pct": 10, "reset": 1766203200000, "sev": "normal", "lim": false}]
           }
         ],
@@ -5006,6 +5017,7 @@
             "asof": 1765843190000,
             "exp": {"reset": 1765850400000, "len": 18000000},
             "back": null,
+            "say": "",
             "w": [
               {"l": "5h", "pct": 10, "reset": 1765839600000, "sev": "normal", "lim": false},
               {"l": "week", "pct": 10, "reset": 1765850400000, "sev": "normal", "lim": false}
@@ -5017,6 +5029,7 @@
             "asof": 1765843190000,
             "exp": {"reset": 1765861200000, "len": 18000000},
             "back": null,
+            "say": "",
             "w": [{"l": "Week", "pct": 10, "reset": 1765861200000, "sev": "normal", "lim": false}]
           },
           {
@@ -5025,6 +5038,7 @@
             "asof": 1765843190000,
             "exp": {"reset": 1765846800000, "len": 18000000},
             "back": null,
+            "say": "",
             "w": [
               {"l": "5h", "pct": 10, "reset": null, "sev": "normal", "lim": false},
               {"l": "week", "pct": 10, "reset": 1765846800000, "sev": "normal", "lim": false}
@@ -5144,6 +5158,7 @@
             "asof": 1765843190000,
             "exp": null,
             "back": null,
+            "say": "",
             "w": [{"l": "week", "pct": 10, "reset": 1765861200001, "sev": "normal", "lim": false}]
           },
           {
@@ -5152,6 +5167,7 @@
             "asof": 1765843190000,
             "exp": null,
             "back": null,
+            "say": "",
             "w": [
               {"l": "5h", "pct": 10, "reset": 1765843199999, "sev": "normal", "lim": false},
               {"l": "week", "pct": 10, "reset": 1766203200000, "sev": "normal", "lim": false}
@@ -5163,6 +5179,7 @@
             "asof": 1765843190000,
             "exp": null,
             "back": null,
+            "say": "",
             "w": [{"l": "5h", "pct": 10, "reset": null, "sev": "normal", "lim": false}]
           }
         ],
@@ -5286,6 +5303,7 @@
             "asof": 1765843190000,
             "exp": {"reset": 1765846800000, "len": 18000000},
             "back": null,
+            "say": "",
             "w": [
               {"l": "5h", "pct": 10, "reset": 1765843200000, "sev": "normal", "lim": false},
               {"l": "week", "pct": 10, "reset": 1765846800000, "sev": "normal", "lim": false}
@@ -5297,6 +5315,7 @@
             "asof": 1765843190000,
             "exp": null,
             "back": null,
+            "say": "",
             "w": [
               {"l": "5h", "pct": 10, "reset": 1765843200000, "sev": "normal", "lim": false},
               {"l": "week", "pct": 10, "reset": 1765843200000, "sev": "normal", "lim": false}
@@ -5308,6 +5327,7 @@
             "asof": 1765843190000,
             "exp": null,
             "back": null,
+            "say": "",
             "w": [{"l": "week", "pct": 10, "reset": 1765843200000, "sev": "normal", "lim": false}]
           }
         ],
@@ -5417,6 +5437,7 @@
             "asof": 1765843190000,
             "exp": {"reset": 1765846800000, "len": 18000000},
             "back": 0,
+            "say": "Resets at 01:00",
             "w": [
               {"l": "5h", "pct": 10, "reset": 1765846800000, "sev": "normal", "lim": false},
               {"l": "week", "pct": 10, "reset": 1766203200000, "sev": "normal", "lim": false}
@@ -5428,12 +5449,13 @@
             "asof": 1765843190000,
             "exp": null,
             "back": null,
+            "say": "",
             "w": [
               {"l": "5h", "pct": 10, "reset": 1765839600000, "sev": "normal", "lim": false},
               {"l": "week", "pct": 10, "reset": 1766203200000, "sev": "normal", "lim": false}
             ]
           },
-          {"p": "claude", "old": true, "asof": null, "exp": null, "back": null, "w": []}
+          {"p": "claude", "old": true, "asof": null, "exp": null, "back": null, "say": "", "w": []}
         ],
         "rows": [],
         "more": 0,
@@ -5555,6 +5577,7 @@
             "asof": 1765843190000,
             "exp": {"reset": 1765846800000, "len": 18000000},
             "back": 1,
+            "say": "WEEK resets Thu 02:00",
             "w": [
               {"l": "5h", "pct": 100, "reset": 1765846800000, "sev": "critical", "lim": true},
               {"l": "week", "pct": 100, "reset": 1766023200000, "sev": "critical", "lim": true}
@@ -5566,6 +5589,7 @@
             "asof": 1765843190000,
             "exp": {"reset": 1765857600000, "len": 18000000},
             "back": 0,
+            "say": "Resets at 04:00",
             "w": [
               {"l": "5h", "pct": 100, "reset": 1765857600000, "sev": "critical", "lim": true},
               {"l": "week", "pct": 100, "reset": 1765850400000, "sev": "critical", "lim": true}
@@ -5577,6 +5601,7 @@
             "asof": 1765843190000,
             "exp": {"reset": 1766023200000, "len": 604800000},
             "back": 0,
+            "say": "WEEK resets Thu 02:00",
             "w": [{"l": "week", "pct": 100, "reset": 1766023200000, "sev": "critical", "lim": true}]
           }
         ],
@@ -5700,6 +5725,7 @@
             "asof": 1765843190000,
             "exp": {"reset": 1765846800000, "len": 18000000},
             "back": 1,
+            "say": "WEEK resets Thu 02:00",
             "w": [
               {"l": "5h", "pct": 10, "reset": 1765846800000, "sev": "normal", "lim": false},
               {"l": "week", "pct": 100, "reset": 1766023200000, "sev": "critical", "lim": true}
@@ -5711,6 +5737,7 @@
             "asof": 1765843190000,
             "exp": {"reset": 1765846800000, "len": 18000000},
             "back": 1,
+            "say": "Resets at 01:00",
             "w": [
               {"l": "week", "pct": 10, "reset": 1766023200000, "sev": "normal", "lim": false},
               {"l": "5H", "pct": 10, "reset": 1765846800000, "sev": "normal", "lim": false}
@@ -5722,6 +5749,7 @@
             "asof": 1765843190000,
             "exp": {"reset": 1766023200000, "len": 604800000},
             "back": null,
+            "say": "",
             "w": [{"l": "week", "pct": 10, "reset": 1766023200000, "sev": "normal", "lim": false}]
           }
         ],
@@ -5866,6 +5894,7 @@
             "asof": 1765843190000,
             "exp": {"reset": 1765846800000, "len": 18000000},
             "back": 0,
+            "say": "Resets at 01:00",
             "w": [
               {"l": "5h", "pct": 10, "reset": 1765846800000, "sev": "normal", "lim": false},
               {"l": "week", "pct": 100, "reset": null, "sev": "critical", "lim": true}
@@ -5877,6 +5906,7 @@
             "asof": 1765843190000,
             "exp": null,
             "back": null,
+            "say": "",
             "w": [
               {"l": "5h", "pct": 100, "reset": 1765843200000, "sev": "critical", "lim": true},
               {"l": "week", "pct": 10, "reset": 1766023200000, "sev": "normal", "lim": false}
@@ -5888,6 +5918,7 @@
             "asof": 1765843190000,
             "exp": {"reset": 1765846800000, "len": 604800000},
             "back": null,
+            "say": "",
             "w": [
               {"l": "premium", "pct": 10, "reset": 1765846800000, "sev": "normal", "lim": false},
               {"l": "chat", "pct": 10, "reset": 1765846800000, "sev": "normal", "lim": false},
@@ -7205,8 +7236,16 @@
         },
         "mood": "idle",
         "usage": [
-          {"p": "claude", "old": false, "asof": null, "exp": null, "back": null, "w": []},
-          {"p": "antigravity", "old": false, "asof": null, "exp": null, "back": null, "w": []}
+          {"p": "claude", "old": false, "asof": null, "exp": null, "back": null, "say": "", "w": []},
+          {
+            "p": "antigravity",
+            "old": false,
+            "asof": null,
+            "exp": null,
+            "back": null,
+            "say": "",
+            "w": []
+          }
         ],
         "rows": [
           {
@@ -7298,6 +7337,7 @@
             "asof": null,
             "exp": null,
             "back": null,
+            "say": "",
             "w": [{"l": "a-long-wind\u2026", "pct": 5, "reset": null, "sev": "normal", "lim": false}]
           }
         ],
@@ -7468,6 +7508,7 @@
             "asof": 1765843190000,
             "exp": {"reset": 1765850000000, "len": 18000000},
             "back": 0,
+            "say": "Resets at 01:53",
             "w": [
               {"l": "5h", "pct": 42, "reset": 1765850000000, "sev": "normal", "lim": false},
               {"l": "week", "pct": 18, "reset": null, "sev": "normal", "lim": false}
@@ -7479,6 +7520,7 @@
             "asof": 1765843000000,
             "exp": null,
             "back": null,
+            "say": "",
             "w": [{"l": "5h", "pct": 91, "reset": null, "sev": "critical", "lim": true}]
           }
         ],

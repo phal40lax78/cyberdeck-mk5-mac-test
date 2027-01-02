@@ -367,6 +367,11 @@ pub(crate) static AGY_PLAN: LazyLock<Regex> =
 /// and white space as one space; empty where it is no prompt (another step,
 /// a content that is no string, machinery, or nothing left).
 pub fn agy_text(rec: &mut Rec, fl: Flavour) -> String {
+    squash(&agy_said(rec, fl))
+}
+
+/// [agy_text] with its white space as it was typed.
+pub fn agy_said(rec: &mut Rec, fl: Flavour) -> String {
     let v = rec.v.clone();
     if ne_word(member(&v, "type").map(|m| m.1), "USER_INPUT") {
         return String::new();
@@ -391,7 +396,7 @@ pub fn agy_text(rec: &mut Rec, fl: Flavour) -> String {
     if c.is_empty() || is_noise_in(c, fl) {
         return String::new();
     }
-    squash(c)
+    c.to_string()
 }
 
 /// A Copilot CLI record's prompt: a user.message's `data.content`, empty for
@@ -577,6 +582,11 @@ const CODEX_WRAPPER: &str = "## My request for Codex:";
 /// alone is `Some("")`: the caller drops empties. Its culture compares
 /// (`IndexOf`, `StartsWith`) are ordinal here.
 pub fn codex_prompt(rec: &mut Rec, fl: Flavour) -> Option<String> {
+    codex_said(rec, fl).map(|t| squash(&t))
+}
+
+/// [codex_prompt] with its white space as it was typed.
+pub fn codex_said(rec: &mut Rec, fl: Flavour) -> Option<String> {
     let v = rec.v.clone();
     let (_, payload) = member(&v, "payload")?;
     if ne_word(member(payload, "role").map(|(_, r)| r), "user") {
@@ -596,7 +606,7 @@ pub fn codex_prompt(rec: &mut Rec, fl: Flavour) -> Option<String> {
     {
         return None;
     }
-    Some(squash(t))
+    Some(t.to_string())
 }
 
 /// `<command-name>\s*(/[^<\s]+)\s*</command-name>` as `-match` reads it

@@ -276,12 +276,12 @@ const rsDown = rs('chatq-send', 'src', 'down.rs');
     const quietNow = Date.parse('2026-01-02T12:00:00Z');
     const quietView = B.rowView('open', { t: 'T', state: 'busy', quiet: '2026-01-02T11:46:00Z', jobs: [] }, quietNow);
     check('rowView: a chat gone quiet takes a chip saying for how long, any other none',
-        quietView.chips.length === 1 && quietView.chips[0].text === 'quiet 14m' && quietView.chips[0].tone === 'waiting' &&
+        quietView.chips.length === 1 && quietView.chips[0].text === 'no response 14m' && quietView.chips[0].tone === 'waiting' &&
         B.rowView('open', { t: 'T', state: 'busy' }, quietNow).chips.length === 0,
         JSON.stringify(quietView.chips));
     const quietRun = B.rowView('queue', { n: 3, t: 'T', s: 'running', e: 'running now', quiet: '2026-01-02T11:46:00Z' }, quietNow);
     check('rowView: a run gone quiet takes the same chip in the queue, before what it is doing; one that has not, none',
-        quietRun.chips.map((c) => c.text + ':' + c.tone).join() === 'quiet 14m:waiting,running now:' + B.rowView('queue', { n: 3, s: 'running' }, quietNow).chips[0].tone &&
+        quietRun.chips.map((c) => c.text + ':' + c.tone).join() === 'no response 14m:waiting,running now:' + B.rowView('queue', { n: 3, s: 'running' }, quietNow).chips[0].tone &&
         B.rowView('queue', { n: 3, t: 'T', s: 'running', e: 'running now' }, quietNow).chips.length === 1,
         JSON.stringify(quietRun.chips));
     // the PC's list (act list) under the board, as Older chats
@@ -376,6 +376,18 @@ const rsDown = rs('chatq-send', 'src', 'down.rs');
     check('the usage lines: the provider on its first window, its tone, "as of" when stale', JSON.stringify(B.usageLines([{ p: 'Claude', stale: true, asof: '2026-09-26T01:00:00Z', parts: [{ w: '5h', pct: 100, limited: true, reset: '2026-09-26T02:10:00Z' }, { w: 'week', pct: 18 }] }]).map((l) => [l.name, l.w, l.pct, l.tone, !!l.right])) ===
         JSON.stringify([['Claude', '5h', 100, 'bad', true], ['', 'week', 18, 'ok', false]]));
     const ulNow = new Date(2026, 8, 26, 12, 0).getTime();
+    const ulBack = (parts) => { const r = B.usageReset({ parts }, ulNow); return r ? r.text + (r.limited ? '!' : '') : ''; };
+    const at = (d, h, m) => new Date(2026, 8, d, h, m).toISOString();
+    check('the usage card\'s reset: the 5 hours\' without a name, a limited window\'s before it and by its name, a day said where it is not today; none once past',
+        ulBack([{ w: '5h', reset: at(26, 14, 5) }, { w: 'week', reset: at(28, 9, 0) }]) === 'Resets at 14:05' &&
+        ulBack([{ w: '5h', reset: at(26, 14, 5) }, { w: 'Fable week', limited: true, reset: at(28, 9, 0) }]) === 'FABLE resets Mon 09:00!' &&
+        ulBack([{ w: 'week', reset: at(28, 9, 0) }]) === '' && ulBack([{ w: '5h', reset: at(26, 11, 0) }]) === '');
+    check('what is queued for a chat is said by rows, and the line under its title then says only what a message does',
+        B.stateLine('open', { where: 'vscode', state: 'idle', jobs: [{ n: 5, s: 'queued', e: 'next' }] }, true) === 'a message goes after what is queued' &&
+        JSON.stringify(B.queuedRows('open', { jobs: [{ n: 5, s: 'queued', k: 'continue', e: '13:00' }, { n: 6, s: 'running' }] })) === '[{"name":"#5","end":"continues 13:00"}]' &&
+        B.queuedRows('queue', { jobs: [{ n: 5, s: 'queued' }] }).length === 0);
+    check('the tier line\'s mode: the chat\'s own as words, and none where the PC did not read it',
+        B.tierMode({ known: true, m: 'acceptEdits' }) === 'accept Edits' && B.tierMode({ m: 'acceptEdits' }) === '' && B.tierMode(null) === '');
     const ulIso = (min) => new Date(ulNow + min * 60000).toISOString();
     const ulRight = (parts, asof) => B.usageLines([{ p: 'Claude', stale: !!asof, asof: asof || '', parts }], ulNow).map((l) => l.right).join('|');
     check('the usage lines: the time left until each reset - minutes, hours, days, none once passed; limited where the percent is lower; "as of" with the day when not today\'s',
@@ -540,7 +552,7 @@ const rsDown = rs('chatq-send', 'src', 'down.rs');
         names.split(',').every((k) => html.indexOf('var(' + k + ')') >= 0), names.split(',').filter((k) => html.indexOf('var(' + k + ')') < 0).join());
     // and no colour of the HUD is left out of a look: every colour the page's :root names is set
     const rootNames = [...new Set([...(html.match(/<style>([\s\S]*?)<\/style>/) || ['', ''])[1].matchAll(/^\s*(?::root\s*\{)?[^\n]*$/gm)].flatMap((m) => [...m[0].matchAll(/(--[\w-]+):\s*#[0-9a-fA-F]{3,8}\b/g)].map((x) => x[1])))];
-    check('and every colour variable the page defines is set by a look - none of the HUD\'s shows through - but --chip, an event\'s own solid chip', rootNames.length > 20 && rootNames.every((k) => k === '--chip' || k in looks.dark.vars), rootNames.filter((k) => !(k in looks.dark.vars)).join());
+    check('and every colour variable the page defines is set by a look - none of the HUD\'s shows through - but --chip, an event\'s own solid chip, and the --l- inks of the item screens, which the HUD alone draws', rootNames.length > 20 && rootNames.every((k) => k === '--chip' || k.startsWith('--l-') || k in looks.dark.vars), rootNames.filter((k) => !(k in looks.dark.vars)).join());
     check('pageLook: null for the HUD, and for a word it does not know; Panel follows the phone; Match the PC the PC\'s dark or light, the phone\'s while the PC has said nothing or follows its own system',
         B.pageLook('hud', null, true) === null && B.pageLook(null, { t: 'dark' }, true) === null && B.pageLook('bogus', null, true) === null && looks.dark.dark && !looks.light.dark &&
         looks.dark.vars['--bg'] === '#08080d' && looks.light.vars['--bg'] === '#f6f8fa' && B.pageLook('pc', { t: 'light' }, true).vars['--bg'] === '#f6f8fa' && B.pageLook('pc', { t: 'dark' }, false).vars['--bg'] === '#08080d' &&
@@ -696,14 +708,14 @@ async function drive() {
         pg.posts[0].url === SERVER + '/' + TOPIC && pg.all('bList').filter((e) => e.className === 'skel').length === 3 && /Asking the PC for your chats/.test(pg.text(pg.$('bList'))));
     const iso = (ms) => new Date(ms).toISOString();
     const board = {
-        kind: 'board', host: 'DESKTOP-M15B07E', cap: 'acceptEdits', newMode: 'default', listen: 'always', until: null, compose: true, from: 'overlay', left: 180,
+        kind: 'board', host: 'DESKTOP-M15B07E', cap: 'acceptEdits', newMode: 'default', ais: [{ p: 'claude', m: 'default' }, { p: 'codex', m: 'read-only' }, { p: 'antigravity', m: 'default' }, { p: 'later', m: 'default' }], listen: 'always', until: null, compose: true, from: 'overlay', left: 180,
         usage: [{ p: 'Claude', parts: [{ w: '5h', pct: 37, reset: iso(clock + 7200000), limited: false, sev: 'normal' }, { w: 'week', pct: 18, reset: null, limited: false }], asof: iso(clock), stale: false },
             { p: 'Codex', parts: [{ w: 'week', pct: 3, reset: null, limited: false }], asof: iso(clock - 7200000), stale: true }],
         open: [
             { h: 'hwaita', id8: '1a2b3c4d', t: 'Radar viewer', f: 'as_viewer', g: 'd:/ws/as_viewer', where: 'vscode', state: 'waiting', what: 'permission (Bash)', prompt: '', new: false, age: iso(clock - 180000), jobs: [] },
             { h: 'hbusya', id8: '2b3c4d5e', t: 'Parser ' + HANGUL + ' rewrite', f: 'parser', g: 'd:/ws/parser', where: 'terminal', state: 'busy', what: '', prompt: 'fix the tokenizer', new: true, age: iso(clock - 720000), jobs: [{ h: 'hjobqa', n: 14, s: 'queued', e: 'after #13', k: 'prompt' }] },
             { h: 'hidlea', id8: '3c4d5e6f', t: 'Notify feature', f: 'chatq', g: 'd:/ws/chatq', where: 'vscode', state: 'idle', what: '', prompt: 'add the board', new: true, age: iso(clock - 120000), jobs: [{ h: 'hjobni', n: 12, s: 'needs-input', e: 'needs you', k: 'prompt' }],
-                m: 'plan', mc: false, known: true }
+                m: 'plan', mc: false, known: true, gear: { m: 'Opus 5.6', b: 'notify', ctx: { u: '190k', of: '250k', pct: 76, tone: 'warning', c: true } } }
         ],
         cut: [{ h: 'hcutaa', id8: '4d5e6f70', t: 'Plugin unification', f: 'plugins', g: 'd:/ws/plugins', where: '', why: 'limit', d: 'cut off - resets 02:10', reset: iso(clock + 3600000), age: iso(clock - 600000), jobs: [] }],
         // a window on a folder with a chat (parser) and one with none (emptyproj)
@@ -758,7 +770,7 @@ async function drive() {
         alsoOpen() === 'SPAN Also open:|A emptyproj https://vscode.dev/tunnel/my-pc/D:/ws/empty%20proj' && headLink('as_viewer') === '' && headLink('chatq') === '' &&
         !pg.$('bTunnel').hidden && pg.$('bTunnel').href === 'https://vscode.dev/tunnel/my-pc', headLink('parser') + ' / ' + alsoOpen() + ' / ' + headLink('as_viewer'));
     check('usage: a line per window, a bar each, the stale one "as of"', pg.$('bUsage').hidden === false && pg.all('bUsage').filter((e) => e.tagName === 'PROGRESS').length === 3 &&
-        /as of (\w{3} )?\d\d:\d\d/.test(pg.text(pg.$('bUsage'))) && /^Claude/.test(pg.$('bUsage').kids[0]._text));
+        /as of (\w{3} )?\d\d:\d\d/.test(pg.text(pg.$('bUsage'))) && /^Claude/.test(pg.$('bUsage').kids[0].kids[0]._text));
     const lis = pg.$('bListen');
     check('the footer: + New chat, the wifi icon alone for listening all the time, Status; "+14 older chats"', !pg.$('bNew').hidden && lis.getAttribute('aria-label') === 'Listens all the time' &&
         lis.title === 'Listens all the time' && lis.getAttribute('role') === 'img' && lis._text === '' && lis.kids.map((k) => k.className).join() === 'ic ic-wifi' &&
@@ -810,7 +822,7 @@ async function drive() {
     const stateOf = (p) => p.$('cState').kids.length ? iconOf(p.$('cState').kids[0]) + '|' + p.$('cState').kids.slice(1).map((k) => k._text).join('') : p.$('cState')._text;
     check('a tap: the chat view - its title, folder, where it runs, the cap, what a message waits on, the newest prompt, a bubble for each act but the message, the one Send at the box',
         !pg.$('chat').hidden && pg.$('board').hidden && pg.$('cTitle')._text === 'Parser ' + HANGUL + ' rewrite' && pg.$('cProj')._text === 'parser' && pg.$('cMeta')._text === 'terminal' &&
-        pg.$('cMode')._text === 'at most acceptEdits' && stateOf(pg) === 'ic ic-run:img:working now - a message:working now - a message|goes when this turn ends; #14 is queued - sends after #13' && pg.$('cPrompt')._text === 'fix the tokenizer' &&
+        pg.$('cMode')._text === 'at most acceptEdits' && stateOf(pg) === 'ic ic-run:img:working now - a message:working now - a message|goes when this turn ends' && pg.$('cRows').kids.map((k) => k.kids.map((s) => s._text).join(' ') || k._text).join('|') === 'QUEUED|#14 sends after #13' && pg.$('cPrompt')._text === 'fix the tokenizer' &&
         pg.acts('cActs').map((b) => b.getAttribute('data-act')).join() === 'now,skip' && pg.acts('cActs').map((b) => b._text).join('|') === 'Send now|Skip #14' &&
         !pg.$('cActs').hidden && pg.$('cActs').getAttribute('role') === 'radiogroup' && pg.$('cActs').getAttribute('aria-label') === 'What to send' &&
         pg.acts('cActs').every((b) => b.getAttribute('role') === 'radio') && pg.acts('cActs').map((b) => b.getAttribute('aria-checked')).join() === 'false,false' &&
@@ -946,8 +958,11 @@ async function drive() {
     check('back: the board again', !pg.$('board').hidden && pg.$('chat').hidden);
     // an open chat whose own mode the overlay read: the chip says it
     pg.row('Notify feature').fire('click');
-    const notifyMode = pg.$('cMode')._text;
+    const notifyMode = pg.$('cMode')._text, gear = pg.$('cGear');
+    const gearSays = (function all(n) { return [n._text || ''].concat((n.kids || []).map(all)).filter(Boolean).join(' ').replace(/\s+/g, ' ').trim(); })(gear), gearShown = !gear.hidden;
     pg.$('cBack').fire('click');
+    check('its strip: model and mode, the branch, the context used and its limit, and a bar of it that says so in words',
+        gearShown && gearSays === 'Opus 5.6 / plan notify CONTEXT: MAIN 190K 250K' && gear.kids[2].getAttribute('aria-label') === '76% of its context used; it compacts at the end', gearSays);
     check('a board chat whose mode the PC read: the chat view says its own, not the cap', notifyMode === 'plan' && !pg.$('board').hidden, notifyMode);
     let p0 = pg.posts.length;
     await pg.run(31000);
@@ -1065,13 +1080,24 @@ async function drive() {
     folders[0].fire('click');
     check('a folder: "New chat in proj_AS-BW", a name, the mode it runs in', pg.$('cTitle')._text === 'New chat in proj_AS-BW' && !pg.$('cName').hidden &&
         pg.$('cMode')._text === 'default - anything that would ask is denied' && !pg.$('cCompose').hidden);
+    const ais = pg.all('cAis').filter((e) => e.getAttribute && e.getAttribute('role') === 'radio');
+    check('the AIs the PC has: one each, Claude picked', !pg.$('cAis').hidden && ais.length === 3 && ais[0].getAttribute('aria-checked') === 'true' &&
+        ais.map((e) => pg.text(e)).join() === 'Claude,Codex,Antigravity', ais.map((e) => pg.text(e)).join());
     pg.$('cName').value = 'Docs pass';
     p0 = await sendText('write the docs');
     const nw = pg.opened(p0);
-    check('Send: the act new with the folder\'s handle, the name and the text', nw.json.act === 'new' && nw.json.h === 'hfolda' && nw.json.name === 'Docs pass' && nw.json.text === 'write the docs');
+    check('Send: the act new with the folder\'s handle, the name and the text, no AI named for Claude', nw.json.act === 'new' && nw.json.h === 'hfolda' && nw.json.name === 'Docs pass' && nw.json.text === 'write the docs' && !('ai' in nw.json));
     pg.answer(p0, { kind: 'ack', act: 'new', ok: true, say: 'new chat "Docs pass" queued as #15 in proj_AS-BW - runs in default' });
     await pg.run(4000);
     check('an ack ok: the draft cleared', pg.$('cStatus').getAttribute('data-kind') === 'ok' && !store.has('chatq-cdraft:new:proj_AS-BW') && pg.$('cText').value === '');
+    ais[1].fire('click');
+    check('another AI picked: the mode the PC says it runs in, and it is kept', pg.$('cMode')._text === 'read-only' && B.newAi(board, 'codex').p === 'codex' &&
+        pg.all('cAis').filter((e) => e.getAttribute && e.getAttribute('aria-checked') === 'true').map((e) => pg.text(e)).join() === 'Codex');
+    p0 = await sendText('review the diff');
+    check('Send: a new chat of the AI picked', pg.opened(p0).json.ai === 'codex' && pg.opened(p0).json.act === 'new');
+    pg.answer(p0, { kind: 'ack', act: 'new', ok: true, say: 'new chat queued' });
+    await pg.run(4000);
+    check('a PC that sends no list of AIs: a new chat is Claude\'s, no choice', B.newAis({}).length === 0 && B.newAi({}, 'codex') === null && B.modeText({}, true, null) === 'default - anything that would ask is denied');
 
     // nobody listening: the card, after 45 s
     const quiet = await load('');
@@ -1381,6 +1407,95 @@ async function drive() {
     check('the question\'s time is up: the head no longer says to answer below, and the line stays with the keyboard up, as a message is not the answer',
         /^waits on you at the PC/.test(lBoard.$('cState')._text) && lBoard.$('cLine').getAttribute('data-keep') === 'state' && !askMarked(lBoard, 'chat'), lBoard.$('cState')._text);
     clock -= 3 * 3600 * 1000;
+
+    // an open chat is followed: it says who types while it works, its new
+    // messages slide in once it stops, and what is sent takes the choices' place
+    {
+        const fB = await load('');
+        await waitFor(() => fB.posts.length === 1);
+        const open = (i, x) => Object.assign({}, board, { open: board.open.map((r, k) => (k === i ? Object.assign({}, r, x) : r)) });
+        const typing = () => (fB.$('cTyping').hidden ? '' : fB.$('cTyping').textContent + fB.$('cTyping').kids.filter((k) => k.tagName === 'I').length);
+        const msgs = () => fB.all('cAnswer').filter((e) => /^msg/.test(e.className)).map((e) => e.textContent + (/ came$/.test(e.className) ? '*' : '')).join('|');
+        const sentNow = () => (fB.$('cSent').hidden ? '' : fB.$('cSent').kids.map((b) => b.kids[0]._text).join('|'));
+        const going = () => fB.$('cTalk').getAttribute('data-sending') !== null;
+        // the next post, which must be this act's: its place among the posts
+        const next = async (n, act) => { await waitFor(() => fB.posts.length > n); return fB.posts.length === n + 1 && fB.opened(n).json.act === act ? n : -1; };
+        const reply = (from, ...texts) => ({ kind: 'reply', event: '', title: 'Parser', at: iso(clock), cut: 0, from, parts: texts.map((s) => ({ t: 'text', s })) });
+        fB.answer(0, board);
+        await fB.run(4000);
+        fB.row('Parser').fire('click');
+        await readOf(fB, 1);
+        fB.answer(1, reply(5000, 'First.'));
+        await fB.run(4000);
+        check('a chat at work, opened: "Claude is typing" and three dots, and its talk stands still', typing() === 'Claude is typing3' && msgs() === 'First.', typing() + ' / ' + msgs());
+        await fB.run(27000);
+        const b1 = await next(2, 'board');
+        fB.answer(2, board);
+        await fB.run(4000);
+        check('30 s on the board is asked for again; still at work, nothing is read', b1 === 2 && fB.posts.length === 3 && typing() === 'Claude is typing3');
+        type(fB.$('cText'), 'go on');
+        fB.$('cSend').fire('click');
+        await next(3, 'send');
+        const out = going() + sentNow();
+        fB.answer(3, { kind: 'ack', act: 'send', ok: true, say: 'queued' });
+        await fB.run(4000);
+        check('a message sent: the choices are out of sight while it goes, and back once it went', out === 'truego on' && !going() && sentNow() === 'go on', out);
+        // the turn before it ends first: its answer comes, the message waits on under it
+        await fB.run(31000);
+        await next(4, 'board');
+        fB.answer(4, open(1, { h: 'hbusyb', state: 'idle', age: iso(clock) }));
+        await fB.run(4000);
+        const r1 = await next(5, 'read'), kept = msgs(), h1 = fB.opened(5).json.h;
+        fB.answer(5, reply(5000, 'First.', 'Second.'));
+        await fB.run(4000);
+        check('it stopped: read by its new handle, the answer shown kept until then; only the message that came slides in; no one types', r1 === 5 && h1 === 'hbusyb' && kept === 'First.' && msgs() === 'First.|Second.*' && typing() === '', [h1, kept, msgs(), typing()].join(' / '));
+        check('the message not taken yet stays under it', sentNow() === 'go on' && fB.$('cPrompt')._text === 'fix the tokenizer');
+        fB.all('cAnswer').find((e) => e._text === 'Copy').fire('click');
+        await fB.run(100);
+        check('drawn again, nothing slides', msgs() === 'First.|Second.', msgs());
+        // then its own turn, begun and over between two boards
+        await fB.run(27000);
+        await next(6, 'board');
+        fB.answer(6, open(1, { h: 'hbusyc', state: 'idle', prompt: 'go on', jobs: [], age: iso(clock + 1) }));
+        await fB.run(4000);
+        await next(7, 'read');
+        fB.answer(7, reply(7000, 'Third.'));
+        await fB.run(4000);
+        check('its own turn over: the message stands over the answer to it, not under', msgs() === 'Third.*' && sentNow() === '' && fB.$('cPrompt')._text === 'go on', [msgs(), sentNow(), fB.$('cPrompt')._text].join(' / '));
+        await fB.run(65000);
+        check('nothing more to follow: nothing more is asked', fB.posts.length === 8, String(fB.posts.length));
+
+        // an act is sent as its name, and a PC that goes silent ends the typing
+        fB.$('cBack').fire('click');
+        await next(8, 'board');
+        fB.answer(8, board);
+        await fB.run(4000);
+        fB.row('Notify feature').fire('click');
+        await next(9, 'read');
+        fB.answer(9, reply(100, 'Which one?'));
+        await fB.run(4000);
+        fB.btn('Continue').fire('click');
+        fB.$('cSend').fire('click');
+        await next(10, 'retry');
+        const act1 = going() + sentNow();
+        fB.answer(10, { kind: 'ack', act: 'retry', ok: true, say: '#12 goes next' });
+        await fB.run(4000);
+        check('an act picked is sent as a message of its name', act1 === 'trueContinue' && !going() && sentNow() === 'Continue', act1);
+        await fB.run(31000);
+        await next(11, 'board');
+        fB.answer(11, open(2, { state: 'busy', p: 'copilotcli', jobs: [], age: iso(clock) }));
+        await fB.run(4000);
+        const cop = typing();
+        await fB.run(31000);
+        await next(12, 'board');
+        await fB.run(50000);
+        check('it began: Copilot is typing; no answer from the PC, and nothing says so any more', cop === 'Copilot is typing3' && typing() === '' && fB.posts.length === 13, [cop, typing(), fB.posts.length].join(' / '));
+        check('isPrompt: the PC\'s prompt, whole or cut short, is the text sent; another, or none, is not', B.isPrompt('go  on', 'go on') && B.isPrompt('go\u2026', 'go on') && !B.isPrompt('go in', 'go on') && !B.isPrompt('', 'go on'));
+        check('the motion: the slide passes its place, the dots rise in turn, and prefers-reduced-motion stops both',
+            /\.sentbox > \*, \.abody > \.came \{ animation: msgin \.23s linear; \}/.test(html) && /translateY\(41px\)[\s\S]{0,200}translateY\(-8px\)/.test(html) &&
+            /\.sentbox > \*, \.abody > \.came, \.typing i \{ animation: none; \}/.test(html) && /\.talk\[data-sending\] > \.more > \* \{ visibility: hidden; \}/.test(html));
+        store.delete('chatq-seen');
+    }
 
     // what was sent is in the talk; a fence opens; a chat read here has no dot;
     // the board's status stays in view and closes
@@ -2028,6 +2143,65 @@ async function drive() {
     await big.run(100);
     check('a long answer as an attachment: fetched from the server\'s /file/, and shown', big.$('answer').getAttribute('data-state') === 'shown' && /from the file/.test(big.text(big.$('answer'))) &&
         big.gets.some((g) => g.url === SERVER + '/file/zz.txt'));
+    // an act sent from under the answer is a message of its name there, as in a chat's view
+    {
+        const n0 = big.posts.length, talk = big.$('aTalk'), sent = () => (big.$('aSent').hidden ? '' : big.$('aSent').kids.map((b) => b.kids[0]._text).join('|'));
+        const going = () => talk.getAttribute('data-sending') !== null;
+        let answer;
+        big.postAnswer = new Promise((r) => { answer = r; });
+        big.acts('more').find((b) => b.getAttribute('data-act') === 'retry').fire('click');
+        big.$('send').fire('click');
+        await waitFor(() => big.posts.length === n0 + 1);
+        const out = going() + sent();
+        answer({ ok: false, status: 400 });
+        await waitFor(() => !going());
+        check('an alert\'s Continue: a message of its name while it goes, the choices out of sight; refused, it leaves and they are back', out === 'trueContinue' && !going() && sent() === '', out + ' / ' + sent());
+        big.postAnswer = null;
+        big.$('send').fire('click');
+        await waitFor(() => big.posts.length === n0 + 2 && !going());
+        check('sent again, it stays', !going() && sent() === 'Continue', sent());
+    }
+    // and from then on the alert's chat is followed as a chat's view is, by the id its answer came with
+    {
+        const row = board.open[1], open = (x) => Object.assign({}, board, { open: board.open.map((r, k) => (k === 1 ? Object.assign({}, r, x) : r)) });
+        const typing = (pg) => (pg.$('aTyping').hidden ? '' : pg.$('aTyping').textContent + pg.$('aTyping').kids.filter((k) => k.tagName === 'I').length);
+        const msgs = (pg) => pg.all('answer').filter((e) => /^msg/.test(e.className)).map((e) => e.textContent + (/ came$/.test(e.className) ? '*' : '')).join('|');
+        const next = async (pg, n, act) => { await waitFor(() => pg.posts.length > n); return pg.posts.length === n + 1 && pg.opened(n).json.act === act; };
+        const say = async (pg, words) => { const n = pg.posts.length; type(pg.$('text'), words); pg.$('send').fire('click'); await waitFor(() => pg.posts.length === n + 1 && pg.$('aTalk').getAttribute('data-sending') === null); };
+        const eF = await alertPage('mnpqrs2345', '', { id8: row.id8 });
+        await eF.run(65000);
+        check('an alert\'s page, nothing sent from it: no one types, and the board is not asked for', typing(eF) === '' && eF.posts.length === 0);
+        await say(eF, 'go on');
+        await eF.run(31000);
+        const b1 = await next(eF, 1, 'board');
+        eF.answer(1, open({ state: 'idle', jobs: [] }));
+        await eF.run(4000);
+        check('a prompt sent from it: the board is asked for in 30 s; not begun yet, it waits on', b1 && typing(eF) === '' && eF.posts.length === 2 && !eF.$('aSent').hidden);
+        await eF.run(31000);
+        await next(eF, 2, 'board');
+        eF.answer(2, open({ state: 'busy', prompt: 'go on', jobs: [] }));
+        await eF.run(4000);
+        check('at work: "Claude is typing" and three dots under what was sent, the alert\'s answer still over it', typing(eF) === 'Claude is typing3' && msgs(eF) === 'the alert answer' && !eF.$('aSent').hidden, typing(eF) + ' / ' + msgs(eF));
+        await eF.run(31000);
+        await next(eF, 3, 'board');
+        eF.answer(3, open({ h: 'halert', state: 'idle', prompt: 'go on', jobs: [], age: iso(clock) }));
+        await eF.run(4000);
+        const rd = await next(eF, 4, 'read'), h = eF.opened(4).json.h;
+        eF.answer(4, { kind: 'reply', event: '', title: 'Parser', at: iso(clock), cut: 0, from: 7000, parts: [{ t: 'text', s: 'Went on.' }], ask: askObj });
+        await eF.run(4000);
+        check('it stopped: its answer is read by the board\'s handle and slides in, what was sent over it; no one types', rd && h === 'halert' && msgs(eF) === 'Went on.*' && eF.$('aPrompt')._text === 'go on' && !eF.$('aWho').hidden && eF.$('aSent').hidden && typing(eF) === '',
+            [h, msgs(eF), eF.$('aPrompt')._text, typing(eF)].join(' / '));
+        check('a question it asks then is shown, not answered from this alert', !eF.$('ask').hidden && !askMarked(eF, 'app'));
+        await eF.run(65000);
+        check('and nothing more is asked', eF.posts.length === 5, String(eF.posts.length));
+        eF.$('aMore').fire('click');
+        await next(eF, 5, 'earlier');
+        check('its earlier messages are paged from that turn, by the chat\'s handle', eF.opened(5).json.h === 'halert' && eF.opened(5).json.from === 7000, JSON.stringify(eF.opened(5).json));
+        const eO = await alertPage('npqrst2345');
+        await say(eO, 'go on');
+        await eO.run(65000);
+        check('a PC that does not say the alert\'s chat: not followed', eO.posts.length === 1 && typing(eO) === '');
+    }
     const aid3 = 'cdefgh2345';
     const gone = await load('#v=2&a=' + aid3 + '&e=done&n=5&c=x&p=claude&j=done&f=1&o=' + Math.floor(clock / 1000));
     gone.feed.set(aid3, [{ message: 'chatq', attachment: { name: 'x.txt', url: SERVER + '/file/gone.txt', size: 5000, expires: Math.floor(clock / 1000) - 10 } }]);

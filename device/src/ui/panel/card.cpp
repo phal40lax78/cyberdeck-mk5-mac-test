@@ -3,6 +3,7 @@
 #include <math.h>
 
 #include "../../link/mem.h"
+#include "../typing.h"
 #include "panel.h"
 
 namespace hud {
@@ -38,6 +39,10 @@ constexpr char kDot[] = " \xC2\xB7 ";
 // the bubble of a question's choices, as wide as the PC's, and its lines
 constexpr float kAskW = 290, kAskX = kX + kW - kAskW, kAbout = 15, kWhyLine = 18;
 constexpr float kPinned = 23;  // the hint's strip at the view's top
+constexpr float kTypingH = kLine + 10;  // the typing bubble, a line in it
+// RUNNING under the to-dos (plain() in native/overlay/src/card/daemons.rs): its line, and a row opened out
+constexpr float kRunH = 29, kRunRow = 22;
+constexpr int kRunRows = 4;
 
 enum class What : uint8_t { Text, Bubble, Chip, Rule, Ask };
 struct Item {
@@ -51,6 +56,7 @@ struct Item {
   int16_t w, h;
   uint32_t panel::Hue::*rgb;  // Text and Rule
   const char* text;
+  bool comes;  // of a message that has just come: it fades in
 };
 
 cqlink::Card* g_card = nullptr;
@@ -91,6 +97,13 @@ struct Foot {
 };
 Foot g_feet[cqlink::kTurns], g_feetWas[cqlink::kTurns];
 int g_feetN = 0;
+
+phone::Arrivals g_came;
+int g_slideFrom = 0;       // the first turn that is new
+uint32_t g_slideAt = 0;    // since when it slides in, 0: all is at rest
+int g_slideStep = 0;       // the one drawn
+float g_slideTop = 0;      // of the talk, where it stands
+bool g_runsOpen = false;   // a row for each of what runs
 
 // the head's lines and the state's, each cut to its room
 char g_project[cqlink::textSize(cqlink::kProjectChars) + 4];
@@ -221,7 +234,7 @@ void layOut() {
   const cqlink::Card& c = *g_card;
   g_feetN = 0;
   layHead();
-  g_qTop = g_labelY = g_askY = -1;
+  g_qTop = g_labelY = g_askY = g_slideTop = -1;
   choiceLayBegin();
   if (g_old != Old::More) {
     add(What::Text, kX, y + 18, &Hue::faint,
@@ -239,6 +252,7 @@ void layOut() {
     const cqlink::Turn& t = c.turns[i];
     if (!*t.text) continue;
     const float from = y;
+    const int first = g_n;
     if (const int set = choiceAnswered(i); set > 0) {  // the turn that answered: the ticked bubble
       y = questions(set, y);
       if (const ChoiceBubble* b = choices(set, y)) {
@@ -269,13 +283,17 @@ void layOut() {
       y = message(is(t.who, "me"), t.at, t.text, kTurnLines, y);
     }
     if (y == from) continue;
+    if (g_slideAt && i >= g_slideFrom && phone::said(t)) {
+      if (g_slideTop < 0) g_slideTop = from;
+      for (int k = first; k < g_n; k++) g_items[k].comes = true;
+    }
     g_feet[g_feetN++] = {kit::idOf(t.text) ^ kit::idOf(t.at) * 3, y};
   }
   if (choiceShown()) {
     g_qTop = y;
     y = questions(0, y);
     g_labelY = y;
-    y += 24;
+    y += phone::typing(c) ? kTypingH + 8 : 24;
     if (const ChoiceBubble* b = choices(0, y)) {
       g_askY = y;
       g_askH = b->h;
@@ -291,6 +309,9 @@ void layOut() {
         it->small = true;
       }
     }
+  } else if (phone::typing(c)) {
+    g_labelY = y;
+    y += kTypingH - 9;  // its foot and tail are in the state line's place, under kFoot
   }
   g_high = y;
 }
@@ -315,15 +336,22 @@ void drawChoices(lv_layer_t* l, const Item& it, float y) {
   }
 }
 
+// How far under their place the newest messages are, and what stands under them with
+// them, or they would lie over that.
+float ride() { return g_slideAt && g_slideTop >= 0 ? phone::slideAt(g.ms - g_slideAt).up * (kLine + 10) : 0; }
+
 void drawBody(lv_layer_t* l, float top) {
   for (int i = 0; i < g_n; i++) {
     const Item& it = g_items[i];
-    const float y = top + it.y;
+    // its bubble lets no more of the ground through than at rest: its words alone come in
+    const float in = it.comes && g_slideAt ? phone::slideAt(g.ms - g_slideAt).o : 1;
+    const float y = top + it.y + (it.y >= g_slideTop ? ride() : 0);
     if (y > l->_clip_area.y2 + 30 || y + it.h < l->_clip_area.y1 - 30) continue;
     switch (it.what) {
       case What::Text:
         if (it.mine) panel::bold(l, it.text, &font_s, it.x, y, panel::hue.*(it.rgb), it.al);
-        else pen::text(l, it.text, it.small ? &g_about : &font_s, it.x, y, panel::hue.*(it.rgb), it.al);
+        else pen::text(l, it.text, it.small ? &g_about : &font_s, it.x, y, panel::hue.*(it.rgb), it.al,
+                       static_cast<uint8_t>(255 * in));
         break;
       case What::Bubble:
         panel::bubble(l, it.x, y, it.w, it.h, it.mine ? panel::Bubble::Mine : panel::Bubble::Theirs);
@@ -338,8 +366,18 @@ void drawBody(lv_layer_t* l, float top) {
   }
 }
 
-// the words' top: under the TASKS line's rule, or under the first one with no todos
-int32_t viewTop() { return static_cast<int32_t>(g_have && *g_tasks ? kTasksRuleY : kRuleY) + 2; }
+// the line over the talk: what runs beside the chat
+bool runsUp() { return g_have && g_card->daemonCount; }
+int runsSeen() { return min(g_card->daemonCount, kRunRows); }
+float runsTop() { return g_have && *g_tasks ? kTasksRuleY : kRuleY; }
+float runsHigh() {
+  if (!runsUp()) return 0;
+  if (!g_runsOpen) return kRunH;
+  return kRunH + (runsSeen() + (g_card->daemonsAll > runsSeen())) * kRunRow;
+}
+
+// the words' top: under the last rule of the head's lines
+int32_t viewTop() { return static_cast<int32_t>(runsTop() + runsHigh()) + 2; }
 float viewHigh() { return kFoot - viewTop() - 4; }
 float backMost() { return g_have ? max(0.0f, g_high - viewHigh()) : 0; }
 // where the talk's first line stands on the glass
@@ -415,6 +453,10 @@ void came() {
     g_old = Old::More;  // it came after all
   }
   if (g_old != Old::Loading) g_pages = pages;
+  const int from = g_came.take(*g_card);
+  g_slideAt = g.anim && from < g_card->turnCount ? max<uint32_t>(g.ms, 1) : 0;
+  g_slideFrom = from;
+  g_slideStep = 0;
   g_have = true;
   layAgain();
 }
@@ -454,7 +496,60 @@ void pick(int row) {
   g_qTop = g_labelY = g_askY = -1;
   g_choice = 0;
   g_gauge = 0;
+  g_came.forget();
+  g_slideAt = 0;
+  g_runsOpen = false;
   choiceOpen();
+}
+
+const phone::Typing& typingNow() {
+  return phone::typingOf(*g_card, kW, !choiceHint() && !choiceSaysCall(g_card->tool));  // the hint has the row's right end
+}
+
+// a message of the chat's that is not written yet
+void typingLine(lv_layer_t* l, float y) {
+  const phone::Typing& t = typingNow();
+  panel::bubble(l, kX, y, t.w, kTypingH, panel::Bubble::Theirs);
+  phone::typingWords(l, t, kX, y + 20, panel::hue.text, panel::hue.dim, panel::hue.dim);
+}
+
+// RUNNING: how many of what runs beside the chat; opened out, a row for each
+void drawRuns(lv_layer_t* l) {
+  const cqlink::Card& c = *g_card;
+  const float top = runsTop(), base = top + 20, right = kRuleX + kRuleW;
+  static char line[cqlink::textSize(cqlink::kDaemonChars) + 8];
+  char when[16], tail[32];
+  panel::bold(l, "RUNNING", &font_xs, kRuleX, base, panel::hue.faint);
+  const float cx = right - 6, cy = base - 5, k = g_runsOpen ? -2.5f : 2.5f;
+  pen::line(l, {cx - 5, cy - k}, {cx, cy + k}, 2, panel::hue.dim);
+  pen::line(l, {cx, cy + k}, {cx + 5, cy - k}, 2, panel::hue.dim);
+  int agents = 0;
+  for (int i = 0; i < c.daemonCount; i++) agents += *c.daemons[i].code != 0;
+  // the agents come first: those not sent are commands only once a command was
+  if (agents == c.daemonCount) agents = c.daemonsAll;
+  const int rest = c.daemonsAll - agents;
+  char one[24] = "", two[24] = "";
+  if (agents) snprintf(one, sizeof(one), "%d agent%s", agents, agents > 1 ? "s" : "");
+  if (rest) snprintf(two, sizeof(two), "%d command%s", rest, rest > 1 ? "s" : "");
+  snprintf(line, sizeof(line), "%s%s%s", one, agents && rest ? kDot : "", two);
+  pen::text(l, line, &font_s, kTasksX, base, panel::hue.text);
+  if (g_runsOpen) {
+    const int rows = runsSeen();
+    float y = base + kRunRow;
+    for (int i = 0; i < rows; i++, y += kRunRow) {
+      const cqlink::Daemon& d = c.daemons[i];
+      upText(d.from, when, sizeof(when));
+      pen::text(l, when, &font_s, right, y, panel::hue.dim, Al::Right);
+      if (*d.code) panel::bold(l, d.code, &font_xs, kRuleX + 40, y - 1, panel::hue.dim);
+      oneLine(&font_s, d.text, static_cast<int>(right - pen::width(&font_s, when) - 8 - kTasksX), line, sizeof(line));
+      pen::text(l, line, &font_s, kTasksX, y, panel::hue.text);
+    }
+    if (const int left = c.daemonsAll - rows; left > 0) {
+      snprintf(tail, sizeof(tail), "+%d more", left);
+      pen::text(l, tail, &font_s, kTasksX, y, panel::hue.faint);
+    }
+  }
+  panel::rrFill(l, kRuleX, top + runsHigh(), kRuleW, 1.4f, 0, panel::hue.edge.rgb, panel::hue.edge.o);
 }
 
 void ask() {
@@ -535,6 +630,27 @@ bool cardTick() {
     dirtyChoices();
   }
 
+  if (g_slideAt) {
+    if (const int k = phone::stepOf(g.ms - g_slideAt); k != g_slideStep) {
+      g_slideStep = k;
+      const float top = max<float>(viewTop(), talkTop() + g_slideTop - 10);
+      if (g_slideTop >= 0 && top < kGlassEnd) glass::dirty(glass::Over, pen::area(kTalkX1, top, kTalkX2 - kTalkX1, kGlassEnd - top));
+      if (k >= phone::kSlideSteps) g_slideAt = 0;
+    }
+  }
+  const bool types = g_have && phone::typing(*g_card) && g_labelY >= 0;
+  const float typesY = talkTop() + g_labelY;
+  if (types && g.anim && phone::dotsMoved() && typesY + 20 < kGlassEnd) {
+    glass::dirty(glass::Over, phone::dotsArea(typingNow(), kX, typesY + 20));
+  }
+  // the seconds of what runs, and of the typing bubble
+  static uint32_t second = 0;
+  if ((types || runsUp()) && g.m.utcMs / 1000 != second) {
+    second = g.m.utcMs / 1000;
+    if (runsUp()) glass::dirty(glass::Over, pen::area(kRuleX, runsTop() + 2, kRuleW, runsHigh() - 2));
+    if (types && typesY < kGlassEnd) glass::dirty(glass::Over, pen::area(kX, typesY, kW, min(kTypingH + 1, kGlassEnd - typesY)));
+  }
+
   uint32_t h = kit::idOf(r.title) ^ kit::idOf(r.project) * 3 ^ panel::tone(r) * 77u;
   h ^= static_cast<uint32_t>(!g_have && g_asked && g.ms - g_asked >= kLateMs) << 30;
   if (h != g_look) {
@@ -571,6 +687,14 @@ bool cardNewest(float x, float y) {
   return true;
 }
 
+bool cardDaemons(float x, float y) {
+  if (!runsUp() || x < kRuleX || x > kRuleX + kRuleW) return false;
+  if (y < runsTop() || y > runsTop() + runsHigh()) return false;
+  g_runsOpen = !g_runsOpen;
+  layAgain();
+  return true;
+}
+
 void drawCard(lv_layer_t* l) {
   pen::fill(l, 0, 0, 466, 466, panel::hue.frame);
   const cqlink::Row* r = cardRow();
@@ -589,6 +713,7 @@ void drawCard(lv_layer_t* l) {
     pen::text(l, g_tasks, &font_s, kTasksX, 104, panel::hue.text);
     panel::rrFill(l, kRuleX, kTasksRuleY, kRuleW, 1.4f, 0, panel::hue.edge.rgb, panel::hue.edge.o);
   }
+  if (runsUp()) drawRuns(l);
 
   const lv_area_t whole = l->_clip_area;
   if (pen::narrow(l, {0, viewTop(), kGlassEnd, kGlassEnd})) {
@@ -596,9 +721,11 @@ void drawCard(lv_layer_t* l) {
     drawBody(l, top);
     const char* label = g_card->label;
     const char* hint = choiceHint();
-    if (*label) {
+    if (phone::typing(*g_card)) {
+      typingLine(l, top + g_labelY + ride());
+    } else if (*label) {
       // under the talk, or over a waiting question's choices
-      const float y = top + (g_labelY >= 0 ? g_labelY : g_high) + kStateY;
+      const float y = top + (g_labelY >= 0 ? g_labelY : g_high) + kStateY + ride();
       // the PC's word for a wait is WAITS, the mock's WAITING
       panel::bold(l, is(label, "WAITS") ? "WAITING" : label, &font_s, kC - 34, y, panel::tone(*r), Al::Right);
       // the question says the call already, and the hint has the row's right end

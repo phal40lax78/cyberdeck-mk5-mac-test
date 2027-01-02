@@ -21,11 +21,11 @@ constexpr uint32_t kRush = 0xFFD645, kRushLost = 0xFD6F13, kWarn = 0xF0B537;
 constexpr uint32_t kDrop = 0xA8F2EC, kDropEdge = 0xF4FFFF, kTile = 0x0B1216;
 constexpr int kPips = 36;
 constexpr float kPipWide = 0.74f;  // of the way from one to the next
-constexpr uint32_t kDropMs = 1100, kWeekSlow = 4, kLevelMs = 7600;
+constexpr uint32_t kDropMs = 1100, kWeekSlow = 4, kLevelMs = 9840;
 // the yellow of the health bar (bars.rs): a gain fills, a loss is held and then closes
 constexpr uint32_t kRushIn = 500, kLostHold = 200, kLostEnd = 1500;
 
-constexpr uint32_t kSayMs = 5000;
+constexpr uint32_t kSayMs = 5000, kSayMostMs = 15000;  // the second: while it is heard
 
 // ---- a chat's sign that has just changed
 
@@ -58,7 +58,7 @@ struct Meter {
   uint32_t rushAt;       // 0: it stands
   int64_t to;          // epoch ms, 0: no reset ahead
   uint32_t levelAt;
-  int level;
+  int level, levelFrom;  // and what it was before levelAt
 };
 Meter g_meter[cqlink::kProviders] = {};
 
@@ -206,45 +206,38 @@ void pip(lv_layer_t* l, float r1, float r0, float d, float w, uint32_t rgb, uint
 // ---- a gauge's badge, with the level up that a reset is
 
 // the small gauge's against the large one's, and how far along the rim it reaches
-constexpr float kBadgeSmall = 0.75f, kBadgeDeg = 11;
+constexpr float kBadgeSmall = 0.62f, kBadgeDeg = 9;
 
 // The badge `t` ms into its level up, bars::level_at number for number: its scale, how
-// strong its letters, its chevron and the flood are, and how far the chevron has risen.
+// strong its number, its chevron and the flood are, how white the number is and whether it
+// is still the old one, and how far the chevron has risen.
 struct Level {
-  float scale = 1, letters = 1, up = 0, rise = 0, flood = 0;
+  float scale = 1, letters = 1, white = 0, up = 0, rise = 0, flood = 0;
+  bool old = false;
 };
 
 Level levelNow(uint32_t t) {
   Level v;
   if (t >= kLevelMs) return v;
-  auto p = [&](float a, float b) { return constrain((t - a) / (b - a), 0.0f, 1.0f); };
   auto soft = [](float x) { return x * x * (3 - 2 * x); };
-  for (uint32_t b : {0u, 3600u}) {
-    if (t < b || t - b >= 300) continue;
-    v.scale *= t - b < 50 ? 1 + 0.3f * p(b, b + 50) : t - b < 200 ? 1.3f : 1.3f - 0.3f * soft(p(b + 200, b + 300));
+  const float left = min(1.0f, (kLevelMs - t) / 300.0f);  // the flood goes in the last 300 ms
+  if (t >= 3550 + 2750) t -= 2750;  // the punch and the chevron on the flood, again
+  auto p = [&](float a, float b) { return constrain((t - a) / (b - a), 0.0f, 1.0f); };
+  v.scale = 1 + 0.4f * (p(0, 50) - soft(p(150, 250)) + p(3570, 3720) - soft(p(3800, 3900)));
+  for (uint32_t a : {300u, 800u, 1300u, 4300u}) {
+    if (t >= a && t < a + 250) v.up = 1 - p(a + 170, a + 250), v.rise = p(a, a + 200);
   }
-  auto set = [&](float letters, float up, float rise) { v.letters = letters, v.up = up, v.rise = rise; };
-  if (t < 300) set(1, 0, 0);
-  else if (t < 450) set(1 - p(300, 450), p(300, 450), soft(p(300, 450)));
-  else if (t < 600) set(0, 1, 1);
-  else if (t < 650) set(0, 1 - p(600, 650), 1);
-  else if (t < 750) set(0, 0, 0);
-  else if (t < 950) set(0, p(750, 950), soft(p(750, 950)));
-  else if (t < 1000) set(0, 1 - p(950, 1000), 1);
-  else if (t < 1300) set(0, 0, 0);
-  else if (t < 1450) set(0, p(1300, 1450), soft(p(1300, 1450)));
-  else if (t < 1550) set(p(1450, 1550), 1 - p(1450, 1550), 1);
-  else if (t < 2250) set(1, 0, 0);
-  else if (t < 2300) set(1 - p(2250, 2300), 0, 0);
-  else if (t < 2550) set(0, 0, 0);
-  else if (t < 2600) set(p(2550, 2600), 0, 0);
-  else if (t < 4000) set(1, 0, 0);
-  else if (t < 4150) set(1 - p(4000, 4150), 0, 0);
-  else if (t < 4350) set(0, 1, soft(p(4150, 4250)));
-  else if (t < 4450) set(0, 1 - p(4350, 4450), 1);
-  else if (t < 4550) set(0, 0, 0);
-  else set(p(4550, 4650), 0, 0);
-  v.flood = t < 2250 ? 0 : t < 7000 ? p(2250, 2400) : 1 - soft(p(7000, 7600));
+  v.letters = t < 1450   ? 1 - p(300, 450)
+              : t < 1900 ? p(1450, 1650)
+              : t < 1990 ? 1 - 0.8f * p(1900, 1990)
+              : t < 2400 ? 0.2f + 0.8f * p(1990, 2230)
+              : t < 2500 ? 1 - p(2400, 2490)
+              : t < 4000 ? p(2620, 2760)
+              : t < 4300 ? 1 - p(4000, 4170)
+                         : p(4580, 4780);
+  v.white = t < 2500 ? p(0, 100) : 0;
+  v.old = t < 1450;
+  v.flood = powf(p(2360, 2730) * left, 1 / 2.2f);  // even in light, as the game mixes it
   return v;
 }
 
@@ -255,30 +248,34 @@ uint32_t between(uint32_t a, uint32_t b, float k) {
 }
 
 // `z` its size, 1 the large gauge's
-void badge(lv_layer_t* l, float r, float deg, float z, const char* letters, uint32_t levelAt, uint8_t o, pen::Pt at) {
+void badge(lv_layer_t* l, float r, float deg, float z, const char* letters, const Level& v, uint8_t o, pen::Pt at) {
   const pen::Pt c = pen::at(r, deg, at);
   const float sn = sinf(deg * kD), cs = cosf(deg * kD);
-  const Level v = levelNow(levelAt ? g.ms - levelAt : kLevelMs);
   auto turn = [&](float x, float y) -> pen::Pt {
     x *= v.scale * z * 1.1f, y *= v.scale * z * 1.6f;  // the bend leaves 0.7 of what lies across the rim
+    x *= (r - y) / r;  // its sides run to the middle, as the bars' ends do, or it lies on the pips
     return {c.x + x * cs - y * sn, c.y + x * sn + y * cs};
   };
   const pen::Pt box[5] = {turn(-20, -20), turn(20, -20), turn(20, 20), turn(-10, 20), turn(-20, 10)};
   pen::poly(l, box, 5, kTile, o);
   pen::loop(l, box, 5, 2.4f * z, kRam, o);
-  if (v.flood > 0) {
-    pen::poly(l, box, 5, pen::kCyan, o * v.flood);
-    pen::loop(l, box, 5, 2.4f * z, pen::kCyan, o * v.flood);
+  if (v.flood > 0) {  // inside the outline, a dark gap between: card::FLOOD_IN
+    const pen::Pt in[5] = {turn(-15.8f, -15.8f), turn(15.8f, -15.8f), turn(15.8f, 15.8f), turn(-8.3f, 15.8f),
+                           turn(-15.8f, 8.3f)};
+    pen::poly(l, in, 5, pen::kCyan, o * v.flood);
   }
+  // the marks go dark on the flood; off it the number is teal, and white while it plays
+  const float on = constrain((v.flood - 0.7f) / 0.25f, 0.0f, 1.0f);
   if (v.up > 0) {  // 0.42 of the badge wide, 0.26 high, 0.15 thick
-    const float my = (1 - v.rise) * 12;
-    const uint32_t rgb = between(kDropEdge, kTile, v.flood);
+    const float my = (0.19f - 0.37f * v.rise) * 40;
+    const uint32_t rgb = between(kDropEdge, kTile, on);
     const pen::Pt a[4] = {turn(0, my - 5.2f), turn(8.4f, my - 0.8f), turn(8.4f, my + 5.2f), turn(0, my + 0.8f)};
     const pen::Pt b[4] = {turn(0, my - 5.2f), turn(0, my + 0.8f), turn(-8.4f, my + 5.2f), turn(-8.4f, my - 0.8f)};
     pen::poly(l, a, 4, rgb, o * v.up);
     pen::poly(l, b, 4, rgb, o * v.up);
   }
-  pen::around(l, letters, z > 0.9f ? &font_big : &font_l, r - 10 * z, deg, between(kRam, kTile, v.flood), Al::Mid, o * v.letters, at);
+  const uint32_t ink = between(between(kRam, kDropEdge, v.white), kTile, on);
+  pen::around(l, letters, z > 0.9f ? &font_big : &font_m, r - 10 * z, deg, ink, Al::Mid, o * v.letters * (1 - 0.45f * on), at);
 }
 
 // the red mark beyond the badge, as bars::decor in native/overlay/src/bars.rs has
@@ -369,7 +366,8 @@ void gauge(lv_layer_t* l, int p, float turn, float k, uint8_t o, bool next = fal
   providerName(u, name, sizeof(name));
   const bool codex = !strcmp(u.provider, "codex"), copilot = !strcmp(u.provider, "copilot");
   const bool agy = !strcmp(u.provider, "antigravity");
-  if (u.level) snprintf(mark, sizeof(mark), "%d", u.level);
+  const Level lv = levelNow(w.levelAt ? g.ms - w.levelAt : kLevelMs);
+  if (u.level) snprintf(mark, sizeof(mark), "%d", lv.old && w.levelFrom ? w.levelFrom : u.level);
   else snprintf(mark, sizeof(mark), "%c%c", name[0], codex ? 'X' : copilot ? 'P' : agy ? 'G' : name[1]);
   const float mid = (r[2] + r[5]) / 2, z = pen::mix(kBadgeSmall, 1, k);
   if (next && turn < 0) {  // the one after has its end here, not its badge
@@ -377,7 +375,9 @@ void gauge(lv_layer_t* l, int p, float turn, float k, uint8_t o, bool next = fal
     pen::text(l, mark, &font_l, c.x, c.y + 7.5f, kRam, Al::Mid, o);
     return;
   }
-  badge(l, mid, us - 25 * z / mid / kD, z, mark, w.levelAt, o, at);
+  // the small one's top is level with the EXP line's, as card.rs's BADGE
+  const float high = pen::mix(r[0] - 32 * z, mid, k);
+  badge(l, high, us - (22 * z + 3) / high / kD, z, mark, lv, o, at);
   char text[24];
   if (k < 0.5f) {  // what is left, in per cent, past the end of each and level with it
     for (int i = 0; i < 3; i++) {
@@ -550,8 +550,35 @@ Place g_place[cqlink::kRows];
 float g_long = 0;     // from the first project's name to the last line
 float g_listed = NAN;  // the scroll it is drawn at, NAN: it is to be drawn
 
+// "[", the hourglass and "]" after the name of a chat at work gone quiet (the PC's list
+// has the same)
+constexpr float kTagGap = 6, kTagGlass = 16;
+float tagWide() { return kTagGap + pen::width(&font_l, "[") + kTagGlass + pen::width(&font_l, "]"); }
+
+void tag(lv_layer_t* l, float x, float y, uint32_t ink, uint8_t o) {
+  x += kTagGap;
+  pen::text(l, "[", &font_l, x, y + 7.5f, ink, Al::Left, o);
+  x += pen::width(&font_l, "[");
+  pen::hourglass(l, x + kTagGlass / 2, y, 1.5f, ink, o);
+  pen::text(l, "]", &font_l, x + kTagGlass, y + 7.5f, ink, Al::Left, o);
+}
+
+// The title in two lines at most. One with a tag leaves room for it on the last: the name
+// is cut, never the tag.
 int titleOf(const cqlink::Row& c, char* lines, size_t cap, uint16_t* at) {
-  return pen::wrap(&font_l, c.title, kTitleW, 2, lines, cap, at);
+  const int n = pen::wrap(&font_l, c.title, kTitleW, 2, lines, cap, at);
+  const float room = kTitleW - tagWide();
+  if (!n || !c.quiet || pen::width(&font_l, lines + at[n - 1]) <= room) return n;
+  if (n == 1) {  // the tag has the second line to itself
+    at[1] = at[0] + strlen(lines + at[0]) + 1;
+    lines[at[1]] = 0;
+    return 2;
+  }
+  char last[sizeof(c.title)];
+  strlcpy(last, lines + at[1], sizeof(last));
+  uint16_t from;
+  pen::wrap(&font_l, last, room, 1, lines + at[1], cap - at[1], &from);
+  return n;
 }
 
 void layList() {
@@ -616,6 +643,7 @@ void quest(lv_layer_t* l, int n) {
     const float from = i ? text_x - 6 : box_x - kBox - 3;
     if (b.bar > 0) pen::fill(l, from, ly - 16, text_x + 8 + pen::width(&font_l, t) - from, kLineHigh, pen::kTeal, 51 * v * b.bar);
     pen::text(l, t, &font_l, text_x, ly + 7.5f, ink, Al::Left, 255 * v * b.o);
+    if (c.quiet && i == count - 1) tag(l, text_x + pen::width(&font_l, t) - (*t ? 0 : kTagGap), ly, ink, 255 * v * b.o);
   }
   const float v = seenAt(y);
   if (v <= 0) return;
@@ -636,6 +664,11 @@ uint32_t g_sayFrom = 0;  // 0: nothing is said
 
 void saidDraw(lv_layer_t* l) {
   if (g_sayFrom) boxDraw(l, *g_sayBox);
+}
+
+void sayGone() {
+  g_sayFrom = 0;
+  glass::dirty(glass::Base, boxArea(*g_sayBox));
 }
 
 // ---- the log
@@ -891,7 +924,7 @@ static void levels() {
     Meter& w = g_meter[p];
     const int64_t to = u.expReset > now ? u.expReset : 0;
     if (windowCame(w.to, to, now)) {
-      if (g.anim) w.levelAt = max<uint32_t>(g.ms, 1);
+      if (g.anim) w.levelAt = max<uint32_t>(g.ms, 1), w.levelFrom = w.level;
       char name[24];
       providerName(u, name, sizeof(name));
       logLine(windowVerb(u), name);
@@ -899,7 +932,7 @@ static void levels() {
     w.to = to;
     // with no 5h window the line counts to the week's end, and the level goes up by itself
     const bool five = !strcmp(u.provider, "claude") || !strcmp(u.provider, "codex") || (!quotas(u) && partOf(u, 0));
-    if (!five && w.level && u.level > w.level && g.anim) w.levelAt = max<uint32_t>(g.ms, 1);
+    if (!five && w.level && u.level > w.level && g.anim) w.levelAt = max<uint32_t>(g.ms, 1), w.levelFrom = w.level;
     w.level = u.level;
     // its yellow goes on from what is on the screen, a change still playing too (bars::rushes)
     const float rush = rushOf(u);
@@ -953,7 +986,6 @@ void mainSnap() {
 }
 
 void mainTick() {
-  usbTick();
   const bool open = g.page == Page::Titles;
   if (open != g_open) {
     g_open = open;
@@ -1071,12 +1103,11 @@ void mainTick() {
     }
   }
   logTick(logSeen(), kLogArea);
-  if (g_sayFrom && g.ms - g_sayFrom >= kSayMs) sayStop();
+  if (g_sayFrom && g.ms - g_sayFrom >= (sayHeard() ? kSayMostMs : kSayMs)) sayGone();
   if (g_sayFrom && boxMoves(*g_sayBox)) glass::dirty(glass::Base, boxArea(*g_sayBox));
 }
 
 void drawMain(lv_layer_t* l) {
-  usbDraw(l);
   if (snap().usageCount && pen::touches(l, kGaugeArea)) gauge(l, usageOrder(0), 0, false, 255);
   call(l);
   boxes(l);
@@ -1146,22 +1177,29 @@ void usageTick() {
   glass::dirty(glass::Over, {0, 0, 392, 465});  // as far as a gauge gets, turning
 }
 
-void say(const char* text) {
+static const char* g_sayMood = "pleased";
+const char* sayMood() { return g_sayMood; }
+
+void say(const char* text) { say(text, "pleased"); }
+
+void say(const char* text, const char* mood) {
   if (!*text || taking()) return;
+  g_sayMood = mood;
   strlcpy(g_said, text, sizeof(g_said));
   if (!g_sayBox && !(g_sayBox = boxNew())) return;
   if (g_sayFrom) glass::dirty(glass::Base, boxArea(*g_sayBox));
   boxLay(*g_sayBox, {talkVoice(), g_said, "", nullptr, 0, -1, false, kLineL, kLineR, kLineFoot}, true);
   g_sayFrom = max<uint32_t>(g.ms, 1);  // `| 1` is later than now: it was over as it began
   glass::dirty(glass::Base, boxArea(*g_sayBox));
+  sayAloud(g_said, mood);
 }
 
 bool saying() { return g_sayFrom != 0; }
 
 void sayStop() {
   if (!g_sayFrom) return;
-  g_sayFrom = 0;
-  glass::dirty(glass::Base, boxArea(*g_sayBox));
+  sayHush();
+  sayGone();
 }
 
 // Why there is no PC. While it is said it covers what away() draws, so it names

@@ -22,6 +22,10 @@ bool cableMay();
 // BOOT on a lit screen: one step back.
 void boot();
 
+// BOOT went down. True: it is the talk key too (spec 9.5, "Listening"), so tick() sees
+// what comes of it: let go at once it is boot(), and held it records.
+bool listen();
+
 // A serial command put a chart up: the app stays off the screen until BOOT.
 void chart();
 

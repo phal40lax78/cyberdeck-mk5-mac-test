@@ -15,7 +15,8 @@ use chatq_core::time::{Flavour, Zone};
 use chatq_overlay_collect::card::secrets::hide_secrets_in_talk;
 use chatq_overlay_collect::card::source::SourceIn;
 use chatq_overlay_collect::card::tail::TailCache;
-use chatq_overlay_collect::card::{Ask, CardEnv, Worker, answer_cached};
+use chatq_overlay_collect::card::{Ask, CardEnv, Worker, answer_at, answer_cached};
+use chatq_overlay_collect::paths::OverlayPaths;
 use chatq_overlay_collect::text::find_transcript_in;
 use chrono::Utc;
 use serde_json::{Value, json};
@@ -24,6 +25,7 @@ use super::act::Offer;
 use super::cards::questions_json;
 use super::link::Opts;
 use super::snap::{self, cut, cut_but};
+use crate::card::{daemons, phone};
 use crate::{ask, model};
 
 const RE_ASK: Duration = Duration::from_secs(2);
@@ -37,12 +39,17 @@ pub const PAGES: usize = 5;
 /// All turns' JSON at most, so a card fits a frame.
 const TALK_MAX: usize = 56_000;
 const TURN: usize = 400;
-const LABEL: usize = 12;
+const LABEL: usize = 16;
 const TOOL: usize = 16;
 const WHAT: usize = 40;
 /// Why a question is shown only: the device holds 200, and the longest of
 /// ask.rs's words goes whole.
 const WHY: usize = 200;
+/// What runs in a chat's background: how many are named, and how long.
+const DAEMONS: usize = 6;
+const DAEMON: usize = 40;
+/// The chat's mode, in the panel's words.
+const MODE: usize = 16;
 /// A turn's time as the panel words it: the spec gives it no cap.
 const AT: usize = 16;
 
@@ -151,12 +158,15 @@ impl Cards {
         }
         let ask = ask.filter(|_| !answered(&open.key));
         // gone quiet is the row's to say, at the file's own time
-        let quiet = model::list(file, "rows")
+        let row = model::list(file, "rows")
             .into_iter()
-            .find(|r| model::s(r, "key") == open.key)
+            .find(|r| model::s(r, "key") == open.key);
+        let quiet = row
             .and_then(model::quiet)
             .map(|q| (model::quiet_words(&q, model::n(file, "at")), q.call));
-        let body = body(&open.key, &model, ask, opts.fl, quiet);
+        let who = row.map_or("", phone::name);
+        let gear = row.and_then(gear);
+        let body = body(&open.key, who, &model, ask, opts.fl, quiet, gear);
         if body == open.sent {
             return None;
         }
@@ -209,6 +219,24 @@ fn read_card(
     Ok(())
 }
 
+/// A row's card model read here and now, for the overlay's message toast
+/// (App::toast_ask): the host answers one card at a time, the pointer's.
+pub fn model_of(row: &Value, paths: &OverlayPaths, home: &str) -> Option<Value> {
+    let env = CardEnv {
+        fl: Flavour::Desktop,
+        zone: Zone::Local,
+        claude_home: PathBuf::from(home),
+        queue_dir: paths.core.queue_dir(),
+    };
+    let ask = Ask {
+        key: model::s(row, "key"),
+        row: Some(row.clone()),
+        inp: source(row, &env),
+        more: 0,
+    };
+    answer_at(&ask, &env, None, None).ok()
+}
+
 /// The `ask` of a chat that waits on a question the PC shows only: one with a
 /// request to answer goes in `cards`, and one with no reason yet (the hook may
 /// still be writing, or it was just answered) is not said.
@@ -253,17 +281,20 @@ fn older(m: &Value) -> Option<(usize, bool, bool)> {
     Some((asked, o["Start"] == true, o["Failed"] == true))
 }
 
-/// The `card` body of a card's model. `quiet`: for a chat at work gone
+/// The `card` body of a card's model. `who`: whom the chat is with, for the
+/// words of its typing line. `quiet`: for a chat at work gone
 /// quiet, the panel's words, in the label's place with no clock under way,
 /// and the call the row's quiet block names ("" for none), as `tool what`.
+/// `gear`: [gear].
 fn body(
     key: &str,
+    who: &str,
     m: &Value,
     ask: Option<Value>,
     fl: Flavour,
     quiet: Option<(String, String)>,
+    gear: Option<Value>,
 ) -> String {
-    let word = |v: &Value, k: &str, max: usize| cut(&model::s(v, k), max);
     let mut todos = model::list(m, "Todos");
     // of a list too long, what is done and first says least
     while todos.len() > TODOS && model::eq(&model::s(todos[0], "State"), "done") {
@@ -336,6 +367,7 @@ fn body(
     let mut card = json!({
         "t": "card",
         "k": key,
+        "who": who,
         "todos": todos,
         "turns": turns,
         "now": {
@@ -358,10 +390,55 @@ fn body(
     if let Some(old) = old {
         card["old"] = old;
     }
+    if let Some(running) = running(m) {
+        card["daemons"] = running;
+    }
     if let Some(ask) = ask {
         card["ask"] = ask;
     }
+    if let Some(gear) = gear {
+        card["gear"] = gear;
+    }
     card.to_string()
+}
+
+/// The chat's model, branch and context as the phone's board has them
+/// (chatq_core::gear), and its mode: `w`, `loose` where nothing is asked.
+fn gear(row: &Value) -> Option<Value> {
+    let said = chatq_core::gear::gear(row);
+    let mode = model::get(row, "modeSaid").filter(|m| m.is_object());
+    let Some(mode) = mode else { return said };
+    let mut out = said.unwrap_or_else(|| json!({}));
+    out["w"] = word(mode, "word", MODE).into();
+    if model::t(mode, "loose") {
+        out["loose"] = true.into();
+    }
+    Some(out)
+}
+
+fn word(v: &Value, k: &str, max: usize) -> String {
+    cut(&model::s(v, k), max)
+}
+
+/// The chat's agents, workflows and commands still out, the commands last as
+/// on the panel's card; None with none. The collector has hidden the secrets
+/// in their names.
+fn running(m: &Value) -> Option<Value> {
+    let mut list = model::list(model::get(m, "Daemons")?, "List");
+    if list.is_empty() {
+        return None;
+    }
+    list.sort_by_key(|d| !daemons::is_agent(&model::s(d, "Kind")));
+    let said = |d: &Value| {
+        let (kind, name) = (model::s(d, "Kind"), model::s(d, "Name"));
+        json!({
+            "c": daemons::code(&kind, &model::s(d, "Model")),
+            "t": cut(if name.is_empty() { &kind } else { &name }, DAEMON),
+            "from": snap::ms(d, "Since"),
+        })
+    };
+    let named: Vec<Value> = list.iter().take(DAEMONS).map(|d| said(d)).collect();
+    Some(json!({ "n": list.len(), "list": named }))
 }
 
 /// The turns, calls in a row together: the panel folds such a run too.
@@ -413,7 +490,16 @@ mod tests {
     use chatq_core::fsx;
 
     fn made(m: Value) -> Value {
-        serde_json::from_str(&body("s:1", &m, None, Flavour::Desktop, None)).unwrap()
+        serde_json::from_str(&body(
+            "s:1",
+            "Claude",
+            &m,
+            None,
+            Flavour::Desktop,
+            None,
+            None,
+        ))
+        .unwrap()
     }
 
     #[test]
@@ -454,22 +540,72 @@ mod tests {
     fn a_quiet_chats_foot_says_so_in_the_waiting_tone() {
         let now = |tone: &str, call: Option<&str>| {
             let m = json!({"Tone": tone, "Label": "NOW", "Tool": "", "What": "working", "From": 5});
-            let quiet = call.map(|c| ("QUIET 14m".to_string(), c.to_string()));
-            let body = body("s:1", &m, None, Flavour::Desktop, quiet);
+            let quiet = call.map(|c| ("NO RESPONSE 14m".to_string(), c.to_string()));
+            let body = body("s:1", "Claude", &m, None, Flavour::Desktop, quiet, None);
             serde_json::from_str::<Value>(&body).unwrap()["now"].clone()
         };
         assert_eq!(
             now("busy", Some("Bash cargo test")),
-            json!({"label": "QUIET 14m", "tone": "wait", "tool": "Bash", "what": "cargo test", "from": null})
+            json!({"label": "NO RESPONSE 14m", "tone": "wait", "tool": "Bash", "what": "cargo test", "from": null})
         );
-        // no call open: nothing said of one, and no "working" beside QUIET
+        // no call open: nothing said of one, and no "working" beside it
         assert_eq!(
             now("busy", Some("")),
-            json!({"label": "QUIET 14m", "tone": "wait", "tool": "", "what": "", "from": null})
+            json!({"label": "NO RESPONSE 14m", "tone": "wait", "tool": "", "what": "", "from": null})
         );
         assert_eq!(now("busy", None)["label"], "NOW");
         // a card already past work says its own
         assert_eq!(now("waiting", Some("Bash cargo test"))["label"], "NOW");
+    }
+
+    #[test]
+    fn what_runs_beside_the_chat_goes_with_its_card() {
+        let one = |kind: &str, name: &str, model: &str| json!({"Kind": kind, "Name": name, "Model": model, "Since": 7});
+        let got = made(json!({"Daemons": {"List": [
+            one("shell", "npm run watch", ""),
+            one("agent", &"n".repeat(60), "Sonnet 5.6"),
+            one("workflow", "", ""),
+        ]}}));
+        assert_eq!(got["who"], "Claude");
+        assert_eq!(got["daemons"]["n"], 3);
+        let list = got["daemons"]["list"].as_array().unwrap();
+        assert_eq!(list[0]["t"].as_str().unwrap().chars().count(), DAEMON);
+        assert_eq!((&list[0]["c"], &list[0]["from"]), (&json!("SN"), &json!(7)));
+        assert_eq!(list[1], json!({"c": "WF", "t": "workflow", "from": 7}));
+        assert_eq!(list[2], json!({"c": "", "t": "npm run watch", "from": 7}));
+        // more than are named are counted
+        let many = made(json!({"Daemons": {"List": vec![one("agent", "a", ""); 9]}}));
+        assert_eq!(many["daemons"]["n"], 9);
+        assert_eq!(many["daemons"]["list"].as_array().unwrap().len(), DAEMONS);
+        assert!(
+            made(json!({"Daemons": {"List": []}}))
+                .get("daemons")
+                .is_none()
+        );
+        assert!(made(json!({})).get("daemons").is_none());
+    }
+
+    #[test]
+    fn a_chats_gear_goes_with_its_card() {
+        let row = json!({"modelSaid": "Opus 5.6", "branch": "branch main",
+            "modeSaid": {"word": "Bypass", "loose": true}});
+        let want = json!({"m": "Opus 5.6", "b": "main", "w": "Bypass", "loose": true});
+        assert_eq!(gear(&row), Some(want.clone()));
+        let body = body(
+            "s:1",
+            "",
+            &json!({}),
+            None,
+            Flavour::Desktop,
+            None,
+            gear(&row),
+        );
+        let got: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(got["gear"], want);
+        let asks = json!({"modeSaid": {"word": "Plan", "loose": false}});
+        assert_eq!(gear(&asks), Some(json!({"w": "Plan"})));
+        assert_eq!(gear(&json!({})), None);
+        assert!(made(json!({})).get("gear").is_none());
     }
 
     #[test]
@@ -583,8 +719,17 @@ mod tests {
         let todo = json!({"Text": wide, "State": "todo"});
         let turn = json!({"Who": "YOU", "At": wide, "Text": wide});
         let m = json!({"What": wide, "Todos": vec![todo; 20], "Turns": vec![turn; 80],
-            "Older": {"Asked": PAGES - 1, "Start": true}});
-        let card = body(&"k".repeat(400), &m, None, Flavour::Desktop, None);
+            "Older": {"Asked": PAGES - 1, "Start": true},
+            "Daemons": {"List": vec![json!({"Kind": "agent", "Name": wide}); 20]}});
+        let card = body(
+            &"k".repeat(400),
+            "Antigravity",
+            &m,
+            None,
+            Flavour::Desktop,
+            None,
+            None,
+        );
         assert!(
             card.len() < super::super::frame::BODY_PC_MAX,
             "{}",
@@ -603,9 +748,11 @@ mod tests {
         let ask = json!({"why": cut(&wide, WHY), "q": questions_json(&vec![q; 9])});
         let card = body(
             &"k".repeat(400),
+            "Antigravity",
             &m,
             Some(ask.clone()),
             Flavour::Desktop,
+            None,
             None,
         );
         assert!(

@@ -21303,7 +21303,7 @@
         "now": "2026-11-30T10:00:00",
         "running": 0
       },
-      "expect": "Codex is overloaded - sends once a try gets through, after 1, 2, 5, 10, then every 15 min - a new chat - a VS Code window on that folder is offered a reload to pick it up - the watcher starts for it"
+      "expect": "Codex is overloaded - sends once a try gets through, after 1, 2, 5, 10, then every 15 min - a new chat, made by its first run - the watcher starts for it"
     },
     {
       "name": "preview login needed, no why",

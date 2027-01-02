@@ -66,8 +66,7 @@ fn parse(r: &Request) -> Result<Set, String> {
             .map(|t| Ok(parse_hotkey(t)?.map_or_else(|| "none".to_string(), |k| k.text)))
             .transpose()
     };
-    let (hotkey, console_key, next_key) =
-        (key("Hotkey")?, key("ConsoleHotkey")?, key("NextHotkey")?);
+    let (hotkey, next_key) = (key("Hotkey")?, key("NextHotkey")?);
 
     let on = |v: &str| v.eq_ignore_ascii_case("on");
     if let Some(v) = text(r, "AutoStart") {
@@ -92,9 +91,6 @@ fn parse(r: &Request) -> Result<Set, String> {
     }
     if let Some(k) = hotkey {
         s.put("hotkey", k.clone(), format!("hotkey: {k}"));
-    }
-    if let Some(k) = console_key {
-        s.put("consoleHotkey", k.clone(), format!("console hotkey: {k}"));
     }
     if let Some(k) = next_key {
         s.put("nextHotkey", k.clone(), format!("next hotkey: {k}"));

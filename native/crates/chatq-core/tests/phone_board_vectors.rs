@@ -142,6 +142,7 @@ fn answer(case: &Case, fl: Flavour, dir: &Path) -> Result<Value, String> {
             cid: input["cid"].as_str().unwrap(),
             host: "%HOST%",
             new_mode: &rc.new_mode,
+            ais: &[],
             compose: rc.compose,
             down_per_day: rc.down_per_day,
             state: Some(&st),

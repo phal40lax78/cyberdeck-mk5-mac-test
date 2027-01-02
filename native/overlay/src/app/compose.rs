@@ -14,6 +14,11 @@
 // until Send, which copies it to data/console/card first: the queue moves in
 // what it is given. A pasted picture is written there at once.
 //
+// A file held over any of the overlay's windows lets a row bring its card
+// though the button is down; the card up then wears the scanner's frame
+// (card::loot::scanner), and the file goes with its chat's message wherever
+// it is let go (compose_file).
+//
 // What is queued for the chat is counted on a line over the box, read from
 // the queue on a thread, once a second while a card is up and only where its
 // files changed. A click on the line opens the queue at that chat
@@ -30,12 +35,14 @@ use chatq_overlay_collect::queue::jobs_sig;
 use chrono::{Local, NaiveDateTime};
 use serde_json::{Value, json};
 use slint::ComponentHandle;
+use slint::winit_030::winit::event::WindowEvent;
 
 use super::{App, CARD, PANEL, made_up, with_app};
 use crate::card::compose::{BOX, Compose, PAD_X, PAD_Y, Pick, Row};
+use crate::card::loot::Held;
 use crate::chip::Entry;
 use crate::console::clip::{self, Clip};
-use crate::console::compose::{mode_hint_with, permit_on, sandbox_hint};
+use crate::console::compose::{copilot_hint, mode_hint_with, permit_on, sandbox_hint};
 use crate::console::model::when::convert_from_when;
 use crate::console::queue::{self, Waiting};
 use crate::console::send::{self, Outcome, SendReq};
@@ -140,6 +147,12 @@ pub(super) struct Typing {
     focused: bool,
     /// the file dialog is up, for this chat
     picking: bool,
+    /// the card up has the box
+    boxed: bool,
+    /// the files held over one of the windows now
+    held: Option<Held>,
+    /// they came with the button down: until it is up, it is no click's
+    filing: bool,
     /// every queued message, and what they were read from and when
     waiting: Vec<Waiting>,
     read: Option<(String, Instant)>,
@@ -168,17 +181,6 @@ fn provider_rows(provider: &str) -> (&'static str, Vec<Kind>) {
                 ("Auto-continue", "auto", &AUTO),
             ],
         )
-    }
-}
-
-/// What a mode picked for a Copilot CLI chat means: Claude's words name
-/// modes it has not, and there is no permit bridge to the phone.
-fn copilot_hint(mode: &str) -> &'static str {
-    match mode {
-        "default" => "anything that would ask is denied unattended - Bypass lets it act",
-        "plan" => "plan mode stops at a plan",
-        "bypassPermissions" => "bypassPermissions runs everything without asking",
-        _ => "",
     }
 }
 
@@ -318,17 +320,18 @@ impl App {
         // the continue auto-continue queued is what a cut-off chat's card
         // already shows as its answer: not counted again
         let answered = card_replies(row).iter().any(|r| r.id == "dont");
-        let mut waits = self
+        let waits: Vec<(String, String)> = self
             .typing
             .waiting
             .iter()
-            .filter(|w| chat_key(&w.provider, &w.session) == chat && !(w.auto && answered));
-        let queued = waits
-            .next()
-            .map_or_else(String::new, |first| match waits.count() {
-                0 => format!("1 queued \u{B7} {}", first.says),
-                more => format!("{} queued \u{B7} next {}", more + 1, first.says),
-            });
+            .filter(|w| chat_key(&w.provider, &w.session) == chat && !(w.auto && answered))
+            .map(|w| (w.first.clone(), w.says.clone()))
+            .collect();
+        let queued = match &waits[..] {
+            [] => String::new(),
+            [(_, says)] => format!("1 queued \u{B7} {says}"),
+            [(_, says), ..] => format!("{} queued \u{B7} next {says}", waits.len()),
+        };
         let on = |id: &str| match id {
             "when" => d.when,
             "mode" => d.mode,
@@ -371,6 +374,7 @@ impl App {
             hint: d.hint.into(),
             files: d.files.iter().map(|f| name(f)).collect(),
             queued,
+            waits,
             sending: d.sending,
             said: d
                 .said
@@ -389,6 +393,7 @@ impl App {
     /// and the box the one place whose click gives the window the keyboard.
     pub(super) fn compose_place(&mut self, prims: &[Prim]) {
         let mark = prims.iter().find(|p| p.kind == 3 && p.id == BOX);
+        self.typing.boxed = mark.is_some();
         let chat = self.compose_chat().filter(|_| mark.is_some());
         if let Some(chat) = chat.filter(|c| *c != self.typing.of) {
             let text = self.typing.drafts.get(&chat).map_or("", |d| &d.text);
@@ -910,6 +915,47 @@ impl App {
         self.layout(self.pos[PANEL]);
     }
 
+    /// winit's word of a file over one of the windows, one a file: held
+    /// there, taken away again, or let go.
+    pub(super) fn compose_file(&mut self, event: &WindowEvent) {
+        match event {
+            WindowEvent::HoveredFile(f) => {
+                self.typing.filing = true;
+                match &mut self.typing.held {
+                    Some(h) => h.more += 1,
+                    None => {
+                        let name = name(f);
+                        self.typing.held = Some(Held { name, more: 0 });
+                    }
+                }
+            }
+            WindowEvent::HoveredFileCancelled => self.typing.held = None,
+            WindowEvent::DroppedFile(f) => {
+                self.typing.held = None;
+                let up = self.card_up && self.typing.boxed;
+                if let Some(chat) = self.compose_chat().filter(|_| up) {
+                    return self.compose_add(&chat, vec![f.clone()]);
+                }
+            }
+            _ => return,
+        }
+        if self.card_up {
+            self.layout(self.pos[PANEL]);
+        }
+    }
+
+    /// The files held over the windows now, for the card's frame.
+    pub(super) fn compose_held(&self) -> Option<&Held> {
+        self.typing.held.as_ref()
+    }
+
+    /// The button is down for files carried here, no press of the overlay's:
+    /// until `down` is over, for they leave one window before the next.
+    pub(super) fn compose_filing(&mut self, down: bool) -> bool {
+        self.typing.filing &= down;
+        self.typing.filing
+    }
+
     /// The file dialog, on a thread as it runs a loop of its own; the card is
     /// held open under it.
     fn compose_pick_files(&mut self, chat: String) {
@@ -1250,6 +1296,7 @@ mod tests {
             id: id.into(),
             provider: "claude".into(),
             session: "ID-s:1".into(),
+            first: format!("first of {id}"),
             says: says.into(),
             auto: false,
         }
@@ -1273,6 +1320,9 @@ mod tests {
             waits("j3", "after #2"),
         ]);
         assert_eq!(line(&a, &one), "3 queued \u{B7} next sends 14:05");
+        let rows = a.compose_view(&one).unwrap().waits;
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[1], ("first of j2".into(), "after #1".into()));
         let mut cut = row("s:1", "claude");
         cut["status"] = json!("cutoff");
         cut["auto"] = json!({ "state": "armed" });
@@ -1282,6 +1332,53 @@ mod tests {
         }]);
         assert_eq!(line(&a, &cut), "");
         assert_eq!(line(&a, &one), "1 queued \u{B7} sends 14:05", "not cut off");
+    }
+
+    /// Files held over the overlay's windows are shown over the card, and let
+    /// go there they go with its chat's message. The button they came with is
+    /// down for no click of the overlay's. Let go with no card up, or over one
+    /// with no box, they go nowhere.
+    #[test]
+    fn a_file_let_go_over_a_card_goes_with_its_message() {
+        let mut a = super::super::test_app("compose-drop");
+        let r = row("s:1", "claude");
+        let files = |a: &App| a.compose_view(&r).unwrap().files;
+        let dir = a.data.join("drop");
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = |n: &str| {
+            let p = dir.join(n);
+            std::fs::write(&p, "x").unwrap();
+            p
+        };
+        let (one, two) = (at("one.txt"), at("two.txt"));
+        assert!(!a.compose_filing(true), "a press of the user's");
+        a.compose_file(&WindowEvent::HoveredFile(one.clone()));
+        a.compose_file(&WindowEvent::HoveredFile(two.clone()));
+        let held = a.compose_held().unwrap();
+        assert_eq!((held.name.as_str(), held.more), ("one.txt", 1));
+        a.compose_file(&WindowEvent::HoveredFileCancelled);
+        assert!(a.compose_held().is_none());
+        assert!(a.compose_filing(true), "from one window to the next");
+        // no card up
+        on(&mut a, r.clone());
+        a.compose_file(&WindowEvent::DroppedFile(one.clone()));
+        assert!(files(&a).is_empty());
+        a.card_up = true;
+        a.compose_place(&[]);
+        a.compose_file(&WindowEvent::DroppedFile(one.clone()));
+        assert!(files(&a).is_empty(), "a card with no box");
+        a.compose_place(&mark());
+        for f in [&one, &two] {
+            a.compose_file(&WindowEvent::HoveredFile(f.clone()));
+        }
+        for f in [one, two] {
+            a.compose_file(&WindowEvent::DroppedFile(f));
+            a.card_up = true;
+            a.compose_place(&mark());
+        }
+        assert_eq!(files(&a), ["one.txt", "two.txt"]);
+        assert!(a.compose_held().is_none());
+        assert!(!a.compose_filing(false) && !a.compose_filing(true));
     }
 
     /// The line says what a click does where the pointer rests, and the click
@@ -1339,7 +1436,8 @@ mod tests {
         let mut r = row("s:9", "claude");
         r["sessionId"] = old["sessionId"].clone();
         a.snap = Rc::new(json!({ "rows": [r] }));
-        a.write_asked();
+        // the drive's `write` is the same
+        a.drive_line("write");
         assert_eq!(a.chip.key(), "s:9");
         // folded, it unfolds for the row, in either view
         for view in [None, Some(0)] {

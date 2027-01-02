@@ -13,6 +13,7 @@ use crate::target::find_job;
 use chatq_core::attachsync::{self, Attach};
 use chatq_core::jobstore::{self, Info, Kind, NewChatErr, NewJob, NewRow, Slot};
 use chatq_core::json::{get, to_ps_string, truthy};
+use chatq_core::provider::Cli;
 use chatq_core::repeat::Every;
 use chatq_core::time::stamp_utc;
 use chatq_core::{
@@ -1161,6 +1162,9 @@ fn queued(c: &Ctx, r: &Request, made: &jobstore::Created) {
             "antigravity" => dim(
                 "     its first run makes the chat; agy --conversation <id> opens it once chatq has the id (chatqlog shows it; chatfind <words> -Provider antigravity finds the chat from its folder)",
             ),
+            "codex" => dim(
+                "     its first run makes the chat; codex resume <id> opens it once chatq has the id (chatqlog shows it; chatfind <words> -Provider codex finds the chat)",
+            ),
             "copilotcli" => dim(&format!(
                 "     its first run makes the chat; then chatq {sid8} writes to it, and copilot --resume={sid} opens it in a terminal"
             )),
@@ -1359,13 +1363,14 @@ fn new_chat(c: &Ctx, r: &Request, asked: Asked) -> Result<i32, i32> {
         .collect();
     providers.sort();
     providers.dedup();
-    if !r.text("Sandbox").is_empty() {
+    let codex = providers.iter().any(|p| p == "codex");
+    if !r.text("Sandbox").is_empty() && !codex {
         let what = if providers.iter().any(|p| p == "antigravity") {
             "a new Antigravity chat takes -Mode"
         } else if providers.iter().any(|p| p == "copilotcli") {
             "a new Copilot CLI chat takes -Mode"
         } else {
-            "a new chat is a Claude chat, which takes -Mode"
+            "give -Provider codex for a new one; a new Claude chat takes -Mode"
         };
         return Err(no(&format!("  -Sandbox is for a Codex chat - {what}")));
     }
@@ -1376,15 +1381,15 @@ fn new_chat(c: &Ctx, r: &Request, asked: Asked) -> Result<i32, i32> {
     }
     if providers.len() > 1 {
         return Err(no(
-            "  a new chat is one provider's - give -Provider claude, antigravity or copilotcli, not both",
+            "  a new chat is one provider's - give -Provider claude, codex, antigravity or copilotcli, not both",
         ));
     }
     let provider = providers.pop().unwrap_or_else(|| "claude".into());
-    if !["claude", "antigravity", "copilotcli"].contains(&provider.as_str()) {
+    let Some(cli) = Cli::named(&provider) else {
         return Err(no(
-            "  a new chat is a Claude chat - start a Codex one in Codex",
+            "  a new chat is a Claude, Codex, Antigravity or Copilot CLI chat - nothing queued",
         ));
-    }
+    };
     if r.flag("Worktree") && provider != "claude" {
         return Err(no("  -Worktree is for a Claude chat - nothing queued"));
     }
@@ -1396,6 +1401,12 @@ fn new_chat(c: &Ctx, r: &Request, asked: Asked) -> Result<i32, i32> {
         )));
     }
     let mode = r.text("Mode");
+    if codex && !mode.is_empty() {
+        return Err(no(
+            "  a Codex chat runs in a sandbox, not a mode - -Sandbox read-only, workspace-write or danger-full-access; nothing queued",
+        ));
+    }
+    let mode = if codex { r.text("Sandbox") } else { mode };
     if let Some(why) = jobedit::mode_refusal(&provider, mode) {
         return Err(no(&format!("  {why} - nothing queued")));
     }
@@ -1415,38 +1426,26 @@ fn new_chat(c: &Ctx, r: &Request, asked: Asked) -> Result<i32, i32> {
         LazyLock::new(|| Regex::new(r"[\p{Cc}\p{Cf}]").expect("the control pattern is valid"));
     let title = CONTROL.replace_all(&asked.typed, " ").trim().to_string();
     let rc = rows::Ctx::of(r).ok_or(1)?;
+    let home = if cli == Cli::CopilotCli {
+        &rc.homes.copilot
+    } else {
+        &rc.homes.claude
+    };
     let target = jobstore::new_chat_target(
+        cli,
         folder,
         &title,
         prompt.as_deref().unwrap_or(""),
         Path::new(&r.cwd),
-        &rc.homes.claude.to_string_lossy(),
+        &home.to_string_lossy(),
         c.fl,
     );
-    let (mut row, mut info) = target.map_err(|e| match e {
+    let (row, info) = target.map_err(|e| match e {
         NewChatErr::Refused(why) => no(&format!("  {why} - nothing queued")),
         NewChatErr::Step(why) => no(&format!(
             "  {why} - nothing queued; give the chat a name, or another folder"
         )),
     })?;
-    if provider != "claude" {
-        row.provider = provider.clone();
-        row.group = rows::leaf(&info.cwd);
-        info.mode = Some("default".into());
-        if provider == "antigravity" {
-            row.id = String::new();
-            row.path = String::new();
-        } else {
-            row.path = rc
-                .homes
-                .copilot
-                .join("session-state")
-                .join(&row.id)
-                .join("events.jsonl")
-                .to_string_lossy()
-                .into_owned();
-        }
-    }
     let base = if r.flag("Worktree") {
         let base = worktree::base(&mut worktree::SysGit, &info.cwd, true);
         if let Some(why) = &base.error {

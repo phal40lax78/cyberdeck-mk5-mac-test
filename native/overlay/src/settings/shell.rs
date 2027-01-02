@@ -30,6 +30,7 @@ use super::device::{self, Device};
 use super::pages::{self, Move, PageId};
 use super::prefs::{self, Prefs};
 use super::view::{self, FocusAsk, Line, PhoneUi, SettingsWindow};
+use super::voice::{Got, Press, Voices};
 use super::{Args, Ask, Asks, Claim, Close};
 use crate::kit::Palette;
 use crate::kit::shell::{self as kit, Opts, claim_lock, with_shell};
@@ -46,6 +47,7 @@ use crate::packs::{self, Op};
 use crate::phone::drive::Until;
 use crate::phone::model::{Button, Msg, Tab};
 use crate::phone::page::{Host, Phone, Then};
+use crate::sidepacks::{self, Kind as PackKind};
 use crate::sound::{Player, Slot};
 use crate::{cmdline, open, vstheme, win32};
 
@@ -60,9 +62,10 @@ const UP_EVERY: Duration = Duration::from_millis(50);
 with_shell!(Shell);
 
 /// What General and Skin read, told apart without reading it: config.json,
-/// overlay-state.json, data/skins/ and vscode-theme.json by time and length,
+/// overlay-state.json, data/skins/, data/sound-packs/ and vscode-theme.json
+/// by time and length,
 /// and the overlay.
-type Stamp = ([Option<(SystemTime, u64)>; 4], Overlay);
+type Stamp = ([Option<(SystemTime, u64)>; 5], Overlay);
 
 fn stamp(data: &Path) -> Stamp {
     let of = |name: &str| {
@@ -74,6 +77,7 @@ fn stamp(data: &Path) -> Stamp {
         "overlay-state.json",
         "skins",
         "vscode-theme.json",
+        "sound-packs",
     ];
     (files.map(of), overlay_state(data))
 }
@@ -117,6 +121,8 @@ struct Shell {
     device: RefCell<Device>,
     device_packs: RefCell<Vec<(String, String)>>,
     device_ships: RefCell<[String; 2]>,
+    /// the voice of the skin the device wears, and its download
+    voices: RefCell<Voices>,
     /// General, Skin or Desk device, while it is the page shown
     in_prefs: Cell<Option<PageId>>,
     /// what [Prefs] last read, as stamped then
@@ -481,11 +487,19 @@ impl Shell {
     /// its own. The window may close with it out: the child ends by itself,
     /// and what it saves is in config.json.
     fn press_device(&self, id: &str) {
+        if id.starts_with("dev-voice-") {
+            self.press_voice(id);
+            return;
+        }
         let ask = self.device.borrow_mut().press(id);
         self.show_device();
-        let Some(ask) = ask else {
-            return;
-        };
+        if let Some(ask) = ask {
+            self.run_device(ask);
+        }
+    }
+
+    /// `ask` as a `--device-op` child's, on a thread of its own.
+    fn run_device(&self, ask: serde_json::Value) {
         let op = ask["op"].as_str().unwrap_or_default().to_string();
         let text = zeroize::Zeroizing::new(ask.to_string());
         let exe = self.exe.clone();
@@ -496,6 +510,80 @@ impl Shell {
                 with_shell(|s| s.device_done(&op, out));
             });
         });
+    }
+
+    /// A download of the speech program's started or stopped.
+    fn press_voice(&self, id: &str) {
+        let press = self.device.borrow_mut().press_voice(id);
+        match press {
+            Some(Press::Get(what)) => {
+                let data = std::path::absolute(&self.data).unwrap_or_else(|_| self.data.clone());
+                let began = self.voices.borrow_mut().get(&data, what, |got| {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        with_shell(|s| s.voice_got(got));
+                    });
+                });
+                if let Err(why) = began {
+                    self.voice_got(Got::End(Err(why)));
+                }
+            }
+            Some(Press::Stop) => self.voices.borrow_mut().stop(),
+            None => {}
+        }
+        self.show_device();
+    }
+
+    fn voice_got(&self, got: Got) {
+        let over = matches!(got, Got::End(_));
+        self.device.borrow_mut().voice_got(got);
+        if over {
+            self.read_device();
+        }
+        if self.in_device() {
+            self.show_device();
+        }
+    }
+
+    /// An icon of the Background row: the pack child, one at a time with
+    /// General's and Skin's.
+    fn press_background(&self, id: &str) {
+        let Some(op) = self.device.borrow().pack_press(id) else {
+            return;
+        };
+        let fx = self.prefs.borrow_mut().pack(op);
+        let mut d = self.device.borrow_mut();
+        d.packing = !fx.is_empty();
+        d.status = if fx.is_empty() {
+            self.prefs.borrow().status.clone()
+        } else {
+            String::new()
+        };
+        drop(d);
+        self.run_prefs(fx);
+    }
+
+    /// The background pack child's answer, and the `set` it asks for.
+    fn background_done(&self, op: &Op, ran: std::io::Result<(Option<i32>, String)>) {
+        self.prefs.borrow_mut().busy = false;
+        let ask = match ran {
+            Ok((code, out)) => self.device.borrow_mut().packed(op, code, &out, &self.data),
+            Err(e) => {
+                let mut d = self.device.borrow_mut();
+                d.packing = false;
+                d.status = format!("Could not start the background pack {}: {e}", op.name());
+                None
+            }
+        };
+        self.device.borrow_mut().backgrounds = sidepacks::scan(&self.data, PackKind::Background);
+        if let Some(ask) = ask {
+            self.run_device(ask);
+        }
+        if self.in_device() {
+            self.show_device();
+            // the icon pressed may be gone, with the keys still on it
+            self.ui.invoke_focus_id("".into());
+        }
+        self.waited();
     }
 
     fn device_done(&self, op: &str, out: Result<String, String>) {
@@ -527,12 +615,16 @@ impl Shell {
     /// page may have changed.
     fn read_device(&self) -> bool {
         let mut d = self.device.borrow_mut();
-        let seen = device::read(
+        let mut seen = device::read(
             &self.data,
             self.device_packs.borrow().clone(),
             self.device_ships.borrow().clone(),
             d.seen(),
         );
+        if seen.paired {
+            seen.voice = self.voices.borrow_mut().look(&self.data, &seen.skin);
+            seen.hears = Voices::hears(&self.data);
+        }
         d.take(seen, chrono::Utc::now())
     }
 
@@ -540,7 +632,9 @@ impl Shell {
     fn hear(&self, slot: Slot) {
         let cfg = prefs::read_cfg(&self.data);
         let (sounds, volume) = self.prefs.borrow().sounds(&cfg);
+        let pack = self.prefs.borrow().sound_pack(&cfg);
         let mut p = self.player.borrow_mut();
+        p.choose(sidepacks::sound_dir(&self.data, &pack));
         p.wear(prefs::pack_on_show(&self.data).as_deref());
         p.set(sounds, volume);
         p.play(slot);
@@ -550,6 +644,10 @@ impl Shell {
         // the user is at work on the page: it is not scrolled for them again
         self.ui.invoke_let_go();
         *self.pressed.borrow_mut() = id.to_string();
+        if self.in_device() && id.starts_with("dev-bg-") {
+            self.press_background(id);
+            return;
+        }
         if self.in_device() {
             self.press_device(id);
             return;
@@ -572,10 +670,10 @@ impl Shell {
         // the keys are on a box now, not on what was pressed before
         self.pressed.borrow_mut().clear();
         // on General and Skin a radio is a pick as a press is, a CLI's tick
-        // the other state, and the lines' and the sounds' pick what they now say
+        // the other state, and an on or off setting's picks what it now says
         if self.in_prefs.get().is_some() {
             match id {
-                "lines" | "sounds" => {
+                "lines" | "sounds" | "toasts" => {
                     self.press(&format!("{id}:{}", if on { "on" } else { "off" }));
                 }
                 _ => self.press(id),
@@ -634,8 +732,15 @@ impl Shell {
                     self.prefs.borrow_mut().wrote(says);
                     self.read_prefs();
                 }
+                prefs::Effect::LiveClaude(on) => {
+                    let says = prefs::live_claude(&self.data, on);
+                    self.prefs.borrow_mut().wrote(says);
+                    self.read_prefs();
+                }
                 prefs::Effect::Play(volume) => {
+                    let pack = self.prefs.borrow().sound_pack(&prefs::read_cfg(&self.data));
                     let mut p = self.player.borrow_mut();
+                    p.choose(sidepacks::sound_dir(&self.data, &pack));
                     p.wear(prefs::pack_on_show(&self.data).as_deref());
                     p.set("on", volume);
                     // the one that is to be noticed
@@ -675,16 +780,18 @@ impl Shell {
     }
 
     fn pack_done(&self, op: &Op, ran: std::io::Result<(Option<i32>, String)>) {
+        if op.kind() == PackKind::Background {
+            self.background_done(op, ran);
+            return;
+        }
+        let mut heard = false;
         let fx = match ran {
             Ok((code, out)) => {
                 let now = Instant::now();
                 let mut p = self.prefs.borrow_mut();
                 let fx = p.answered(op, code, &out, &self.data, now);
-                let came = p.came;
+                heard = p.came;
                 drop(p);
-                if came {
-                    self.hear(Slot::Installed);
-                }
                 fx
             }
             Err(e) => {
@@ -693,6 +800,10 @@ impl Shell {
             }
         };
         self.run_prefs(fx);
+        // after the pick, so a sound pack that came in is the one heard
+        if heard {
+            self.hear(Slot::Installed);
+        }
         // the icon pressed is gone, or another's now with the keys still on
         // it: the window takes them, as in show_device
         if matches!(op, Op::Get(_) | Op::Remove(_)) && self.in_prefs.get() == Some(PageId::Skin) {
@@ -717,6 +828,9 @@ impl Shell {
     fn read_shown(&self) {
         if self.in_device() {
             *self.device_packs.borrow_mut() = device::packs(&self.data);
+            self.voices.borrow_mut().forget();
+            self.device.borrow_mut().backgrounds =
+                sidepacks::scan(&self.data, PackKind::Background);
             let image = crate::device::update::folder();
             *self.device_ships.borrow_mut() = crate::device::update::all_shipped(&image);
             self.read_device();
@@ -739,7 +853,7 @@ impl Shell {
             return;
         }
         let (was, now) = (self.stamp.get(), stamp(&self.data));
-        if was.is_none_or(|w| w.0[2] != now.0[2]) {
+        if was.is_none_or(|w| w.0[2] != now.0[2] || w.0[4] != now.0[4]) {
             // a pack came, went or was replaced: its face may be another
             self.rescan();
         } else if was != Some(now) {
@@ -943,8 +1057,21 @@ impl Shell {
             self.show();
         } else {
             let was = self.shown_page();
-            self.visit_prefs(PageId::Skin);
-            self.prefs.borrow_mut().status = super::PACK_OUT.into();
+            // the page of the pack's kind
+            let out = self.prefs.borrow().out;
+            match out {
+                Some(PackKind::Sound) => self.visit_prefs(PageId::General),
+                Some(PackKind::Background) => self.visit_prefs(PageId::Device),
+                _ => self.visit_prefs(PageId::Skin),
+            }
+            let said = match out {
+                Some(PackKind::Sound | PackKind::Background) => super::SIDE_PACK_OUT,
+                _ => super::PACK_OUT,
+            };
+            if out == Some(PackKind::Background) {
+                self.device.borrow_mut().status = said.into();
+            }
+            self.prefs.borrow_mut().status = said.into();
             self.show();
             // the tabs that had them may be gone
             self.keep_keys(was);
@@ -1001,8 +1128,13 @@ impl Shell {
                 st.status.clear();
             }
             let mut prefs = self.prefs.borrow_mut();
-            if prefs.status == super::PACK_OUT {
+            let held = [super::PACK_OUT, super::SIDE_PACK_OUT];
+            if held.contains(&prefs.status.as_str()) {
                 prefs.status.clear();
+            }
+            let mut device = self.device.borrow_mut();
+            if held.contains(&device.status.as_str()) {
+                device.status.clear();
             }
         }
         self.show();
@@ -1307,6 +1439,7 @@ pub fn run(env: Env, root_by: &str, exe: PathBuf, args: Args) -> i32 {
         in_phone: Cell::new(args.page.is_some_and(PageId::is_phone)),
         prefs: RefCell::new(Prefs::new(crate::app::PANEL_ONLY)),
         device: RefCell::new(Device::new(crate::app::PANEL_ONLY)),
+        voices: RefCell::default(),
         device_packs: RefCell::new(Vec::new()),
         device_ships: RefCell::default(),
         in_prefs: Cell::new(first_prefs(args.page)),
@@ -1394,6 +1527,7 @@ mod tests {
             in_phone: Cell::new(false),
             prefs: RefCell::new(Prefs::new(false)),
             device: RefCell::new(Device::new(false)),
+            voices: RefCell::default(),
             device_packs: RefCell::new(Vec::new()),
             device_ships: RefCell::default(),
             in_prefs: Cell::new(None),

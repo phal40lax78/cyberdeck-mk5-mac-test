@@ -1,5 +1,7 @@
-// The PC's lines (spec 9.5) and the question menu (9.6). The device keeps no
-// words of its own here: it draws the box it was last sent.
+// The PC's lines (spec 9.5) and the question menu (9.6): the device draws the box
+// it was last sent. Its own words here are only for a tap or a slide that the
+// character minds, and for its last words before a restart or Power off, when
+// no PC has a line for it.
 #include "../link/mem.h"
 #include "../m0/ui.h"
 #include "../skin/player.h"
@@ -13,6 +15,7 @@ namespace {
 
 constexpr uint32_t kDarkKeepMs = 2000;  // a line that comes in the dark, in case what it is about wakes the screen
 constexpr uint32_t kAnswerMs = 1200;    // an overlay with no menu says nothing: the firmware's own words then
+constexpr uint32_t kHandMs = 400;       // the same for a tap or a slide: later, and the next tap takes the words away unread
 constexpr float kBlankTop = 308;        // a blank box: a tap above this closes
 
 // ---- the line
@@ -46,17 +49,46 @@ uint32_t g_spokeAt = 0;
 
 bool urgent() { return !strcmp(g_line->pri, "P1"); }
 
+bool g_ownSaid = false;  // the last asked to sound are the firmware's own words
+bool g_pcSaid = false;   // the PC was asked to say something, and not to stop
+
+// Silence, on the PC as well where it is heard there.
+void hush() {
+  sound::hush();
+  if (g_pcSaid && g.v->pc) cqlink::tcp::speak(0);
+  g_pcSaid = false;
+}
+
+// Words other than a line of the PC's: `id` is what the PC knows them by, 0 for
+// the firmware's own, which it is sent.
+void utter(const char* text, const char* mood, int64_t id) {
+  if (listening()) return;
+  const int volume = store::num(store::Num::VoiceVolume);
+  const voice::Shape shape = skin::player::voice();
+  g_ownSaid = !id;
+  if (shape.on) {
+    sound::say(shape, mood, false, text, volume, 0);
+  } else if (g.v->speech && !demoing()) {
+    if (!id) id = cqlink::tcp::speakWords(text);
+    else if (!cqlink::tcp::speak(id)) id = 0;
+    if (id) sound::speechAsked(id, volume), g_pcSaid = true;
+  }
+}
+
+bool sayAll() { return !g.v->mute && !ui::dark() && store::num(store::Num::Voice) == store::kEvery; }
+
 // The whole line at once, though its boxes turn one by one.
 void speak() {
   const int which = store::num(store::Num::Voice);
-  if (g.v->mute || which == store::kSilent || (which == store::kUrgent && !urgent())) return;
+  if (g.v->mute || listening() || which == store::kSilent || (which == store::kUrgent && !urgent())) return;
   const voice::Shape shape = skin::player::voice();
+  g_ownSaid = false;
   if (!shape.on) {
     // The PC says it, and the sound comes a little later: no spokeAt(), so the
     // chime does not wait for it.
     if (g.v->speech && !demoing()) {
       sound::speechAsked(g_line->id, store::num(store::Num::VoiceVolume));
-      cqlink::tcp::speak(g_line->id);
+      g_pcSaid = cqlink::tcp::speak(g_line->id);
     }
     return;
   }
@@ -79,7 +111,7 @@ void speak() {
 void quieten() {
   static bool was = false;
   const bool now = ui::dark() || g.v->mute;
-  if (now && !was) sound::hush();
+  if (now && !was) hush();
   was = now;
 }
 
@@ -98,6 +130,7 @@ uint32_t g_talks = 0, g_askedAt = 0, g_laidAt = 0;
 int64_t g_n = -1;
 char g_menuText[sizeof(cqlink::Talk::text)] = "";
 bool g_menuNew = false, g_menuRows = false;  // the box is another one; it had replies
+int64_t g_menuSaid = 0;  // the box's `say`
 float g_held = 0;
 
 void layMenu() {
@@ -118,6 +151,8 @@ void layMenu() {
   boxLay(*g_menuBox, {t.name, t.text, t.name, rows, t.rowCount, list ? sel : -1, false, list ? kBoxL : kLineL,
                       list ? kBoxR : kLineR, list ? kBoxFoot : kLineFoot}, fresh);
   glass::dirty(glass::Over);
+  if (t.say && t.say != g_menuSaid && sayAll()) utter(t.text, t.mood, t.say);
+  g_menuSaid = t.say;
 }
 
 // a demo's samples send nothing
@@ -136,7 +171,40 @@ void forgetAsk() {
   tell("close");
 }
 
+// ---- what it minds
+
+const char* g_hand = "";  // as the PC was told: "poke", "swipe", "reboot" or "off"
+int g_handN = 0;
+uint32_t g_handAt = 0;    // when the PC was told; 0: no line of it is awaited
+uint32_t g_handSays = 0;
+
+void handSay() {
+  if (!strcmp(g_hand, "reboot")) {
+    say("Restarting. Back in a moment.");
+  } else if (!strcmp(g_hand, "off")) {
+    say("Switching off.");
+  } else if (!strcmp(g_hand, "swipe")) {
+    if (g_handN < 3) say("I cannot be moved here. There is nowhere to go.");
+    else say("Still here. I cannot be moved.", "sad");
+  } else if (g_handN < 5) {
+    say("That is a lot of taps. The first one worked.", "sad");
+  } else {
+    say(g_handN < 10 ? "Please stop. That is my face." : "Enough. I take no taps for half a minute.", "angry");
+  }
+}
+
 }  // namespace
+
+void talkHand(const char* what, int n) {
+  forgetAsk();
+  sayStop();
+  g_hand = what;
+  g_handN = n;
+  g_handAt = 0;
+  if (!g.m.linked || sample() || !cqlink::tcp::talk(what, n)) return handSay();
+  g_handAt = max<uint32_t>(g.ms, 1);
+  g_handSays = g.v->says;
+}
 
 bool talkBegin() {
   g_line = static_cast<cqlink::Say*>(cqlink::psAlloc(sizeof(cqlink::Say)));
@@ -147,13 +215,31 @@ bool talkBegin() {
   return g_line && g_lineBox && g_menu && g_menuBox;
 }
 
+void sayAloud(const char* text, const char* mood) {
+  if (sayAll()) utter(text, mood, 0);
+}
+
+void sayHush() {
+  if (g_ownSaid) hush();
+  g_ownSaid = false;
+}
+
+bool sayHeard() { return g_ownSaid && sound::busy(); }
+
+void voiceSample(const char* text) {
+  if (!g.v->mute) utter(text, "ready", 0);
+}
+
 bool speaks() {
   return !g.v->mute && store::num(store::Num::Voice) != store::kSilent && skin::player::voice().on;
 }
 uint32_t spokeAt() { return g_spokeAt; }
+bool pcSpeaks() { return g.v->pc && !demoing() && store::num(store::Num::Voice) != store::kSilent; }
+void voiceOff() { hush(); }
 
 bool lineOn() { return g_state == Line::Shown; }
 bool lineComes() { return g_state != Line::None; }
+bool lineAt(float y) { return lineOn() && y >= g_lineBox->top; }
 
 void drawLine(lv_layer_t* l) {
   if (lineOn()) boxDraw(l, *g_lineBox);
@@ -162,7 +248,7 @@ void drawLine(lv_layer_t* l) {
 void lineStop(const char* how) {
   if (g_state == Line::None) return;
   if (!sample()) cqlink::tcp::said(g_line->id, how);
-  if (!strcmp(how, "dismissed")) sound::hush();
+  if (!strcmp(how, "dismissed")) hush();
   drop();
 }
 
@@ -179,8 +265,17 @@ void talkCover() {
   forgetAsk();
 }
 
+// Back up: told once a start, for a line of the PC's. With none the device says nothing.
+void tellUp() {
+  static bool told = false;
+  if (told || !g.m.linked || !g.v->haveSnap || g.v->mute || sample() || ui::dark()) return;
+  if (g.page != Page::Main || bannerOn() || taking()) return;
+  told = cqlink::tcp::talk("up");
+}
+
 void talkTick() {
   quieten();
+  tellUp();
   if (!sample() && g.v->says != g_says) {
     g_says = g.v->says;
     drop();  // the PC has ended the one before
@@ -195,6 +290,14 @@ void talkTick() {
     } else if (g.ms - g_askedAt >= kAnswerMs && g.v->talks == g_talks) {
       forgetAsk();
       if (!bannerOn()) sayNow();
+    }
+  }
+  if (g_handAt) {
+    if (g.v->says != g_handSays) {
+      g_handAt = 0;
+    } else if (g.ms - g_handAt >= kHandMs) {
+      g_handAt = 0;
+      if (g.page == Page::Main && !bannerOn() && !lineOn()) handSay();
     }
   }
 
@@ -275,6 +378,7 @@ bool menuTick() {
 void menuLeft() {
   if (!g_open) return;
   g_open = false;
+  hush();
   tell("close");
 }
 
@@ -284,6 +388,7 @@ bool menuTap(float x, float y, uint32_t downAt) {
   const int i = boxRowAt(*g_menuBox, x, y);
   if (i >= 0) {
     g_menu->lit = i;
+    hush();
     tell("pick", t.n, i);
     layMenu();
     return false;
@@ -291,7 +396,11 @@ bool menuTap(float x, float y, uint32_t downAt) {
   const bool words = *t.text;
   if (y < (words || t.rowCount ? g_menuBox->top : kBlankTop)) return true;  // the character
   if (t.rowCount ? !boxRowsUp(*g_menuBox) : boxTypes(*g_menuBox)) boxHurry(*g_menuBox);  // as a click on the PC's box
-  else if (words && y < g_menuBox->top + g_menuBox->plateH - g_menuBox->scroll) tell("next", t.n);
+  else if (words && y < g_menuBox->top + g_menuBox->plateH - g_menuBox->scroll) {
+    // the hub waiting on a pick has no next, and says its words to the end
+    if (!t.rowCount) hush();
+    tell("next", t.n);
+  }
   return false;
 }
 

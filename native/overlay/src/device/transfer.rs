@@ -469,6 +469,9 @@ fn over(ctx: &mut Ctx, job: Job, say: &str) {
     ctx.state.work(job.kind.what(), &job.id, say);
     ctx.state.progress(job.at, job.bytes.len());
     if job.kind == Kind::Skin {
+        // the last one of an id is what the device was given: one it had
+        // before, as a background switched back, is sent again
+        ctx.sent.retain(|(id, _), _| *id != job.id);
         ctx.sent.insert((job.id, job.src), Instant::now());
     }
     if let Some(request) = job.request {

@@ -28,7 +28,7 @@ use windows::Win32::Graphics::Gdi::{
     ReleaseDC, SRCCOPY, SelectObject, SetWindowRgn,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount};
+use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount, GetTickCount64};
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::HiDpi::{
     GetDpiForMonitor, GetDpiForSystem, GetDpiForWindow, MDT_EFFECTIVE_DPI,
@@ -46,13 +46,15 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
     SWP_NOZORDER, SWP_SHOWWINDOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW,
     SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, SystemParametersInfoW,
-    WA_CLICKACTIVE, WINDOWPOS, WM_ACTIVATE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_MOUSEACTIVATE,
-    WM_NCACTIVATE, WM_NCHITTEST, WM_PAINT, WM_SETICON, WM_SETTEXT, WM_SETTINGCHANGE,
-    WM_STYLECHANGING, WM_WINDOWPOSCHANGED, WNDCLASSW, WS_EX_APPWINDOW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE, WindowFromPoint,
+    WA_CLICKACTIVE, WINDOWPOS, WM_ACTIVATE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION,
+    WM_MOUSEACTIVATE, WM_NCACTIVATE, WM_NCHITTEST, WM_PAINT, WM_QUERYENDSESSION, WM_SETICON,
+    WM_SETTEXT, WM_SETTINGCHANGE, WM_STYLECHANGING, WM_WINDOWPOSCHANGED, WNDCLASSW,
+    WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE, WindowFromPoint,
 };
 use windows::core::{BOOL, w};
+
+use crate::sysev::{self, Closing};
 
 /// Never activated by a click, never in the taskbar or Alt+Tab.
 const OURS: u32 = WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0;
@@ -89,6 +91,7 @@ static BOX_AT: Mutex<Option<RECT>> = Mutex::new(None);
 
 type Follow = Box<dyn Fn()>;
 type OnScreen = Box<dyn Fn(HWND, Option<(u32, &'static str)>, String)>;
+type OnClosing = Box<dyn Fn(Closing)>;
 
 thread_local! {
     /// The glued mode's panel, and what to run each time it has moved or
@@ -99,6 +102,8 @@ thread_local! {
     static CLOAKED: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
     /// The scale mode's ear for screen changes (on_screen_change).
     static SCREEN: RefCell<Option<OnScreen>> = const { RefCell::new(None) };
+    /// The panel's ear for the end of the Windows session (on_closing).
+    static CLOSING: RefCell<Option<OnClosing>> = const { RefCell::new(None) };
     /// Which of our calls that move, size or stack windows is running (doing),
     /// so a WM_DPICHANGED can say what it came inside.
     static DOING: Cell<&'static str> = const { Cell::new("") };
@@ -299,6 +304,20 @@ unsafe extern "system" fn guard_proc(
         }
         return result;
     }
+    if (msg == WM_QUERYENDSESSION || msg == WM_ENDSESSION) && sysev::going_down(lparam.0) {
+        let how = match (msg, wparam.0) {
+            (WM_QUERYENDSESSION, _) => Closing::Asked,
+            (_, 0) => Closing::Off,
+            _ => Closing::Now,
+        };
+        CLOSING.with(|c| {
+            if let Some(heard) = &*c.borrow() {
+                heard(how);
+            }
+        });
+        // and on to winit and DefWindowProc, which says yes: nothing here
+        // holds a shutdown up
+    }
     if msg == WM_NCACTIVATE {
         // The same caption, and the frame round it, on an activation change:
         // DefWindowProc paints both, title and all, into any of these
@@ -492,6 +511,43 @@ pub fn on_moved(panel: HWND, follow: impl Fn() + 'static) {
 /// inside. It runs inside the window message: it should only note the change.
 pub fn on_screen_change(heard: impl Fn(HWND, Option<(u32, &'static str)>, String) + 'static) {
     SCREEN.with(|s| *s.borrow_mut() = Some(Box::new(heard)));
+}
+
+/// Runs `heard` as Windows shuts down (sysev.rs), once for each of our
+/// windows: every top-level one gets the messages. It runs inside the message,
+/// and Windows waits for it.
+pub fn on_closing(heard: impl Fn(Closing) + 'static) {
+    CLOSING.with(|c| *c.borrow_mut() = Some(Box::new(heard)));
+}
+
+/// When the PC was started, epoch ms. The count runs on in sleep, and over a
+/// Fast Startup too, which brings back the kernel that hibernated.
+pub fn booted() -> Option<i64> {
+    Some(crate::ui::epoch_ms() - unsafe { GetTickCount64() } as i64)
+}
+
+/// Whether Windows Update waits for a restart: its own documented answer
+/// (ISystemInformation::get_RebootRequired), where the registry key that says
+/// the same is nowhere documented. For a thread with no COM of its own.
+pub fn update_wants_restart() -> windows::core::Result<bool> {
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+        CoUninitialize,
+    };
+    use windows::Win32::System::UpdateAgent::{ISystemInformation, SystemInformation};
+    // SAFETY: plain COM start, creation and one read; the object is let go
+    // before COM is
+    unsafe {
+        CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
+        let asked = CoCreateInstance::<_, ISystemInformation>(
+            &SystemInformation,
+            None,
+            CLSCTX_INPROC_SERVER,
+        )
+        .and_then(|info| info.RebootRequired());
+        CoUninitialize();
+        asked.map(|b| b.as_bool())
+    }
 }
 
 fn screen_change(hwnd: HWND, dpi: Option<(u32, &'static str)>, text: impl FnOnce() -> String) {

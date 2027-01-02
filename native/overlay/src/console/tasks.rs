@@ -10,7 +10,7 @@
 // Ids, for `click <id>` (acts.rs `act`): job:<key> picks a task as it does a
 // job, its key being the snapshot row's (t:<host pid>:<id>);
 // taskact:<stop|show|go|clear>:<key> are its buttons; queuein:<folder> is
-// "Queue a task..." under the + of that folder's heading.
+// the + menu's "Queue a task in" the window on that folder.
 
 use std::time::{Duration, Instant};
 
@@ -291,7 +291,7 @@ impl Shell {
         );
     }
 
-    /// "Queue a task..." in the window on `cwd`: the list of tasks is VS
+    /// "Queue a task in" the window on `cwd`: the list of tasks is VS
     /// Code's, which knows them and what they ask, so nothing starts by one
     /// click here.
     pub(super) fn task_queue_in(&self, cwd: &str) -> Answered {
@@ -538,7 +538,7 @@ mod tests {
             ("no-such-window-b", r"C:\w\b"),
         ];
         let (sh, dir) = shell("task-queue-in", &snap(vec![], &two));
-        // a heading's folder is its first row's, in whatever case that has
+        // a folder counts in whatever case and slashes it is asked with
         for c in [r"C:\w\b", "c:/W/b/"] {
             sh.act(&format!("queuein:{c}"));
             assert_eq!(

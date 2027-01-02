@@ -176,9 +176,7 @@ function Move-ChromeTo([string]$Stop, [int]$Max = 13) {
 # the pointer put on a zone's middle, rested $RestMs, and the window captured; the pointer left to a quiet point after
 function Get-ChromeHover($P, [string]$Zone, [string]$Shots, [long]$Base, [int]$RestMs = 1200, [double]$FracY = 0.5) {
     # bare-list is no zone of the window's: a point of the list under its few rows, at the default 400x680, with no sheet up
-    # plus is the first project heading's + (zone row:in:<folder>:plus; a folder may have spaces, so it is read from the end)
     $z = if ($Zone -eq 'bare-list') { [pscustomobject]@{ X = 290.0; Y = 590.0; W = 20.0; H = 20.0 } }
-    elseif ($Zone -eq 'plus') { $m = [regex]::Match((Get-ConsoleText 'zones'), '(?m)^row:in:.*:plus (\S+) (\S+) (\S+) (\S+?)\r?$'); if ($m.Success) { [pscustomobject]@{ X = [double]$m.Groups[1].Value; Y = [double]$m.Groups[2].Value; W = [double]$m.Groups[3].Value; H = [double]$m.Groups[4].Value } } }
     else { Get-ConsoleZone $Zone }
     if (-not $z -or $z.W -le 0 -or $z.H -le 0) { return $null }
     $h = Get-ChromeHwnd $P
@@ -585,7 +583,7 @@ Add-ConsoleScenario 'console-theme.2' 'a draft in the making (a new chat''s fold
 }
 
 # --- console-keys: the Tab ring, Enter and Space on a stop, the lists' cursors, Esc from every stop; the ring with a chat and with a new chat, When and Send
-Add-ConsoleScenario 'console-keys.1' 'Tab and Shift+Tab go round the ring, Up Down Enter and Space in the chats and the queue (a pick asks for the card and the console stays), Delete on a cut-off row does nothing, a search swaps the queue for the chats in the ring, Esc from every stop shuts the sheet, else clears the search, else does nothing' {
+Add-ConsoleScenario 'console-keys.1' 'Tab and Shift+Tab go round the ring, Up Down Enter and Space in the chats and the queue (a chat is opened and the console stays), Delete on a cut-off row does nothing, a search swaps the queue for the chats in the ring, Esc from every stop shuts the sheet, else clears the search, else does nothing' {
     $id = 'console-keys.1'
     $null = New-ChromeBox 'keys' 0
     # with no search the cut-off chats are the queue's first rows; the chat list is there only for a search
@@ -595,15 +593,15 @@ Add-ConsoleScenario 'console-keys.1' 'Tab and Shift+Tab go round the ring, Up Do
     foreach ($i in 1..4) { New-ConsoleJob @{ id = "jq-k$i"; seq = 40 + $i; state = 'queued'; title = "key job $i"; provider = 'claude'; kind = 'followup'; cwd = $script:CS.Data } }
     Set-ChromeConfig @{ characterSize = 100; theme = 'dark' }
     $write = Join-Path $script:CS.Data 'console-write.json'
-    $getAsked = { if ([IO.File]::Exists($write)) { ([IO.File]::ReadAllText($write) | ConvertFrom-Json).sessionId } else { '' } }
+    # the chat the seam was last told to open: nothing is opened for real
+    $getOpened = { if ([IO.File]::Exists($script:CS.OpenSeam)) { $m = [regex]::Matches([IO.File]::ReadAllText($script:CS.OpenSeam), "open -SessionId '([^']*)'"); if ($m.Count) { $m[$m.Count - 1].Groups[1].Value } else { '' } } else { '' } }
     $found = { @(Get-ConsoleRows 'list' | Where-Object { $_[0] -eq 'chat' -or $_[0] -eq 'recent' }) }
     $ready = { (Get-ConsoleText 'rows') -eq '6' -and @(Get-ConsoleRows 'jobs' | Where-Object { $_[1] -eq 'cut' }).Count -eq 6 -and @(Get-ConsoleRows 'jobs' | Where-Object { $_[1] -like '#*' }).Count -eq 4 }
     $p = Open-Chrome
     $null = Wait-ConsoleFor $ready 12000
-    # one project, one heading over its ten rows
-    $heads = @((Get-ConsoleText 'groups') -split "`n" | Where-Object { $_ })
-    $hf = @(([string]$heads[0]) -split "`t")
-    Assert-Console $id ($heads.Count -eq 1 -and $hf[1] -eq $script:CS.Data -and $hf[2] -eq '10') "the 6 cut off and 4 jobs of one folder are under one project heading: [$($heads -join ' | ' -replace "`t", ' / ')]"
+    # each of the ten rows says its project
+    $places = @(Get-ConsoleRows 'jobs' | ForEach-Object { $_[8] })
+    Assert-Console $id ($places.Count -eq 10 -and @($places | Where-Object { $_ -eq (Split-Path -Leaf $script:CS.Data) }).Count -eq 10) "the 6 cut off and 4 jobs of one folder each say it: [$($places -join ' | ')]"
     $seen = @()
     foreach ($i in 1..10) { Send-ConsoleDrive 'key tab'; $seen += (Get-ConsoleText 'focus') }
     $ring = @($seen[0..1] | Sort-Object -Unique)
@@ -639,17 +637,21 @@ Add-ConsoleScenario 'console-keys.1' 'Tab and Shift+Tab go round the ring, Up Do
     Send-ConsoleDrive 'key up'
     $c3 = Get-ConsoleText 'cursor'
     Assert-Console $id ($onChats -and $ckeys.Count -ge 6 -and $c0 -eq '' -and $c1 -eq $ckeys[0] -and $c2 -eq $ckeys[1] -and $c3 -eq $ckeys[0] -and (Get-ConsoleText 'picked') -eq '' -and -not [IO.File]::Exists($write)) "Down and Up in the chats move a cursor one line, nothing picked: [$c0] [$c1] [$c2] [$c3] of $($ckeys.Count)"
-    # Enter picks: the chat's card is asked for and the console stays up beside the panel
+    # Enter opens the chat, and the console stays up beside the panel
     Send-ConsoleDrive 'key down'
     Send-ConsoleDrive 'key enter'
     $want = ($ckeys[1] -split ':', 2)[1]
-    $null = Wait-ConsoleFor { (& $getAsked) -eq $want } 8000
+    $null = Wait-ConsoleFor { (& $getOpened) -eq $want } 8000
     $stayed = -not $p.WaitForExit(1500)
-    $asked = & $getAsked
-    Assert-Console $id ($stayed -and $asked -eq $want -and (Get-ConsoleVerbs 'write') -eq 1) "Enter on the line under the cursor ($($ckeys[1])) asks for its card and the console stays: asked [$asked], write verbs $(Get-ConsoleVerbs 'write'), up $stayed"
+    $opened = & $getOpened
+    Assert-Console $id ($stayed -and $opened -eq $want -and (Get-ConsoleVerbs 'write') -eq 0) "Enter on the line under the cursor ($($ckeys[1])) opens it and the console stays: opened [$opened], write verbs $(Get-ConsoleVerbs 'write'), up $stayed"
+    Send-ConsoleDrive "click write:$($ckeys[1])"
+    $null = Wait-ConsoleFor { (Get-ConsoleVerbs 'write') -eq 1 } 8000
+    $asked = if ([IO.File]::Exists($write)) { ([IO.File]::ReadAllText($write) | ConvertFrom-Json).sessionId } else { '' }
+    Assert-Console $id ($asked -eq $want) "its pencil asks for its card: asked [$asked], write verbs $(Get-ConsoleVerbs 'write')"
     $null = Close-ChromeBack $p
     # Space does the same
-    Remove-Item -LiteralPath $write -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $script:CS.OpenSeam -Force -ErrorAction SilentlyContinue
     $p = Open-Chrome
     $null = Wait-ConsoleFor $ready 12000
     Send-ConsoleDrive 'set search cut'
@@ -658,15 +660,14 @@ Add-ConsoleScenario 'console-keys.1' 'Tab and Shift+Tab go round the ring, Up Do
     Send-ConsoleDrive 'key down'
     Send-ConsoleDrive 'key space'
     $want = ($ckeys[0] -split ':', 2)[1]
-    $null = Wait-ConsoleFor { (& $getAsked) -eq $want } 8000
+    $null = Wait-ConsoleFor { (& $getOpened) -eq $want } 8000
     $stayed = -not $p.WaitForExit(1500)
-    $asked = & $getAsked
-    Assert-Console $id ($stayed -and $asked -eq $want -and (Get-ConsoleVerbs 'write') -eq 2) "Space picks as Enter does: asked [$asked] wanted $want, write verbs $(Get-ConsoleVerbs 'write'), up $stayed"
+    $opened = & $getOpened
+    Assert-Console $id ($stayed -and $opened -eq $want) "Space opens as Enter does: opened [$opened] wanted $want, up $stayed"
     $null = Close-ChromeBack $p
-    # a cut-off row of the queue: Enter, Space and a click on it each pick its chat
-    $n = 2
+    # a cut-off row of the queue: Enter, Space and a click on it each open its chat
     foreach ($how in 'key enter', 'key space', 'click') {
-        Remove-Item -LiteralPath $write -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $script:CS.OpenSeam -Force -ErrorAction SilentlyContinue
         $p = Open-Chrome
         $null = Wait-ConsoleFor $ready 12000
         $first = @(Get-ConsoleRows 'jobs' | ForEach-Object { $_[0] })[0]
@@ -678,11 +679,10 @@ Add-ConsoleScenario 'console-keys.1' 'Tab and Shift+Tab go round the ring, Up Do
             $cur = Get-ConsoleText 'queue-cursor'
             Send-ConsoleDrive $how
         }
-        $n++
-        $null = Wait-ConsoleFor { (& $getAsked) -eq ($first -split ':', 2)[1] } 8000
+        $null = Wait-ConsoleFor { (& $getOpened) -eq ($first -split ':', 2)[1] } 8000
         $stayed = -not $p.WaitForExit(1500)
-        $asked = & $getAsked
-        Assert-Console $id ($stayed -and $first -like 'cutoff:*' -and ($how -eq 'click' -or $cur -eq $first) -and $asked -eq ($first -split ':', 2)[1] -and (Get-ConsoleVerbs 'write') -eq $n) "$how on a cut-off row of the queue ($first, cursor [$cur]) asks for that chat's card and the console stays: asked [$asked], write verbs $(Get-ConsoleVerbs 'write'), up $stayed"
+        $opened = & $getOpened
+        Assert-Console $id ($stayed -and $first -like 'cutoff:*' -and ($how -eq 'click' -or $cur -eq $first) -and $opened -eq ($first -split ':', 2)[1]) "$how on a cut-off row of the queue ($first, cursor [$cur]) opens that chat and the console stays: opened [$opened], up $stayed"
         $null = Close-ChromeBack $p
     }
     # the queue: its own cursor goes over the cut-off rows and the jobs, Delete does nothing on a cut-off one, Enter picks a job
@@ -712,13 +712,13 @@ Add-ConsoleScenario 'console-keys.1' 'Tab and Shift+Tab go round the ring, Up Do
     $seen = @()
     foreach ($i in 1..8) { Send-ConsoleDrive 'key tab'; $seen += (Get-ConsoleText 'focus') }
     $boxRing = (@($seen | Sort-Object -Unique) -join ',')
-    Assert-Console $id ($boxRing -eq 'edit,queue,search' -and $seen[3] -eq $seen[0]) "a job picked: the ring is its text, search and the queue: $($seen -join ',')"
+    Assert-Console $id ($boxRing -eq 'edit,gear,queue,search' -and $seen[4] -eq $seen[0]) "a job picked: the ring is its text, its gear, search and the queue: $($seen -join ',')"
     $null = Close-ChromeBack $p
     # Esc from every stop of the ring: it shuts the sheet where one is up, else clears the search, else does nothing
     $cases = @(
         @('search', ''), @('queue', ''), @('chats', ''),
-        @('prompt', 'form'), @('folder', 'form'), @('when', 'form'), @('send', 'form'),
-        @('queue', 'details'), @('search', 'details'), @('edit', 'details')
+        @('prompt', 'form'), @('folder', 'form'), @('when', 'form'), @('gear', 'form'), @('send', 'form'),
+        @('queue', 'details'), @('search', 'details'), @('edit', 'details'), @('gear', 'details')
     )
     $failed = @()
     foreach ($c in $cases) {
@@ -727,6 +727,8 @@ Add-ConsoleScenario 'console-keys.1' 'Tab and Shift+Tab go round the ring, Up Do
         $p = Open-Chrome
         $null = Wait-ConsoleFor $ready 12000
         if ($sheet -eq 'form') { Send-ConsoleDrive "click newin:$($script:CS.Data)" }
+        # When is a stop with the form's gear open
+        if ($stop -eq 'when') { Send-ConsoleDrive 'click gear' }
         if ($sheet -eq 'details') { Send-ConsoleDrive 'click job:jq-k1' }
         $searched = -not $sheet -and $stop -in 'search', 'chats'
         if ($searched) { Send-ConsoleDrive 'set search cut'; $null = Wait-ConsoleFor { @(& $found).Count -ge 1 } 8000 }
@@ -761,7 +763,7 @@ Add-ConsoleScenario 'console-keys.1' 'Tab and Shift+Tab go round the ring, Up Do
     Write-ConsoleHand $id 'the keys of a real keyboard (real Tab through the OS and the marks drawn on each stop as the eye sees them) stay by hand; the drive dispatches the same KeyPressed events into Slint, and the focus marks are the cargo golden_console_focus_* pictures'
 }
 
-Add-ConsoleScenario 'console-keys.2' 'the ring has 2 stops with the new-chat form shut and 6 with it open, Shift+Tab walks it backward, When steps with its arrows (the press they send), Enter and Space on Send each queue a new chat, shut the form and pick the job' {
+Add-ConsoleScenario 'console-keys.2' 'the ring has 2 stops with the new-chat form shut, 6 with it open and 7 with its gear open, Shift+Tab walks it backward, When steps with its arrows (the press they send), Enter and Space on Send each queue a new chat, shut the form and pick the job' {
     $id = 'console-keys.2'
     $null = New-ChromeBox 'keys2' 0
     # two cut-off chats, rows of the queue
@@ -774,16 +776,20 @@ Add-ConsoleScenario 'console-keys.2' 'the ring has 2 stops with the new-chat for
     foreach ($i in 1..9) { Send-ConsoleDrive 'key tab'; $seen += (Get-ConsoleText 'focus') }
     Assert-Console $id ((@($seen[0..1] | Sort-Object -Unique) -join ',') -eq 'queue,search' -and $seen[2] -eq $seen[0]) "the form shut: 2 stops: $($seen -join ',')"
     Send-ConsoleDrive "click newin:$($script:CS.Data)"
-    $ring = @('prompt', 'folder', 'when', 'send', 'search', 'queue')
+    $seen = @()
+    foreach ($i in 1..7) { Send-ConsoleDrive 'key tab'; $seen += (Get-ConsoleText 'focus') }
+    Assert-Console $id ((Get-ConsoleText 'gear') -eq 'shut' -and (@($seen | Sort-Object -Unique) -join ',') -eq 'folder,gear,prompt,queue,search,send') "a new chat, its gear shut: 6 stops, When none of them: $($seen -join ',')"
+    Send-ConsoleDrive 'click gear'
+    $ring = @('prompt', 'folder', 'when', 'gear', 'send', 'search', 'queue')
     $seen = @()
     foreach ($i in 1..9) { Send-ConsoleDrive 'key tab'; $seen += (Get-ConsoleText 'focus') }
     $i0 = [array]::IndexOf($ring, $seen[0])
-    $want = @(0..8 | ForEach-Object { $ring[($i0 + $_) % 6] })
-    Assert-Console $id ($i0 -ge 0 -and ($seen -join ',') -eq ($want -join ',') -and @($seen[0..5] | Sort-Object -Unique).Count -eq 6) "a new chat: 6 stops in the order prompt, folder, When, Send, search, queue: $($seen -join ',')"
+    $want = @(0..8 | ForEach-Object { $ring[($i0 + $_) % 7] })
+    Assert-Console $id ($i0 -ge 0 -and ($seen -join ',') -eq ($want -join ',') -and @($seen[0..6] | Sort-Object -Unique).Count -eq 7) "a new chat, its gear open: 7 stops in the order prompt, folder, When, gear, Send, search, queue: $($seen -join ',')"
     $seen = @()
     foreach ($i in 1..9) { Send-ConsoleDrive 'key shift+tab'; $seen += (Get-ConsoleText 'focus') }
     $j0 = [array]::IndexOf($ring, $seen[0])
-    $want = @(0..8 | ForEach-Object { $ring[(($j0 - $_) % 6 + 6) % 6] })
+    $want = @(0..8 | ForEach-Object { $ring[(($j0 - $_) % 7 + 7) % 7] })
     Assert-Console $id ($j0 -ge 0 -and ($seen -join ',') -eq ($want -join ',')) "Shift+Tab goes the other way round: $($seen -join ',')"
     # When: its stop is in the ring, and its arrows send when-step:-1 and when-step:1 (the press the drive can name)
     $null = Move-ChromeTo 'when'
@@ -804,7 +810,7 @@ Add-ConsoleScenario 'console-keys.2' 'the ring has 2 stops with the new-chat for
     Send-ConsoleDrive 'key enter'
     $one = Wait-ConsoleFor { @(Get-ChromeJobs).Count -ge 1 } 8000
     $shut1 = Wait-ConsoleFor { (Get-ConsoleText 'compose') -eq 'none' -and (Get-ConsoleText 'sheet') -eq 'details' } 8000
-    # a project's + with the job's details up: the form takes the sheet
+    # a new chat asked for with the job's details up: the form takes the sheet
     Send-ConsoleDrive "click newin:$($script:CS.Data)"
     $form2 = Get-ConsoleText 'sheet'
     Send-ConsoleDrive "set folder $($script:CS.Data)"
@@ -814,17 +820,17 @@ Add-ConsoleScenario 'console-keys.2' 'the ring has 2 stops with the new-chat for
     $two = Wait-ConsoleFor { @(Get-ChromeJobs).Count -ge 2 } 8000
     $shut2 = Wait-ConsoleFor { (Get-ConsoleText 'compose') -eq 'none' -and (Get-ConsoleText 'sheet') -eq 'details' } 8000
     $kinds = @(Get-ChromeJobs | ForEach-Object { $_.kind } | Sort-Object -Unique) -join ','
-    Assert-Console $id ($onSend -and $onSend2 -and $one -and $two -and $shut1 -and $shut2 -and $form2 -eq 'form' -and @(Get-ChromeJobs).Count -eq 2 -and $kinds -eq 'new') "Enter and Space on Send each queue a new chat: $(@(Get-ChromeJobs).Count) in the queue (kind $kinds), the form shut and the job's details up after each ($shut1, $shut2), a project's + over the details opens the form ($form2), status [$(Get-ConsoleText 'status')]"
+    Assert-Console $id ($onSend -and $onSend2 -and $one -and $two -and $shut1 -and $shut2 -and $form2 -eq 'form' -and @(Get-ChromeJobs).Count -eq 2 -and $kinds -eq 'new') "Enter and Space on Send each queue a new chat: $(@(Get-ChromeJobs).Count) in the queue (kind $kinds), the form shut and the job's details up after each ($shut1, $shut2), a new chat over the details opens the form ($form2), status [$(Get-ConsoleText 'status')]"
     $null = Close-ChromeBack $p
     Write-ConsoleHand $id 'the arrow keys on When themselves are Slint key events the drive has no name for: the when-step press they send is what is driven here'
 }
 
 # --- console-tips: the tips the window holds and the hover; console-focus-tooltip: the focus stand-in and the tooltip's hover
-Add-ConsoleScenario 'console-tips.1' 'the 9 tips of the window have words, a line''s tips have the panel''s words, the compose chip tips are in both sources, and a rest of the pointer on each of 12 controls (the search box, a project''s +, the prompt, Send, Folder, Browse, Name, the When field, the job''s box, its pencil, paper plane and bin) draws a tip inside the window, in the words of tips.rs, that goes when it leaves' {
+Add-ConsoleScenario 'console-tips.1' 'the 11 tips of the window have words, a line''s tips have the panel''s words, the compose chip tips are in both sources, and a rest of the pointer on each of 14 controls (the search box, the +, the prompt, Send, Folder, Browse, the form''s gear, Name, the When field, the job''s box, its Save, paper plane, bin and gear) draws a tip inside the window, in the words of tips.rs, that goes when it leaves' {
     $id = 'console-tips.1'
     $null = New-ChromeBox 'tips' 2
     New-ConsoleChat -Title 'cut off chat' -Kind cutoff -Status cutoff -More @{ stop = 'limit'; resetsAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + 1800000 } | Out-Null
-    # an open window with nothing under it: a bare heading, whose + is there at rest, as every heading's is
+    # an open window with nothing queued: the + names it in its menu
     $empty = Join-Path $script:CS.Data 'empty'
     $null = New-Item -ItemType Directory -Force $empty
     $script:CS.Windows = @(@{ window = 'empty'; cwd = $empty })
@@ -835,7 +841,7 @@ Add-ConsoleScenario 'console-tips.1' 'the 9 tips of the window have words, a lin
     $tl = @((Get-ConsoleText 'tips') -split "`n" | Where-Object { $_ } | ForEach-Object { , @($_ -split "`t") })
     $ids = ($tl | ForEach-Object { $_[0] }) -join ','
     $empty = @($tl | Where-Object { -not $_[1] } | ForEach-Object { $_[0] })
-    Assert-Console $id ($ids -eq 'search,prompt,folder,send,browse,name,whenbox,edit,queuetask' -and $empty.Count -eq 0) "the window holds $($tl.Count) tips ($ids), each with words; empty: [$($empty -join ',')]"
+    Assert-Console $id ($ids -eq 'search,prompt,folder,send,browse,name,whenbox,edit,queuetask,close,plus' -and $empty.Count -eq 0) "the window holds $($tl.Count) tips ($ids), each with words; empty: [$($empty -join ',')]"
     $compose = @('prompt', 'folder', 'send', 'browse', 'name', 'whenbox', 'edit')
     $got = @($tl | Where-Object { $compose -contains $_[0] -and $_[1] })
     Assert-Console $id ($got.Count -eq 7) "the 7 compose controls (prompt, folder, Send, Browse, Name, When, the job edit box) have a tip each: $($got.Count)"
@@ -870,8 +876,7 @@ Add-ConsoleScenario 'console-tips.1' 'the 9 tips of the window have words, a lin
     $own = {
         param([string]$zn, [string]$const)
         # read before the hover
-        $pat = if ($zn -eq 'plus') { '^row:in:.*:plus\t' } else { "^$zn\t" }
-        $held = ([string](@((Get-ConsoleText 'zone-tips') -split "`n" | Where-Object { $_ -match $pat }) | Select-Object -First 1) -split "`t")[-1].TrimEnd("`r")
+        $held = ([string](@((Get-ConsoleText 'zone-tips') -split "`n" | Where-Object { $_ -match "^$zn\t" }) | Select-Object -First 1) -split "`t")[-1].TrimEnd("`r")
         $r = Get-ChromeHover $p $zn $shots 1 1500
         if ($r -and $r.Left -ge 100) { $r = Get-ChromeHover $p $zn $shots 1 1500 }
         if (-not $r) { Assert-Console $id $false "the $zn zone has a rect to hover: [$((Get-ConsoleText 'zones') -replace "`n", ' | ')]"; return }
@@ -883,13 +888,16 @@ Add-ConsoleScenario 'console-tips.1' 'the 9 tips of the window have words, a lin
     $none = Get-ChromeHover $p 'bare-list' $shots 1 1500
     Assert-Console $id ($none -and $none.Tip.Count -lt 100) "a place with no tip (the empty list under its rows) draws none after the same rest: $(if ($none) { "$($none.Tip.Count) px" } else { 'no zone' })"
     & $hover 'search'
-    & $own 'plus' 'plus'
-    # a project's +: the prompt, Send, the Folder and Name boxes and Browse show, and In asks for its field
+    & $hover 'plus'
+    # a new chat's form: the prompt, Send, the Folder and Name boxes and Browse show, and In asks for its field
     Send-ConsoleDrive "click newin:$($script:CS.Data)"
     $null = Wait-ConsoleFor { ((Get-ConsoleText 'compose') -split "`t")[0] -eq 'new' } 4000
     & $hover 'send'
     & $hover 'prompt' 0.9
-    foreach ($zn in 'folder', 'browse', 'name') { & $hover $zn }
+    foreach ($zn in 'folder', 'browse') { & $hover $zn }
+    & $own 'gear' 'gear'
+    Send-ConsoleDrive 'click gear'
+    & $hover 'name'
     Send-ConsoleDrive 'click when:in'
     $null = Wait-ConsoleFor { (Get-ConsoleZone 'whenbox').W -gt 0 } 4000
     & $hover 'whenbox'
@@ -901,11 +909,14 @@ Add-ConsoleScenario 'console-tips.1' 'the 9 tips of the window have words, a lin
     Send-ConsoleDrive "click job:$($job.id)"
     $null = Wait-ConsoleFor { (Get-ConsoleText 'edit-shown') -eq 'true' -and (Get-ConsoleZone 'edit').W -gt 0 } 6000
     & $hover 'edit' 0.9
-    & $own 'pencil' 'pencil'
     & $own 'plane' 'plane_now'
     & $own 'bin' 'remove'
+    & $own 'gear' 'gear_box'
+    # Save comes with a change to the prompt
+    Send-ConsoleDrive 'set edit a waiting prompt, changed'
+    & $own 'save' 'save'
     $null = Close-ChromeBack $p
-    Write-ConsoleHand $id 'the exact delay of a real mouse hover (about half a second), a tip on a line''s buttons and on the chips (the Mode, Model and When chips, a Codex job''s Sandbox chips, the recent folders), and how each tip is worded in place stay by hand; the words are held here by the window''s own tips table, the hover by the 12 controls above'
+    Write-ConsoleHand $id 'the exact delay of a real mouse hover (about half a second), a tip on a line''s buttons and on the chips (the Mode, Model and When chips, a Codex job''s Sandbox chips, the recent folders), and how each tip is worded in place stay by hand; the words are held here by the window''s own tips table, the hover by the 14 controls above'
 }
 
 Add-ConsoleScenario 'console-focus-tooltip.1' 'a console shown has the search box focused (the stand-in for Focused(true)), and the pointer resting on it draws its tooltip in the window and takes it away on leaving' {
@@ -939,7 +950,7 @@ Add-ConsoleScenario 'console-open-delete.1' 'Open on a chat starts the VS Code t
     $null = Wait-ConsoleFor { (Get-ConsoleText 'row-acts') -match "session:$cid" } 8000
     $acts = @{}
     foreach ($l in @((Get-ConsoleText 'row-acts') -split "`n" | Where-Object { $_ })) { $f = @($l -split "`t"); $acts[$f[0]] = $f }
-    Assert-Console $id ($acts["session:$cid"][2] -eq 'Open' -and (Get-ConsoleText 'row-acts') -notlike '*Delete*') "the chat's line has Open and no Delete: $($acts["session:$cid"] -join ' / ')"
+    Assert-Console $id ($acts["session:$cid"][2] -like 'Open*' -and (Get-ConsoleText 'row-acts') -notlike '*Delete*') "the chat's line says what a click opens and has no Delete: $($acts["session:$cid"] -join ' / ')"
     # Open: the VS Code tab. The seam stands in for the child process that brings it forward (CHATQ_CONSOLE_OPEN); nothing starts
     Send-ConsoleDrive "click open:session:$cid"
     $null = Wait-ConsoleFor { [IO.File]::Exists($script:CS.OpenSeam) -and (Get-ConsoleVerbs "opened s:$cid 0") -eq 1 } 6000
@@ -957,8 +968,8 @@ Add-ConsoleScenario 'console-open-delete.1' 'Open on a chat starts the VS Code t
     Write-ConsoleHand $id 'the real VS Code tab coming forward (the seam is what the open would have started, and CHATQ_CODE is not used) stays by hand'
 }
 
-# --- console-codex: a Codex chat is searched and picked like any, a Codex job has the Sandbox row, no Codex in + New chat
-Add-ConsoleScenario 'console-codex.1' 'a Codex chat is found by the search and its pick asks for its card as a Codex chat, a queued Codex job has the Sandbox row (as it ran, read-only, workspace-write, full access) in its details and a pick there is written on the job, and a project''s + offers Claude only' {
+# --- console-codex: a Codex chat is searched and picked like any, a Codex job has the Sandbox row, and so has + New chat with Codex picked
+Add-ConsoleScenario 'console-codex.1' 'a Codex chat is found by the search and its pick asks for its card as a Codex chat, a queued Codex job has the Sandbox row (as it ran, read-only, workspace-write, full access) in its details and a pick there is written on the job, and a project''s + starts on Claude and has the Sandbox row once Codex is picked' {
     $id = 'console-codex.1'
     $null = New-ChromeBox 'codex' 1
     # a Codex chat is one of the index's (the snapshot's rows are Claude's): chat-index.csv with a codex line, written fresh
@@ -972,16 +983,26 @@ Add-ConsoleScenario 'console-codex.1' 'a Codex chat is found by the search and i
     New-ConsoleJob @{ id = 'jq-cx'; seq = 51; state = 'queued'; title = 'a codex job'; provider = 'codex'; kind = 'followup'; sessionId = $cx.Id; cwd = $script:CS.Data; mode = ''; history = @() } -Prompt 'a prompt for codex'
     Write-ConsoleSnap
     $p = Open-Chrome
-    # a new chat offers Claude only
+    # a new chat starts on Claude; Codex picked, where it is installed, has its sandboxes
     Send-ConsoleDrive "click newin:$($script:CS.Data)"
     $comp = (Get-ConsoleText 'compose') -split "`t"
     $ch = @((Get-ConsoleText 'chips') -split "`n")
-    Assert-Console $id ($comp[0] -eq 'new' -and $comp[1] -eq 'claude' -and $ch.Count -eq 3 -and $ch[1] -like 'Mode*' -and $ch[2] -like 'Model*' -and (Get-ConsoleText 'chips') -notlike '*Sandbox*') "a new chat offers Claude only: $($comp[0..1] -join ' / '), rows [$($ch | ForEach-Object { ($_ -split "`t")[0] })]"
+    Assert-Console $id ($comp[0] -eq 'new' -and $comp[1] -eq 'claude' -and $ch.Count -eq 3 -and $ch[1] -like 'Mode*' -and $ch[2] -like 'Model*' -and (Get-ConsoleText 'chips') -notlike '*Sandbox*') "a new chat starts on Claude: $($comp[0..1] -join ' / '), rows [$($ch | ForEach-Object { ($_ -split "`t")[0] })]"
+    if (((Get-ConsoleText 'ais') -split '\|') -contains 'codex') {
+        Send-ConsoleDrive 'click ai:codex'
+        $comp = (Get-ConsoleText 'compose') -split "`t"
+        $ch = @((Get-ConsoleText 'chips') -split "`n")
+        Assert-Console $id ($comp[1] -eq 'codex' -and $ch[1] -eq "Sandbox`t`tworkspace-write|read-only|danger-full-access") "Codex picked: $($comp[1]), [$($ch[1])]"
+        Send-ConsoleDrive 'click ai:claude'
+    } else {
+        Write-ConsoleHand $id 'Codex is not installed here: its chip in + New chat was not seen'
+    }
     # the job's details: the Sandbox row, and a pick in it written on the job
     $null = Wait-ConsoleFor { @(Get-ConsoleRows 'jobs').Count -ge 1 } 8000
     Send-ConsoleDrive 'click job:jq-cx'
     $sheet = Get-ConsoleText 'sheet'
     Assert-Console $id ($sheet -eq 'details') "a job picked with the form up: its details take the sheet [$sheet]"
+    Send-ConsoleDrive 'click gear'
     $lines = [string](Get-ConsoleText 'job-lines')
     Assert-Console $id ($lines -match "chips`tSandbox`t\*as it ran`tread-only`tworkspace-write`tfull access" -and $lines -notmatch "chips`t(Mode|Model)`t") "a Codex job's details have the Sandbox row in place of Mode and Model: [$($lines -replace "`n", ' || ')]"
     Send-ConsoleDrive 'click jobact:mode=read-only:jq-cx'
@@ -1103,8 +1124,8 @@ Add-ConsoleScenario 'console-goldens.1' 'cargo test golden_console passes (each 
 
 # --- the panel rig: a second real chatq-overlay.exe (the panel) on the console's own data, the script playing the host.
 # The host's work for the console (host/mod.rs, host/console.rs) is done here: the panel's `queue-show`, `queue-quiet` and
-# `queue-hide` start the console or tell the one that runs `show`, `quiet` or `back`; `console` (what chatconsole sends),
-# `console-key` and `console-back` come back to the panel as its commands `queue on`, `queue key` and `queue off`, and so
+# `queue-hide` start the console or tell the one that runs `show`, `quiet` or `back`; `console` (what chatconsole sends)
+# and `console-back` come back to the panel as its commands `queue on` and `queue off`, and so
 # does a console that ended unasked. While the console says it shows (console-ui.json, under 30 s old) the snapshot has
 # ui.console and its window in ui.consoleWin, which the panel moves beside itself.
 # The panel and the console share <data>\overlay.json (written by the rig alone), overlay-cmd and the folder; the console's
@@ -1186,7 +1207,6 @@ function Step-ChromeRig {
                     }
                 }
                 'console' { Add-ChromeCommand $rig 'queue on' }
-                'console-key' { Add-ChromeCommand $rig 'queue key' }
                 'console-back' { Add-ChromeCommand $rig 'queue off' }
                 'hotkey' { Add-ChromeCommand $rig 'hotkey' }
             }
@@ -1293,7 +1313,7 @@ function Get-ChromeFg {
 function Get-ChromeLogCount([string]$Pattern) { [regex]::Matches((Get-ConsoleLog), $Pattern).Count }
 
 # --- console-entry: the doors into the console from a real panel
-Add-ConsoleScenario 'console-entry.1' 'the doors into the console from a real panel: the bar''s queue button, the tray menu item and the console hotkey each open it beside the panel, which stays up; it follows the panel''s drag, Esc leaves it, the button and the menu item close it; asked again (chatconsole, the hotkey) the same one is brought forward' {
+Add-ConsoleScenario 'console-entry.1' 'the doors into the console from a real panel: the bar''s queue button, the tray menu item and chatconsole each open it beside the panel, which stays up; it follows the panel''s drag, Esc leaves it, the button, the menu item and its own x close it; asked again (chatconsole) the same one is brought forward' {
     $id = 'console-entry.1'
     try {
         $rig = New-ChromeRig 'entry' 2
@@ -1336,26 +1356,27 @@ Add-ConsoleScenario 'console-entry.1' 'the doors into the console from a real pa
         Send-ChromePanel 'menu console'
         $ok = Wait-ChromeDown
         Assert-Console $id ($ok -and (Test-ConsoleStopped $p2 'back') -and -not (Get-ChromeSeen).Queue) "menu console again (Close queue): the console stopped (back), the queue closed"
-        # 3: the console hotkey, the search box has the keys; again it brings the same one forward
-        Send-ChromePanel 'hotkey console'
+        # 3: chatconsole (the host's queue on), the search box has the keys; again it brings the same one forward
+        Add-ChromeCommand $rig 'queue on'
         $ok = Wait-ChromeUp
         $p3 = $rig.Con
         $null = Wait-ConsoleFor { [int](Get-ConsoleText 'paints') -ge 1 } 8000
         $null = Wait-ConsoleFor { (Get-ConsoleText 'focus') -eq 'search' } 4000
         $foc = Get-ConsoleText 'focus'
         $pf = Get-ConsoleText 'prompt-focus'
-        Assert-Console $id ($ok -and $rig.Log -contains "start $($p3.Id) show" -and $foc -eq 'search' -and $pf -eq 'false') "hotkey console: the console started with show, focus $foc, prompt-focus $pf; rig log $($rig.Log -join ' | ')"
+        Assert-Console $id ($ok -and $rig.Log -contains "start $($p3.Id) show" -and $foc -eq 'search' -and $pf -eq 'false') "chatconsole: the console started with show, focus $foc, prompt-focus $pf; rig log $($rig.Log -join ' | ')"
         $n1 = Get-ChromeLogCount 'console: line show'
-        Send-ChromePanel 'hotkey console'
+        Add-ChromeCommand $rig 'queue on'
         $line = Wait-ChromeRig { (Get-ChromeLogCount 'console: line show') -gt $n1 } 8000
-        Assert-Console $id ($line -and -not $p3.HasExited -and $rig.Con.Id -eq $p3.Id) "the hotkey again brings the same one forward (line show $line); a driven run is never in front, so it does not close"
+        Assert-Console $id ($line -and -not $p3.HasExited -and $rig.Con.Id -eq $p3.Id) "chatconsole again brings the same one forward (line show $line)"
         $fg = Get-ChromeFg
         Assert-Console $id (-not $fg.Ours) "the foreground ($($fg.Text)) is still neither the panel's nor the console's: the panel never took focus"
-        Send-ChromePanel 'click max'
-        $null = Wait-ChromeDown
+        Send-ConsoleDrive 'click close'
+        $ok = Wait-ChromeDown
+        Assert-Console $id ($ok -and (Test-ConsoleStopped $p3 'back') -and -not (Get-ChromeSeen).Queue) "its own x: the console stopped (back), the queue closed"
         $plog = [string](Read-LiveFile $rig.Panel.LogFile)
         Assert-Console $id ($plog -notmatch 'panic' -and (Get-ConsoleLog) -notmatch 'panic') 'neither the panel''s log nor the console''s has a panic'
-        Write-ConsoleHand $id 'chatconsole typed in a real shell, and with no overlay running at all (--open console starts the host), the real RegisterHotKey, the real tray icon and its menu, and the real foreground rules stay by hand; overlay-host-a.ps1 console-front.1 and .2 run the PowerShell side and the real host'
+        Write-ConsoleHand $id 'chatconsole typed in a real shell, and with no overlay running at all (--open console starts the host), the real tray icon and its menu, and the real foreground rules stay by hand; overlay-host-a.ps1 console-front.1 and .2 run the PowerShell side and the real host'
     } finally { Stop-ChromeRig }
 }
 
@@ -1365,7 +1386,7 @@ Add-ConsoleScenario 'console-entry.2' 'the console opened by the panel is placed
         $rig = New-ChromeRig 'entry2' 2
         $pan = Start-ChromeRig @{ disguise = $true }
         $s = Get-ChromeSettled
-        Send-ChromePanel 'hotkey console'
+        Add-ChromeCommand $rig 'queue on'
         $ok = Wait-ChromeUp
         $p = $rig.Con
         $null = Wait-ConsoleFor { [int](Get-ConsoleText 'paints') -ge 1 } 8000
@@ -1382,12 +1403,12 @@ Add-ConsoleScenario 'console-entry.2' 'the console opened by the panel is placed
 }
 
 # --- console-switch: open and closed every way, the panel as it should be; what hides the panel takes the column
-Add-ConsoleScenario 'console-switch.1' 'the console opened and closed every way (the queue button, tray item, hotkey, chatconsole in; the button, menu item, window close out) with the panel shown, collapsed and hidden: the panel is unfolded and shown for it and stays so after, one console at a time' {
+Add-ConsoleScenario 'console-switch.1' 'the console opened and closed every way (the queue button, tray item, chatconsole in; the button, menu item, window close out) with the panel shown, collapsed and hidden: the panel is unfolded and shown for it and stays so after, one console at a time' {
     $id = 'console-switch.1'
     $cases = @(
         @{ Name = 'shown'; State = @{ disguise = $true }; In = 'click max'; Out = 'click max' },
         @{ Name = 'collapsed'; State = @{ disguise = $true; collapsed = $true }; In = 'menu console'; Out = 'menu console' },
-        @{ Name = 'hidden'; State = @{ disguise = $true; hidden = $true }; In = 'hotkey console'; Out = 'close' },
+        @{ Name = 'hidden'; State = @{ disguise = $true; hidden = $true }; In = 'menu console'; Out = 'close' },
         @{ Name = 'chatconsole'; State = @{ disguise = $true }; In = 'command'; Out = 'close' }
     )
     foreach ($c in $cases) {
@@ -1414,7 +1435,7 @@ Add-ConsoleScenario 'console-switch.1' 'the console opened and closed every way 
     Write-ConsoleHand $id 'Alt+F4 and the real RegisterHotKey stay by hand (the window close here is the WM_CLOSE that Alt+F4 sends)'
 }
 
-Add-ConsoleScenario 'console-switch.2' 'what hides the panel takes the column and what brings it back returns it without the keys (the panel hotkey, the fold button), the console hotkey brings it forward with the search box focused, and the queue stays open through all of it until it is closed' {
+Add-ConsoleScenario 'console-switch.2' 'what hides the panel takes the column and what brings it back returns it without the keys (the panel hotkey, the fold button), chatconsole brings it forward with the search box focused, and the queue stays open through all of it until it is closed' {
     $id = 'console-switch.2'
     try {
         $rig = New-ChromeRig 'switch2' 2
@@ -1422,21 +1443,21 @@ Add-ConsoleScenario 'console-switch.2' 'what hides the panel takes the column an
         $fg0 = Get-LiveForeground
         $pan = Start-ChromeRig @{ disguise = $true }
         $rect0 = (Get-ChromeSettled).Rect
-        # the hotkey with no console starts one, the search box has the keys
-        Send-ChromePanel 'hotkey console'
+        # chatconsole with no console starts one, the search box has the keys
+        Add-ChromeCommand $rig 'queue on'
         $ok = Wait-ChromeUp
         $p = $rig.Con
         $null = Wait-ConsoleFor { [int](Get-ConsoleText 'paints') -ge 1 } 8000
         $null = Wait-ConsoleFor { (Get-ConsoleText 'focus') -eq 'search' -and @(Get-ConsoleRows 'jobs').Count -ge 1 } 8000
-        Assert-Console $id ($ok -and (Get-ConsoleText 'focus') -eq 'search' -and (Get-ConsoleText 'prompt-focus') -eq 'false') "no console: the hotkey starts one, focus $(Get-ConsoleText 'focus'), prompt-focus $(Get-ConsoleText 'prompt-focus')"
-        # the keys moved off the search box: the hotkey gives them back, the console stays up
+        Assert-Console $id ($ok -and (Get-ConsoleText 'focus') -eq 'search' -and (Get-ConsoleText 'prompt-focus') -eq 'false') "no console: chatconsole starts one, focus $(Get-ConsoleText 'focus'), prompt-focus $(Get-ConsoleText 'prompt-focus')"
+        # the keys moved off the search box: chatconsole gives them back, the console stays up
         Send-ConsoleDrive 'key tab'
         $off = Get-ConsoleText 'focus'
         $n0 = Get-ChromeLogCount 'console: line show'
-        Send-ChromePanel 'hotkey console'
+        Add-ChromeCommand $rig 'queue on'
         $shown = Wait-ChromeRig { (Get-ChromeLogCount 'console: line show') -gt $n0 } 8000
         $null = Wait-ConsoleFor { (Get-ConsoleText 'focus') -eq 'search' } 4000
-        Assert-Console $id ($off -ne 'search' -and $shown -and -not $p.HasExited -and (Get-ConsoleText 'focus') -eq 'search' -and (Get-ChromeSeen).Up) "focus on $off : the hotkey brings it forward ($shown) with focus $(Get-ConsoleText 'focus'), still up"
+        Assert-Console $id ($off -ne 'search' -and $shown -and -not $p.HasExited -and (Get-ConsoleText 'focus') -eq 'search' -and (Get-ChromeSeen).Up) "focus on $off : chatconsole brings it forward ($shown) with focus $(Get-ConsoleText 'focus'), still up"
         # the panel's own hotkey, then the fold button: the column goes with the panel and comes back quietly with it
         foreach ($way in @(@{ Name = 'the panel hotkey'; Line = 'hotkey main'; Hides = $true }, @{ Name = 'fold'; Line = 'click fold'; Hides = $false })) {
             $p = $rig.Con
@@ -1472,7 +1493,7 @@ Add-ConsoleScenario 'console-switch.2' 'what hides the panel takes the column an
         Assert-Console $id ($ok -and -not (Get-ChromeSeen).Queue -and (Get-ChromeTold 'queue-quiet') -eq $q0 -and @(Get-ChromeConsoles).Count -eq 0) "closed, then the panel hidden and shown: no queue-quiet, no console"
         $fg = Get-ChromeFg
         Assert-Console $id (-not $fg.Ours) "CHATQ_NOFRONT held through the whole run: the foreground ($($fg.Text), before 0x$('{0:x}' -f $fg0)) was never the panel's or a console of this run"
-        Write-ConsoleHand $id 'the hotkey closing a column that is really in front (cargo test the_hotkey_closes_only_a_column_in_front), the real RegisterHotKey, a full-screen app taking the column, and the macOS hotkey stay by hand'
+        Write-ConsoleHand $id 'the real RegisterHotKey, a full-screen app taking the column, and the macOS hotkey stay by hand'
     } finally { Stop-ChromeRig }
 }
 
@@ -1515,13 +1536,13 @@ Add-ConsoleScenario 'console-tray.1' 'with the queue open the tray''s left click
         Send-ConsoleDrive 'click browse'
         $held = Wait-ConsoleFor { (Get-ConsoleText 'dialog') -eq 'up held 0' } 4000
         $n0 = Get-ChromeLogCount 'console: line show'
-        Send-ChromePanel 'hotkey console'
+        Add-ChromeCommand $rig 'queue on'
         $shown = Wait-ChromeRig { (Get-ChromeLogCount 'console: line show') -gt $n0 } 6000
         Send-ChromePanel 'hotkey main'
         $backHeld = Wait-ChromeRig { (Get-ChromeLogCount 'console: back held for the folder dialog') -ge 1 } 6000
         $dlg = Get-ConsoleText 'dialog'
         $s = Get-ChromeSeen
-        Assert-Console $id ($ok -and $held -and $shown -and $backHeld -and -not $p.HasExited -and $dlg -eq 'up held 1' -and $s.Hidden) "the picker up: the console hotkey's show ran ($shown), the panel hotkey hid the panel ($($s.Hidden)) and its back is held for the picker ($backHeld, dialog '$dlg'), the console still up"
+        Assert-Console $id ($ok -and $held -and $shown -and $backHeld -and -not $p.HasExited -and $dlg -eq 'up held 1' -and $s.Hidden) "the picker up: chatconsole's show ran ($shown), the panel hotkey hid the panel ($($s.Hidden)) and its back is held for the picker ($backHeld, dialog '$dlg'), the console still up"
         Send-ConsoleDrive 'dialog cancel'
         $ok = Wait-ChromeDown $false
         $s = Get-ChromeSeen

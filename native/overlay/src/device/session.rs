@@ -4,9 +4,9 @@
 // `act` and `ans`, `ping` when the line is quiet, a skin pack when the device
 // needs one (transfer.rs), a chat's card while the device has it open
 // (card.rs), what happened to a chat (ev.rs), the lines and the question menu
-// (talk.rs), and a line's sound (speaker.rs); the device sends `stat`, `act`,
-// `ans`, `said`, `speak`, `talk`,
-// `pong`, `file-go`, `file-ok` and `crash`.
+// (talk.rs), a line's sound (speaker.rs), and the words of what the user said to
+// it (hearer.rs); the device sends `stat`, `act`, `ans`, `said`, `speak`, `talk`,
+// `mic`, `mic-end`, `pong`, `file-go`, `file-ok` and `crash`.
 //
 // Two threads: a reader that owns the [Reader] and the [Opener] and sends each
 // body (or the reason the session ends) down a channel, and this one, which
@@ -25,6 +25,7 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+use chatq_core::wire::b64url_decode;
 use chatq_overlay_collect::chip::{ChipIn, Step};
 use chrono::{Local, Utc};
 use serde_json::{Value, json};
@@ -49,6 +50,11 @@ use crate::skin::Mood;
 /// How often the loop wakes: a stop, a message and the clock are seen within
 /// this.
 const TICK: Duration = Duration::from_millis(100);
+/// The device's own words are up for 5 s (kSayMs in hud_main.cpp): not begun by
+/// then, they are not said.
+const OWN_MS: i64 = 5_000;
+/// The most of them that is said, more than the firmware has room for.
+const OWN_CHARS: usize = 240;
 
 /// How often the skins folder is looked through for `cfg.skins`.
 const SKINS_EVERY: Duration = Duration::from_secs(30);
@@ -153,6 +159,7 @@ pub fn run(s: Conn, k: Keys, ctx: &mut Ctx, stop: &Stop) -> End {
     let end = drive(&mut wire, &rx, ctx, stop);
     ctx.lines.end(Utc::now().timestamp_millis());
     ctx.speaker.stop();
+    ctx.hearer.stop();
     // the reader is waiting on the connection: shutting it is what ends it
     wire.s.shut();
     let _ = reader.join();
@@ -213,6 +220,7 @@ fn drive(
     // no talk is open: nothing to send
     ctx.lines.wear(&ctx.skin, Utc::now().timestamp_millis());
     ctx.respeak();
+    ctx.rehear();
     let cfg = ctx.cfg_body();
     if let Err(e) = wire
         .send(&time_body())
@@ -222,6 +230,7 @@ fn drive(
     {
         return e;
     }
+    greet(ctx);
 
     loop {
         if stop.fired() {
@@ -360,9 +369,12 @@ fn housekeep(
             clock.next_skins = now + SKINS_EVERY;
             listed = ctx.rechoose();
         }
-        let (looks, speaks) = (ctx.relook(), ctx.respeak());
-        if looks || speaks || worn || listed {
+        let (looks, speaks, hears) = (ctx.relook(), ctx.respeak(), ctx.rehear());
+        if looks || speaks || hears || worn || listed {
             wire.send(&ctx.cfg_body())?;
+        }
+        if speaks || worn {
+            greet(ctx);
         }
         lines_tick(wire, ctx, now)?;
     }
@@ -421,6 +433,7 @@ fn read_snap(wire: &mut Wire, ctx: &mut Ctx, chats: &mut Chats) -> Result<(), En
         for e in chats.events.step(file, ms) {
             ctx.evs += 1;
             wire.send(&e.body(ctx.evs))?;
+            ctx.lines.told(&e, ms);
         }
     }
     Ok(())
@@ -437,13 +450,46 @@ fn lines_tick(wire: &mut Wire, ctx: &mut Ctx, now: Instant) -> Result<(), End> {
 }
 
 /// Each wake: a skin worn anew, a line's time up, the talk's clock, the sound
-/// that is due.
+/// that is due, the words heard.
 fn talk_step(wire: &mut Wire, ctx: &mut Ctx) -> Result<(), End> {
     let ms = Utc::now().timestamp_millis();
     send_all(wire, &ctx.lines.wear(&ctx.skin, ms))?;
+    // the menu's next box waits until this one is said
+    if ctx.lines.box_id().is_some_and(|id| ctx.speaker.says(id)) {
+        ctx.lines.stay(ms + 50);
+    }
     let file = ctx.fresh.last().unwrap_or(&Value::Null);
-    send_all(wire, &ctx.lines.clock(file, ms))?;
-    send_all(wire, &ctx.speaker.step(ms, ctx.lines.gone))
+    let bodies = ctx.lines.clock(file, ms);
+    send_all(wire, &bodies)?;
+    if !bodies.is_empty() {
+        after_you(ctx);
+    }
+    // headphones put on or taken off under a line: it moves at once
+    if ctx.speaker.busy() && ctx.respeak() {
+        wire.send(&ctx.cfg_body())?;
+    }
+    send_all(wire, &ctx.speaker.step(ms, ctx.lines.gone))?;
+    send_all(wire, &ctx.hearer.step())
+}
+
+/// The menu's first box made before anyone opens it, once: it is kept.
+fn greet(ctx: &mut Ctx) {
+    if ctx.speech
+        && let Some(how) = ctx.lines.speech()
+        && let Some(text) = ctx.lines.greeting()
+    {
+        ctx.speaker.ready(how, &text);
+    }
+}
+
+/// The user's own words on show in the menu: what answers them is made already.
+fn after_you(ctx: &mut Ctx) {
+    if ctx.speech
+        && let Some(how) = ctx.lines.speech()
+        && let Some(text) = ctx.lines.after_you()
+    {
+        ctx.speaker.ready(how, text);
+    }
 }
 
 fn send_all(wire: &mut Wire, bodies: &[String]) -> Result<(), End> {
@@ -705,17 +751,61 @@ fn handle(
         "speak" => {
             if ctx.speech
                 && let Some(id) = body["id"].as_i64()
-                && let Some((text, end)) = ctx.lines.words(id)
                 && let Some(how) = ctx.lines.speech()
             {
-                ctx.speaker.ask(id, end, how, text);
+                if id == 0 {
+                    // it wants silence, where the PC does the saying
+                    ctx.speaker.hush();
+                } else if let Some(own) = body["text"].as_str().filter(|_| id < 0) {
+                    // words of its own, which it numbers below 0
+                    let until = Utc::now().timestamp_millis() + OWN_MS;
+                    ctx.speaker.ask(id, until, how, &snap::cut(own, OWN_CHARS));
+                } else if let Some((text, end)) = ctx.lines.words(id) {
+                    ctx.speaker.ask(id, end, how, text);
+                    if let Some(text) = ctx.lines.ahead(id) {
+                        ctx.speaker.ready(how, text);
+                    }
+                    if ctx.lines.box_id() == Some(id) {
+                        ctx.speaker.warm(how);
+                    }
+                    ctx.lines.asked(id);
+                }
             }
             None
         }
         "talk" => {
             let file = ctx.fresh.last().unwrap_or(&Value::Null);
             let ms = Utc::now().timestamp_millis();
-            send_all(wire, &ctx.lines.talk(body, file, ms)).err()
+            let was = ctx.lines.box_id();
+            let bodies = match body["do"].as_str() {
+                Some("poke" | "swipe" | "reboot" | "off" | "up") => {
+                    ctx.lines.hand(body, file, &mut ctx.mood, ms)
+                }
+                _ => ctx.lines.talk(body, file, ms),
+            };
+            // picked from or closed: no more of the box. One hurried on to the
+            // next is cut off as that one is asked for
+            if let Some(id) = was.filter(|_| ctx.lines.box_id().is_none()) {
+                ctx.speaker.drop_line(id);
+            }
+            send_all(wire, &bodies).err()
+        }
+        // the user speaks to the device. Neither the sound nor its words are
+        // kept or logged
+        "mic" => {
+            if ctx.hear
+                && let Some(id) = body["id"].as_i64()
+                && let Some(pcm) = body["pcm"].as_str().and_then(b64url_decode)
+            {
+                ctx.hearer.mic(id, &pcm);
+            }
+            None
+        }
+        "mic-end" => {
+            if let Some(id) = body["id"].as_i64() {
+                ctx.hearer.mic_end(id, body["drop"] == true);
+            }
+            None
         }
         // the silence rule counted it; a transfer may be waiting on it too
         "pong" => {

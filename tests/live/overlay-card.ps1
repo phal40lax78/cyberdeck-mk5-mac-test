@@ -327,7 +327,7 @@ $sc['quest-tracker.1'] = @{ What = 'hover a live chat with a todo list - yellow 
         $B = New-CardModel -Project alpha -Title 'quest one' -Tool Bash -What 'build' -Todos @((New-CardTodo 'Reach the relay tower' 'done'), (New-CardTodo 'Find the key' 'doing'), (New-CardTodo 'Open the door' 'todo'))
         foreach ($mode in 'on', 'off') {
             $id = 'quest-tracker.1'
-            $ov = New-CardRig "tracker-$mode" @($row) -Config @{ characterSize = 100; animations = $mode }
+            $ov = New-CardRig "tracker-$mode" @($row) -Config @{ characterSize = 100; hudSize = 150; animations = $mode }
             $u = Enter-CardHover $ov $row.key $A
             Check $id ([bool]$u) "animations $mode : hover on the quest row brings its card (chip $($u.drawn.chip), card $($u.drawn.card))"
             if (-not $u) { $null = Stop-LiveOverlay $ov; continue }
@@ -542,7 +542,7 @@ $sc['card-hover.1'] = @{ What = 'hover a chat''s row in Character view, then the
         $m = New-CardModel -Project alpha -Title 'quest one' -Tool Bash -What 'build the relay' -Turns @([ordered]@{ Who = 'YOU'; At = '10:00'; Text = 'build it' }, [ordered]@{ Who = 'CLAUDE'; At = '10:01'; Text = 'It builds.' })
         $hdr = @{ usage = @((New-CardUsage -Percent 42)) }
         foreach ($mode in 'on', 'off') {
-            $ov = New-CardRig "hover-$mode" @($row) -Header $hdr -Config @{ characterSize = 100; animations = $mode }
+            $ov = New-CardRig "hover-$mode" @($row) -Header $hdr -Config @{ characterSize = 100; hudSize = 150; animations = $mode }
             $w0 = Get-DrawnWindow $ov 4
             Check $id (-not $w0) "animations $mode : before the pointer rests there is no card window on screen"
             $null = Send-LiveDrive $ov "hover $($row.key)" -SettleMs 100
@@ -616,7 +616,7 @@ function New-KeysRig {
         idle2 = (New-LiveRow -Title 'quest idle two' -Status idle -Project gamma)
         idle3 = (New-LiveRow -Title 'quest idle three' -Status idle -Project delta)
     }
-    $cfg = @{ characterSize = 100 }
+    $cfg = @{ characterSize = 100; hudSize = 150 }
     if ($Config) { foreach ($k in $Config.Keys) { $cfg[$k] = $Config[$k] } }
     $a = @{ Name = $Name; Rows = @($cast.Values); Header = @{ usage = @((New-CardUsage -Percent 42)) }; Config = $cfg }
     if ($Panel) { $a.Panel = $true }
@@ -665,7 +665,7 @@ $sc['character-card-keys.1'] = @{ What = 'the dialog hub - click the character, 
             $muted = $mode -eq 'lines muted'
             $sb = New-LiveSandbox "hub-$($mode -replace ' ', '-')"
             Copy-LiveSkin $sb $pack
-            Write-LiveSnap $sb -Rows @($row) -Header @{ usage = @((New-CardUsage -Percent 42)) } -Config @{ characterSize = 100; panelLines = $(if ($muted) { 'off' } else { 'on' }) }
+            Write-LiveSnap $sb -Rows @($row) -Header @{ usage = @((New-CardUsage -Percent 42)) } -Config @{ characterSize = 100; hudSize = 150; panelLines = $(if ($muted) { 'off' } else { 'on' }) }
             $ov = Start-LiveOverlay -Sandbox $sb -Exe $script:Exe -State @{ skin = 'skippy' }
             $null = Send-LiveDrive $ov 'menu character-view' -SettleMs 2500
             $u = Wait-LiveUi $ov { param($u) $u.drawn.hud } -Timeout 6000
@@ -1083,9 +1083,9 @@ $sc['character-card-keys.13'] = @{ What = 'a gauge brings its keys alone - only 
         $w = Get-DrawnWindow $ov 4
         if ($w) {
             $px = [CardNative]::Dpi($w.Hwnd) / 96.0
-            Check $id ($w.H -le [Math]::Ceiling(34 * $px) + 2) "only the keys row appears: the window is $($w.W) x $($w.H) px (KEYS_H 34 x scale $px = $([Math]::Ceiling(34 * $px)) high), no card above it"
+            Check $id ($w.H -le [Math]::Ceiling(34 * $px) + 2) "only the keys appear: the window is $($w.W) x $($w.H) px (at most 34 x scale $px = $([Math]::Ceiling(34 * $px)) high), no card above it"
             $bm = Grab-Drawn $ov 4 'keys-alone'; $bm.Dispose()
-        } else { Check $id $false 'the keys row has a window' }
+        } else { Check $id $false 'the keys have a window' }
         $n0 = @(Get-HostCmds $ov -NoCard | Where-Object { $_ -eq 'refresh' }).Count
         $null = Send-LiveDrive $ov 'key key:ask' -SettleMs 600
         Check $id (@(Get-HostCmds $ov -NoCard | Where-Object { $_ -eq 'refresh' }).Count -eq $n0 + 1) 'F (the ASK key) with the pointer still on the card asked for usage once'

@@ -19,6 +19,7 @@
 use super::boardact::{self, Composed, Turned};
 use super::looping::lanes_of;
 use super::panelexe::Panel;
+use super::spawn::home;
 use super::{Ctx, probe};
 use crate::http::{self, Fail};
 use crate::pager;
@@ -26,6 +27,7 @@ use crate::seams::{Get, Seams};
 use chatq_core::askhook::config::max_mode;
 use chatq_core::autoscan;
 use chatq_core::board::Block;
+use chatq_core::clifind;
 use chatq_core::config::read_config;
 use chatq_core::configfile;
 use chatq_core::fsx::{FOLDER_WAIT, folder_there, read_json_raw, save_text};
@@ -37,6 +39,7 @@ use chatq_core::phonejob::{
     BoardPlan, NewAsk, ReplyPlan, RequeuePlan, plan_continue, plan_new_chat, plan_reply,
     plan_requeue, plan_send,
 };
+use chatq_core::provider::Cli;
 use chatq_core::random::random_name;
 use chatq_core::replyacts::{self as acts, Act, Route};
 use chatq_core::replyconfig::{self, ReplyConfig};
@@ -50,6 +53,7 @@ use chatq_send::answer::{compose_failure, open_compose, open_reply, ts_double};
 use chatq_send::{Env, SystemEnv};
 use chrono::TimeDelta;
 use serde_json::{Value, json};
+use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 use zeroize::Zeroizing;
@@ -1003,11 +1007,17 @@ impl Poller {
             let pick = st.pick(&handle)?;
             let var = |name: &str| std::env::var(name).ok();
             Some(if ieq(&act, "new") {
+                let installed =
+                    |cli: Cli| clifind::exe_pick(cli.name(), &probe::find_env(ctx)).is_some();
+                let user_home = home(ctx);
                 let ask = NewAsk {
                     mode: &rc.new_mode,
                     cap: &cap,
                     culture: &ctx.culture,
                     there: |dir| folder_there(dir, FOLDER_WAIT),
+                    installed: &installed,
+                    var: &var,
+                    user_home: Path::new(&user_home),
                 };
                 plan_new_chat(&ctx.p, pick, &payload, &ask, &env, now).map(BoardPlan::New)
             } else if ieq(&act, "continue") {

@@ -96,6 +96,12 @@ pub fn read_slash_command(line: &str, fl: Flavour) -> Option<String> {
 
 /// [read_slash_command], with pwsh 7's dates made in `zone`.
 pub fn read_slash_command_in(line: &str, fl: Flavour, zone: Zone) -> Option<String> {
+    let said = slash_said(line, fl, zone)?;
+    Some(net_trim(&squash(&said)).to_string())
+}
+
+/// [read_slash_command_in] with the white space of its words as it was typed.
+pub fn slash_said(line: &str, fl: Flavour, zone: Zone) -> Option<String> {
     if !like_has(line, "<command-name>/", fl) || like_has(line, "\"isMeta\":true", fl) {
         return None;
     }
@@ -112,11 +118,8 @@ pub fn read_slash_command_in(line: &str, fl: Flavour, zone: Zone) -> Option<Stri
     }
     let c = c.as_str().unwrap_or_default();
     let name = command_name(c)?;
-    let rest = command_args(c).map(|a| net_trim(&squash(a)).to_string());
-    match rest {
-        Some(r) if !r.is_empty() => Some(format!("{name} {r}")),
-        _ => Some(name.to_string()),
-    }
+    let rest = net_trim(command_args(c).unwrap_or_default());
+    Some(format!("{name} {rest}"))
 }
 
 /// Where `tag` starts in `s`, its ASCII letters in any case (`-match`).

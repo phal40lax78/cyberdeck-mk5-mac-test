@@ -35,11 +35,59 @@ use crate::{events, pick, selflog, ui};
 
 /// The events `fire` knows: the ids events::Watch, the clock and the
 /// pointer give the picker.
-pub(crate) const FIRE: [&str; 33] = [
-    "start", "queue", "resume", "perm", "ques", "wait", "done", "o529", "crash", "restart", "cut",
-    "del", "m5", "m20", "m30", "reset", "u75", "u90", "weekly", "reload", "allidle", "morning",
-    "late", "back", "talk", "poke", "drag", "unmask", "tokfirst", "tokheavy", "tokday", "taskdone",
+pub(crate) const FIRE: [&str; 52] = [
+    "start",
+    "queue",
+    "resume",
+    "perm",
+    "ques",
+    "wait",
+    "done",
+    "o529",
+    "crash",
+    "restart",
+    "cut",
+    "del",
+    "m5",
+    "m20",
+    "m30",
+    "reset",
+    "u75",
+    "u90",
+    "weekly",
+    "reload",
+    "allidle",
+    "morning",
+    "late",
+    "back",
+    "talk",
+    "poke",
+    "drag",
+    "unmask",
+    "tokfirst",
+    "tokheavy",
+    "tokday",
+    "taskdone",
     "taskfail",
+    "questnew",
+    "questfail",
+    "flatline",
+    "click3",
+    "click5",
+    "click10",
+    "swipe",
+    "swipe3",
+    "reboot",
+    "shutdown",
+    "wake",
+    "needreboot",
+    "updated",
+    "flatauto",
+    "flatask",
+    "flatout",
+    "devreboot",
+    "devoff",
+    "devup",
 ];
 
 fn eq(a: &str, b: &str) -> bool {
@@ -325,7 +373,12 @@ pub(crate) fn fired(id: &'static str, m: &str, look: &events::Look, now: i64) ->
             .and_then(|u| u.window.strip_suffix('h')?.parse().ok())
             .or(Some(2)),
         usage,
-        n: Some(look.idle() as i64),
+        n: Some(match id {
+            "click3" | "swipe3" => 3,
+            "click5" => 5,
+            "click10" => 10,
+            _ => look.idle() as i64,
+        }),
         minutes,
         force: true,
         user: true,
@@ -336,6 +389,8 @@ pub(crate) fn fired(id: &'static str, m: &str, look: &events::Look, now: i64) ->
                 [("code", code.to_string()), ("count", again.to_string())].into()
             }
             "taskfail" => [("code", code.to_string())].into(),
+            "reboot" | "wake" => [("span", events::span(2 * 60 * events::MIN))].into(),
+            "updated" => [("version", env!("CARGO_PKG_VERSION").to_string())].into(),
             _ => look
                 .tokens
                 .as_ref()

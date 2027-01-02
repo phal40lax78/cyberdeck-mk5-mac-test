@@ -79,6 +79,7 @@ jobs:
           path: |
             ${{ steps.built.outputs.dir }}/chatq-overlay.exe
             ${{ steps.built.outputs.dir }}/chatq-cli.exe
+            ${{ steps.built.outputs.dir }}/chatq-speech.exe
             ${{ steps.built.outputs.dir }}/THIRD-PARTY-NOTICES.html
           if-no-files-found: error
 

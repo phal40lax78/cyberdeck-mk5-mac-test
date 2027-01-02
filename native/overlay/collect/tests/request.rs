@@ -12,6 +12,7 @@
 
 mod common;
 
+use chatq_core::provider::Cli;
 use chatq_core::time::{Flavour, Instant, Zone, parse_stamp_in, stamp_in};
 use chatq_overlay_collect::judge::Old;
 use chatq_overlay_collect::request::{
@@ -330,7 +331,10 @@ fn a_new_chat_request_has_its_own_keys_and_carries_an_open() {
     let first = write_new(
         &req,
         &lock,
-        &NewChat { cwd: r"C:\Proj" },
+        &NewChat {
+            cli: Cli::Claude,
+            cwd: r"C:\Proj",
+        },
         pinned(),
         utc(),
         fl,
@@ -382,7 +386,10 @@ fn a_new_chat_request_has_its_own_keys_and_carries_an_open() {
     let second = write_new(
         &req,
         &lock,
-        &NewChat { cwd: r"C:\Proj" },
+        &NewChat {
+            cli: Cli::Claude,
+            cwd: r"C:\Proj",
+        },
         pinned(),
         utc(),
         fl,

@@ -32,6 +32,10 @@
 // a cross pops in large three frames later than the plus, shrinks small,
 // and the shield closes round it with no glowing cross; its label types in
 // its own steps; it holds less long.
+//
+// A chat that finished has a message toast in the same window (toast.rs).
+
+pub mod toast;
 
 use crate::art::Shape;
 use crate::card;
@@ -39,12 +43,14 @@ use crate::hud::{self, alpha};
 use crate::model;
 use crate::scene::{self, Draw, Font, Measure, Prim};
 
-/// Which banner: a quest come, one done, or one archived (failed).
+/// Which banner: a quest come, one done, one archived (failed), or a chat's
+/// reply (toast.rs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     New,
     Done,
     Failed,
+    Message,
 }
 
 /// What differs between the two banners: where their parts stand, how
@@ -147,6 +153,7 @@ fn look(kind: Kind) -> &'static Look {
         Kind::New => &NEW,
         Kind::Done => &DONE,
         Kind::Failed => &FAILED,
+        Kind::Message => unreachable!("toast.rs draws it"),
     }
 }
 
@@ -266,8 +273,8 @@ const HEIGHT: f64 = 170.0;
 pub const LINE_UP: usize = 3;
 
 /// A quest just come, done or failed (App.banner): which, its row's key
-/// (its header's number), its title, `t` ms since, and `still` with
-/// Windows' animations off.
+/// (its header's number), its title (a message's: toast::title), `t` ms
+/// since, and `still` with Windows' animations off.
 pub struct Banner {
     pub kind: Kind,
     pub key: String,
@@ -278,13 +285,20 @@ pub struct Banner {
 
 /// The banner of `kind` over once `t` ms are.
 pub fn over(kind: Kind, t: i64) -> bool {
-    t >= hud::step_at(look(kind).end)
+    let end = match kind {
+        Kind::Message => toast::END,
+        _ => look(kind).end,
+    };
+    t >= hud::step_at(end)
 }
 
 /// When the banner next changes, ms since it began: every frame of its
 /// entrance and its exit, and in the hold the exit's start; held still, its
 /// end. None once it is over.
 pub fn wake(kind: Kind, t: i64, still: bool) -> Option<i64> {
+    if kind == Kind::Message {
+        return toast::wake(t, still);
+    }
     let lk = look(kind);
     if over(kind, t) {
         return None;
@@ -294,8 +308,8 @@ pub fn wake(kind: Kind, t: i64, still: bool) -> Option<i64> {
     }
     // the done banner's shield loses its inset two frames before its exit
     let quiet = match kind {
-        Kind::New | Kind::Failed => lk.out,
         Kind::Done => lk.out - 2,
+        _ => lk.out,
     };
     let k = hud::step(t);
     Some(hud::step_at(if (HELD..quiet).contains(&k) {
@@ -316,6 +330,9 @@ pub fn corner(work: model::Rect, px: f64) -> (i32, i32) {
 
 /// The window's size for `kind`, units.
 pub fn size(kind: Kind) -> (f64, f64) {
+    if kind == Kind::Message {
+        return toast::SIZE;
+    }
     let lk = look(kind);
     (lk.title_x + TITLE_W + MARGIN, lk.height)
 }
@@ -389,6 +406,7 @@ fn frame(kind: Kind, k: i64, still: bool) -> Frame {
         Kind::New => frame_new(k, still),
         Kind::Done => frame_done(k, still),
         Kind::Failed => frame_failed(k, still),
+        Kind::Message => unreachable!("toast.rs draws it"),
     }
 }
 
@@ -1224,14 +1242,11 @@ fn lines_of(m: &dyn Measure, lk: &Look, face: &'static str, title: &str) -> Vec<
     card::two_lines(m, lines, f, lk.title_w)
 }
 
-/// The banner of `bg` in a window of `size(bg.kind)`, its prims at `scale`
-/// pixels a unit.
-pub fn draw(d: &mut Draw, m: &dyn Measure, face: &'static str, bg: &Banner, scale: f64) {
-    let lk = look(bg.kind);
-    let f = frame(bg.kind, hud::step(bg.t), bg.still);
+/// The header of `key`'s banner at `f`: its number column, its red box, its
+/// text and block.
+fn header(d: &mut Draw, m: &dyn Measure, face: &'static str, key: &str, f: &Frame, scale: f64) {
     let dev = |v: f64| hud::dev(v, scale);
-    let (addr, col) = address(&bg.key);
-    // the header: its number column, its red box, its text and block
+    let (addr, col) = address(key);
     if f.nums > 0 && f.nums_a > 0.0 {
         let nf = font_nums(face);
         let nh = m.size("0", nf, None, 0).1;
@@ -1296,6 +1311,18 @@ pub fn draw(d: &mut Draw, m: &dyn Measure, face: &'static str, bg: &Banner, scal
             0.0,
         ));
     }
+}
+
+/// The banner of `bg` in a window of `size(bg.kind)`, its prims at `scale`
+/// pixels a unit.
+pub fn draw(d: &mut Draw, m: &dyn Measure, face: &'static str, bg: &Banner, scale: f64) {
+    if bg.kind == Kind::Message {
+        return toast::draw(d, m, face, bg, scale);
+    }
+    let lk = look(bg.kind);
+    let f = frame(bg.kind, hud::step(bg.t), bg.still);
+    let dev = |v: f64| hud::dev(v, scale);
+    header(d, m, face, &bg.key, &f, scale);
     draw_shard(d, &f, lk.shard, &lk.shard_ink);
     // the badge: the glowing cross, the plus, the shield round it
     let mid = (lk.badge_x + BADGE / 2.0, BADGE_Y + BADGE / 2.0);
@@ -1593,7 +1620,7 @@ mod tests {
     }
 
     /// `bg`'s frame over a dark ground, as `name`.
-    fn golden_of(name: &str, bg: &Banner) {
+    pub fn golden_of(name: &str, bg: &Banner) {
         let (sc, win) = scene::golden::scene();
         let m = scene::Measurer::new(&sc);
         let face = hud::face(&m);

@@ -476,6 +476,7 @@ mod tests {
             "--version",
             "--sums",
             "--skin-import",
+            "--pack-import",
             "--show-it",
             "--host",
             "--settings",

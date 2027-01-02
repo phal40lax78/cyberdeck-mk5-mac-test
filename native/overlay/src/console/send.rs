@@ -72,7 +72,8 @@ const UNDECIDED: &str = "the job or its chat cannot be read - data/overlay.log m
 /// What Send is given: the chat or the new chat, the words, and the chips.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SendReq {
-    /// + New chat: a Claude chat its first run makes, in `cwd`, named `title`
+    /// For + New chat: a chat of `provider`'s its first run makes, in `cwd`,
+    /// named `title`
     pub new_chat: bool,
     /// the chat picked, as its list line has it
     pub id: String,
@@ -285,12 +286,18 @@ pub(super) fn write_new_chat(c: &Ctx, env: &Env, req: &SendReq) -> Result<Create
         mode: mode.as_deref(),
         model: model.as_deref(),
     };
-    let claude_home = env.claude_home.to_string_lossy();
+    let cli = Cli::of(&req.provider);
+    let home = if cli == Cli::CopilotCli {
+        env.copilot_home.to_string_lossy()
+    } else {
+        env.claude_home.to_string_lossy()
+    };
     let nc = NewChat {
+        cli,
         cwd: &req.cwd,
         title: &req.title,
         base: &env.user_home,
-        claude_home: &claude_home,
+        home: &home,
     };
     let att = Attach {
         files: &req.files,
@@ -693,10 +700,7 @@ impl Shell {
             return Answered::Quiet("the second click of a double-click on Send");
         }
         if !self.ui.get_is_new() {
-            return self.answer(
-                "press a project's + first: Send here starts a new chat",
-                "warn",
-            );
+            return self.answer("press + first: Send here starts a new chat", "warn");
         }
         if self.send.borrow().busy() {
             return self.answer("a moment", "dim");
@@ -707,9 +711,9 @@ impl Shell {
                 return self.answer(why, "warn");
             }
         };
-        let (when, mode, model) = {
+        let (when, mode, model, ai) = {
             let c = self.compose.borrow();
-            (c.when.clone(), c.mode.clone(), c.model.clone())
+            (c.when.clone(), c.mode.clone(), c.model.clone(), c.ai)
         };
         let plan = convert_from_when(&when, &self.ui.get_when(), Local::now().naive_local());
         if let Some(e) = plan.error {
@@ -719,7 +723,7 @@ impl Shell {
         }
         self.send(SendReq {
             new_chat: true,
-            provider: "claude".into(),
+            provider: ai.name().into(),
             cwd: self.ui.get_folder().to_string(),
             title: self.ui.get_chat_name().trim().to_string(),
             prompt: self.ui.get_prompt().to_string(),
@@ -940,7 +944,7 @@ impl Shell {
     }
 
     /// `send <json>`, the drive line: a new chat's Send composed as the Send
-    /// button composes it - `cwd` and `title` else the form's folder and name,
+    /// button composes it - `ai` else Claude, `cwd` and `title` else the form's folder and name,
     /// `prompt` else its prompt, the When choice from `when` and `value` (next
     /// by default) - with the staged files only if `staged`.
     pub(super) fn send_drive(&self, text: &str) {
@@ -960,7 +964,7 @@ impl Shell {
         }
         let mut req = SendReq {
             new_chat: true,
-            provider: "claude".into(),
+            provider: word("ai").unwrap_or_else(|| "claude".into()),
             cwd: word("cwd").unwrap_or_else(|| self.ui.get_folder().to_string()),
             title: word("title").unwrap_or_else(|| self.ui.get_chat_name().trim().to_string()),
             prompt: word("prompt").unwrap_or_else(|| self.ui.get_prompt().to_string()),

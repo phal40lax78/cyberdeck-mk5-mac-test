@@ -619,15 +619,6 @@ pub(crate) fn row_tone(c: &Colours, row: &Value) -> u32 {
     }
 }
 
-/// A countdown's share of the band: the part of an hour left to its time
-/// (cut off to its reset, queued to its send), 0 with none ahead.
-pub(crate) fn wedge(row: &Value, now: i64) -> f64 {
-    model::row_clock(row)
-        .to
-        .filter(|&to| to > now)
-        .map_or(0.0, |to| ((to - now) as f64 / 3_600_000.0).min(1.0))
-}
-
 /// Whether a note warns: the tones note_tone draws in the red and the amber.
 fn note_warns(n: &Value) -> bool {
     matches!(
@@ -663,8 +654,8 @@ pub(crate) fn hover_head(
 }
 
 /// The Character view card's head for a stage item's row (card::Head): its
-/// colour and glyph, its label, and the share left of what it counts down,
-/// if it counts. `timed` is the speech box's (deadline, from), the ask's
+/// colour and glyph, its label, and the share left of the ask's timer.
+/// `timed` is the speech box's (deadline, from), the ask's
 /// timer when its deadline is the ask's.
 pub(crate) fn card_head(
     c: &Colours,
@@ -737,7 +728,7 @@ pub(crate) fn card_head(
             tone: row_tone(c, row),
             glyph: Glyph::Quest(row_sign(row)),
             label: String::new(),
-            bar: model::row_clock(row).to.map(|_| wedge(row, now)),
+            bar: None,
         },
     }
 }
@@ -1031,6 +1022,9 @@ pub fn gauges(inp: &GaugesIn, m: &dyn Measure) -> Gauges {
             compose: None,
             ask: None,
             answered: None,
+            away: None,
+            arrivals: None,
+            new: None,
         };
         let Some(c) = card::build(&ci, m) else {
             continue;
@@ -1281,7 +1275,7 @@ const BOX_TRACK_LINE: f64 = 1.5;
 /// a bright window behind showed through a thinner one and drowned the lit
 /// share.
 const BOX_LIT_FILL: f64 = 0.28;
-const BOX_GROUND: u32 = 0xE608_1418;
+pub(crate) const BOX_GROUND: u32 = 0xE608_1418;
 /// Between boxes, and between the bars and the first.
 const BOX_GAP: f64 = 10.0;
 /// The figure above the tile.
@@ -1516,7 +1510,7 @@ fn tile_sweep(poly: &[P], c: P, u0: f64, u1: f64) -> Vec<P> {
 /// The box's icon, in 12 x 12: a chip for memory, a turning arrow for a
 /// reload; none for an alert, whose mark is the warning triangle
 /// (card::attention).
-fn box_icon(kind: BoxKind) -> Option<Shape> {
+pub(crate) fn box_icon(kind: BoxKind) -> Option<Shape> {
     Some(Shape::parse(match kind {
         BoxKind::Memory => {
             "M3,3 H9 V9 H3 Z M5,1 V3 M7,1 V3 M5,9 V11 M7,9 V11 M1,5 H3 M1,7 H3 M9,5 H11 M9,7 H11"
@@ -5945,13 +5939,108 @@ mod tests {
         assert_eq!(quests_corner(work, 280, 1.0), (1100 - 280 - 24, 50 + 120));
     }
 
+    /// Mini mode's gauge (card/mini.rs) of `snap`.
+    fn mini_with(snap: &Value, m: &dyn Measure) -> Gauges {
+        let inp = GaugesIn {
+            snap,
+            c: &colours(),
+            now_ms: NOW,
+            wall: &utc,
+            opacity: 1.0,
+            fx: &Default::default(),
+            scale: 1.0,
+            open: false,
+        };
+        card::mini::gauge(&inp, m)
+    }
+
+    /// Mini mode's gauge is the one that stands in the whole window, its name
+    /// under it, and takes the pointer anywhere: its item is all the window,
+    /// the status boxes in it too. A box coming moves nothing. With no usage
+    /// the boxes have their own cards, and with neither there is no window.
+    #[test]
+    fn the_mini_gauge_is_the_one_that_stands() {
+        let mut snap = gauge_snap(&["codex", "claude"], gauge_usage());
+        let plain = mini_with(&snap, &Fixed);
+        snap["header"]["memoryPct"] = json!(92);
+        let g = mini_with(&snap, &Fixed);
+        assert_eq!((g.w, g.h), (plain.w, plain.h));
+        assert!(g.prims.len() > plain.prims.len(), "the memory box");
+        for g in [&plain, &g] {
+            let all = [0.0, 0.0, g.w, g.h];
+            assert_eq!(g.items.len(), 1);
+            assert_eq!(
+                (g.items[0].key.as_str(), g.items[0].rect),
+                ("usage:claude", all)
+            );
+            assert_eq!(g.region, [all]);
+            let said: Vec<&str> = g.prims.iter().map(|p| p.text.as_str()).collect();
+            for want in ["23", "70", "19", "CLAUDE"] {
+                assert!(said.contains(&want), "{want}: {said:?}");
+            }
+            assert!(!said.contains(&"CODEX"));
+            for p in g.prims.iter().filter(|p| p.kind == 1) {
+                assert!(f64::from(p.x + p.w) <= g.w && f64::from(p.y + p.h) <= g.h);
+            }
+        }
+        snap["header"]["usage"] = json!([]);
+        let boxes = mini_with(&snap, &Fixed);
+        assert_eq!(boxes.items.len(), 1);
+        assert!(boxes.items[0].rect[2] < 30.0 && !boxes.items[0].key.starts_with("usage:"));
+        let none = mini_with(&gauge_snap(&[], json!([])), &Fixed);
+        assert!(none.prims.is_empty() && none.items.is_empty() && none.h == 0.0);
+    }
+
+    /// Chats that wait for the user are counted on a quick slot after the
+    /// gauge, and on their own where there is no usage.
+    #[test]
+    fn the_mini_gauge_counts_the_chats_that_wait() {
+        let mut snap = gauge_snap(&["claude"], gauge_usage());
+        let plain = mini_with(&snap, &Fixed);
+        let chat = |i: usize, st: &str| json!({ "key": format!("s:{i}"), "kind": "session", "provider": "claude", "status": st });
+        let says = |g: &Gauges, t: &str| g.prims.iter().any(|p| p.text == t);
+        snap["rows"] = json!([chat(1, "waiting"), chat(2, "busy"), chat(3, "waiting")]);
+        let g = mini_with(&snap, &Fixed);
+        assert!(says(&g, "2") && !says(&plain, "2"));
+        assert!(g.w >= plain.w && g.items.len() == 1);
+        snap["rows"] = (0..12).map(|i| chat(i, "waiting")).collect();
+        assert!(says(&mini_with(&snap, &Fixed), "9+"));
+        snap["header"]["usage"] = json!([]);
+        let alone = mini_with(&snap, &Fixed);
+        assert!(says(&alone, "9+") && alone.w > 0.0 && alone.h > 0.0);
+    }
+
+    /// Mini mode's gauge with the count of chats that wait.
+    #[test]
+    fn golden_hud_mini_gauge_waits() {
+        let mut snap = gauge_snap(&["claude"], gauge_usage());
+        snap["rows"] = json!([
+            { "key": "s:1", "kind": "session", "provider": "claude", "status": "waiting" },
+            { "key": "s:2", "kind": "session", "provider": "codex", "status": "waiting" }]);
+        golden_gauges_of("hud-mini-gauge-waits", &|m| mini_with(&snap, m));
+    }
+
+    /// Mini mode's gauge with a memory box and a reload's.
+    #[test]
+    fn golden_hud_mini_gauge() {
+        let mut snap = gauge_snap(&["claude"], gauge_usage());
+        snap["header"]["memoryPct"] = json!(92);
+        snap["header"]["reload"] =
+            json!([{ "pid": 1, "id": "r", "window": "w", "seenAt": NOW - 10_000 }]);
+        golden_gauges_of("hud-mini-gauge", &|m| mini_with(&snap, m));
+    }
+
     fn golden_gauges(name: &str, snap: &Value) {
         golden_gauges_fx(name, snap, &crate::bars::Fx::default());
     }
 
     fn golden_gauges_fx(name: &str, snap: &Value, fx: &crate::bars::Fx) {
+        golden_gauges_of(name, &|m| gauges_fx(snap, m, fx));
+    }
+
+    fn golden_gauges_of(name: &str, built: &dyn Fn(&dyn Measure) -> Gauges) {
         let (sc, win) = scene::golden::scene();
-        let g = gauges_fx(snap, &scene::Measurer::new(&sc), fx);
+        let g = built(&scene::Measurer::new(&sc));
         let (gw, gh) = (g.w.ceil() as u32 + 16, g.h.ceil() as u32 + 16);
         let mut prims = vec![scene::rect(
             0.0,
@@ -6027,19 +6116,21 @@ mod tests {
             crate::bars::Level {
                 to: None,
                 n: None,
+                was: None,
                 at: NOW - t,
             },
         );
         golden_gauges_fx(name, &snap, &fx);
     }
 
-    /// The level-up's white chevron risen in, the letters gone.
+    /// The level-up's second white chevron on its way up, the letters gone.
     #[test]
     fn golden_hud_gauges_levelup_chevron() {
-        golden_levelup("hud-gauges-levelup-chevron", 500);
+        golden_levelup("hud-gauges-levelup-chevron", 900);
     }
 
-    /// The level-up's flood: the badge cyan, glowing, its letters dark.
+    /// The level-up's flood: cyan inside the outline, glowing, the letters
+    /// faint and dark.
     #[test]
     fn golden_hud_gauges_levelup_flood() {
         golden_levelup("hud-gauges-levelup-flood", 3000);
@@ -6062,6 +6153,7 @@ mod tests {
                 crate::bars::Level {
                     to: None,
                     n: None,
+                    was: None,
                     at: NOW - t,
                 },
             );

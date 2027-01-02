@@ -365,7 +365,7 @@ function New-LiveSandbox {
     $sb.Snap = @{
         Rows = @(New-LiveRow -Title 'live chat 1'); Recent = @(); RecentMore = @(); Events = @(); Commands = @(); Counts = $null
         Header = [ordered]@{}
-        Config = [ordered]@{ characterSize = 100 }
+        Config = [ordered]@{ characterSize = 100; hudSize = 150 }
         Ui = [ordered]@{ spin = $false; console = $false; closing = $false; script = ''; claudeHome = $claude; tabs = @() }
     }
     $sb

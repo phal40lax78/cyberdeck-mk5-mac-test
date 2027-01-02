@@ -9,12 +9,12 @@
 //
 // The mascot, the HUD's character (stage.rs; the tile panel draws none):
 // the pointer resting on it 1.5 s pokes it, polled (Pokes); a click on it
-// opens the dialog hub, and one more shuts it (app/dialog.rs); a press on
-// it that moves the panel is a drag, as the frame's. A drag that moved the
-// panel says the drag line.
+// opens the dialog hub, and one more shuts it (app/dialog.rs); more of them
+// in a row and he minds it (Clicks); a press on it that moves the panel is a
+// drag, as the frame's. A drag that moved the panel says the drag line.
 //
 // Character view's quest window is click-through: its rows are neither
-// pressed nor swiped; a quest is deleted by the DELETE key under its card
+// pressed nor swiped; a quest is deleted by the Delete key beside its card
 // (App::key_click). The one exception is a project's title with a chat that
 // needs the user: it takes the pointer while the pointer is on it
 // (App::title_check).
@@ -24,7 +24,8 @@
 // shut a swiped row or a pulled slot does only that. The folded panel's
 // marks, clicked, are the key's walk over all of them (App::next_chat).
 //
-// A tile or a Recent line of the tile panel that moves past TILE_SLOP mostly
+// A tile of the tile panel, or a Recent line where it has them
+// (panel::RECENT), that moves past TILE_SLOP mostly
 // sideways is a swipe, either way: the row slides with the pointer, and from
 // the first move the space it uncovers is split in two blocks
 // (hud::swipe_ground): the grey dots beside the row, the red bin outside
@@ -70,7 +71,9 @@
 // and lets go on the open slot's "+", by its own `new:` hit. `plus-click
 // <group>` rests on a divider, then clicks the "+" that brings. `type
 // <words>` puts words in the card's message box, and `click compose:<part>`
-// clicks a part of it (app/compose.rs); no real key is sent. `card-click
+// clicks a part of it (app/compose.rs); no real key is sent. `write` brings
+// the card of the chat in console-write.json up, as the console's pencil
+// does (App::write_asked): a closed chat has no row to hover. `card-click
 // <hit>` clicks where the card draws that hit (`reply:continue`), through the
 // window's own hit testing (App::card_click).
 
@@ -80,17 +83,20 @@ use std::time::{Duration, Instant};
 use slint::{ComponentHandle, TimerMode};
 
 use super::{
-    ASIDE, App, BAR, CARD, CHIP, EDGES, FLAT, GAUGE, HOVER_FAST, HOVER_SLOW, Hold, LOG, MENU,
-    NOTES, OLDER_GAP, PANEL, PANEL_ONLY, QUESTS, REST, SAY, SaidSlot, card_verb, older_of, rect_of,
+    ASIDE, App, BAR, CARD, CHIP, DONE, EDGES, FLAT, GAUGE, HOVER_FAST, HOVER_SLOW, Hold, LOG, MENU,
+    MODE, NOTES, OLDER_GAP, OVER_CHOICE, PANEL, PANEL_ONLY, QUESTS, REST, SAY, STRIP, SaidSlot,
+    card_verb, older_of, rect_of,
 };
 use serde_json::Value;
 
+use crate::console::model::remove_step::{KEEP_MS, RemoveStep, remove_step};
 use crate::controls;
-use crate::events::Ev;
+use crate::events::{self, Ev};
+use crate::modekey::HudMode;
 use crate::model::{self, Rect, eq};
 use crate::prefs::{self, Key, Pick, Val};
 use crate::sound::Slot;
-use crate::{chip, clock, hud, menu, selflog, trayicon, ui, win32};
+use crate::{chip, clock, hud, menu, pick, selflog, trayicon, ui, win32};
 
 /// A divider's tooltip, with its "+" up.
 const PLUS_TIP: &str = "New chat - or drag down";
@@ -122,12 +128,12 @@ const TIP_REST: Duration = Duration::from_millis(400);
 const SHOW_TIP: Duration = Duration::from_secs(5);
 /// A locked bin's click says IN USE at the foot this long.
 const IN_USE_SAY: Duration = Duration::from_secs(5);
-/// A key under the card the row does not take, clicked: it goes out and
+/// A key of the card the row does not take, clicked: it goes out and
 /// back every KEY_BLINK ms, KEY_BLINKS times, then stays at KEY_DIM.
 const KEY_BLINK: i64 = 50;
 const KEY_BLINKS: i64 = 3;
 const KEY_DIM: f64 = 0.35;
-/// How long ARCHIVE or DELETE is held, by the mouse or its key, to be
+/// How long Archive or Delete is held, by the mouse or its key, to be
 /// done: the game's hold, its spinner filling round the disc meanwhile.
 pub(super) const HOLD_MS: i64 = 800;
 /// The gauges pulse this long after a click on one.
@@ -348,6 +354,71 @@ const DWELL_MS: i64 = 1500;
 /// A poke by a rest is said at most this often.
 const HOVER_COOL: i64 = 15_000;
 
+/// The first clicks of a row open and shut the dialog; this one and on, he
+/// minds. The desk device counts its taps by the same rule (Taps in
+/// device/src/ui/hud.cpp): keep the two alike.
+const CLICKS: u32 = 3;
+/// The clicks up to the third within this long of the first, each after it
+/// within this long of the one before.
+const CLICKS_MS: i64 = 4000;
+/// Clicked too often, he takes no notice for this long.
+const IGNORE_MS: i64 = 30_000;
+
+/// The clicks on the mascot in a row, by epoch ms.
+#[derive(Debug, Default)]
+pub(super) struct Clicks {
+    n: u32,
+    first: i64,
+    last: i64,
+    /// taking no notice until then
+    deaf: i64,
+}
+
+/// What a click on the mascot does.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Click {
+    /// the dialog opens or shuts
+    Talk,
+    /// he says this event, of the `n`th click
+    Minds(&'static str, i64),
+    Nothing,
+}
+
+impl Clicks {
+    pub(super) fn click(&mut self, now: i64) -> Click {
+        if self.deaf(now) {
+            return Click::Nothing;
+        }
+        let from = if self.n < CLICKS {
+            self.first
+        } else {
+            self.last
+        };
+        if self.n == 0 || now - from > CLICKS_MS {
+            (self.n, self.first) = (0, now);
+        }
+        self.n += 1;
+        self.last = now;
+        match self.n {
+            1 | 2 => Click::Talk,
+            3 => Click::Minds("click3", 3),
+            5 => Click::Minds("click5", 5),
+            10 => {
+                *self = Clicks {
+                    deaf: now + IGNORE_MS,
+                    ..Clicks::default()
+                };
+                Click::Minds("click10", 10)
+            }
+            _ => Click::Nothing,
+        }
+    }
+
+    pub(super) fn deaf(&self, now: i64) -> bool {
+        now < self.deaf
+    }
+}
+
 /// The mascot's pokes, by epoch ms: the last rest's poke, and the rest
 /// under way (since when, and whether it has poked yet). A click on the
 /// mascot is not a poke: it opens the dialog (app/dialog.rs).
@@ -440,7 +511,7 @@ impl App {
 
     /// The pointer on window `i` where it takes it: its region's rects,
     /// the whole window with none set.
-    fn on_region(&self, i: usize, at: (i32, i32)) -> bool {
+    pub(super) fn on_region(&self, i: usize, at: (i32, i32)) -> bool {
         let (x0, y0) = self.origin(i);
         match self.regions[i].as_ref() {
             Some(rs) => rs.iter().any(|r| {
@@ -487,10 +558,13 @@ impl App {
         let Some(at) = self.pointer_at(self.cursor()) else {
             self.hover_last = None;
             self.hud_bar_check(None);
+            self.mode_check(None);
+            self.quests_check(None);
             self.quest_new_check(None);
             self.gauges_check(None);
             self.divider_check(None);
             self.title_check(None);
+            self.card_over_check(None);
             self.hover_pace(false);
             self.card_shortcuts(false);
             return;
@@ -502,12 +576,17 @@ impl App {
         if !whole && !moved {
             return;
         }
+        self.mode_check(Some(at));
+        self.quests_check(Some(at));
         self.quest_new_check(Some(at));
         self.gauges_check(Some(at));
         self.divider_check(Some(at));
         self.title_check(Some(at));
+        self.card_over_check(Some(at));
         self.log_hold_check(at);
+        self.toast_hold_check(at, ui::epoch_ms());
         let down = self.drive.is_none() && win32::any_button();
+        let down = down && !self.compose_filing(down);
         self.rest_check(at);
         self.hud_bar_check(Some(at));
         let now = Instant::now();
@@ -529,7 +608,9 @@ impl App {
                 || self.visible[SAY] && self.win_rect(SAY).holds(at.0, at.1)
                 || self.visible[GAUGE] && self.on_region(GAUGE, at)
                 || self.visible[QUESTS] && self.on_region(QUESTS, at)
-                || self.visible[LOG] && self.on_region(LOG, at));
+                || self.visible[STRIP] && self.on_region(STRIP, at)
+                || self.visible[LOG] && self.on_region(LOG, at)
+                || self.on_toast(at));
         let busy = self.edges_shown
             || !self.chip.key().is_empty()
             || self.drag.is_some()
@@ -583,7 +664,9 @@ impl App {
             let on_quests = self.hud_shown
                 && (self.visible[QUESTS] && self.on_region(QUESTS, at)
                     || self.visible[GAUGE] && self.on_region(GAUGE, at)
-                    || self.visible[LOG] && self.on_region(LOG, at));
+                    || self.visible[STRIP] && self.on_region(STRIP, at)
+                    || self.visible[LOG] && self.on_region(LOG, at)
+                    || self.on_toast(at));
             self.chip_check(at, down, (on_panel && !on_ctl) || on_quests || on_notes);
         }
         // an open card still without its model reads the host's answer here,
@@ -593,15 +676,18 @@ impl App {
         }
     }
 
-    /// The pointer within 64 px of Character view's gauge or quest window,
-    /// or of the card: where a rest brings a card, and a quick look shows
-    /// it sooner.
+    /// The pointer within 64 px of Character view's gauge or quest window or
+    /// its strip, or of the card: where a rest brings a card, and a quick
+    /// look shows it sooner.
     pub(super) fn near_lists(&self, at: (i32, i32)) -> bool {
         let near = |i: usize| {
             let r = self.win_rect(i);
             self.visible[i] && Rect::new(r.x - 64, r.y - 64, r.w + 128, r.h + 128).holds(at.0, at.1)
         };
-        self.hud_shown && (near(GAUGE) || near(QUESTS) || near(LOG)) || near(CARD)
+        self.hud_shown
+            && ([GAUGE, QUESTS, LOG, STRIP].into_iter().any(near)
+                || self.toast_item.is_some() && near(DONE))
+            || near(CARD)
     }
 
     /// The hover timer at HOVER_FAST near the lists, else HOVER_SLOW; set
@@ -635,9 +721,48 @@ impl App {
             && !covered
             && !self.strip()
             && self.mascot_rect().is_some_and(|r| r.holds(at.0, at.1));
-        if self.pokes.hover(on, ui::epoch_ms()) {
+        let now = ui::epoch_ms();
+        if self.pokes.hover(on, now) && !self.clicks.deaf(now) {
             self.poke();
         }
+    }
+
+    /// A click on the character: the dialog opens, or, open, shuts
+    /// (app/dialog.rs), the lines muted or not: a click is asked for. Too
+    /// many in a row and he says so instead (Clicks), where he can.
+    fn mascot_click(&mut self) {
+        let click = if self.minds_clicks() {
+            self.clicks.click(ui::epoch_ms())
+        } else {
+            self.clicks = Clicks::default();
+            Click::Talk
+        };
+        match click {
+            Click::Talk if self.talk.is_some() => self.talk_close(),
+            Click::Talk => {
+                self.talk_open();
+            }
+            Click::Minds(id, n) => {
+                self.talk_close();
+                self.user_line(events::handled(id, n));
+            }
+            Click::Nothing => {}
+        }
+    }
+
+    /// Whether a click too many would be answered now: the stage up, no
+    /// scene, the lines not muted, a skin with words for it, and nothing on
+    /// the slot that would have them wait.
+    fn minds_clicks(&self) -> bool {
+        let (skin, phrases) = super::speaking(&self.speaker, &self.anim, &self.phrases);
+        let taken = self.said.as_ref().is_some_and(|x| x.said.kind != "line")
+            || self.line.as_ref().is_some_and(|l| !l.pri.small());
+        self.hud_on()
+            && self.drive.is_none()
+            && !self.scene_mutes()
+            && !self.lines.is_muted(ui::epoch_ms())
+            && !taken
+            && pick::Words::of(skin, phrases).has("click3")
     }
 
     /// Character view's bar up while the pointer is on the character or on
@@ -706,10 +831,44 @@ impl App {
         let on = self.visible[LOG] && self.on_region(LOG, at)
             || self.visible[CARD]
                 && self.win_rect(CARD).holds(at.0, at.1)
-                && self.chip.entry.as_ref().is_some_and(|e| self.is_log(e));
+                && self
+                    .chip
+                    .entry
+                    .as_ref()
+                    .is_some_and(|e| self.is_log(e) && !self.is_toast(e));
         if self.log.hold(on, ui::epoch_ms()) {
             self.redraw();
         }
+    }
+
+    /// The same of the message toast: it stands still while it or the card
+    /// it brought is rested on.
+    pub(super) fn toast_hold_check(&mut self, at: (i32, i32), now: i64) {
+        let on = self.on_toast(at)
+            || self.toast_item.is_some()
+                && self.visible[CARD]
+                && self.win_rect(CARD).holds(at.0, at.1)
+                && self.chip.entry.as_ref().is_some_and(|e| self.is_toast(e));
+        if on == self.toast_rest {
+            return;
+        }
+        if on {
+            self.banner_hold(now);
+        } else {
+            self.banner_resume(now);
+        }
+        self.toast_rest = on;
+        self.redraw();
+    }
+
+    /// Whether `at` is on the message toast.
+    fn on_toast(&self, at: (i32, i32)) -> bool {
+        self.hud_shown
+            && self.visible[DONE]
+            && self
+                .toast_item
+                .as_ref()
+                .is_some_and(|it| self.toast_rect(it.rect).holds(at.0, at.1))
     }
 
     /// Character view's "(new chat)" row: up while the pointer is on its
@@ -751,9 +910,11 @@ impl App {
     /// Character view's gauges: every provider's while the pointer is on one,
     /// or while the card one brought is up, the way to it across the gap
     /// included (the chip's grace); else the first alone. A status box beside
-    /// them opens none. A change draws the window anew.
+    /// them opens none, but in Mini mode, where the whole window opened, it
+    /// and its card keep them. A change draws the window anew.
     pub(super) fn gauges_check(&mut self, at: Option<(i32, i32)>) {
         let usage = |key: &str| key.starts_with("usage:");
+        let whole = self.st.mode == HudMode::Mini && self.gauges_open;
         let open = self.hud_shown
             && self.visible[GAUGE]
             && self.drag.is_none()
@@ -764,6 +925,9 @@ impl App {
                         .gauge_items
                         .iter()
                         .any(|it| usage(&it.key) && self.gauge_rect(it.rect).holds(at.0, at.1))
+                    || whole
+                        && (self.win_rect(GAUGE).holds(at.0, at.1)
+                            || self.chip.entry.as_ref().is_some_and(|e| self.in_gauges(e)))
             });
         if open != self.gauges_open {
             self.gauges_open = open;
@@ -784,8 +948,8 @@ impl App {
     }
 
     /// Character view's quest window takes the pointer only while it is on a
-    /// title that opens something: everywhere else a click goes through it,
-    /// as ever.
+    /// title that opens something or on its chevron: everywhere else a click
+    /// goes through it, as ever.
     pub(super) fn title_check(&mut self, at: Option<(i32, i32)>) {
         let on = at
             .filter(|_| {
@@ -797,6 +961,7 @@ impl App {
             .is_some_and(|at| {
                 self.quest_titles
                     .iter()
+                    .chain(&self.quest_folds)
                     .any(|(_, r)| self.quest_rect(*r).holds(at.0, at.1))
             });
         // asked again while on it: a redraw's show puts the click-through back
@@ -844,16 +1009,18 @@ impl App {
             .as_ref()
             .filter(|_| self.opening.is_none())
             .and_then(|(g, at)| {
-                // over the "+", its own words
                 let plus = self
                     .hit_rect(&format!("plus:{g}"))
                     .is_some_and(|r| r.holds(at.0, at.1));
-                if !plus && self.title_opens(g) {
+                // the card comes there, and says it all
+                if plus {
+                    None
+                } else if self.title_opens(g) {
                     let chord = self
                         .tray
                         .as_ref()
                         .is_some_and(|t| t.held(trayicon::NEXT))
-                        .then_some(self.keys[2].as_str());
+                        .then_some(self.keys[1].as_str());
                     Some(title_tip(chord, opens))
                 } else {
                     opens.then(|| PLUS_TIP.to_string())
@@ -865,7 +1032,11 @@ impl App {
         } else if self.tip_want.as_ref().is_some_and(|(t, _)| ours(t)) {
             self.hide_tip();
         }
-        let now = over.filter(|_| opens).map(|(g, _)| g);
+        // the "+" stays while its card is up, the pointer on it or not
+        let now = over
+            .filter(|_| opens)
+            .map(|(g, _)| g)
+            .or_else(|| self.new_card().map(|(key, _)| key).filter(|_| !quiet));
         if now != self.div_over {
             self.div_over = now;
             self.redraw();
@@ -881,40 +1052,53 @@ impl App {
             .is_some_and(|g| model::most_urgent(&g.rows).is_some())
     }
 
-    /// A project's title pressed and let go: unmoved and still on it (`on`,
-    /// screen pixels), its next chat that needs the user.
+    /// A project's title pressed and let go: its next chat that needs the
+    /// user.
     fn title_click(&mut self, group: &str, on: Option<Rect>) {
-        let Some((pressed, from)) = self.title_press.take() else {
-            return;
-        };
-        if pressed != group || self.drag.is_some() {
-            return;
-        }
-        let still = self.cursor().zip(on).is_some_and(|(at, r)| {
-            (at.0 - from.0).abs() <= TILE_SLOP
-                && (at.1 - from.1).abs() <= TILE_SLOP
-                && r.holds(at.0, at.1)
-        });
-        if still {
+        if self.title_clicked(group, on) {
             self.next_here(group);
         }
     }
 
+    /// Whether the press let go was on `part`, unmoved and still on it (`on`,
+    /// screen pixels): a click. A title's part is its folder.
+    fn title_clicked(&mut self, part: &str, on: Option<Rect>) -> bool {
+        let Some((pressed, from)) = self.title_press.take() else {
+            return false;
+        };
+        pressed == part
+            && self.drag.is_none()
+            && self.cursor().zip(on).is_some_and(|(at, r)| {
+                (at.0 - from.0).abs() <= TILE_SLOP
+                    && (at.1 - from.1).abs() <= TILE_SLOP
+                    && r.holds(at.0, at.1)
+            })
+    }
+
     /// The quest window's, while it takes the pointer (App::title_check): a
-    /// title clicked, and the menu on a right click, as elsewhere.
+    /// title clicked, or its chevron, which folds the project; and the menu on
+    /// a right click, as elsewhere.
     fn quest_hit(&mut self, id: &str, kind: &str) {
-        match (kind, id.strip_prefix("title:")) {
+        let rect = |a: &Self, of: &[(String, [f64; 4])], group: &str| {
+            of.iter()
+                .find(|(g, _)| g == group)
+                .map(|(_, r)| a.quest_rect(*r))
+        };
+        match (kind, id.split_once(':')) {
             ("right", _) => self.open_menu(false),
-            ("down", Some(group)) => {
+            ("down", Some(("title", group))) => {
                 self.title_press = self.pressed_at().map(|at| (group.to_string(), at));
             }
-            ("up", Some(group)) => {
-                let on = self
-                    .quest_titles
-                    .iter()
-                    .find(|(g, _)| g == group)
-                    .map(|(_, r)| self.quest_rect(*r));
-                self.title_click(group, on);
+            ("down", Some(("fold", _))) => {
+                self.title_press = self.pressed_at().map(|at| (id.to_string(), at));
+            }
+            ("up", Some(("title", group))) => {
+                self.title_click(group, rect(self, &self.quest_titles, group));
+            }
+            ("up", Some(("fold", group))) => {
+                if self.title_clicked(id, rect(self, &self.quest_folds, group)) {
+                    self.fold_project(group);
+                }
             }
             ("cancel", _) => self.title_press = None,
             _ => {}
@@ -940,6 +1124,14 @@ impl App {
         let sc = f64::from(self.scenes[LOG].window().scale_factor());
         let r = |v: f64| (v * sc).round() as i32;
         Rect::new(lx + r(q[0]), ly + r(q[1]), r(q[2]), r(q[3]))
+    }
+
+    /// A rect of the banner window's units, in screen pixels.
+    pub(super) fn toast_rect(&self, q: [f64; 4]) -> Rect {
+        let (tx, ty) = self.pos[DONE];
+        let sc = f64::from(self.scenes[DONE].window().scale_factor());
+        let r = |v: f64| (v * sc).round() as i32;
+        Rect::new(tx + r(q[0]), ty + r(q[1]), r(q[2]), r(q[3]))
     }
 
     /// A rect of the gauge window's units, in screen pixels.
@@ -987,10 +1179,12 @@ impl App {
         let gauge = |q: [f64; 4]| self.gauge_rect(q);
         let line = |q: [f64; 4]| self.log_rect(q);
         let note = |q: [f64; 4]| self.notes_rect(q);
+        let strip = |q: [f64; 4]| self.strip_rect(q);
+        let toast = |q: [f64; 4]| self.toast_rect(q);
         // Character view's quest rows come first, so a row of a key is the
         // quest's, not the stage tag's of the same chat; then the gauge
         // window's cards: no chip (a usage row has no actions), only the
-        // card and its ASK key; then the stage's or the panel's rows
+        // card and its Ask key; then the stage's or the panel's rows
         let quests: &[crate::panel::Item] = if self.hud_shown && self.visible[QUESTS] {
             &self.quest_items
         } else {
@@ -1008,21 +1202,35 @@ impl App {
         } else {
             &[]
         };
+        let toasts: &[crate::panel::Item] = if self.hud_shown && self.visible[DONE] {
+            self.toast_item.as_slice()
+        } else {
+            &[]
+        };
         let notes: &[crate::panel::Item] = if !self.hud_shown && self.visible[NOTES] {
             &self.notes_items
         } else {
             &[]
         };
+        let strips: &[crate::panel::Item] = if self.hud_shown && self.visible[STRIP] {
+            &self.strip_items
+        } else {
+            &[]
+        };
         type Place<'a> = &'a dyn Fn([f64; 4]) -> Rect;
         // the log is under the stage, so a stage row over a line comes first
-        let sets: [(&[crate::panel::Item], Place, bool, bool); 5] = [
+        let sets: [(&[crate::panel::Item], Place, bool, bool); 7] = [
             (quests, &quest, true, true),
             (gauges, &gauge, false, false),
             (&b.items, &at, true, false),
+            (toasts, &toast, false, true),
             (log, &line, false, true),
             (notes, &note, false, false),
+            (strips, &strip, false, false),
         ];
         let keep = &keep;
+        // a "+" lies on a divider, over no row
+        let pluses = self.plus_entries(keep);
         sets.into_iter()
             .flat_map(|(items, place, tiled, is_quest)| {
                 items.iter().filter_map(move |it| {
@@ -1036,6 +1244,7 @@ impl App {
                     })
                 })
             })
+            .chain(pluses)
             .collect()
     }
 
@@ -1110,11 +1319,16 @@ impl App {
         }
         // someone writes in the card: it stays, and no other row takes it
         let held = self.write_owed() || self.card_up && self.compose_holds();
-        let entries = if held {
+        let mut entries = if held {
             Vec::new()
         } else {
             self.entries_at(at)
         };
+        // a divider held open: its "+" alone has a card
+        let slot = self.pull_open.as_ref().is_some_and(|o| !o.opening);
+        if slot {
+            entries.retain(|e| model::row_new(&e.row));
+        }
         let on_chip = self.visible[CHIP] && self.win_rect(CHIP).holds(at.0, at.1);
         let on_card = held || self.visible[CARD] && self.win_rect(CARD).holds(at.0, at.1);
         let (ux, uy) = self.units(CHIP, at);
@@ -1134,7 +1348,7 @@ impl App {
             on_card,
             card: self.card_rect(),
             blocked: self.swipe_open.is_some()
-                || self.pull_open.is_some()
+                || self.pull_open.is_some() && !slot
                 || self.pull_end.is_some()
                 || matches!(
                     self.drag,
@@ -1147,6 +1361,10 @@ impl App {
             chip::Up::Idle => {}
             chip::Up::Gone => self.hide_chip(),
             chip::Up::Shown => {
+                self.card.new_at = None;
+                if self.new_card().is_some() {
+                    self.new_look();
+                }
                 self.layout(self.pos[PANEL]);
                 let (ux, uy) = self.units(CHIP, at);
                 let part = self
@@ -1206,8 +1424,9 @@ impl App {
             self.close_open();
             self.press_shut = true;
         }
-        // the same for the divider held open, but its "+"
+        // the same for the divider held open, but its "+" and that one's card
         if kind == "down"
+            && !(i == CARD && self.new_card().is_some())
             && self
                 .pull_open
                 .as_ref()
@@ -1227,6 +1446,9 @@ impl App {
             CARD => self.card_hit(id, kind),
             FLAT => self.flat_hit(id, kind),
             QUESTS => self.quest_hit(id, kind),
+            MODE => self.mode_hit(kind),
+            // Panel view's strip, beside the character
+            STRIP => self.panel_hit(id, kind),
             _ => {}
         }
     }
@@ -1307,12 +1529,20 @@ impl App {
                 self.choice(&format!("cut:{v}"), Instant::now());
             }
             self.flat = None;
+            self.user_line(events::handled(
+                match id {
+                    "flat:continue" => "flatauto",
+                    "flat:ask" => "flatask",
+                    _ => "flatout",
+                },
+                1,
+            ));
         }
         self.redraw();
     }
 
     /// The card's: a click, pressed and let go on the same part, on the
-    /// card is its OPEN key's, opening its row's chat; on a key does the
+    /// card is its Open key's, opening its row's chat; on a key does the
     /// key's (App::key_click)
     pub(super) fn card_hit(&mut self, id: &str, kind: &str) {
         // a question's choices are ticked and held (app/choice.rs); a right
@@ -1346,15 +1576,19 @@ impl App {
                     .cursor()
                     .is_some_and(|at| self.win_rect(CARD).holds(at.0, at.1)) =>
             {
-                // the branch and context lines are the card's too
-                if id == "card" || id.starts_with("meta:") {
-                    // a gauge's card has no chat to open: its ASK key asks
+                if id.starts_with("new:") || id.starts_with("newin:") {
+                    self.new_click(id);
+                } else if id == "card" && self.new_card().is_some() {
+                    // a new chat's is opened by its buttons alone
+                } else if id == "card" || id.starts_with("meta:") {
+                    // the branch and context lines are the card's too
+                    // a gauge's card has no chat to open: its Ask key asks
                     let usage = self
                         .chip
                         .entry
                         .as_ref()
                         .is_some_and(|e| eq(&model::s(&e.row, "kind"), "usage"));
-                    // the card's click is its OPEN key's, and blinks it
+                    // the card's click is its Open key's, and blinks it
                     if !usage {
                         self.key_click("key:open");
                     }
@@ -1367,6 +1601,8 @@ impl App {
                     self.reply_send(reply);
                 } else if id.starts_with("compose:") {
                     self.compose_click(id);
+                } else if id.starts_with("away:") {
+                    self.away_click(id);
                 } else if id == "talk:newest" {
                     // the button over the talk's foot: back to the newest,
                     // the chat stays shut
@@ -1378,6 +1614,7 @@ impl App {
                     self.key_click(id);
                 }
             }
+            "enter" if id.starts_with("new:") => self.new_over(id),
             // a reply under the pointer is lit, and not when it leaves
             "enter" | "leave" => {
                 // the queue's line says what a click on it does
@@ -1394,8 +1631,9 @@ impl App {
                     }
                     return;
                 }
-                // the branch and context lines say their words
-                if id.starts_with("meta:") {
+                // the branch and context lines say their words, and a
+                // closed chat's bin and archive
+                if id.starts_with("meta:") || id.starts_with("away:") {
                     if kind == "enter" {
                         let words = self.meta_words(id);
                         if !words.is_empty() {
@@ -1452,8 +1690,14 @@ impl App {
 
     /// The words a mark line of the card stands for, its tooltip: the
     /// branch as the collector wrote it, or the context's (context_words);
-    /// any other mark's are in its id (card::META_SAY).
+    /// any other mark's are in its id (card::META_SAY). A closed chat's bin
+    /// and archive say what they do.
     fn meta_words(&self, id: &str) -> String {
+        match id {
+            crate::card::AWAY_ARCHIVE => return "Archive this chat".into(),
+            crate::card::AWAY_DELETE => return "Delete this chat".into(),
+            _ => {}
+        }
         if let Some(words) = id.strip_prefix(crate::card::META_SAY) {
             return words.to_string();
         }
@@ -1466,6 +1710,58 @@ impl App {
         } else {
             model::context_words(row)
         }
+    }
+
+    /// The bin and the archive on the card of `e`: a closed chat's in Panel
+    /// view, where the panel lists none to swipe (panel::RECENT). One the
+    /// snapshot does not have gets neither, as the host takes away no chat it
+    /// does not list; Character view has its keys beside the card.
+    pub(super) fn away(&self, e: &chip::Entry) -> Option<crate::card::Away> {
+        if crate::panel::RECENT || self.hud_shown {
+            return None;
+        }
+        let row = self
+            .row_of(&e.key)
+            .filter(|r| eq(&model::s(r, "kind"), "recent") && model::row_deletable(r))?;
+        Some(crate::card::Away {
+            archive: model::row_archivable(row),
+            sure: self.card.sure.is_some(),
+        })
+    }
+
+    /// A click on one of them (or the drive's `click <id>`): archive at once,
+    /// the bin once it has asked, by the Queue view's own steps
+    /// (remove_step). The card goes with its chat.
+    fn away_click(&mut self, id: &str) {
+        let Some(e) = self.chip.entry.as_ref() else {
+            return;
+        };
+        let (key, away) = (e.key.clone(), self.away(e));
+        let Some(away) = away.filter(|_| !self.card.going) else {
+            return;
+        };
+        match id {
+            crate::card::AWAY_ARCHIVE if away.archive => {
+                self.card.going = true;
+                self.archive_row(&key, &format!("archive {key}"));
+            }
+            crate::card::AWAY_DELETE => {
+                let since = self
+                    .card
+                    .sure
+                    .map_or(-1, |t| t.elapsed().as_millis() as i64);
+                match remove_step(since, KEEP_MS) {
+                    RemoveStep::Double => return,
+                    RemoveStep::Ask | RemoveStep::Stale => self.card.sure = Some(Instant::now()),
+                    RemoveStep::Remove => {
+                        self.card.going = true;
+                        self.delete_row(&key, false);
+                    }
+                }
+            }
+            _ => return,
+        }
+        self.layout(self.pos[PANEL]);
     }
 
     /// The snapshot's rows.
@@ -1514,6 +1810,7 @@ impl App {
         // and it can be pressed again
         if !matches!(click, chip::Click::Permit(_)) {
             self.card.reply_sent = Some((key, r.id, state));
+            self.card.arrivals.sent(r.id, ui::epoch_ms());
         }
         self.card.reply_lit = None;
         self.hide_tip();
@@ -1628,10 +1925,29 @@ impl App {
         self.layout(self.pos[PANEL]);
     }
 
-    /// Character view's keys under the card for `row` (card::keys): Panel
+    /// The pointer on one of the card's keys, or on its question's bubble: it
+    /// is lit. By the pointer's place, as `mode_check`.
+    fn card_over_check(&mut self, at: Option<(i32, i32)>) {
+        let over = match at.filter(|_| self.visible[CARD]) {
+            Some(_) if self.on_bubble() => OVER_CHOICE.to_string(),
+            Some(at) => {
+                let (x, y) = self.units(CARD, at);
+                let on = |[kx, ky, w, h]: [f64; 4]| x >= kx && x < kx + w && y >= ky && y < ky + h;
+                let key = self.card.key_hits.iter().find(|k| on(k.1));
+                key.map_or_else(String::new, |k| k.0.clone())
+            }
+            None => String::new(),
+        };
+        if over != self.card.over {
+            self.card.over = over;
+            self.layout(self.pos[PANEL]);
+        }
+    }
+
+    /// Character view's keys beside the card for `row` (card::keys): Panel
     /// view's row menu without its Snooze - Open, Mark read or unread,
     /// Archive - and its bin's Delete. Each with its letter, its name and
-    /// whether the row takes it now. A gauge's card has one key, ASK: a
+    /// whether the row takes it now. A gauge's card has one key, Ask: a
     /// usage ask now, which the gauge window's click was. The letters are
     /// the game's and the keyboard's (App::card_shortcut): F to interact,
     /// R, and Z and X held.
@@ -1640,24 +1956,24 @@ impl App {
         row: &Value,
     ) -> Vec<(&'static str, &'static str, &'static str, bool)> {
         match model::s(row, "kind").to_ascii_lowercase().as_str() {
-            "usage" => return vec![("key:ask", "F", "ASK", true)],
+            "usage" => return vec![("key:ask", "F", "Ask", true)],
             // a status box's card only says: a chat's keys would all be dim
             "notice" => return Vec::new(),
             // a VS Code task's own, under a chat's ids for the keyboard and
             // the hold: R answers a held queue, and reads one that ended
             "task" => {
-                let mut keys = vec![("key:open", "F", "OPEN", true)];
+                let mut keys = vec![("key:open", "F", "Open", true)];
                 if model::task_held(row) {
-                    keys.push(("key:read", "R", "GO ON", true));
+                    keys.push(("key:read", "R", "Go on", true));
                 } else if model::task_ended(row) {
-                    keys.push(("key:read", "R", "READ", true));
+                    keys.push(("key:read", "R", "Read", true));
                 }
                 let word = match model::s(row, "status").as_str() {
-                    "waiting" => "CLEAR",
-                    _ if model::task_ended(row) => "CLEAR",
+                    "waiting" => "Clear",
+                    _ if model::task_ended(row) => "Clear",
                     // one being started is past that: stopped as it runs
-                    "queued" if !model::t(row, "starting") => "REMOVE",
-                    _ => "STOP",
+                    "queued" if !model::t(row, "starting") => "Remove",
+                    _ => "Stop",
                 };
                 let takes = self.task_takes_delete(&model::s(row, "key"));
                 keys.push(("key:delete", "X", word, takes));
@@ -1668,29 +1984,25 @@ impl App {
         // a "(new chat)" row has the one key; no Read, Archive or Delete
         // (key_click finds none of theirs), and no chat to Open
         if model::row_new(row) {
-            return vec![(
-                "key:open",
-                "F",
-                "NEW CHAT",
-                !model::s(row, "cwd").is_empty(),
-            )];
+            let name = self.new_key_name();
+            return vec![("key:open", "F", name, !model::s(row, "cwd").is_empty())];
         }
         let menu = crate::trayicon::row_menu(row);
         let on = |name: &str| menu.iter().any(|it| it.name == name && !it.grayed);
         let unread = model::t(row, "unread");
         vec![
-            ("key:open", "F", "OPEN", model::row_openable(row)),
+            ("key:open", "F", "Open", model::row_openable(row)),
             if unread {
-                ("key:read", "R", "READ", on("row-read"))
+                ("key:read", "R", "Read", on("row-read"))
             } else {
-                ("key:read", "R", "UNREAD", on("row-read"))
+                ("key:read", "R", "Unread", on("row-read"))
             },
-            ("key:archive", "Z", "ARCHIVE", on("row-archive")),
-            ("key:delete", "X", "DELETE", model::row_deletable(row)),
+            ("key:archive", "Z", "Archive", on("row-archive")),
+            ("key:delete", "X", "Delete", model::row_deletable(row)),
         ]
     }
 
-    /// A key under the card clicked: what the row menu's item or the bin
+    /// A key of the card clicked: what the row menu's item or the bin
     /// does. One the row does not take now blinks KEY_BLINKS times and
     /// stays dim (App::key_lit); nothing is sent. Archive and Delete send
     /// the row away at once, the card going after its key's blink; a quest deleted leaves its banner
@@ -1742,7 +2054,7 @@ impl App {
                 if quest {
                     self.failed_start(&key);
                 }
-                self.send_away(&key, &format!("archive {key}"));
+                self.archive_row(&key, &format!("archive {key}"));
             }
             "key:delete" => {
                 let quest = self.chip.entry.as_ref().is_some_and(|e| e.quest);
@@ -1753,13 +2065,13 @@ impl App {
         }
     }
 
-    /// ARCHIVE and DELETE are held to be done, not clicked.
+    /// Archive and Delete are held to be done, not clicked.
     pub(super) fn held_key(id: &str) -> bool {
         matches!(id, "key:archive" | "key:delete")
     }
 
-    /// A press on a key under the card, by the mouse (`vk` None) or the
-    /// keyboard: ARCHIVE or DELETE the row takes starts its hold. One it
+    /// A press on a key of the card, by the mouse (`vk` None) or the
+    /// keyboard: Archive or Delete the row takes starts its hold. One it
     /// does not take is refused at once by its key; the mouse's is at the
     /// let go, as any key's click.
     fn hold_start(&mut self, id: &str, vk: Option<u16>) {
@@ -1832,7 +2144,8 @@ impl App {
             && (self.win_rect(CARD).holds(at.0, at.1)
                 || self.visible[GAUGE] && self.on_region(GAUGE, at)
                 || self.visible[QUESTS] && self.on_region(QUESTS, at)
-                || self.visible[LOG] && self.on_region(LOG, at))
+                || self.visible[LOG] && self.on_region(LOG, at)
+                || self.on_toast(at))
     }
 
     /// The card's F, R, Z and X taken as the keyboard's while `on` (the
@@ -1864,7 +2177,7 @@ impl App {
     }
 
     /// One of the card's keys pressed on the keyboard (trayicon::CARD_KEYS):
-    /// the key under the card with its letter clicked, or for Z and X held
+    /// the card's key with its letter clicked, or for Z and X held
     /// (App::hold_start).
     pub(super) fn card_shortcut(&mut self, hotkey: i32) {
         let Some(&(_, vk)) = trayicon::CARD_KEYS.iter().find(|k| k.0 == hotkey) else {
@@ -2400,9 +2713,13 @@ impl App {
         let max = self.max_rows();
         let drawn = b.rows as i64;
         let from = if drawn > 0 && drawn < max { drawn } else { max };
-        let pool = (model::list(&self.snap, "recent").len()
-            + model::list(&self.snap, "recentMore").len())
-        .min(20) as i64;
+        // none where the panel lists none: the drag is the rows' alone
+        let pool = if crate::panel::RECENT {
+            (model::list(&self.snap, "recent").len() + model::list(&self.snap, "recentMore").len())
+                .min(20) as i64
+        } else {
+            0
+        };
         let recent_kept = self.recent_count();
         let d = model::Drag {
             rows: from,
@@ -2503,14 +2820,7 @@ impl App {
                 } else if summary {
                     self.next_chat();
                 } else if poked && self.shown {
-                    // a click on the character: the dialog opens, or, open,
-                    // shuts (app/dialog.rs). It opens even with the lines
-                    // muted: a click is asked for.
-                    if self.talk.is_some() {
-                        self.talk_close();
-                    } else {
-                        self.talk_open();
-                    }
+                    self.mascot_click();
                 }
                 self.redraw();
             }
@@ -2778,7 +3088,7 @@ impl App {
     }
 
     /// The one delete of a row, both views': Panel view's bin
-    /// (App::bin_click) and Character view's DELETE key under the card
+    /// (App::bin_click) and Character view's Delete key beside the card
     /// (App::key_click) - so a fix to one is the other's. A row in use is
     /// refused: its IN USE said, nothing sent. Else, a quest's banner first
     /// (`quest`, App::done_start, while the row is still there to title it),
@@ -2801,8 +3111,18 @@ impl App {
             self.done_start(key);
         }
         // the row as it stood: send_away takes it off the list
-        let gone = self.row_of(key).map(crate::events::deleted);
+        let gone = self.row_of(key).map(events::deleted);
         self.send_away(key, &format!("delete {key}"));
+        if let Some(e) = gone {
+            self.user_line(e);
+        }
+    }
+
+    /// The row of `key` sent to the archive, `verb` its line, and the skin's
+    /// word on it.
+    fn archive_row(&mut self, key: &str, verb: &str) {
+        let gone = self.row_of(key).map(events::archived);
+        self.send_away(key, verb);
         if let Some(e) = gone {
             self.user_line(e);
         }
@@ -2885,6 +3205,7 @@ impl App {
             "row-archive" if !self.row_of(&key).is_some_and(model::row_archivable) => {
                 selflog::line("ui: archive refused: in use or gone");
             }
+            "row-archive" => self.archive_row(&key, verb),
             _ => self.send_away(&key, verb),
         }
     }
@@ -3191,7 +3512,7 @@ impl App {
     }
 
     /// The panel's prims as the window shows them; none before the first draw.
-    fn panel_prims(&self) -> &[crate::scene::Prim] {
+    pub(super) fn panel_prims(&self) -> &[crate::scene::Prim] {
         // App::redraw hands the built prims to the window and keeps only
         // last_prims, what the window shows; a test's build keeps its own
         match self.built.as_ref() {
@@ -3202,7 +3523,7 @@ impl App {
     }
 
     /// A panel prim's rect in screen pixels, cut to its box.
-    fn prim_rect(&self, p: &crate::scene::Prim) -> Rect {
+    pub(super) fn prim_rect(&self, p: &crate::scene::Prim) -> Rect {
         let (x, y, w, h) = if p.boxed {
             (p.bx, p.by, p.bw, p.bh)
         } else {
@@ -3249,6 +3570,16 @@ impl App {
             return;
         }
         self.new_chat(&cwd, group);
+        self.pull_opening(group);
+        self.new_opened(group);
+    }
+
+    /// The slot of `group`, if it is held open, once a new chat was asked of
+    /// it: kept for the wheel.
+    pub(super) fn pull_opening(&mut self, group: &str) {
+        if self.pull_open.as_ref().is_none_or(|o| o.group != group) {
+            return;
+        }
         if self.wheel() == Some(group) {
             if let Some(o) = self.pull_open.as_mut() {
                 o.opening = true;
@@ -3276,6 +3607,7 @@ impl App {
         }
         if let Some(cwd) = self.pull_folder(group).filter(|c| !c.trim().is_empty()) {
             self.new_chat(&cwd, group);
+            self.new_opened(group);
         }
     }
 
@@ -3559,6 +3891,11 @@ impl App {
                     )),
                     // the side card's middle (aside.rs), while it shows
                     "aside" => self.aside_middle(),
+                    // the mode key's disc
+                    "mode" => {
+                        let r = self.win_rect(MODE);
+                        Some((r.right() - r.h / 2, r.y + r.h / 2))
+                    }
                     // the HUD's first mark, where on_hud takes the pointer
                     "hud" => self.regions[PANEL]
                         .as_ref()
@@ -3575,11 +3912,13 @@ impl App {
                 };
             }
             "type" => self.compose_type(rest),
+            "write" => self.write_asked(),
             // a file in data/ answers no question
             "click" if rest == "compose:send" && self.send_answers() => {
                 selflog::line("ui drive: compose:send: a question's answer is the user's alone");
             }
             "click" if rest.starts_with("compose:") => self.compose_click(rest),
+            "click" if rest.starts_with("away:") => self.away_click(rest),
             "click" if rest == "open" => {
                 let now = self.ms();
                 self.chip.st.armed = true;
@@ -3611,7 +3950,7 @@ impl App {
             "click" => self.press_part(rest),
             "card-click" => self.card_click(rest),
             // a key under the hovered card clicked, as its blink-and-send
-            // is (App::key_click); the hold ARCHIVE and DELETE take of a
+            // is (App::key_click); the hold Archive and Delete take of a
             // real press is skipped. `click key:delete` reaches no key:
             // press_part knows only the controls
             "key" => {
@@ -3665,7 +4004,6 @@ impl App {
             }
             "menu-close" => self.close_menu("driven"),
             "hotkey" => self.tray(trayicon::Ev::Hotkey(match rest {
-                "console" => trayicon::CONSOLE,
                 "disguise" => trayicon::DISGUISE,
                 "next" => trayicon::NEXT,
                 _ => trayicon::MAIN,
@@ -3732,7 +4070,7 @@ impl App {
                 self.end_drag();
                 self.fake = None;
             }
-            // a gauge's card up and its ASK key clicked (the gauge window
+            // a gauge's card up and its Ask key clicked (the gauge window
             // itself lets clicks through)
             "gauge-click" => {
                 let key = format!("usage:{}", rest.to_lowercase());
@@ -4004,6 +4342,95 @@ mod tests {
         assert!(a.said.is_none(), "no poke said");
         press(&mut a, 0);
         assert!(a.talk.is_none(), "the second click shuts it");
+    }
+
+    /// Two clicks in a row are the dialog's; the third, fifth and tenth are
+    /// minded and the rest do nothing, 30 s of them after the tenth. A row
+    /// is over 4 s after its first click, from the third on after its last.
+    #[test]
+    fn clicks_in_a_row_are_minded_from_the_third_on() {
+        let mut c = Clicks::default();
+        let row: Vec<Click> = (0..12).map(|i| c.click(T + i * 1300)).collect();
+        for (i, got) in row.iter().enumerate() {
+            let want = match i + 1 {
+                1 | 2 => Click::Talk,
+                3 => Click::Minds("click3", 3),
+                5 => Click::Minds("click5", 5),
+                10 => Click::Minds("click10", 10),
+                _ => Click::Nothing,
+            };
+            assert_eq!(*got, want, "click {}", i + 1);
+        }
+        let tenth = T + 9 * 1300;
+        assert!(c.deaf(tenth + IGNORE_MS - 1));
+        assert_eq!(c.click(tenth + IGNORE_MS), Click::Talk);
+
+        let mut c = Clicks::default();
+        c.click(T);
+        c.click(T + 3000);
+        assert_eq!(c.click(T + CLICKS_MS + 1), Click::Talk, "a new row");
+        assert_eq!(c.click(T + CLICKS_MS + 2), Click::Talk);
+        assert_eq!(c.click(T + CLICKS_MS + 3), Click::Minds("click3", 3));
+        assert_eq!(c.click(T + 3 * CLICKS_MS), Click::Talk, "too late");
+    }
+
+    /// Each pick of the flatline's menu has its line.
+    #[test]
+    fn the_flatlines_picks_are_answered() {
+        for (id, line) in [
+            ("flat:continue", "flatauto"),
+            ("flat:ask", "flatask"),
+            ("flat:out", "flatout"),
+            (crate::flatlined::OFF_MENU, "flatout"),
+        ] {
+            let mut a = super::super::test_app("pointer-flat-pick");
+            let snap = serde_json::json!({ "schema": 1, "at": ui::epoch_ms() });
+            let bytes = serde_json::to_vec(&snap).unwrap();
+            assert!(a.hold.take(Some(&bytes), Instant::now()));
+            a.flat_start("s:1", ui::epoch_ms());
+            assert!(a.flat.is_some());
+            a.flat_hit(id, "down");
+            assert!(a.line.is_none());
+            a.flat_hit(id, "up");
+            assert!(a.flat.is_none());
+            assert_eq!(a.line.as_ref().map(|l| l.id), Some(line), "{id}");
+        }
+    }
+
+    /// The third quick click shuts the menu and is answered with a line;
+    /// with the lines muted every click opens or shuts it.
+    #[test]
+    fn a_third_quick_click_is_answered_and_the_menu_stays_shut() {
+        let mut a = super::super::test_app("pointer-click-minds");
+        a.shown = true;
+        a.st.disguise = None;
+        a.st.collapsed = false;
+        let snap = serde_json::json!({ "schema": 1, "at": ui::epoch_ms() });
+        let bytes = serde_json::to_vec(&snap).unwrap();
+        assert!(a.hold.take(Some(&bytes), Instant::now()));
+        a.mascot_click();
+        assert!(a.talk.is_some());
+        a.mascot_click();
+        assert!(a.talk.is_none());
+        a.mascot_click();
+        assert!(a.talk.is_none());
+        assert_eq!(a.line.as_ref().map(|l| l.id), Some("click3"));
+        a.mascot_click();
+        assert!(a.talk.is_none(), "the fourth does nothing");
+        assert_eq!(a.line.as_ref().map(|l| l.id), Some("click3"));
+        a.mascot_click();
+        assert_eq!(a.line.as_ref().map(|l| l.id), Some("click5"));
+
+        let mut a = super::super::test_app("pointer-click-muted");
+        a.shown = true;
+        a.st.disguise = None;
+        a.st.collapsed = false;
+        assert!(a.hold.take(Some(&bytes), Instant::now()));
+        a.lines.mute(ui::epoch_ms() + 60_000);
+        for open in [true, false, true, false] {
+            a.mascot_click();
+            assert_eq!(a.talk.is_some(), open);
+        }
     }
 
     /// A rest of 1.5 s pokes once; resting on does not again, and a new
@@ -4508,18 +4935,18 @@ mod tests {
         let own = |m: &str, c: &str, k: &str| (m.to_string(), c.to_string(), k.to_string());
         assert_eq!(
             names("t:7:1", "running"),
-            own("task-show task-queue", "open", "OPEN STOP")
+            own("task-show task-queue", "open", "Open Stop")
         );
         assert_eq!(
             names("t:7:2", "queued"),
-            own("task-show task-queue", "open", "OPEN REMOVE")
+            own("task-show task-queue", "open", "Open Remove")
         );
         assert_eq!(
             names("t:7:held-5", "waiting"),
             own(
                 "task-show task-go task-clear task-queue",
                 "open",
-                "OPEN GO ON CLEAR"
+                "Open Go on Clear"
             )
         );
         // one that ended, well or not: its bin, its menu and its keys read it
@@ -4538,7 +4965,7 @@ mod tests {
                 .collect();
             assert_eq!(menu, ["task-show", "task-read", "task-queue"]);
             let keys: Vec<&str> = a.card_keys(&row).iter().map(|k| k.2).collect();
-            assert_eq!(keys, ["OPEN", "READ", "CLEAR"]);
+            assert_eq!(keys, ["Open", "Read", "Clear"]);
             a.delete_row("t:7:1", false);
             assert_eq!(task_req(&a), req("read", 1), "{status}");
             assert!(sent(&a).is_empty() && a.wheel().is_some());
@@ -5956,6 +6383,146 @@ mod tests {
         a
     }
 
+    /// The Queue view lists the closed chats, so the panel draws none,
+    /// whatever `overlay.recent` says, and a drag of its edge changes its
+    /// rows alone.
+    #[cfg(windows)]
+    #[test]
+    fn the_panel_lists_no_closed_chat_and_its_edge_leaves_their_number() {
+        let mut a = swipe_app("no-recent");
+        assert!(a.pref(Key::Recent).int() > 0, "the phone's number stands");
+        assert_eq!(a.recent_count(), 0);
+        // as a redraw draws it with that count
+        a.built.as_mut().unwrap().recent = 0;
+        assert!(a.row_of(LINE).is_some(), "its card still finds its row");
+        for dy in [-400, 400] {
+            a.fake = Some((a.rect.x + 5, a.rect.bottom()));
+            a.start_size(false);
+            assert!(matches!(&a.drag, Some(Drag::Size(z)) if z.d.recent_pool == 0));
+            a.size_to(a.rect.bottom() + dy);
+            assert_eq!(a.recent_count(), 0, "{dy}");
+            a.end_drag();
+        }
+        assert!(sent(&a).iter().all(|l| !l.starts_with("config recent")));
+    }
+
+    /// The card of the closed chat LINE, as the Queue view's pencil brings it.
+    fn closed_app(name: &str) -> App {
+        let mut a = swipe_app(name);
+        a.motion = false;
+        let r = &mut Rc::make_mut(&mut a.snap)["recent"][0];
+        r["sessionId"] = "0b5c1a52-7a07-4a51-9b55-1c2a3f4e5d6c".into();
+        r["cwd"] = "C:/w".into();
+        r["title"] = "Fix the build".into();
+        let row = a.row_of(LINE).cloned().unwrap();
+        a.chip.st.key = LINE.into();
+        a.chip.entry = Some(chip::Entry {
+            key: LINE.into(),
+            row,
+            rect: Rect::new(400, 300, 100, 24),
+            tile: None,
+            quest: false,
+        });
+        a.card.key = LINE.into();
+        a.pos[CARD] = (100, 100);
+        a.sizes[CARD] = (200, 80);
+        a.fake = Some((150, 120));
+        a
+    }
+
+    fn away_hit(a: &mut App, id: &str) {
+        a.hit(CARD, id, "down");
+        a.hit(CARD, id, "up");
+    }
+
+    /// A closed chat's bin asks first: one click sends nothing, the second
+    /// half of a double-click neither, and a click while it asks deletes.
+    #[cfg(windows)]
+    #[test]
+    fn a_closed_chats_bin_asks_before_it_deletes() {
+        use crate::card::{AWAY_DELETE, Away};
+        let mut a = closed_app("closed-bin");
+        let e = a.chip.entry.clone().unwrap();
+        let on = |sure| {
+            Some(Away {
+                archive: true,
+                sure,
+            })
+        };
+        assert_eq!(a.away(&e), on(false));
+        away_hit(&mut a, AWAY_DELETE);
+        assert_eq!(a.away(&e), on(true), "it asks");
+        away_hit(&mut a, AWAY_DELETE);
+        assert!(sent(&a).is_empty(), "a double-click is no answer");
+        assert!(a.row_of(LINE).is_some() && !a.card.going);
+        // nobody answers: it asks no more
+        let ago = |ms| Instant::now().checked_sub(Duration::from_millis(ms));
+        a.card.sure = ago(5_100);
+        a.card_tick();
+        assert_eq!(a.away(&e), on(false), "let go");
+        away_hit(&mut a, AWAY_DELETE);
+        assert_eq!(a.away(&e), on(true), "asked anew");
+        a.card.sure = ago(1_000);
+        away_hit(&mut a, AWAY_DELETE);
+        assert!(sent(&a).contains(&format!("delete {LINE}")));
+        assert!(a.row_of(LINE).is_none(), "its row is gone");
+        assert!(a.chip.entry.is_none(), "and its card");
+        assert!(a.card.sure.is_none());
+        assert!(
+            a.card.pressed.is_empty(),
+            "the card's own click, an open, was none of these"
+        );
+    }
+
+    /// Its archive is done at once, and the drive's click is the same one.
+    #[cfg(windows)]
+    #[test]
+    fn a_closed_chats_archive_is_done_at_once() {
+        let mut a = closed_app("closed-archive");
+        a.drive_line("click away:archive");
+        assert!(sent(&a).contains(&format!("archive {LINE}")));
+        assert!(a.row_of(LINE).is_none() && a.chip.entry.is_none());
+    }
+
+    /// An open chat's card has neither, a chat the host does not list has
+    /// neither, and Character view has its keys; a click that comes anyway
+    /// sends nothing.
+    #[test]
+    fn only_a_listed_closed_chat_has_a_bin_and_an_archive() {
+        let mut a = card_app("closed-none");
+        let e = a.chip.entry.clone().unwrap();
+        assert_eq!(a.away(&e), None, "an open chat");
+        a.drive_line("click away:delete");
+        a.drive_line("click away:archive");
+        assert!(a.card.sure.is_none());
+        let mut a2 = closed_app("closed-hud");
+        let e = a2.chip.entry.clone().unwrap();
+        a2.hud_shown = true;
+        assert_eq!(a2.away(&e), None, "Character view");
+        a2.hud_shown = false;
+        Rc::make_mut(&mut a2.snap)["recent"] = serde_json::json!([]);
+        assert_eq!(a2.away(&e), None, "not in the snapshot");
+        for a in [&a, &a2] {
+            assert!(sent(a).is_empty());
+        }
+    }
+
+    /// Both say what they do while the pointer is on them.
+    #[test]
+    fn a_closed_chats_buttons_tell_their_words() {
+        let mut a = closed_app("closed-tips");
+        let tip = |a: &App| a.tip_want.as_ref().map(|(t, _)| t.clone());
+        for (id, words) in [
+            (crate::card::AWAY_DELETE, "Delete this chat"),
+            (crate::card::AWAY_ARCHIVE, "Archive this chat"),
+        ] {
+            a.card_hit(id, "enter");
+            assert_eq!(tip(&a).as_deref(), Some(words));
+            a.card_hit(id, "leave");
+            assert_eq!(tip(&a), None);
+        }
+    }
+
     /// The chip up for the first row, its window on the ring, and the two
     /// rows then swapped, as a chat that finishes re-sorts them. Also the
     /// middle of the ring's old place.
@@ -6064,6 +6631,11 @@ mod tests {
         assert_eq!(
             a.card.reply_sent,
             Some(("s:1".into(), "continue", "off".into()))
+        );
+        let now = crate::ui::epoch_ms();
+        assert!(
+            a.card.arrivals.reply("continue", now).is_some(),
+            "it slides in"
         );
         reply_click(&mut a, "reply:continue");
         reply_click(&mut a, "reply:dont");
@@ -6364,9 +6936,9 @@ mod tests {
     }
 
     /// Character view's card for a row waiting to go: its one clickable
-    /// reply is hit over the card's own, and the keys stay under it.
+    /// reply is hit over the card's own, and the keys stay left of it.
     #[test]
-    fn a_cards_replies_are_hit_over_it_and_above_its_keys() {
+    fn a_cards_replies_are_hit_over_it_and_right_of_its_keys() {
         let mut a = reply_app("reply-card", "armed");
         a.hud_shown = true;
         let c = card_at(&mut a, 10_000, Some(10_000));
@@ -6379,7 +6951,7 @@ mod tests {
         assert!(at("card") < at("reply:dont"), "over the card's hit");
         assert!(hit("reply:continue").is_none(), "the queued one has none");
         let (r, k) = (hit("reply:dont").unwrap(), hit("key:open").unwrap());
-        assert!(k.y >= r.y + r.h, "the keys are under the replies");
+        assert!(k.x + k.w <= r.x, "the keys are left of the replies");
     }
 
     /// The card is asked for once as the compact card shows (the prefetch),
@@ -6671,12 +7243,7 @@ mod tests {
 
     /// The quest window drawn from the snapshot as it stands, at (1200, 200).
     fn quests_drawn(a: &mut App) {
-        let list = if a.st.collapsed {
-            crate::card::quest_folded
-        } else {
-            crate::card::quest_list
-        };
-        let q = list(
+        let q = crate::card::quest_list(
             &crate::card::QuestsIn {
                 snap: &a.snap,
                 now_ms: T,
@@ -6687,6 +7254,7 @@ mod tests {
                 still: true,
                 new_at: a.quest_new_at.as_ref().map(|(k, sp)| (k.as_str(), *sp)),
                 opening: None,
+                folded: &a.st.folded,
             },
             &crate::scene::Fixed,
         );
@@ -6695,6 +7263,7 @@ mod tests {
         a.quest_spots = q.spots;
         a.quest_items = q.items;
         a.quest_titles = q.titles;
+        a.quest_folds = q.folds;
         a.visible[QUESTS] = true;
     }
 
@@ -6764,7 +7333,7 @@ mod tests {
         assert_eq!(sent(&a).len(), 1, "asked for its model");
     }
 
-    /// A click on a quest row's card is its OPEN key's: the key blinks,
+    /// A click on a quest row's card is its Open key's: the key blinks,
     /// the row does not; pressed on it and let go off it, nothing. The row
     /// itself has no chip to click: the quest window lets clicks through.
     #[test]
@@ -6790,7 +7359,7 @@ mod tests {
         assert!(!open(&a), "no press, no click");
         a.hit(CARD, "card", "down");
         a.hit(CARD, "card", "up");
-        assert!(open(&a), "clicked: OPEN blinks");
+        assert!(open(&a), "clicked: Open blinks");
         assert_eq!(stamp(&a), was, "the row does not");
     }
 
@@ -6835,7 +7404,7 @@ mod tests {
         a.hit(CARD, META_CTX, "down");
         assert!(!open(&a), "a press alone is no click");
         a.hit(CARD, META_CTX, "up");
-        assert!(open(&a), "clicked: the card's OPEN");
+        assert!(open(&a), "clicked: the card's Open");
     }
 
     /// The pointer at `at` for one hover look, as the quick tick has it.
@@ -7002,12 +7571,12 @@ mod tests {
         assert_eq!(a.quest_new_at, None);
     }
 
-    /// A "(new chat)" row's card is the NEW CHAT key and no other: no
+    /// A "(new chat)" row's card is the New chat key and no other: no
     /// Read, Archive or Delete, and no host card asked for it; the key's
     /// click opens a new chat in the row's folder, the card's the same, and
     /// the other keys' clicks do nothing at all.
     #[test]
-    fn the_new_chat_rows_card_is_its_one_key_and_asks_no_host_card() {
+    fn the_new_chat_rows_card_is_its_key_and_the_ais_and_asks_no_host_card() {
         use crate::card::Spot;
         stand_still();
         let mut a = quest_app("new-card");
@@ -7030,7 +7599,7 @@ mod tests {
         assert_eq!(model::s(&e.row, "cwd"), cwd);
         assert_eq!(
             a.card_keys(&e.row),
-            vec![("key:open", "F", "NEW CHAT", true)]
+            vec![("key:open", "F", "New Claude chat", true)]
         );
         // no chip words and no model asked of the host
         assert!(chip_acts(&e.row).is_empty());
@@ -7040,9 +7609,12 @@ mod tests {
         a.card_tick();
         assert!(sent(&a).is_empty(), "no `card` ask: {:?}", sent(&a));
         assert!(a.card.key.is_empty());
-        // its card is the key alone, drawn
+        // its card is the key and the AIs
+        a.new_look();
         let c = a.card_target().expect("the card");
         assert!(c.size.0 > 0 && c.size.1 > 0);
+        let hits = |id: &str| c.prims.iter().any(|p| p.kind == 3 && &*p.id == id);
+        assert!(hits("key:open") && hits("new:codex") && hits("newin:terminal"));
         // the other keys are not its keys: nothing happens
         card_on(&mut a, &key);
         for id in ["key:read", "key:archive", "key:delete"] {
@@ -7070,12 +7642,74 @@ mod tests {
         a.fake = Some((150, 120));
     }
 
+    /// The card's keys are at its left, the last level with its foot, and only
+    /// they and the card take the pointer: the room over them does not. One
+    /// is lit while the pointer is on it, and only it.
+    #[test]
+    fn the_keys_stand_at_the_cards_left_and_light_under_the_pointer() {
+        let mut a = quest_app("keys-left");
+        quests_drawn(&mut a);
+        card_on(&mut a, ROWS[0]);
+        let c = card_at(&mut a, 60_000, Some(60_000));
+        let hit = |c: &crate::app::CardAt, id: &str| {
+            let p = c.prims.iter().find(|p| p.kind == 3 && p.id == id);
+            let p = p.unwrap_or_else(|| panic!("{id}"));
+            [p.x, p.y, p.w, p.h].map(f64::from)
+        };
+        let card = hit(&c, "card");
+        let ids = ["key:open", "key:read", "key:archive", "key:delete"];
+        let mut foot = 0.0;
+        for id in ids {
+            let [x, y, w, h] = hit(&c, id);
+            assert!(x >= 0.0 && x + w <= card[0], "{id}: left of the card");
+            assert!(
+                foot == 0.0 || (y - foot).abs() < 0.01,
+                "{id}: under the last"
+            );
+            foot = y + h;
+        }
+        assert!((card[3] - foot).abs() < 6.0, "{foot} against {}", card[3]);
+        let [body, column] = c.on[..] else {
+            panic!("the card and the keys: {:?}", c.on);
+        };
+        assert_eq!(body, card);
+        assert!(column[1] > 20.0 && column[0] + column[2] <= card[0]);
+        // lit: its disc is the filled one
+        let lit = |c: &crate::app::CardAt| {
+            let full = crate::scene::color(crate::modekey::CYAN);
+            let on = |p: &&crate::scene::Prim| {
+                p.kind == 0 && p.fill == full && f64::from(p.x + p.w) <= card[0]
+            };
+            let discs = c.prims.iter().filter(on);
+            discs
+                .map(|p| f64::from(p.y + p.h / 2.0))
+                .collect::<Vec<_>>()
+        };
+        assert!(lit(&c).is_empty(), "quiet at rest");
+        let [x, y, w, h] = hit(&c, "key:read");
+        a.visible[CARD] = true;
+        a.sizes[CARD] = c.size;
+        a.card.key_hits = ids.map(|id| (id.to_string(), hit(&c, id))).into();
+        let px = f64::from(a.scenes[CARD].window().scale_factor());
+        let at = |ux: f64, uy: f64| {
+            let r = |v: f64| (v * px).round() as i32;
+            Some((100 + r(ux), 100 + r(uy)))
+        };
+        a.card_over_check(at(x + w / 2.0, y + h / 2.0));
+        assert_eq!(a.card.over, "key:read");
+        let c = a.card_target().expect("the card");
+        let on = lit(&c);
+        assert!(on.len() == 1 && on[0] > y && on[0] < y + h, "{on:?}");
+        a.card_over_check(at(card[0] + 20.0, 10.0));
+        assert_eq!(a.card.over, "");
+    }
+
     fn click_key(a: &mut App, id: &str) {
         a.hit(CARD, id, "down");
         a.hit(CARD, id, "up");
     }
 
-    /// A key under the card pressed and held its HOLD_MS.
+    /// A key of the card pressed and held its HOLD_MS.
     fn hold_key(a: &mut App, id: &str) {
         a.hit(CARD, id, "down");
         let h = a.card.hold.as_mut().expect("its hold begun");
@@ -7084,7 +7718,7 @@ mod tests {
         a.hit(CARD, id, "up");
     }
 
-    /// A READ or UNREAD re-sorts the quests under the card: the chip's
+    /// A Read or Unread re-sorts the quests under the card: the chip's
     /// quest is still a quest, its card bare, standing off where the row is
     /// now; the same chat's stage tag is none.
     #[test]
@@ -7661,7 +8295,7 @@ mod tests {
         assert!(a.chip.key().is_empty() && !a.card.going, "{id}: gone after");
     }
 
-    /// ARCHIVE and DELETE are held, not clicked: a press starts the hold,
+    /// Archive and Delete are held, not clicked: a press starts the hold,
     /// its spinner filling; let go before HOLD_MS, nothing is sent and the
     /// spinner goes. Held to the end, the deed is done at once, the button
     /// still down.
@@ -8353,6 +8987,8 @@ mod tests {
         assert_eq!(a.div_over, Some(group(FA)));
         assert_eq!(tip(&a).as_deref(), Some(PLUS_TIP));
         let plus = a.hit_rect(&id).expect("its +");
+        a.divider_check(Some(mid(plus)));
+        assert!(tip(&a).is_none(), "the card says it there");
         a.divider_check(None);
         rebuild(&mut a);
         assert!(a.div_over.is_none() && tip(&a).is_none(), "off it");
@@ -8391,6 +9027,86 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(a.opening.is_none(), "the open ended");
+    }
+
+    /// A rest on a divider's "+" brings the card of the AIs: one pointed at
+    /// has the foot say its place, a place clicked is that AI's and is kept,
+    /// and an AI clicked is opened and is the "+"'s from then.
+    #[test]
+    fn a_rest_on_the_plus_brings_the_ais() {
+        use chatq_core::provider::Cli;
+        let mut a = pull_app("plus-card");
+        a.shown = true;
+        let mid = |r: Rect| (r.x + r.w / 2, r.y + r.h / 2);
+        let g = group(FA);
+        let div = a.hit_rect(&format!("div:{g}")).unwrap();
+        a.divider_check(Some(mid(div)));
+        rebuild(&mut a);
+        let plus = a.hit_rect(&format!("plus:{g}")).expect("its +");
+        assert!(
+            a.entries_at(mid(div))
+                .iter()
+                .all(|e| !model::row_new(&e.row))
+        );
+        let e = a.entries_at(mid(plus)).pop().expect("the +'s row");
+        assert!(model::row_new(&e.row) && e.key == g && !e.quest);
+        assert_eq!(model::s(&e.row, "cwd"), FA);
+
+        a.chip.st.key = e.key.clone();
+        a.chip.entry = Some(e);
+        a.new_look();
+        let drawn = |a: &App| -> Vec<String> {
+            let c = a.card_target().expect("the card");
+            c.prims
+                .iter()
+                .filter(|p| p.kind != 2)
+                .map(|p| {
+                    if p.kind == 3 {
+                        p.id.to_string()
+                    } else {
+                        p.text.to_string()
+                    }
+                })
+                .collect()
+        };
+        let c = drawn(&a);
+        for want in [
+            "new:claude",
+            "new:codex",
+            "new:antigravity",
+            "new:copilotcli",
+            "newin:code",
+            "newin:terminal",
+            "Open Claude in",
+        ] {
+            assert!(c.iter().any(|t| t == want), "{want}: {c:?}");
+        }
+        // the "+" stays with the pointer on the card
+        a.divider_check(None);
+        assert_eq!(a.div_over, Some(g.clone()));
+
+        a.card_hit("new:codex", "enter");
+        a.card_hit("new:codex", "leave");
+        assert!(drawn(&a).iter().any(|t| t == "Open Codex in"));
+        assert!(!a.new_view().terminal);
+        a.new_click("newin:terminal");
+        assert_eq!(a.st.new_terminal, [Cli::Codex]);
+        assert!(a.new_terminal(Cli::Codex) && !a.new_terminal(Cli::Claude));
+        assert!(a.opening.is_none() && a.st.new_ai.is_none(), "only set");
+        a.new_click("newin:code");
+        assert!(a.st.new_terminal.is_empty());
+        a.new_click("newin:terminal");
+
+        a.new_click("new:codex");
+        let o = a.opening.as_ref().expect("a new chat is opening");
+        assert_eq!((o.key.as_str(), o.cwd.as_str()), (g.as_str(), FA));
+        assert!(a.chip.key().is_empty(), "the card goes");
+        assert_eq!(a.new_last(), Cli::Codex);
+        assert_eq!(a.new_key_name(), "New Codex chat");
+        let kept = std::fs::read_to_string(a.data.join("overlay-state.json")).unwrap();
+        let kept: Value = serde_json::from_str(&kept).unwrap();
+        assert_eq!(kept["newAi"], "codex");
+        assert_eq!(kept["newTerminal"], serde_json::json!(["codex"]));
     }
 
     /// The pull panel with the chat that waits one that cannot be opened:
@@ -8473,7 +9189,7 @@ mod tests {
         on(&mut a, format!("div:{}", group(FB)));
         assert_eq!(tip(&a), Some(title_tip(None, true)));
         on(&mut a, format!("plus:{}", group(FB)));
-        assert_eq!(tip(&a).as_deref(), Some(PLUS_TIP));
+        assert_eq!(tip(&a), None, "its card says it");
         on(&mut a, format!("div:{}", group(FA)));
         assert_eq!(tip(&a).as_deref(), Some(PLUS_TIP));
         a.divider_check(None);
@@ -8500,16 +9216,19 @@ mod tests {
     }
 
     /// Character view's title: the pointer on it takes the click-through
-    /// off, and a click walks its project, the list open or folded.
+    /// off, and a click walks its project, open or folded.
     #[test]
     fn a_quest_title_takes_the_pointer_and_the_click() {
         for (name, folded) in [("quest-title", false), ("quest-title-folded", true)] {
             let mut a = quest_app(name);
-            a.st.collapsed = folded;
             a.snap = serde_json::json!({ "rows": [
                 { "key": "j:1", "kind": "job", "status": "needs-input", "title": "j", "cwd": "C:/w/atlas" },
             ] })
             .into();
+            if folded {
+                a.st.folded
+                    .insert(hud::new_key(&hud::folder_groups(&a.snap)[0].key));
+            }
             quests_drawn(&mut a);
             let (g, r) = a.quest_titles[0].clone();
             let r = a.quest_rect(r);

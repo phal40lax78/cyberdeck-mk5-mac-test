@@ -1,7 +1,7 @@
 <#
 Live scenarios for the console's compose, attach and send checks of
 docs/testing-by-hand.md "Console" (the Slint console: a new chat's Send and
-the watcher, a project's +, the job's box and buttons, drops and pastes, drafts, the
+the watcher, a new chat, the job's box and buttons, drops and pastes, drafts, the
 Korean text, the Tab ring, the Cancel of a held run). They stand in for parts
 of S26 items 2 to 7, 9, 10, 12, 14 and 15 and S33 item 29 there, and of the
 checks with no number.
@@ -491,7 +491,7 @@ function Get-CcDraft { $s = Get-CcState; if ($s) { $s.draft } }
 
 # --- scenarios: the job buttons ---------------------------------------------------
 
-Add-ConsoleScenario 'console-jobs.1' 'the details of a waiting job in the console - When (Now, In turn, Next in line), Mode and Model chips, the pencil keeps the chatq head and the place, the paper plane saves and sends now - each says what it did; the top line has the bin' {
+Add-ConsoleScenario 'console-jobs.1' 'the details of a waiting job in the console - When (Now, In turn, Next in line), Mode and Model chips, all behind the box''s gear, Save keeps the chatq head and the place, the paper plane saves and sends now - each says what it did; the top line has the bin' {
     $id = 'console-jobs.1'
     $null = New-CcBox 'jobs66'
     $chat = New-CcChat -Title 'jobs chat'
@@ -504,6 +504,9 @@ Add-ConsoleScenario 'console-jobs.1' 'the details of a waiting job in the consol
     $seq = $j.seq
     $head = (Get-CcPrompt $j) -match '^\s*<!--\s*chatq:'
     Select-CcJob $jid
+    $shut = Get-ConsoleText 'gear'
+    Send-ConsoleDrive 'click gear'
+    Assert-Console $id ($shut -eq 'shut' -and (Get-ConsoleText 'gear') -eq 'open') "the box starts with its gear shut, and a click opens it: [$shut] then [$(Get-ConsoleText 'gear')]"
     $acts = Get-CcJobActs
     $when = { @((Get-ConsoleText 'job-lines') -split "`n" | Where-Object { $_ -like "chips`tWhen`t*" }) -join '' }
     $bin = "$(@(Get-ConsoleRows 'jobs' | Where-Object { $_[0] -eq $jid })[0][7])"
@@ -544,7 +547,7 @@ Add-ConsoleScenario 'console-jobs.1' 'the details of a waiting job in the consol
     $said = Wait-CcStatus "#$seq prompt saved"
     $null = Wait-CcStep
     $raw = Get-CcPrompt (Get-CcJob $jid)
-    Assert-Console $id ($said -and $raw -match '^\s*<!--\s*chatq:' -and (Get-CcBody (Get-CcJob $jid)) -eq 'Summarise the notes in two lines' -and (Get-CcJobFile $jid).first) "the pencil keeps the chatq head, puts the box's words after it and keeps the job's place (first $((Get-CcJobFile $jid).first)): [$($raw -replace '\s+', ' ')]"
+    Assert-Console $id ($said -and $raw -match '^\s*<!--\s*chatq:' -and (Get-CcBody (Get-CcJob $jid)) -eq 'Summarise the notes in two lines' -and (Get-CcJobFile $jid).first) "Save keeps the chatq head, puts the box's words after it and keeps the job's place (first $((Get-CcJobFile $jid).first)): [$($raw -replace '\s+', ' ')]"
     # the paper plane over a waiting job: a change is saved first, then the job is sent now
     Send-ConsoleDrive 'set edit Summarise the notes in three lines'
     Send-ConsoleDrive 'click boxsend'
@@ -611,6 +614,8 @@ Add-ConsoleScenario 'console-send.5' 'the Mode and Model chips of a waiting job 
     $m2 = Wait-CcStatus "#$($j.seq) runs on opus"
     $null = Wait-CcStep
     Assert-Console $id ($m -and $m2) "both chips said what they did: [$(Get-ConsoleText 'status')]"
+    # Open stands behind the box's gear, as Requeue does
+    Send-ConsoleDrive 'click gear'
     $acts = Get-CcJobActs
     Send-ConsoleDrive "click jobopen:$($j.id)"
     $null = Wait-ConsoleFor { (Read-CcFile $script:CS.OpenSeam) -match $chat.Id.Substring(0, 8) } 6000
@@ -644,6 +649,7 @@ Add-ConsoleScenario 'console-job-cancel.1' 'the bin of a run a live watcher hold
     $alive = $agentPid -and [bool](Get-Process -Id $agentPid -ErrorAction SilentlyContinue)
     Assert-Console $id ($running -and $alive) "the job is running on the stand-in agent (pid $agentPid) under a live watcher"
     Select-CcJob $j.id
+    Send-ConsoleDrive 'click gear'
     $bin0 = { @((Get-ConsoleText 'job-head') -split "`t") }
     $null = Wait-ConsoleFor { (& $bin0)[5] -eq "cancel:$($j.id)" } 8000
     $top = @(& $bin0)
@@ -794,32 +800,33 @@ Add-ConsoleScenario 'console-compose-keys.3' 'Tab from the search box goes throu
     Write-ConsoleSnap
     $p = Start-CcConsole
     $null = Wait-CcIndex 1
-    # + New chat makes the prompt, the folder box, When and Send stops: 6 in all, the last the queue with no search and the chats with one
+    # + New chat makes the prompt, the folder box, When, its gear and Send stops: 7 in all with the gear open, the last the queue with no search and the chats with one
     Send-ConsoleDrive "click newin:$($chat.Cwd)"
+    Send-ConsoleDrive 'click gear'
     $on = Move-CcTo 'search'
     $seen = @()
-    foreach ($i in 1..6) { Send-ConsoleDrive 'key tab'; $seen += Get-ConsoleText 'focus' }
-    $want = @('queue', 'prompt', 'folder', 'when', 'send', 'search')
-    Assert-Console $id ($on -and ($seen -join ',') -eq ($want -join ',')) "Tab from the search box goes through all 6 stops and comes round to it: $($seen -join ',')"
+    foreach ($i in 1..7) { Send-ConsoleDrive 'key tab'; $seen += Get-ConsoleText 'focus' }
+    $want = @('queue', 'prompt', 'folder', 'when', 'gear', 'send', 'search')
+    Assert-Console $id ($on -and ($seen -join ',') -eq ($want -join ',')) "Tab from the search box goes through all 7 stops and comes round to it: $($seen -join ',')"
     $back = @()
-    foreach ($i in 1..6) { Send-ConsoleDrive 'key shift+tab'; $back += Get-ConsoleText 'focus' }
-    $wantBack = @('send', 'when', 'folder', 'prompt', 'queue', 'search')
+    foreach ($i in 1..7) { Send-ConsoleDrive 'key shift+tab'; $back += Get-ConsoleText 'focus' }
+    $wantBack = @('send', 'gear', 'when', 'folder', 'prompt', 'queue', 'search')
     Assert-Console $id (($back -join ',') -eq ($wantBack -join ',')) "Shift+Tab goes the other way round: $($back -join ',')"
     # a search typed: the chats found stand where the queue did
     Send-ConsoleDrive 'set search tab'
     $null = Wait-ConsoleFor { (Get-ConsoleText 'list') -match [regex]::Escape($chat.Id) } 8000
     $on = Move-CcTo 'search'
     $seen = @()
-    foreach ($i in 1..6) { Send-ConsoleDrive 'key tab'; $seen += Get-ConsoleText 'focus' }
+    foreach ($i in 1..7) { Send-ConsoleDrive 'key tab'; $seen += Get-ConsoleText 'focus' }
     $back = @()
-    foreach ($i in 1..6) { Send-ConsoleDrive 'key shift+tab'; $back += Get-ConsoleText 'focus' }
-    $want = @('chats', 'prompt', 'folder', 'when', 'send', 'search')
-    $wantBack = @('send', 'when', 'folder', 'prompt', 'chats', 'search')
+    foreach ($i in 1..7) { Send-ConsoleDrive 'key shift+tab'; $back += Get-ConsoleText 'focus' }
+    $want = @('chats', 'prompt', 'folder', 'when', 'gear', 'send', 'search')
+    $wantBack = @('send', 'gear', 'when', 'folder', 'prompt', 'chats', 'search')
     Assert-Console $id ($on -and ($seen -join ',') -eq ($want -join ',') -and ($back -join ',') -eq ($wantBack -join ',')) "with a search the chats take the queue's stop: $($seen -join ',') / back $($back -join ',')"
     $tl = @((Get-ConsoleText 'tips') -split "`n" | Where-Object { $_ } | ForEach-Object { , @($_ -split "`t") })
     $tip = @{}
     foreach ($t in $tl) { $tip[$t[0]] = $t[1] }
-    Assert-Console $id ($tl.Count -eq 9 -and @($tl | Where-Object { -not $_[1] }).Count -eq 0 -and $tip['send'] -eq 'Ctrl+Enter' -and -not $tip.ContainsKey('back')) "the window holds a tip for each of its controls ($(@($tip.Keys) -join ',')); Send's is [$($tip['send'])]"
+    Assert-Console $id ($tl.Count -eq 11 -and @($tl | Where-Object { -not $_[1] }).Count -eq 0 -and $tip['send'] -eq 'Ctrl+Enter' -and -not $tip.ContainsKey('back')) "the window holds a tip for each of its controls ($(@($tip.Keys) -join ',')); Send's is [$($tip['send'])]"
     Write-ConsoleHand $id 'the tip drawn on a real hover (the pointer resting on Send) stays by hand: the text each tip holds is asserted, not its popup'
 }
 
@@ -954,13 +961,13 @@ Add-ConsoleScenario 'console-newchat.1' 'a project''s + (the prompt has the keys
     $null = Wait-CcIndex 1
     Send-ConsoleDrive "click newin:$($chat.Cwd)"
     $ch = @((Get-ConsoleText 'chips') -split "`n")
-    Assert-Console $id ((Get-ConsoleText 'focus') -eq 'prompt' -and (Get-ConsoleText 'folder') -eq $chat.Cwd -and (Get-ConsoleText 'compose') -eq "new`tclaude`tnext`t`t" -and $ch.Count -eq 3 -and $ch[0] -like "When`t*" -and $ch[1] -like "Mode`t*" -and $ch[2] -like "Model`t*" -and (Get-ConsoleText 'chips') -notmatch 'Sandbox') "a project's + gives the prompt the keys, its folder in the box; the chips are When, Mode and Model, no Sandbox: focus [$(Get-ConsoleText 'focus')] folder [$(Get-ConsoleText 'folder')] chips [$(($ch -join ' / '))]"
+    Assert-Console $id ((Get-ConsoleText 'focus') -eq 'prompt' -and (Get-ConsoleText 'folder') -eq $chat.Cwd -and (Get-ConsoleText 'compose') -eq "new`tclaude`tnext`t`t" -and $ch.Count -eq 3 -and $ch[0] -like "When`t*" -and $ch[1] -like "Mode`t*" -and $ch[2] -like "Model`t*" -and (Get-ConsoleText 'chips') -notmatch 'Sandbox') "a new chat asked for in a folder gives the prompt the keys, its folder in the box; the chips are When, Mode and Model, no Sandbox: focus [$(Get-ConsoleText 'focus')] folder [$(Get-ConsoleText 'folder')] chips [$(($ch -join ' / '))]"
     Send-ConsoleDrive "click newin:$folderA"
     $moved = ((Get-ConsoleText 'compose') -split "`t")[0] -eq 'new' -and (Get-ConsoleText 'folder') -eq $folderA
     Send-ConsoleDrive "click newin:$folderA"
     $again = Get-ConsoleText 'compose'
     Send-ConsoleDrive "click newin:$($chat.Cwd)"
-    Assert-Console $id ($moved -and $again -eq 'none' -and ((Get-ConsoleText 'compose') -split "`t")[0] -eq 'new') "another project's + moves the form ($moved), the same + again shuts it (compose $again), and it opens again"
+    Assert-Console $id ($moved -and $again -eq 'none' -and ((Get-ConsoleText 'compose') -split "`t")[0] -eq 'new') "another folder moves the form ($moved), the same again shuts it (compose $again), and it opens again"
     Send-ConsoleDrive 'click browse'
     Assert-Console $id ((Get-ConsoleText 'status') -like 'browse: a drive file has no dialog*' -and (Get-ConsoleText 'dialog') -eq 'none') "Browse under a drive file never opens a real folder dialog: [$(Get-ConsoleText 'status')]"
     Send-ConsoleDrive "set folder $folderA"

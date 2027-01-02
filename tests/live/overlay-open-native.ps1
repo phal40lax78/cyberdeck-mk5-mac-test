@@ -53,7 +53,6 @@ open-native.h   click 10   a transcript only the index finds: the open finds it 
 open-native.i   (code)     code.cmd exits non-zero: 41
 open-native.j   click 11   the same chat twice, quickly: one ended, one request
 open-native.wheel-a  (wheel) a tile's opening wheel stops once its window is raised, the open still running
-open-native.wheel-b  (wheel) a Recent line with no window: the wheel turns, nothing hovered, until the end
 open-native.real  Tier 1   -Real only: the clicks on this PC's real chats, cases 1-4, 7, 8a, 9, 10, 11
 
 -Real picks (each only when such a chat exists here, never one of -Exclude,
@@ -322,7 +321,15 @@ function Send-OnDrive {
 # the guard for every case, whatever the drive's and the hover poll's timing.
 function Send-OnHoverChip {
     param($Ov, [string]$Key)
-    $null = Send-OnDrive $Ov "hover $Key" -SettleMs 300
+    if ($Key -like 'recent:*') {
+        # a closed chat has no row on the panel: its card comes as the Queue view's pencil brings it
+        $data = Split-Path $Ov.UiFile
+        $s = [IO.File]::ReadAllText((Join-Path $data 'overlay.json')) | ConvertFrom-Json
+        $row = @(@($s.recent) + @($s.recentMore) | Where-Object { $_ -and [string]$_.key -eq $Key })[0]
+        if (-not $row) { return $false }
+        [IO.File]::WriteAllText((Join-Path $data 'console-write.json'), (ConvertTo-Json $row -Depth 12 -Compress))
+        $null = Send-OnDrive $Ov 'write' -SettleMs 300
+    } else { $null = Send-OnDrive $Ov "hover $Key" -SettleMs 300 }
     $on = Wait-OnFor { (Get-LiveUi $Ov).drawn.chip -eq $Key } 6000
     if ($on) { Start-Sleep -Milliseconds 450 }
     $on
@@ -902,20 +909,13 @@ function Get-OnPanelWindow($Ov) {
 # while the open runs and after it ends. Since 1.3.21 the wheel stops once the chat's
 # window is found and raised (App::wheel), while code -n still runs.
 # -Letter: a (a tile, the chat live in its folder's window: the wheel stops at the
-# raise, 0.1 s in, with the open still running) or b (a Recent line, no process, and
-# no window on its folder: nothing to raise, so the wheel turns until the open ends).
+# raise, 0.1 s in, with the open still running).
 function Invoke-OnWheel {
     param([string]$Letter)
     $id = "open-native.wheel-$Letter"
     $rig = New-OnRig "ons-wheel-$Letter" 0 6
     try {
-        $ctx = if ($Letter -eq 'b') {
-            # case b, but the one window is another folder's
-            $c = New-OnChat $rig 'b' 'open b no tab' 'ons-b'
-            $w = Start-OnCode $rig 'ons-b-elsewhere - Visual Studio Code' 0
-            Write-OnTabs $rig $w.Proc @() -Window 'ons-b-elsewhere'
-            @{ Chat = $c; Labels = @{ [string]$w.Proc.Id = 'code1' } }
-        } else { & $script:OnCases[$Letter].Setup $rig }
+        $ctx = & $script:OnCases[$Letter].Setup $rig
         $ov = Start-OnHost $rig
         if (-not (Wait-OnChat $rig $ctx.Chat)) { throw "the host does not list the chat $($ctx.Chat.Id) in 40 s; $($rig.Data)\logs" }
         $row = Get-OnRow $rig $ctx.Chat.Id
@@ -962,8 +962,8 @@ function Invoke-OnWheel {
         Start-Sleep -Milliseconds 400
         $b = Save-LiveCapture $w.Hwnd
         # Stillness is read in the opening row's mark box only (the union of the boxes the
-        # wheel moved in, padded 3 px), not over the whole panel: the Recent list redraws
-        # on its own (a new line, an age turning over) and has nothing to do with the open.
+        # wheel moved in, padded 3 px), not over the whole panel: the rows redraw
+        # on their own (a new one, an age turning over) and have nothing to do with the open.
         # Waiting for the list to settle first was the other way, but a list that never
         # settles would then hang or pass for nothing; the box says what the check means.
         $rect = if ($mark) {
@@ -977,13 +977,8 @@ function Invoke-OnWheel {
         Write-Host "  drawn.chip after hover - : '$($ui.drawn.chip)'"
         Check $id (-not $endedEarly) 'the open still ran while the frames were taken (code.cmd holds 6 s)'
         $raised = $log -match "open: $sid8 to the front: "
-        if ($Letter -eq 'b') {
-            Check $id (-not $raised) 'no window on the folder was found to raise while the frames were taken'
-            Check $id ($small -ge [int](($frames.Count - 1) / 2)) "a mark-sized box moved in $small of $($frames.Count - 1) frame pairs with nothing hovered: the wheel turns until the open ends"
-        } else {
-            Check $id $raised "the chat's window was found and raised (or refused under CHATQ_NOFRONT) while the open ran"
-            Check $id ($small -le 1) "a mark-sized box moved in $small of $($frames.Count - 1) frame pairs: the wheel stopped at the raise, before the open ended"
-        }
+        Check $id $raised "the chat's window was found and raised (or refused under CHATQ_NOFRONT) while the open ran"
+        Check $id ($small -le 1) "a mark-sized box moved in $small of $($frames.Count - 1) frame pairs: the wheel stopped at the raise, before the open ended"
         Check $id $ended 'the open ended'
         Check $id ($still -eq 0) "the opening row's mark stands still once the open ends ($still px moved in its box in 400 ms)"
         foreach ($f in $frames) { $f.Dispose() }
@@ -999,7 +994,6 @@ foreach ($k in @($script:OnCases.Keys)) {
     $sc["open-native.$letter"] = @{ What = $script:OnCases[$letter].What; Run = [scriptblock]::Create("Invoke-OnCase $letter") }
 }
 $sc['open-native.wheel-a'] = @{ What = 'the opening wheel on a tile stops once its window is raised, the open still running'; Run = { Invoke-OnWheel 'a' } }
-$sc['open-native.wheel-b'] = @{ What = 'the opening wheel on a Recent line with no window turns, nothing hovered, and stops at the end'; Run = { Invoke-OnWheel 'b' } }
 if ($Real) {
     $sc['open-native.real'] = @{ What = 'Tier 1 on this PC: real chats clicked through the drive seam (then case 9, NOFRONT)'; Run = { Invoke-OnReal } }
 }

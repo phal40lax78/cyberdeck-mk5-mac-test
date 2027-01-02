@@ -509,6 +509,9 @@ fn run(report: &mut Report, case: &Case, fl: Flavour, dir: &Path) {
                 cap,
                 culture: &culture,
                 there: |dir| folder_there(dir, FOLDER_WAIT),
+                installed: &|_| false,
+                var: &var,
+                user_home: dir,
             };
             plan_new_chat(&p, pick, &payload, &ask, &env, now).map(BoardPlan::New)
         } else if act.eq_ignore_ascii_case("continue") {

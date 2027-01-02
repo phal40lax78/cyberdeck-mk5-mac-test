@@ -99,6 +99,14 @@ pub(super) fn find_cli(provider: &str, env: &clifind::Env, versions: &mut Versio
     ExeFound { exe, version }
 }
 
+/// The AIs whose program is on this PC, in the order + New chat offers them.
+pub(super) fn installed(ctx: &Ctx) -> Vec<Cli> {
+    let env = find_env(ctx);
+    let here = |cli: &Cli| clifind::exe_pick(cli.name(), &env).is_some();
+    let all = [Cli::Claude, Cli::Codex, Cli::Antigravity, Cli::CopilotCli];
+    all.into_iter().filter(here).collect()
+}
+
 /// One probe's world. `lane` is the label chatqd.log names it by.
 pub struct LiveProbe<'a> {
     ctx: &'a Ctx,

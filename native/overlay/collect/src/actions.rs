@@ -251,7 +251,7 @@ pub fn config(env: &ActEnv, verb: &str, out: &mut Out) -> Result<Acted, String> 
                 }
             }
             "maxRows" => int(1, 30)?,
-            "hudSize" | "characterSize" => int(50, 200)?,
+            "hudSize" | "characterSize" => int(25, 200)?,
             "soundVolume" => int(5, 100)?,
             "recent" => int(0, 20)?,
             _ => raw.map_or(Value::Null, |s| Value::String(s.to_string())),

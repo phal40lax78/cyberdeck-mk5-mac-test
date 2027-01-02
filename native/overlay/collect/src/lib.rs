@@ -53,6 +53,7 @@ pub mod quiet;
 pub mod rows;
 pub mod words;
 
+pub mod new_ai;
 pub mod recent;
 pub mod recent_ai;
 

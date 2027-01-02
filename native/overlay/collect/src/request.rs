@@ -11,6 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use chatq_core::json::{eq_str, get, ieq, parse_tolerant_in, ps_return, to_ps_string, truthy};
+use chatq_core::provider::Cli;
 use chatq_core::time::{Flavour, Instant, Zone, stamp_in};
 use serde_json::{Map, Value, json};
 
@@ -74,16 +75,20 @@ pub fn write_open(
     id
 }
 
-/// What [write_new] is given: only the folder. A new chat is an empty tab, so
-/// there is no session, title or prompt to carry.
+/// What [write_new] is given: whose chat and the folder. A new chat is an
+/// empty one, so there is no session, title or prompt to carry.
 pub struct NewChat<'a> {
+    pub cli: Cli,
     pub cwd: &'a str,
 }
 
-/// A new, empty chat tab in the window on `cwd` (extension.js `checkNewChat`).
+/// A new, empty chat in the window on `cwd` (extension.js `checkNewChat`).
 /// `kind` is `newchat`, not `new`: `checkOne` of reload-request already uses
-/// `new` for a run's new chat. No PowerShell twin, so no overlay-request
-/// vector. The request's id, which the chip waits for a window to answer.
+/// `new` for a run's new chat. Another AI's is `newother` and names its
+/// `provider`: a window of an extension from before it knows no such kind and
+/// leaves it, where a `newchat` would open Claude. No PowerShell twin, so no
+/// overlay-request vector. The request's id, which the chip waits for a
+/// window to answer.
 pub fn write_new(
     path: &Path,
     lock: &Path,
@@ -95,7 +100,12 @@ pub fn write_new(
     let mut req = Map::new();
     let id = guid();
     req.insert("id".into(), json!(id));
-    req.insert("kind".into(), json!("newchat"));
+    if r.cli == Cli::Claude {
+        req.insert("kind".into(), json!("newchat"));
+    } else {
+        req.insert("kind".into(), json!("newother"));
+        req.insert("provider".into(), json!(r.cli.name()));
+    }
     req.insert("cwd".into(), json!(r.cwd));
     req.insert("at".into(), json!(stamp_in(now, zone)));
     save_request(path, lock, req, now, zone, fl);

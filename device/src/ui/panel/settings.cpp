@@ -1,5 +1,6 @@
-// Settings, as Panel view has them: a list in groups, a choice in a box with a
-// chevron, a level on a slider. And the battery and the WiFi over them.
+// Settings, as Panel view has them: a list in groups, each on a card, with a
+// switch for on and off, a choice by its word and a chevron, and a level on a
+// slider. And the battery and the WiFi over them.
 #include <math.h>
 
 #include "../../link/cable.h"
@@ -23,17 +24,19 @@ using store::Num;
 // In the order they are listed: what the first screenful does not hold comes after it.
 enum class Row : uint8_t {
   Display, Bright, Rest, Face,
-  Alerts, Chime, Mute,
+  Alerts, Chime, Listen, Mute,
   Connection, Carrier, Wifi, Forget,
   System, Night, Anim, Usb, Restart, Off, Firmware, Pc, Free,
 };
-constexpr int kRowMost = 20;
+constexpr int kRowMost = 21;
 enum class Kind : uint8_t { Head, Toggle, Pick, Slide, Go, Hold, Info };
 
 constexpr float kRowTop = 82, kListEnd = 427;  // the list is seen between these
 constexpr float kFoot = 372;                   // where the last row ends, scrolled all the way
-constexpr float kLabelX = 72, kCtlL = 204, kBoxW = 190, kBoxH = 30;
-constexpr float kTrackX = 212, kTrackW = 130, kCtlMid = kTrackX + kTrackW / 2;
+constexpr float kCardX = 62, kCardW = 342, kCardR = 18;
+constexpr float kL = 82, kR = 384;                        // a row's words and what it has stand between these
+constexpr float kTrackX = kL + 11, kTrackW = kR - kL - 22;  // the knob's way
+constexpr float kSwitchW = 50, kSwitchH = 28;
 constexpr uint32_t kHoldMs = 800, kRepeatAfter = 400, kRepeatMs = 120;
 constexpr uint32_t kWantMs = 4000;
 
@@ -56,6 +59,7 @@ uint32_t g_movedAt = 0;
 
 // the finger on a row: the row or -1, the half of the slider under it, how far a hold has come
 int g_press = -1, g_side = 0;
+float g_pressX = 0;
 float g_fill = 0;
 uint32_t g_repeatAt = 0;
 bool g_repeated = false, g_brightMoved = false;
@@ -86,6 +90,7 @@ Kind kindOf(Row r) {
     case Row::Night:
     case Row::Rest:
     case Row::Face:
+    case Row::Listen:
     case Row::Carrier: return Kind::Pick;
     case Row::Bright:
     case Row::Chime: return Kind::Slide;
@@ -97,13 +102,13 @@ Kind kindOf(Row r) {
   }
 }
 
-// a head stands lower under a box than at the top
+// a head has the space between two cards over it
 float highOf(Row r) {
   switch (kindOf(r)) {
-    case Kind::Head: return r == Row::Display ? 34 : r == Row::Connection ? 40 : 41;
-    case Kind::Slide: return 37;
-    case Kind::Info: return 34;
-    default: return 39;
+    case Kind::Head: return r == Row::Display ? 28 : 42;
+    case Kind::Slide: return 66;
+    case Kind::Info: return 42;
+    default: return 52;
   }
 }
 
@@ -117,6 +122,7 @@ const char* nameOf(Row r) {
     case Row::Anim: return "Animations";
     case Row::Alerts: return "Alerts";
     case Row::Chime: return "Chime";
+    case Row::Listen: return "Listen";
     case Row::Mute: return "Mute alerts";
     case Row::Connection: return "Connection";
     case Row::Carrier: return "Connect by";
@@ -133,11 +139,6 @@ const char* nameOf(Row r) {
   return "";
 }
 
-// what the box of an action row says
-const char* actOf(Row r) {
-  return r == Row::Wifi ? "Pair" : r == Row::Forget ? "Forget" : r == Row::Restart ? "Reboot" : "Power off";
-}
-
 // ---- the choices
 
 struct Choice {
@@ -151,6 +152,7 @@ constexpr Choice kRest[] = {{-1, "As the PC"},   {1, "1 minute"},    {5, "5 minu
 constexpr Choice kFace[] = {{store::kNever, "Off"}, {store::kPlugged, "Plugged in"}, {store::kAlways, "Always"}};
 constexpr Choice kCarrier[] = {{store::kAuto, "Auto"}, {store::kWifi, "WiFi"}, {store::kBle, "Bluetooth"}};
 constexpr Choice kChime[] = {{0, "0%"}, {20, "20%"}, {40, "40%"}, {60, "60%"}, {80, "80%"}, {100, "100%"}};
+constexpr Choice kListen[] = {{store::kDeaf, "Off"}, {store::kHeld, "BOOT held"}};
 
 struct Pick {
   const Choice* list;
@@ -162,6 +164,7 @@ Pick pickOf(Row r) {
   if (r == Row::Rest) return {kRest, 6, Num::Rest};
   if (r == Row::Face) return {kFace, 3, Num::Face};
   if (r == Row::Chime) return {kChime, 6, Num::Chime};
+  if (r == Row::Listen) return {kListen, 2, Num::Listen};
   return {kCarrier, 3, Num::Carrier};
 }
 
@@ -178,6 +181,14 @@ bool onOf(Row r) {
   if (r == Row::Usb) return ui::debugging();
   return r == Row::Anim ? g.anim : g_mute.to >= 0 ? g_mute.to : g_cfg->mute;
 }
+
+// how far along its slider a level is, 0 to 1
+float partOf(Row r) {
+  return constrain((r == Row::Bright ? g.bright : static_cast<int>(store::num(Num::Chime))) / 100.0f, 0.0f, 1.0f);
+}
+
+// a finger right of the knob means more, left of it less
+int sideOf(Row r, float x) { return x < kTrackX + kTrackW * partOf(r) ? -1 : 1; }
 
 // what a row says besides its name
 void valueOf(Row r, char* out, size_t cap) {
@@ -205,13 +216,14 @@ void readCfg() {
   if (g_haveCfg) settle(g_mute, g_cfg->mute);
   else g_mute.to = -1;
   const bool mute = g_haveCfg && g_cfg->hasMute;
+  const bool listen = g_haveCfg && g_cfg->hear;
   static uint32_t had = 0;
   uint32_t has = 0;
   g_rowN = 0;
   float y = 0;
   for (int i = 0; i < kRowMost; i++) {
     const Row r = static_cast<Row>(i);
-    if (r == Row::Mute && !mute) continue;
+    if ((r == Row::Mute && !mute) || (r == Row::Listen && !listen)) continue;
     g_at[g_rowN] = y;
     g_rows[g_rowN++] = r;
     has |= 1u << i;
@@ -274,16 +286,39 @@ void step(Row r, int by) {
 
 // ---- how a row looks
 
-// one line of `s`, cut with an ellipsis at `w`
-void cutText(lv_layer_t* l, const char* s, const lv_font_t* f, int w, float x, float y, uint32_t rgb) {
+// one line of `s`, cut with an ellipsis at `w`, that ends at `right`
+void endText(lv_layer_t* l, const char* s, int w, float right, float y, uint32_t rgb) {
   char t[cqlink::textSize(cqlink::kHostChars) + 4];
   uint16_t at;
-  if (pen::wrap(f, s, w, 1, t, sizeof(t), &at)) pen::text(l, t, f, x, y, rgb);
+  if (pen::wrap(&font_m, s, w, 1, t, sizeof(t), &at)) pen::text(l, t, &font_m, right, y, rgb, Al::Right);
 }
 
-void box(lv_layer_t* l, float y) {
-  panel::rrFill(l, kCtlL, y, kBoxW, kBoxH, 4, panel::hue.input);
-  panel::rrLine(l, kCtlL, y, kBoxW, kBoxH, 4, 1.3f, panel::hue.box.rgb, panel::hue.box.o);
+void toggle(lv_layer_t* l, float y, bool on) {
+  constexpr float kX = kR - kSwitchW, kMidR = kSwitchH / 2;
+  if (on) panel::rrFill(l, kX, y, kSwitchW, kSwitchH, kMidR, panel::hue.accent);
+  else panel::rrLine(l, kX + 1, y + 1, kSwitchW - 2, kSwitchH - 2, kMidR - 1, 2, panel::hue.faint);
+  pen::disc(l, on ? kR - kMidR : kX + kMidR, y + kMidR, on ? 10 : 8, on ? panel::hue.frame : panel::hue.dim);
+}
+
+void slider(lv_layer_t* l, float y, float part) {
+  const float x = kTrackX + kTrackW * part;
+  panel::rrFill(l, kL, y - 3, kR - kL, 6, 3, panel::hue.track.rgb, panel::hue.track.o);
+  panel::rrFill(l, kL, y - 3, x - kL, 6, 3, panel::hue.accent);
+  pen::disc(l, x, y, 11, panel::hue.accent);
+}
+
+// the ground of a group's rows: from under its head to the next one's slot
+void drawCards(lv_layer_t* l) {
+  const uint32_t ground = panel::blend(panel::hue.frame, panel::hue.text, 0.07f);
+  for (int i = 0; i < g_rowN;) {
+    int end = i + 1;
+    while (end < g_rowN && kindOf(g_rows[end]) != Kind::Head) end++;
+    const float y = kRowTop + g_at[i + 1] - g_down, h = g_at[end] - g_at[i + 1];
+    i = end;
+    if (!pen::touches(l, pen::area(kCardX, y, kCardW, h))) continue;
+    panel::rrFill(l, kCardX, y, kCardW, h, kCardR, ground);
+    panel::rrLine(l, kCardX + 0.5f, y + 0.5f, kCardW - 1, h - 1, kCardR, 1, panel::hue.edge.rgb, panel::hue.edge.o);
+  }
 }
 
 // `top` is where the row's slot begins
@@ -291,35 +326,35 @@ void drawRow(lv_layer_t* l, int i, float top) {
   const Row r = g_rows[i];
   const Kind kind = kindOf(r);
   const char* name = nameOf(r);
-  if (kind == Kind::Head) {
-    return pen::text(l, name, &font_l, kLabelX, top + (r == Row::Display ? 24 : 31), panel::hue.text);
+  const float high = g_at[i + 1] - g_at[i];
+  if (kind == Kind::Head) return pen::text(l, name, &font_m, kL, top + high - 8, panel::hue.dim);
+  if (kindOf(g_rows[i - 1]) != Kind::Head) {
+    pen::fill(l, kL, top, kR - kL, 1, panel::hue.edge.rgb, panel::hue.edge.o);
   }
-  const float y = top + 4, base = y + 20;
-  const int room = static_cast<int>(kCtlL - kLabelX) - 4;
-  pen::text(l, name, pen::width(&font_m, name) <= room ? &font_m : &font_s, kLabelX, base, panel::hue.text);
+  const float base = kind == Kind::Slide ? top + 28 : top + high / 2 + 7;
+  if (kind == Kind::Hold && g_press == i && g_fill > 0.05f) {
+    panel::rrFill(l, kCardX + 5, top + 5, (kCardW - 10) * g_fill, high - 10, 13, panel::hue.red, 120);
+  }
+  const lv_font_t* font = kind == Kind::Info ? &font_m : &font_l;
+  pen::text(l, name, font, kL, base, panel::hue.text);
+  const float chevron = top + high / 2;
+  if (kind == Kind::Hold) return pen::text(l, "hold", &font_m, kR, base, panel::hue.dim, Al::Right);
+  if (kind == Kind::Go) {
+    const panel::Seg s[2] = {{kR - 8, chevron - 6, kR - 2, chevron}, {kR - 2, chevron, kR - 8, chevron + 6}};
+    return panel::stroke(l, s, 2, 2, panel::hue.dim);
+  }
+  if (kind == Kind::Toggle) return toggle(l, top + (high - kSwitchH) / 2, onOf(r));
   char value[cqlink::textSize(cqlink::kHostChars)];
   valueOf(r, value, sizeof(value));
-  if (kind == Kind::Info) return cutText(l, value, &font_m, kBoxW - 10, kCtlL + 10, base, panel::hue.dim);
+  const int room = static_cast<int>(kR - kL) - pen::width(font, name) - 16;
+  if (kind == Kind::Info) return endText(l, value, room, kR, base, panel::hue.dim);
   if (kind == Kind::Slide) {
-    const float p = constrain((r == Row::Bright ? g.bright : static_cast<int>(store::num(Num::Chime))) / 100.0f, 0.0f, 1.0f);
-    pen::fill(l, kTrackX, y + 14, kTrackW, 2, panel::hue.edge.rgb, panel::hue.edge.o);
-    pen::fill(l, kTrackX, y + 14, kTrackW * p, 2, panel::hue.accent);
-    pen::disc(l, kTrackX + kTrackW * p, y + 15, 7.5f, panel::hue.accent);
-    return pen::text(l, value, &font_m, kTrackX + kTrackW + 14, base, panel::hue.text);
+    endText(l, value, room, kR, base, panel::hue.text);
+    return slider(l, top + 47, partOf(r));
   }
-  box(l, y);
-  if (kind == Kind::Go || kind == Kind::Hold) {
-    if (g_press == i && g_fill > 0.05f) {
-      panel::rrFill(l, kCtlL + 1, y + 1, (kBoxW - 2) * g_fill, kBoxH - 2, 3, panel::hue.red, 120);
-    }
-    pen::text(l, actOf(r), &font_m, kCtlL + 10, base, panel::hue.text);
-    if (kind == Kind::Hold) pen::text(l, "hold", &font_s, kCtlL + kBoxW - 10, base, panel::hue.faint, Al::Right);
-    return;
-  }
-  cutText(l, value, &font_m, kBoxW - 38, kCtlL + 10, base, panel::hue.text);
-  constexpr float kChevX = kCtlL + kBoxW - 20;
-  const panel::Seg chevron[2] = {{kChevX, y + 13, kChevX + 5, y + 18}, {kChevX + 5, y + 18, kChevX + 10, y + 13}};
-  panel::stroke(l, chevron, 2, 1.6f, panel::hue.dim);
+  endText(l, value, room - 20, kR - 20, base, panel::hue.accent);
+  const panel::Seg s[2] = {{kR - 12, chevron - 2, kR - 6, chevron + 4}, {kR - 6, chevron + 4, kR, chevron - 2}};
+  panel::stroke(l, s, 2, 2, panel::hue.dim);
 }
 
 // ---- the battery and the WiFi, over the list
@@ -443,10 +478,11 @@ void settingsScroll(float dy) {
 
 // Down only from over the list, or from the first head while it stands under
 // that: from the rows it means the list, though that has no more above. Sideways
-// not from the boxes and the sliders, which a finger there means to use.
+// not from a slider, which a finger there means to use.
 bool settingsPulls(float x, float y, bool down) {
   if (down) return y < (g_down < 1 ? kRowTop + g_at[1] : kRowTop);
-  return y < kRowTop || x < kCtlL - 8;
+  const int i = rowAt(x, y);
+  return i < 0 || kindOf(g_rows[i]) != Kind::Slide;
 }
 
 void settingsThrow() {
@@ -467,9 +503,9 @@ void settingsDown(float x, float y) {
   if (i < 0) return;
   const Kind k = kindOf(g_rows[i]);
   if (k == Kind::Head || k == Kind::Info) return;
-  if ((k == Kind::Pick || k == Kind::Slide) && x < kCtlL - 8) return;  // its name
   g_press = i;
-  g_side = k == Kind::Slide ? (x < kCtlMid ? -1 : 1) : 0;
+  g_pressX = x;
+  g_side = k == Kind::Slide ? sideOf(g_rows[i], x) : 0;
 }
 
 bool settingsHeld(uint32_t held, const Hooks& hooks) {
@@ -478,7 +514,7 @@ bool settingsHeld(uint32_t held, const Hooks& hooks) {
   if (r == Row::Bright && held >= kRepeatAfter && g.ms - g_repeatAt >= kRepeatMs) {
     g_repeatAt = g.ms;
     g_repeated = true;
-    step(r, g_side);
+    if (sideOf(r, g_pressX) == g_side) step(r, g_side);  // until the knob is under the finger
   }
   if (kindOf(r) != Kind::Hold) return false;
   g_fill = min(1.0f, held / static_cast<float>(kHoldMs));
@@ -529,6 +565,7 @@ void drawSettings(lv_layer_t* l) {
   pen::fill(l, 0, 0, 466, 466, panel::hue.frame);
   const lv_area_t whole = l->_clip_area;
   if (pen::narrow(l, kListArea)) {
+    drawCards(l);
     for (int i = 0; i < g_rowN; i++) {
       const float y = kRowTop + g_at[i] - g_down;
       if (pen::touches(l, pen::area(61, y, 343, g_at[i + 1] - g_at[i]))) drawRow(l, i, y);

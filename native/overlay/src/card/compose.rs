@@ -7,6 +7,7 @@
 // the scene's one TextInput, laid over the hit [BOX] by App::compose_place, so
 // a caret, a selection and an IME are Slint's own.
 
+use super::loot::{self, shape};
 use super::{INNER, KEY_CYAN, KEY_INK, MSG_EDGE, MSG_FILL, MSG_INK, QUEST_RED, fold_mark, width};
 use crate::art::{self, Shape};
 use crate::brief;
@@ -114,6 +115,8 @@ pub struct Compose {
     /// how many messages are queued for the chat, and when the first of
     /// them goes; "" with none
     pub queued: String,
+    /// each of them: its first words, and when it goes or what it waits for
+    pub waits: Vec<(String, String)>,
 }
 
 /// The colours of one view.
@@ -504,12 +507,70 @@ fn tray(d: &mut Draw, m: &dyn Measure, ink: &Ink, c: &Compose, y: f64) -> f64 {
     at - y
 }
 
-/// What the tray takes from the talk over it, 0 while it is shut.
-pub(super) fn tray_h(m: &dyn Measure, look: &Look, hud: bool, c: &Compose) -> f64 {
-    if !c.tray {
-        return 0.0;
+/// What stands over the box takes from the talk: the tray, 0 while it is
+/// shut, and Character view's rows of files and waiting messages.
+pub(super) fn over_h(m: &dyn Measure, look: &Look, hud: bool, c: &Compose) -> f64 {
+    let tray = if c.tray {
+        tray(&mut Draw::new(1.0), m, &Ink::of(look, hud), c, 0.0) + TRAY_GAP
+    } else {
+        0.0
+    };
+    let rows = if hud {
+        lists(c)
+            .iter()
+            .map(|l| loot::contents_h(l.2.len()) + LIST_APART)
+            .sum()
+    } else {
+        0.0
+    };
+    tray + rows
+}
+
+// under a list of Character view's rows, and how many rows a list has: its
+// heading counts the rest. Two full lists leave the talk TALK_VIEW_MIN, so
+// the card is no taller for them; over the open tray, which alone takes all
+// the talk gives, there is a row for the newest file and no more, or the
+// card would not fit the screen
+const LIST_APART: f64 = 4.0;
+const ROWS: usize = 3;
+
+/// Character view's rows over the box, each list with its heading and its
+/// tabs' colour: the files that go with the message, the newest ones, a click
+/// letting one go; and the messages that wait, the next ones, a click opening
+/// the queue.
+fn lists(c: &Compose) -> Vec<(String, u32, Vec<loot::Row>)> {
+    let mut out = Vec::new();
+    let max = if c.tray { 1 } else { ROWS };
+    let head = |word: &str, n: usize| {
+        if n > max {
+            format!("{word}  {n}")
+        } else {
+            word.to_string()
+        }
+    };
+    if !c.files.is_empty() {
+        let n = c.files.len();
+        let rows = (c.files.iter().enumerate())
+            .skip(n.saturating_sub(max))
+            .map(|(i, f)| loot::Row {
+                name: f.clone(),
+                end: "\u{00D7}".into(),
+                id: format!("compose:unfile:{i}"),
+            })
+            .collect();
+        out.push((head(shape::FILES, n), shape::TAB_FILE, rows));
     }
-    tray(&mut Draw::new(1.0), m, &Ink::of(look, hud), c, 0.0) + TRAY_GAP
+    if !c.waits.is_empty() && !c.tray {
+        let rows = (c.waits.iter().take(max))
+            .map(|(first, says)| loot::Row {
+                name: first.clone(),
+                end: says.strip_prefix("sends ").unwrap_or(says).into(),
+                id: QUEUED.into(),
+            })
+            .collect();
+        out.push((head(shape::QUEUED, c.waits.len()), KEY_CYAN, rows));
+    }
+    out
 }
 
 /// A round button of the box's row, `mark` its strokes about its middle;
@@ -635,17 +696,26 @@ pub(super) fn draw(
                 .map(|p| (p.to_string(), "compose:plus".to_string(), false)),
         );
     }
-    with.extend(c.files.iter().enumerate().map(|(i, f)| {
-        (
-            format!("{f}  \u{00D7}"),
-            format!("compose:unfile:{i}"),
-            false,
-        )
-    }));
+    if !hud {
+        with.extend(c.files.iter().enumerate().map(|(i, f)| {
+            (
+                format!("{f}  \u{00D7}"),
+                format!("compose:unfile:{i}"),
+                false,
+            )
+        }));
+    }
     let h = chips(d, m, &ink, (0.0, INNER), at, &with);
     if h > 0.0 {
         at += h + TRAY_GAP;
     }
+    if hud {
+        for (head, tab, rows) in lists(c) {
+            at += loot::contents(d, m, look, at, &head, tab, &rows) + LIST_APART;
+        }
+    }
+    // Panel view's one line of them
+    let queued = if hud { "" } else { c.queued.as_str() };
     let bx = DISC + DISC_GAP;
     let said = if c.sending {
         Some(("sending\u{2026}", false))
@@ -658,7 +728,7 @@ pub(super) fn draw(
     let mut queued_w = BOX_W;
     if let Some((parts, words)) = &sent {
         let w = marks_w(m, parts);
-        if c.queued.is_empty() {
+        if queued.is_empty() {
             at += marks_line(d, m, &ink, (bx + BOX_W - w, at), parts, words) + 2.0;
         } else {
             marks_line(d, m, &ink, (bx, at), parts, words);
@@ -667,11 +737,11 @@ pub(super) fn draw(
     }
     // ending where the box ends, and no wider than its words: the hand
     // cursor is over nothing else
-    if !c.queued.is_empty() {
+    if !queued.is_empty() {
         let f = Font::new(11.0);
         // "3 queued - next sends 14:05" is the queued mark and the count, the
         // run mark and the time; every other line keeps its words
-        let marked = queued_time(&c.queued).map(|(n, time)| {
+        let marked = queued_time(queued).map(|(n, time)| {
             let lead = super::META_MARK + super::SAID_GAP;
             let part = |mark, text: &str| {
                 let (w, h) = m.size(text, f, None, 0);
@@ -681,7 +751,7 @@ pub(super) fn draw(
         });
         let (tw, th) = match &marked {
             Some([a, b]) => (a.2 + QUEUED_APART + b.2, a.3),
-            None => m.size(&c.queued, f, None, 0),
+            None => m.size(queued, f, None, 0),
         };
         let w = tw.ceil().min(queued_w);
         let x = bx + BOX_W - w;
@@ -696,9 +766,7 @@ pub(super) fn draw(
                 px += pw + QUEUED_APART;
             }
         } else {
-            d.add(scene::text(
-                x, at, w, th, &c.queued, ink.dim, f, false, 1, 2,
-            ));
+            d.add(scene::text(x, at, w, th, queued, ink.dim, f, false, 1, 2));
         }
         d.add(scene::hit(
             QUEUED,
@@ -750,6 +818,10 @@ pub(super) fn draw(
         at += 4.0;
         let color = if warn { ink.warn } else { ink.dim };
         at += note(d, m, (bx, at, INNER - bx), text, color);
+    }
+    if hud && c.focused {
+        loot::keys(d, m, at);
+        at += loot::KEYS_H;
     }
     at - y
 }
@@ -821,10 +893,89 @@ mod tests {
         assert!(!said(&p, "hi"), "the words are the input's, not a prim");
     }
 
-    /// The queue's line stands between what goes with the message and the
-    /// box, ending where the box ends; with nothing queued there is none.
+    /// Character view's rows over the box: each file under FILES, a click on it
+    /// letting it go, and each message that waits under QUEUED, by its first
+    /// words, a click opening the queue. Past three the heading counts them.
     #[test]
-    fn what_is_queued_is_one_line_right_over_the_box_in_both_views() {
+    fn character_view_lists_the_files_and_the_waiting_messages() {
+        let wait = |t: &str, says: &str| (t.to_string(), says.to_string());
+        let mut c = Compose {
+            files: vec!["a.png".into()],
+            queued: "2 queued \u{B7} next sends 14:05".into(),
+            waits: vec![
+                wait("Run the tests", "sends 14:05"),
+                wait("Then ship", "after #12"),
+            ],
+            ..Default::default()
+        };
+        let (p, h) = drawn(&c, true);
+        let want = [
+            "compose:unfile:0",
+            QUEUED,
+            QUEUED,
+            "compose:plus",
+            BOX,
+            "compose:send",
+        ];
+        assert_eq!(hits(&p), want);
+        for t in [
+            "FILES",
+            "a.png",
+            "QUEUED",
+            "Run the tests",
+            "14:05",
+            "Then ship",
+            "after #12",
+        ] {
+            assert!(p.iter().any(|q| q.text == t), "{t}");
+        }
+        assert!(!said(&p, "queued") && !said(&p, "sends"));
+        let bare = drawn(&Compose::default(), true).1;
+        assert!((h - bare - over_h(&Fixed, hud_card(), true, &c)).abs() < 0.01);
+        assert_eq!(over_h(&Fixed, look("dark"), false, &c), 0.0);
+        c.waits = (0..5).map(|i| wait(&format!("m{i}"), "after #1")).collect();
+        let (p, _) = drawn(&c, true);
+        assert!(said(&p, "QUEUED  5") && said(&p, "m2") && !said(&p, "m3"));
+        // the newest files, each x its own file's; and two full lists take no
+        // more than the talk has to give
+        c.files = (0..5).map(|i| format!("f{i}.png")).collect();
+        let (p, _) = drawn(&c, true);
+        assert!(said(&p, "FILES  5") && said(&p, "f4.png") && !said(&p, "f1.png"));
+        let files = [2, 3, 4].map(|i| format!("compose:unfile:{i}"));
+        assert_eq!(hits(&p)[..3], files);
+        let over = over_h(&Fixed, hud_card(), true, &c);
+        assert!(over <= super::super::TALK_VIEW - super::super::TALK_VIEW_MIN);
+        // over the open tray only the newest file
+        c.tray = true;
+        let (p, _) = drawn(&c, true);
+        assert!(said(&p, "f4.png") && !said(&p, "f3.png") && !said(&p, "m0"));
+        // Panel view has its chip and its one line
+        let (p, _) = drawn(&c, false);
+        assert!(!said(&p, "FILES") && !said(&p, "m0"));
+    }
+
+    /// The box's keys stand under it in Character view, and only while it has
+    /// the keyboard.
+    #[test]
+    fn the_boxs_keys_are_said_while_it_has_them() {
+        let of = |focused, hud| {
+            let c = Compose {
+                focused,
+                ..Default::default()
+            };
+            let (p, h) = drawn(&c, hud);
+            (said(&p, "Esc") && said(&p, "Enter"), h)
+        };
+        assert_eq!([of(false, true).0, of(true, false).0], [false, false]);
+        let (keys, h) = of(true, true);
+        assert!(keys && (h - of(false, true).1 - loot::KEYS_H).abs() < 0.01);
+    }
+
+    /// Panel view's line of the queue stands between what goes with the
+    /// message and the box, ending where the box ends; with nothing queued
+    /// there is none.
+    #[test]
+    fn what_is_queued_is_one_line_right_over_panel_views_box() {
         let none = Compose {
             files: vec!["a.png".into()],
             ..Default::default()
@@ -833,55 +984,44 @@ mod tests {
             queued: "3 queued \u{B7} next sends 14:05".into(),
             ..none.clone()
         };
-        for hud in [false, true] {
-            let (p, bare) = drawn(&none, hud);
-            assert!(!hits(&p).iter().any(|h| h == QUEUED), "hud {hud}");
-            let (p, h) = drawn(&c, hud);
-            assert_eq!(
-                hits(&p),
-                [
-                    "compose:unfile:0",
-                    QUEUED,
-                    "compose:plus",
-                    BOX,
-                    "compose:send"
-                ]
-            );
-            let of = |id: &str| p.iter().find(|q| q.id == id).unwrap();
-            let (line, over, chip) = (of(QUEUED), of(BOX), of("compose:unfile:0"));
-            assert!(
-                (line.x + line.w - over.x - over.w).abs() < 0.01,
-                "hud {hud}"
-            );
-            assert!(chip.y + chip.h <= line.y && line.y + line.h <= over.y);
-            // the count and the time behind their marks, all inside the hit
-            let of_text = |t: &str| p.iter().find(|q| q.kind == 1 && q.text == t);
-            let (n, time) = (of_text("3").unwrap(), of_text("14:05").unwrap());
-            assert!(n.x > line.x && n.x + n.w <= time.x);
-            assert!(
-                (time.x + time.w - line.x - line.w).abs() <= 1.0,
-                "hud {hud}"
-            );
-            assert!(p.iter().all(|q| !q.text.contains("queued")), "hud {hud}");
-            // two marks on the line, solid in Character view
-            let marks: Vec<&Prim> = p
-                .iter()
-                .filter(|q| q.kind == 2 && q.y >= line.y && q.y + q.h <= line.y + line.h + 1.0)
-                .collect();
-            assert_eq!(marks.len(), 2, "hud {hud}");
-            assert!(marks.iter().all(|q| (q.stroke.alpha() == 0) == hud));
-            assert!(h > bare);
-            // a line that says more than a time keeps its words
-            let held = Compose {
-                queued: "3 queued \u{B7} next after #12".into(),
-                ..none.clone()
-            };
-            let (p, _) = drawn(&held, hud);
-            let words = p.iter().find(|q| q.kind == 1 && q.text == held.queued);
-            let line = p.iter().find(|q| q.id == QUEUED).unwrap();
-            let words = words.unwrap();
-            assert_eq!((words.x, words.w), (line.x, line.w), "the whole line is it");
-        }
+        let (p, bare) = drawn(&none, false);
+        assert!(!hits(&p).iter().any(|h| h == QUEUED));
+        let (p, h) = drawn(&c, false);
+        assert_eq!(
+            hits(&p),
+            [
+                "compose:unfile:0",
+                QUEUED,
+                "compose:plus",
+                BOX,
+                "compose:send"
+            ]
+        );
+        let of = |id: &str| p.iter().find(|q| q.id == id).unwrap();
+        let (line, over, chip) = (of(QUEUED), of(BOX), of("compose:unfile:0"));
+        assert!((line.x + line.w - over.x - over.w).abs() < 0.01);
+        assert!(chip.y + chip.h <= line.y && line.y + line.h <= over.y);
+        // the count and the time behind their marks, all inside the hit
+        let of_text = |t: &str| p.iter().find(|q| q.kind == 1 && q.text == t);
+        let (n, time) = (of_text("3").unwrap(), of_text("14:05").unwrap());
+        assert!(n.x > line.x && n.x + n.w <= time.x);
+        assert!((time.x + time.w - line.x - line.w).abs() <= 1.0);
+        assert!(p.iter().all(|q| !q.text.contains("queued")));
+        let marks = p
+            .iter()
+            .filter(|q| q.kind == 2 && q.y >= line.y && q.y + q.h <= line.y + line.h + 1.0);
+        assert_eq!(marks.count(), 2, "two marks on the line");
+        assert!(h > bare);
+        // a line that says more than a time keeps its words
+        let held = Compose {
+            queued: "3 queued \u{B7} next after #12".into(),
+            ..none.clone()
+        };
+        let (p, _) = drawn(&held, false);
+        let words = p.iter().find(|q| q.kind == 1 && q.text == held.queued);
+        let line = p.iter().find(|q| q.id == QUEUED).unwrap();
+        let words = words.unwrap();
+        assert_eq!((words.x, words.w), (line.x, line.w), "the whole line is it");
     }
 
     #[test]
@@ -1011,8 +1151,8 @@ mod tests {
             .collect()
     }
 
-    /// Those marks stand over the box and end where it ends; with a line of
-    /// what is queued they share it, at its other end.
+    /// Those marks stand over the box and end where it ends; with Panel
+    /// view's line of what is queued they share it, at its other end.
     #[test]
     fn the_marks_after_a_send_stand_over_the_box() {
         for (queued, hud) in [
@@ -1031,7 +1171,7 @@ mod tests {
             let num = p.iter().find(|q| q.text == "#12").unwrap();
             let edit = at(BOX);
             assert!(num.y + num.h <= edit.y, "{queued} {hud}");
-            if queued.is_empty() {
+            if queued.is_empty() || hud {
                 let (end, right) = (num.x + num.w, edit.x + edit.w);
                 assert!((end - right).abs() < 0.5, "{hud}: {end} {right}");
             } else {

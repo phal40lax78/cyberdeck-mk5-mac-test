@@ -26,6 +26,7 @@
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
+use chatq_core::provider::Cli;
 use chatq_overlay_collect::chip::{ChipIn, Step};
 use serde_json::Value;
 
@@ -132,19 +133,30 @@ impl App {
         self.wake();
     }
 
-    /// A new, empty chat tab in the window on `cwd` (`key` is the "+" or the
-    /// "(new chat)" row's synthetic one, `hud::new_key`): one open at a time,
-    /// as `open_row`.
+    /// A new, empty chat of the AI opened last, in `cwd` (`key` is the "+" or
+    /// the "(new chat)" row's synthetic one, `hud::new_key`).
     pub(super) fn new_chat(&mut self, cwd: &str, key: &str) {
+        self.new_look();
+        self.new_chat_by(cwd, key, self.new_last());
+    }
+
+    /// A new, empty chat of `cli`'s, in the window on `cwd` or in a terminal
+    /// (App::new_terminal): one open at a time, as `open_row`.
+    pub(super) fn new_chat_by(&mut self, cwd: &str, key: &str, cli: Cli) {
         if self.opening.is_some() {
             self.chip.say("a moment - an open is running", "dim");
             return;
         }
         self.raise = None;
         open::grant(&open::code_pids());
-        selflog::line("open: new native");
-        let steps = open_native::start_new(ChipIn {
-            provider: String::new(),
+        let terminal = self.new_terminal(cli);
+        selflog::line(&format!(
+            "open: new {} {}",
+            cli.name(),
+            if terminal { "terminal" } else { "native" }
+        ));
+        let i = ChipIn {
+            provider: cli.name().to_string(),
             sid: String::new(),
             cwd: cwd.to_string(),
             title: String::new(),
@@ -153,7 +165,8 @@ impl App {
             watch_job: String::new(),
             pids: Vec::new(),
             transcript: None,
-        });
+        };
+        let steps = open_native::start_new(i, terminal);
         self.chip.say("", "dim");
         self.sound(Slot::Created);
         self.opening = Some(Opening {
@@ -203,11 +216,11 @@ impl App {
 
     /// The row Character view's wheel turns on: only a new chat's open has
     /// one, on its "(new chat)" row (a chat's own row there draws none, its
-    /// state is on the chip). None on a folded list, which has no such row.
+    /// state is on the chip). None with the HUD away, its list with it.
     pub(super) fn quest_wheel(&self) -> Option<&str> {
         self.opening
             .as_ref()
-            .filter(|o| o.new && !o.raised() && !self.st.collapsed)
+            .filter(|o| o.new && !o.raised() && self.hud_up())
             .map(|o| o.key.as_str())
     }
 

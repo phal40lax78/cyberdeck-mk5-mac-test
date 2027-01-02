@@ -24,11 +24,11 @@ using store::Num;
 
 enum class Row : uint8_t {
   Display, Bright, Night, Rest, Face, Anim, Skin,
-  Alerts, Chime, Voice, VoiceVolume, Mute,
+  Alerts, Chime, Voice, VoiceVolume, Listen, Mute,
   Connection, Carrier, Wifi, Forget,
   System, Usb, Restart, Off, Firmware, Pc, Free,
 };
-constexpr int kRowMost = 23;
+constexpr int kRowMost = 24;
 enum class Kind : uint8_t { Head, Toggle, Pick, Slide, Go, Hold, Info };
 
 constexpr float kRowTop = 118, kListEnd = 372;                // the list is seen between these
@@ -91,6 +91,7 @@ Kind kindOf(Row r) {
     case Row::Skin:
     case Row::Chime:
     case Row::Voice:
+    case Row::Listen:
     case Row::Carrier: return Kind::Pick;
     case Row::Bright:
     case Row::VoiceVolume: return Kind::Slide;
@@ -120,6 +121,7 @@ const char* nameOf(Row r) {
     case Row::Chime: return "Chime";
     case Row::Voice: return "Voice";
     case Row::VoiceVolume: return "Voice volume";
+    case Row::Listen: return "Listen";
     case Row::Mute: return "Mute alerts";
     case Row::Connection: return "Connection";
     case Row::Carrier: return "Connect by";
@@ -149,6 +151,7 @@ constexpr Choice kFace[] = {{store::kNever, "Off"}, {store::kPlugged, "Plugged i
 constexpr Choice kCarrier[] = {{store::kAuto, "Auto"}, {store::kWifi, "WiFi"}, {store::kBle, "Bluetooth"}};
 constexpr Choice kChime[] = {{0, "Off"}, {20, "20 %"}, {40, "40 %"}, {60, "60 %"}, {80, "80 %"}, {100, "100 %"}};
 constexpr Choice kVoice[] = {{store::kSilent, "Off"}, {store::kUrgent, "Urgent"}, {store::kEvery, "All"}};
+constexpr Choice kListen[] = {{store::kDeaf, "Off"}, {store::kHeld, "BOOT held"}};
 
 struct Pick {
   const Choice* list;
@@ -161,6 +164,7 @@ Pick pickOf(Row r) {
   if (r == Row::Face) return {kFace, 3, Num::Face};
   if (r == Row::Chime) return {kChime, 6, Num::Chime};
   if (r == Row::Voice) return {kVoice, 3, Num::Voice};
+  if (r == Row::Listen) return {kListen, 2, Num::Listen};
   return {kCarrier, 3, Num::Carrier};
 }
 
@@ -227,6 +231,7 @@ void readCfg() {
   }
   const bool mute = g_haveCfg && g_cfg->hasMute, skin = g_haveCfg && g_cfg->skinCount > 1,
              voice = skin::player::voice().on || (g_haveCfg && g_cfg->speech);
+  const bool listen = g_haveCfg && g_cfg->hear;
   static uint32_t had = 0;
   uint32_t has = 0;
   g_rowN = 0;
@@ -235,6 +240,7 @@ void readCfg() {
     const Row r = static_cast<Row>(i);
     if ((r == Row::Skin && !skin) || (r == Row::Mute && !mute)) continue;
     if ((r == Row::Voice || r == Row::VoiceVolume) && !voice) continue;
+    if (r == Row::Listen && !listen) continue;
     g_at[g_rowN] = y;
     g_rows[g_rowN++] = r;
     has |= 1u << i;
@@ -279,12 +285,6 @@ int rowAt(float x, float y) {
   return -1;
 }
 
-// How the voice sounds as it is set now; `text` is what it says. Speech, which
-// the PC makes, has no sample.
-void sample(const char* text) {
-  if (skin::player::voice().on) sound::say(skin::player::voice(), "ready", false, text, store::num(Num::VoiceVolume), 0);
-}
-
 // a step of a choice or of a slider: -1 or 1
 void step(Row r, int by) {
   if (r == Row::Bright) {
@@ -301,7 +301,7 @@ void step(Row r, int by) {
     store::saveNum(Num::VoiceVolume, to);
     char t[8];
     snprintf(t, sizeof(t), "%d", to);
-    return sample(t);
+    return voiceSample(t);
   }
   const int was = indexOf(r), to = constrain(was + by, 0, countOf(r) - 1);
   if (to == was) return;
@@ -315,8 +315,8 @@ void step(Row r, int by) {
   if (r == Row::Carrier) cqlink::tcp::carrier();
   if (r == Row::Chime) sound::chime(p.list[to].value);  // how loud that is
   if (r != Row::Voice) return;
-  if (p.list[to].value == store::kSilent) sound::hush();
-  else sample(p.list[to].word);
+  if (p.list[to].value == store::kSilent) voiceOff();
+  else voiceSample(p.list[to].word);
 }
 
 // ---- how a row looks

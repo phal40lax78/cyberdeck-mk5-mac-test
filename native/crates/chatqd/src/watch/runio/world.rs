@@ -110,6 +110,10 @@ impl RunIo for RunWorld<'_> {
         &mut *self.h
     }
 
+    fn codex_home(&self, over: &str) -> String {
+        chatq_core::blockscan::home_dir("codex", over, &self.live.user_home)
+    }
+
     fn set_seq(&mut self, seq: &str) {
         self.seq = seq.to_string();
     }

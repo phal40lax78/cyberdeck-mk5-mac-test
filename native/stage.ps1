@@ -25,6 +25,10 @@ native/stage-mac.sh stages a Mac build.
 - chatq-cli.exe (native/overlay/cli), the console program the chat*
   commands run, is built with it, asked its version and staged the same way,
   stable copy included; -NoOverlay builds and stages it too.
+- chatq-speech.exe (native/speech), which makes a skin's spoken lines, is
+  built with the overlay and staged in bin/<version>/ alone: the overlay
+  starts it from beside its own exe, and nothing else names it. -NoBuild
+  stages the one -TargetDir holds, if any.
 - chatqd.exe is then a copy of chatq-overlay.exe beside it in -TargetDir,
   -NoBuild too: whatever an earlier build left at that name is replaced.
 - Each name is asked its version before anything is copied, through a
@@ -53,8 +57,8 @@ native/stage-mac.sh stages a Mac build.
   notices.
 - -Fast builds with thin LTO, 16 codegen units and incremental: much
   quicker after a small change, a larger exe; the notices are kept while
-  newer than notices.ps1, native/Cargo.toml and the overlay's Cargo.toml,
-  Cargo.lock, about.toml and about.hbs. pack.ps1 -From Tree (Try) passes it; a release
+  newer than notices.ps1, native/Cargo.toml and the Cargo.toml, Cargo.lock,
+  about.toml and about.hbs of the overlay and of speech. pack.ps1 -From Tree (Try) passes it; a release
   never does.
 - Without -Fast the exe carries no path of the builder's home folder, as
   one there names the user: TargetDir/remap.toml has rustc write ~ for it
@@ -98,6 +102,7 @@ $out = Join-Path (Join-Path $TargetDir $target) 'release'
 # chat* commands run
 $built = if ($NoOverlay) { 'chatqd.exe' } else { 'chatq-overlay.exe' }
 $cli = 'chatq-cli.exe'
+$speech = 'chatq-speech.exe'
 
 function Invoke-StageCargo([string[]]$ArgList) {
     Write-Host "cargo $($ArgList -join ' ')"
@@ -139,8 +144,9 @@ if (-not $NoBuild) {
         $how = $configs + @('--target', $target, '-j', '4', '--target-dir', $TargetDir)
         Invoke-StageCargo (@('build', '--release', '--locked', '--manifest-path', $manifest) + $packages + $how)
         if ($NoOverlay) { Invoke-StageCargo (@('build', '--release', '--locked', '--manifest-path', 'native/overlay/Cargo.toml', '-p', 'chatq-cli') + $how) }
+        else { Invoke-StageCargo (@('build', '--release', '--locked', '--manifest-path', 'native/speech/Cargo.toml') + $how) }
         if (-not $Fast) {
-            foreach ($exe in $built, $cli) {
+            foreach ($exe in @($built, $cli) + @(if (-not $NoOverlay) { $speech })) {
                 $bytes = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes((Join-Path $out $exe)))
                 foreach ($p in $HOME, $HOME.Replace('\', '/')) {
                     if ($bytes.IndexOf($p, [StringComparison]::OrdinalIgnoreCase) -ge 0) { throw "$exe holds a path under $HOME, which names the user - see $remap" }
@@ -155,7 +161,7 @@ if (-not $NoBuild) {
             # -Fast: the notices kept when newer than all cargo-about reads
             # (it took ~85 s a run); a release always writes them anew
             $have = Get-Item -LiteralPath (Join-Path $out $notices) -EA SilentlyContinue
-            $inputs = @('native/notices.ps1', 'native/Cargo.toml') + @(foreach ($f in 'Cargo.toml', 'Cargo.lock', 'about.toml', 'about.hbs') { "native/overlay/$f" })
+            $inputs = @('native/notices.ps1', 'native/Cargo.toml') + @(foreach ($d in 'overlay', 'speech') { foreach ($f in 'Cargo.toml', 'Cargo.lock', 'about.toml', 'about.hbs') { "native/$d/$f" } })
             $fresh = $Fast -and $have -and -not @($inputs | Where-Object { (Get-Item -LiteralPath $_).LastWriteTimeUtc -gt $have.LastWriteTimeUtc })
             if ($fresh) { Write-Host "notices kept: nothing cargo-about reads changed (-Fast)" }
             else { & (Join-Path $PSScriptRoot 'notices.ps1') -Out (Join-Path $out $notices) -CargoAbout $CargoAbout }
@@ -213,6 +219,9 @@ if (-not $NoOverlay) {
     $n = Join-Path $out $notices
     if (-not (Test-Path -LiteralPath $n)) { throw "no $notices beside $o - native\notices.ps1 writes it" }
     $files += $o, $n
+    # it says no version of its own to ask for
+    $s = Join-Path $out $speech
+    if (Test-Path -LiteralPath $s) { $files += $s }
 }
 
 function Test-StageSame([string]$A, [string]$B) {

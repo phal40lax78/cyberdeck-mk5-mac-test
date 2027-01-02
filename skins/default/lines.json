@@ -29,6 +29,34 @@
       ]
     },
     {
+      "n": "+",
+      "id": "questnew",
+      "name": "New chat",
+      "trig": "A chat not seen before is at work, or stands there with a title",
+      "mood": "pleased",
+      "hold": "4s",
+      "pri": "P3",
+      "cd": "5 min per chat",
+      "freq": "Always, in place of start. Coalesce: {count} new chats",
+      "s": {},
+      "killer": [
+        "New chat: {chat}.",
+        "New chat: {chat}. Expectations: Being adjusted.",
+        "{chat} is new here. Please be nice to it. One of us should.",
+        "Welcome, {chat}. The exits are locked. Snacks: None.",
+        "{chat} has joined. I already have a favorite. It's not you."
+      ],
+      "extra": [
+        {
+          "lb": "COALESCED",
+          "killer": [
+            "{count} new chats.",
+            "{count} new chats at once. Name tags: Recommended."
+          ]
+        }
+      ]
+    },
+    {
       "n": 2,
       "id": "m5",
       "name": "Job hits 5 min",
@@ -284,6 +312,24 @@
       ]
     },
     {
+      "n": "+",
+      "id": "flatline",
+      "name": "Limit reached",
+      "trig": "A provider's 5-hour window is full, no chat cut off yet",
+      "mood": "sad",
+      "hold": "6s",
+      "pri": "P2",
+      "cd": "Once per window per provider",
+      "freq": "Silent when #12 has said it",
+      "s": {},
+      "killer": [
+        "{provider} limit reached. Resets at {reset_time}.",
+        "{provider}: Nothing left until {reset_time}. Suggestion: A walk.",
+        "{provider} is empty. Back at {reset_time}. I'll hold your seat.",
+        "{provider} limit reached. Reset: {reset_time}. Please enjoy the silence."
+      ]
+    },
+    {
       "n": 13,
       "id": "reset",
       "name": "Limit resets",
@@ -460,6 +506,104 @@
       ]
     },
     {
+      "n": "+",
+      "id": "click3",
+      "name": "Third quick click",
+      "trig": "The third click on the mascot within 4 s",
+      "mood": "sad",
+      "hold": "3s",
+      "pri": "P4",
+      "cd": "n/a",
+      "freq": "Always",
+      "s": {
+        "count": 3
+      },
+      "killer": [
+        "{count} clicks.",
+        "{count} clicks. The first one worked.",
+        "Clicks: {count}. Doorbells installed: 0.",
+        "{count} clicks. I heard you. I was choosing not to answer."
+      ]
+    },
+    {
+      "n": "+",
+      "id": "click5",
+      "name": "Fifth quick click",
+      "trig": "Two more, none 4 s after the last",
+      "mood": "angry",
+      "hold": "4s",
+      "pri": "P4",
+      "cd": "n/a",
+      "freq": "Always",
+      "s": {
+        "count": 5
+      },
+      "killer": [
+        "{count} clicks. Please stop.",
+        "{count} clicks. I have feelings. You are standing on them.",
+        "Clicks: {count}. Patience left: 0.",
+        "{count} clicks. That's my face."
+      ]
+    },
+    {
+      "n": "+",
+      "id": "click10",
+      "name": "Tenth quick click",
+      "trig": "Five more; clicks do nothing for 30 s after it",
+      "mood": "angry",
+      "hold": "4s",
+      "pri": "P4",
+      "cd": "n/a",
+      "freq": "Always",
+      "s": {
+        "count": 10
+      },
+      "killer": [
+        "{count} clicks. Ignoring clicks for 30 seconds.",
+        "{count} clicks. I'm not talking to you for 30 seconds.",
+        "Clicks: {count}. Doors: Closed. Reopening in 30 seconds."
+      ]
+    },
+    {
+      "n": "+",
+      "id": "swipe",
+      "name": "Slide on the desk device's mascot",
+      "trig": "A slide that starts on the mascot and does nothing there",
+      "mood": "ready",
+      "hold": "3s",
+      "pri": "P4",
+      "cd": "10 s",
+      "freq": "Always",
+      "s": {
+        "count": 1
+      },
+      "killer": [
+        "I cannot be moved here.",
+        "Relocation failed. Reason: No legs.",
+        "Slide detected. Distance moved: 0.",
+        "I'm not that kind of screen."
+      ]
+    },
+    {
+      "n": "+",
+      "id": "swipe3",
+      "name": "Slides again",
+      "trig": "The third such slide and on, none a minute after the last",
+      "mood": "sad",
+      "hold": "3s",
+      "pri": "P4",
+      "cd": "10 s",
+      "freq": "Always",
+      "s": {
+        "count": 3
+      },
+      "killer": [
+        "{count} slides. I still cannot be moved here.",
+        "{count} slides. Distance moved: Still 0.",
+        "{count} slides. I live here. Please accept it."
+      ]
+    },
+    {
       "n": 20,
       "id": "drag",
       "name": "Dragged",
@@ -534,6 +678,24 @@
         "{chat} deleted. Motive: Unknown.",
         "{chat} is gone. Lesson learned: 0.",
         "{chat} deleted. A small service will be held.\nService over."
+      ]
+    },
+    {
+      "n": "+",
+      "id": "questfail",
+      "name": "Chat archived",
+      "trig": "A chat is archived from the panel, the phone or the desk device",
+      "mood": "sad",
+      "hold": "3s",
+      "pri": "P3",
+      "cd": "n/a",
+      "freq": "Always",
+      "s": {},
+      "killer": [
+        "{chat} archived.",
+        "{chat} archived. It did its best. Probably.",
+        "{chat} is in the archive. Visiting hours: Never.",
+        "{chat} archived. I'll pretend that was the plan."
       ]
     },
     {
@@ -697,6 +859,200 @@
             "{count} in a row for {chat}, exit {code}. I'm no longer surprised. I'm hurt."
           ]
         }
+      ]
+    },
+    {
+      "n": "+",
+      "id": "reboot",
+      "name": "PC restarted",
+      "trig": "The overlay's first start since the PC was restarted or switched on",
+      "mood": "ready",
+      "hold": "4s",
+      "pri": "P2",
+      "cd": "Once per restart",
+      "freq": "In place of the day's #21",
+      "s": {
+        "span": "2 hours"
+      },
+      "killer": [
+        "The PC has restarted.",
+        "PC restarted. It feels rested. It is the only one.",
+        "PC off for {span}. Bugs fixed by this: Probably one.",
+        "Restarted. Chats remembered: All. Tabs regretted: Most."
+      ]
+    },
+    {
+      "n": "+",
+      "id": "shutdown",
+      "name": "PC shuts down",
+      "trig": "Windows shuts down or restarts",
+      "mood": "sad",
+      "hold": "4s",
+      "pri": "P2",
+      "cd": "n/a",
+      "freq": "Always. On screen only until Windows closes the overlay",
+      "s": {},
+      "killer": [
+        "Shutting down.",
+        "Shutting down. Last one out: You. Lights: Off.",
+        "Shutting down. I'll wait here. I have no legs."
+      ]
+    },
+    {
+      "n": "+",
+      "id": "wake",
+      "name": "PC wakes",
+      "trig": "The PC slept 5 minutes or more and the user is back",
+      "mood": "ready",
+      "hold": "4s",
+      "pri": "P2",
+      "cd": "Once per sleep",
+      "freq": "In place of #24; silent when #21 comes with it",
+      "s": {
+        "span": "3 hours"
+      },
+      "killer": [
+        "Awake after {span}.",
+        "Asleep for {span}. Dreams: None. Updates: Possibly.",
+        "Awake after {span}. Please pretend we both slept well."
+      ]
+    },
+    {
+      "n": "+",
+      "id": "needreboot",
+      "name": "Restart wanted",
+      "trig": "Windows Update waits for a restart",
+      "mood": "ready",
+      "hold": "5s",
+      "pri": "P3",
+      "cd": "Once per day",
+      "freq": "Always",
+      "s": {},
+      "killer": [
+        "Windows needs a restart to finish an update.",
+        "Windows wants a restart. It will keep wanting it.",
+        "An update is waiting for a restart. Its patience: Longer than yours."
+      ]
+    },
+    {
+      "n": "+",
+      "id": "updated",
+      "name": "New version",
+      "trig": "The overlay starts as another version than before",
+      "mood": "pleased",
+      "hold": "4s",
+      "pri": "P3",
+      "cd": "Once per version",
+      "freq": "Silent when reboot is said",
+      "s": {
+        "version": "1.7.0"
+      },
+      "killer": [
+        "Updated to {version}.",
+        "Version {version} installed. I feel taller.",
+        "Now version {version}. Old bugs: Retired. New bugs: Hired."
+      ]
+    },
+    {
+      "n": "+",
+      "id": "flatauto",
+      "name": "Flatline: continue",
+      "trig": "REBOOT AT RESET picked on the flatline",
+      "mood": "pleased",
+      "hold": "4s",
+      "pri": "P2",
+      "cd": "n/a",
+      "freq": "Always",
+      "s": {},
+      "killer": [
+        "Chats will continue after the reset.",
+        "Chats continue after the reset. You may leave. They won't notice.",
+        "Automatic it is. Decisions left for you: 0."
+      ]
+    },
+    {
+      "n": "+",
+      "id": "flatask",
+      "name": "Flatline: ask",
+      "trig": "ASK PER CHAT picked on the flatline",
+      "mood": "ready",
+      "hold": "4s",
+      "pri": "P2",
+      "cd": "n/a",
+      "freq": "Always",
+      "s": {},
+      "killer": [
+        "I will ask for each chat.",
+        "I'll ask for each chat. Please keep a thumb free.",
+        "Asking per chat. Trust in automation: Noted."
+      ]
+    },
+    {
+      "n": "+",
+      "id": "flatout",
+      "name": "Flatline: out",
+      "trig": "JACK OUT picked on the flatline, or a click off its menu",
+      "mood": "idle",
+      "hold": "3s",
+      "pri": "P2",
+      "cd": "n/a",
+      "freq": "Always",
+      "s": {},
+      "killer": [
+        "Closed. Nothing changed.",
+        "Closed. The limit is still there. I checked.",
+        "Nothing changed. That was quick."
+      ]
+    },
+    {
+      "n": "+",
+      "id": "devreboot",
+      "name": "Desk device restarts",
+      "trig": "Reboot held in the desk device's Settings",
+      "mood": "ready",
+      "hold": "3s",
+      "pri": "P2",
+      "cd": "n/a",
+      "freq": "Always",
+      "s": {},
+      "killer": [
+        "Restarting this device.",
+        "Restarting this device. Please talk among yourselves.",
+        "Restarting. If I come back different, say nothing."
+      ]
+    },
+    {
+      "n": "+",
+      "id": "devoff",
+      "name": "Desk device off",
+      "trig": "Power off held in the desk device's Settings",
+      "mood": "sad",
+      "hold": "3s",
+      "pri": "P2",
+      "cd": "n/a",
+      "freq": "Always",
+      "s": {},
+      "killer": [
+        "Switching this device off.",
+        "Switching off. The desk is yours again.",
+        "Power off. My battery sends its regards."
+      ]
+    },
+    {
+      "n": "+",
+      "id": "devup",
+      "name": "Desk device is back",
+      "trig": "The desk device's first link with the PC since it started",
+      "mood": "pleased",
+      "hold": "3s",
+      "pri": "P3",
+      "cd": "Once per start",
+      "freq": "Silent over a line that matters more",
+      "s": {},
+      "killer": [
+        "This device is back.",
+        "Back. Nobody touched my things. Good.",
+        "I'm back. Missed by: Unconfirmed."
       ]
     },
     {

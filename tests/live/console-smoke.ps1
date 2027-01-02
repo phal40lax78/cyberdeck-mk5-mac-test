@@ -32,7 +32,7 @@ Add-ConsoleScenario 'smoke.1' 'open the console on two chats, set a new chat''s 
     $rows = Wait-ConsoleFor { (Get-ConsoleText 'rows') -eq '2' } 8000
     Assert-Console $id ($rows -and (Get-ConsoleText 'compose') -eq 'none') "rows $(Get-ConsoleText 'rows') compose $(Get-ConsoleText 'compose')"
     Send-ConsoleDrive "click newin:$($script:CS.Data)"
-    Assert-Console $id ((Get-ConsoleText 'compose') -like "new`t*" -and (Get-ConsoleText 'folder') -eq $script:CS.Data -and (Get-ConsoleText 'focus') -eq 'prompt') "a project's + opens the new-chat form for its folder, the prompt has the keys: compose [$(Get-ConsoleText 'compose')] folder [$(Get-ConsoleText 'folder')] focus [$(Get-ConsoleText 'focus')]"
+    Assert-Console $id ((Get-ConsoleText 'compose') -like "new`t*" -and (Get-ConsoleText 'folder') -eq $script:CS.Data -and (Get-ConsoleText 'focus') -eq 'prompt') "a new chat asked for in a folder opens the form there, the prompt has the keys: compose [$(Get-ConsoleText 'compose')] folder [$(Get-ConsoleText 'folder')] focus [$(Get-ConsoleText 'focus')]"
     Send-ConsoleDrive 'set prompt hello  from the kit'
     Assert-Console $id ((Get-ConsoleText 'prompt') -eq 'hello  from the kit') "prompt [$(Get-ConsoleText 'prompt')]"
     # Esc shuts the form's sheet, then clears a search; it never ends the console, its host's `back` does
