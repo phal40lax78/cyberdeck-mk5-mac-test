@@ -652,13 +652,13 @@ Copilot CLI chat has **Archive** and **Delete** once it is closed, under
 **Recent** or **Older chats**; Codex's has **Archive** while it is open and idle
 too.
 
-**An open chat moves on by itself.** While it works its talk ends in a message
-bubble, `Claude is typing` and three bouncing dots (`Codex`, `Copilot`,
-`Antigravity` for theirs).
+**An open chat moves on by itself.** While it works its talk ends in
+`Claude is typing` and three bouncing dots (`Codex`, `Copilot`, `Antigravity`
+for theirs).
 When it stops, its new messages slide in, and what you sent stands over the
 answer to it. The page asks the PC for this every 30 s, for 10 minutes from
 when you opened the chat or last sent to it, and not in the background. After
-that, or when the PC does not answer, the typing bubble goes: open the chat
+that, or when the PC does not answer, the typing line goes: open the chat
 again to go on. An alert's page does the same from when you send something from
 it: a reply, **Continue** or a permission's answer. A question the chat asks
 after that is shown there, and is answered from the board or its own alert.

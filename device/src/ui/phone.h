@@ -71,8 +71,8 @@ class Arrivals {
   cqlink::Turn last_ = {};  // no `who`: a talk with no message yet
 };
 
-// The chat is at work, and the PC says who it is with: it is typing, with its call, in a
-// bubble under the talk (typing.h). For a PC before that the call is named there alone.
+// The chat is at work, and the PC says who it is with: it is typing, with its call,
+// under the talk (typing.h). For a PC before that the call is named there alone.
 inline bool typing(const cqlink::Card& c) { return *c.who && !strcmp(c.tone, "busy"); }
 
 }  // namespace phone

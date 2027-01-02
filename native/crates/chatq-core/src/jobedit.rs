@@ -17,7 +17,7 @@ use crate::json::{get, ieq, to_ps_string, truthy};
 use crate::paths::{self, Paths};
 use crate::provider::Cli;
 use crate::time::{Flavour, Instant, Zone, date_of_in, stamp_utc};
-use crate::{jobs, log, utf8};
+use crate::{attach, board, jobs, livesend, log, utf8};
 use regex::Regex;
 use serde_json::{Value, json};
 use std::fs;
@@ -354,6 +354,39 @@ pub enum Place {
     Turn,
 }
 
+/// The `#n` of the run that the waiting job `id` can be cut into: one in its
+/// chat that takes more ([livesend::run_ahead]), and a prompt it takes
+/// ([livesend::cuts]). None for any other job.
+pub fn cuts_into(p: &Paths, id: &str, fl: Flavour, zone: Zone) -> io::Result<Option<String>> {
+    let all = jobs::get_jobs(&p.queue_dir(), fl, zone);
+    let waiting = jobs::find_exact(&all, id).filter(|j| state_in(j, &["queued"]));
+    let Some((job, run)) = waiting.and_then(|j| Some((j, livesend::run_ahead(&all, j)?))) else {
+        return Ok(None);
+    };
+    let prompt = board::read_prompt(&p.queue, job)?.unwrap_or_default();
+    let goes = livesend::cuts(job, &prompt, !attach::list_for(p, id).is_empty());
+    Ok(goes.then(|| to_ps_string(get(Some(run), "seq"))))
+}
+
+/// Now, for a job that waits behind a run in its own chat: `cutIn` set, so the
+/// watcher does not hold it for that run but puts it into the chat, which
+/// reads it in the middle of its turn. What [cuts_into] says; None
+/// sets nothing. The watcher takes the mark off as it starts the job, so one
+/// that did not go in waits as any other.
+pub fn cut_in(p: &Paths, id: &str, fl: Flavour, zone: Zone) -> io::Result<Option<String>> {
+    let Some(run) = cuts_into(p, id, fl, zone)? else {
+        return Ok(None);
+    };
+    let set = update_job(p, id, fl, |j| {
+        let waits = state_in(j, &["queued"]);
+        if waits {
+            set_prop(j, "cutIn", Value::Bool(true));
+        }
+        waits
+    })?;
+    Ok(matches!(set, Updated::Saved(_)).then_some(run))
+}
+
 /// What [set_when] came to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Placed {
@@ -391,6 +424,9 @@ fn when_edit(
     // only a job back in its turn gives up a send past the usage reserve
     if at == Place::Turn {
         set_prop(job, "sendNow", Value::Bool(false));
+    }
+    if at != Place::Now && get(Some(job), "cutIn").is_some() {
+        set_prop(job, "cutIn", Value::Null);
     }
     Ok(ahead.is_some())
 }
@@ -435,6 +471,72 @@ pub fn set_when(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only a plain prompt behind a run that takes more cuts in; the mark goes
+    /// with a place that is not Now.
+    #[test]
+    fn a_prompt_cuts_into_a_run_that_takes_more_alone() {
+        let root = std::env::temp_dir().join(format!("cutin-{}", crate::live::signals::guid()));
+        let p = Paths::new(root.to_str().unwrap());
+        fs::create_dir_all(p.queue_dir()).unwrap();
+        let (fl, zone) = (Flavour::Desktop, Zone::Local);
+        let put = |id: &str, seq: i64, more: Value| {
+            let mut j = json!({"id": id, "seq": seq, "state": "queued", "provider": "claude",
+                "kind": "prompt", "sessionId": "s-1", "title": "t", "history": [],
+                "promptFile": format!("{id}.md")});
+            for (k, v) in more.as_object().unwrap() {
+                j[k] = v.clone();
+            }
+            fs::write(p.queue_dir().join(format!("{id}.json")), j.to_string()).unwrap();
+        };
+        let words = |id: &str, t: &str| {
+            fs::write(p.queue_dir().join(format!("{id}.md")), t).unwrap();
+        };
+        let cut = |id: &str| cut_in(&p, id, fl, zone).unwrap();
+        words("b", "do it");
+        put("b", 2, json!({}));
+        assert_eq!(cut("b"), None, "no run");
+        put("a", 1, json!({"state": "running"}));
+        assert_eq!(cut("b"), None, "a run that takes no more");
+        put(
+            "a",
+            1,
+            json!({"state": "running", "cutInto": true, "sessionId": "s-2"}),
+        );
+        assert_eq!(cut("b"), None, "another chat's");
+        put("a", 1, json!({"state": "running", "cutInto": true}));
+        words("b", "/compact");
+        assert_eq!(cut("b"), None, "a command");
+        words("b", "do it");
+        put("b", 2, json!({"mode": "plan"}));
+        assert_eq!(cut("b"), None, "a mode of its own");
+        put("b", 2, json!({}));
+        assert_eq!(cut("b").as_deref(), Some("1"));
+        let job = || jobs::find_exact(&jobs::get_jobs(&p.queue_dir(), fl, zone), "b").cloned();
+        assert_eq!(job().unwrap()["cutIn"], true);
+        set_when(
+            &p,
+            &job().unwrap(),
+            Place::Turn,
+            (fl, zone, chrono::Utc::now()),
+        )
+        .unwrap();
+        assert!(job().unwrap()["cutIn"].is_null());
+        // the other programs' hooks have a limit of their own
+        for cli in ["codex", "antigravity", "copilotcli"] {
+            put(
+                "a",
+                1,
+                json!({"state": "running", "cutInto": true, "provider": cli}),
+            );
+            put("b", 2, json!({"provider": cli}));
+            words("b", "do it");
+            assert_eq!(cut("b").as_deref(), Some("1"), "{cli}");
+            words("b", "/compact");
+            assert_eq!(cut("b"), None, "{cli}");
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
 
     fn head(t: &str) -> &str {
         HEAD.find(t).map_or("", |m| m.as_str())

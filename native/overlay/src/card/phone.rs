@@ -1,14 +1,13 @@
 // The motion of a chat card's messages, as the game's phone has it: a message
 // new to the talk slides up from under its place, passes it and settles, and
-// while the chat works "Claude is typing" stands under the talk in a bubble of
-// its own with three dots that rise one after the other, its call after them. Timed off a 30 fps clip of the phone:
-// all five messages that came in it, sent and received, moved alike.
+// while the chat works "Claude is typing" stands under the talk, plain words
+// with no bubble and three dots that rise one after the other, its call after
+// them. Timed off a 30 fps clip of the phone: all five messages that came in
+// it, sent and received, moved alike.
 
 use serde_json::Value;
 
-use super::{
-    Bubbles, INNER, MSG_PAD_X, MSG_PAD_Y, MSG_TAIL_H, MsgBox, Run, bubble_frame, line, sink, width,
-};
+use super::{Bubbles, INNER, MSG_PAD_Y, MSG_TAIL_H, Run, line, sink, width};
 use crate::hud;
 use crate::model::{self, eq, s};
 use crate::scene::{self, Draw, Font, Measure};
@@ -175,11 +174,12 @@ pub fn name(row: &Value) -> &'static str {
 /// Between the dots and what comes after them.
 const AFTER_DOTS: f64 = 6.0;
 
-/// "Claude is typing" with its dots, a received message's bubble at `y`:
-/// then, on the same line, `doing` - the call it makes, or the row's own
-/// words - cut to the room, and `clock`, never cut. `moving`: the dots rise;
-/// between redraws they are stepped in place (App::marks_step). The height
-/// it takes, its tail too.
+/// "Claude is typing" with its dots, from the bubbles' left edge and where a
+/// received message's words would be in a bubble at `y`, as in the game's
+/// phone: then, on the same line, `doing` - the call it makes, or the row's
+/// own words - cut to the room, and `clock`, never cut. `moving`: the dots
+/// rise; between redraws they are stepped in place (App::marks_step). The
+/// height it takes, that bubble's with its tail.
 pub(super) fn typing(
     d: &mut Draw,
     m: &dyn Measure,
@@ -194,22 +194,15 @@ pub(super) fn typing(
     let dots = width(m, &who.text, f12) + 2.0;
     let after = dots + 3.0 * DOT_PITCH + AFTER_DOTS;
     let clock_w = width(m, &clock.text, clock.font);
-    let most = INNER - 2.0 * MSG_PAD_X - after - clock_w;
+    let most = INNER - after - clock_w;
     let want: f64 = doing.iter().map(|r| width(m, &r.text, r.font)).sum();
     let doing_w = want.min(most).max(0.0);
     let h = m.size(&who.text, f12, None, 0).1;
-    let mb = MsgBox {
-        x: 0.0,
-        y,
-        w: (after + doing_w + clock_w).ceil() + 2.0 * MSG_PAD_X,
-        h: h + 2.0 * MSG_PAD_Y,
-    };
-    bubble_frame(d, mb, false, bub.fill, bub.edge);
-    let (x, top) = (MSG_PAD_X, y + MSG_PAD_Y);
-    line(d, m, &[who], f12, x, top, INNER - 2.0 * MSG_PAD_X);
+    let top = y + MSG_PAD_Y;
+    line(d, m, &[who], f12, 0.0, top, INNER);
     let foot = top + sink(h, 0.0) - DOT_D;
     for n in 1..=3 {
-        let dx = x + dots + f64::from(n - 1) * DOT_PITCH;
+        let dx = dots + f64::from(n - 1) * DOT_PITCH;
         let mut dot = scene::rect(dx, foot, DOT_D, DOT_D, DOT_D / 2.0, bub.ink, 0, 0.0);
         if moving {
             (dot.dot, dot.lift) = (n, dot_lift(now, n) as f32);
@@ -217,7 +210,7 @@ pub(super) fn typing(
         d.add(dot);
     }
     let sh = m.size("Ag", clock.font, None, 0).1;
-    let (x, top) = (x + after, top + sink(h, sh));
+    let (x, top) = (after, top + sink(h, sh));
     if !doing.is_empty() {
         line(d, m, doing, clock.font, x, top, doing_w);
     }
@@ -235,7 +228,7 @@ pub(super) fn typing(
             0,
         ));
     }
-    mb.h + MSG_TAIL_H
+    h + 2.0 * MSG_PAD_Y + MSG_TAIL_H
 }
 
 #[cfg(test)]

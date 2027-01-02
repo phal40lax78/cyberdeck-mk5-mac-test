@@ -130,8 +130,10 @@ const SHOW_TIP: Duration = Duration::from_secs(5);
 const IN_USE_SAY: Duration = Duration::from_secs(5);
 /// A key of the card the row does not take, clicked: it goes out and
 /// back every KEY_BLINK ms, KEY_BLINKS times, then stays at KEY_DIM.
-const KEY_BLINK: i64 = 50;
-const KEY_BLINKS: i64 = 3;
+pub(super) const KEY_BLINK: i64 = 50;
+pub(super) const KEY_BLINKS: i64 = 3;
+/// A key's strength in the dark half of its blink.
+pub(super) const KEY_OUT: f64 = 0.1;
 const KEY_DIM: f64 = 0.35;
 /// How long Archive or Delete is held, by the mouse or its key, to be
 /// done: the game's hold, its spinner filling round the disc meanwhile.
@@ -1545,6 +1547,9 @@ impl App {
     /// card is its Open key's, opening its row's chat; on a key does the
     /// key's (App::key_click)
     pub(super) fn card_hit(&mut self, id: &str, kind: &str) {
+        if kind == "down" {
+            self.title_call();
+        }
         // a question's choices are ticked and held (app/choice.rs); a right
         // click on them is the menu's, as anywhere on the card
         if id.starts_with("choice:") && kind != "right" {
@@ -2209,7 +2214,7 @@ impl App {
             .map(|r| now - r.1)
             .filter(|&t| t < span);
         match blink {
-            Some(t) if t / KEY_BLINK % 2 == 0 => 0.1,
+            Some(t) if t / KEY_BLINK % 2 == 0 => KEY_OUT,
             Some(_) => 1.0,
             None if refused.is_some() => KEY_DIM,
             None => 1.0,
@@ -7251,6 +7256,7 @@ mod tests {
                 scale: 1.0,
                 cap_h: 800.0,
                 signs: &Default::default(),
+                called: None,
                 still: true,
                 new_at: a.quest_new_at.as_ref().map(|(k, sp)| (k.as_str(), *sp)),
                 opening: None,
@@ -7361,6 +7367,35 @@ mod tests {
         a.hit(CARD, "card", "up");
         assert!(open(&a), "clicked: Open blinks");
         assert_eq!(stamp(&a), was, "the row does not");
+    }
+
+    /// A chat's title in the quest list is called as its card opens, not
+    /// again while it stays, and anew by a press on any part of the card;
+    /// Panel view has no quest list.
+    #[test]
+    fn a_card_opening_or_pressed_calls_its_title() {
+        let mut a = quest_app("quest-called");
+        let e = a.entries().into_iter().find(|e| e.key == ROWS[0]).unwrap();
+        a.chip.st.key = e.key.clone();
+        a.chip.entry = Some(e);
+        let called = |a: &mut App| a.quest_call.take().map(|c| c.0);
+        a.card_up = true;
+        a.card_sound();
+        assert_eq!(called(&mut a), None, "not open yet");
+        a.card.open = true;
+        a.card_sound();
+        assert_eq!(called(&mut a).as_deref(), Some(ROWS[0]));
+        a.card_sound();
+        assert_eq!(called(&mut a), None, "once");
+        for id in ["card", "key:open", "talk:newest"] {
+            a.card_hit(id, "down");
+            assert_eq!(called(&mut a).as_deref(), Some(ROWS[0]), "{id}");
+            a.card_hit(id, "cancel");
+            assert_eq!(called(&mut a), None, "{id}: let go");
+        }
+        a.hud_shown = false;
+        a.card_hit("card", "down");
+        assert_eq!(called(&mut a), None, "Panel view");
     }
 
     /// The card's branch and context lines are the card's to a click, and

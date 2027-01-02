@@ -5,11 +5,13 @@
 // and the fold last in overlay-state.json (Place). The projects folded in the
 // quest list are here too.
 
+use super::pointer::{KEY_BLINK, KEY_BLINKS, KEY_OUT};
 use super::{App, COUNT, MODE, STRIP, pulse_at, rect_of};
 use crate::modekey::{self, HudMode};
 use crate::model::{self, Rect, eq};
 use crate::{chip, panel, scene, ui, win32};
-use slint::ComponentHandle;
+use slint::{ComponentHandle, TimerMode};
+use std::time::Duration;
 
 /// The strip in from the character's art, units.
 const STRIP_GAP: f64 = 10.0;
@@ -32,6 +34,12 @@ impl App {
                 mode: self.st.mode,
                 lone: !self.hud_up(),
                 over: self.mode_over,
+                // out first, then back
+                lit: if self.mode_blink % 2 == 0 && self.mode_blink > 0 {
+                    KEY_OUT
+                } else {
+                    1.0
+                },
                 opacity: self.opacity(),
             },
             &self.m,
@@ -44,21 +52,34 @@ impl App {
         true
     }
 
-    /// The mode key lets clicks through until the pointer has rested on it as
-    /// long as a hover card takes (App::delay); then it takes them till the
-    /// pointer leaves, and the words of one with nothing up come. A click
-    /// meant for the window under it starts the rest anew. By the pointer's
-    /// place, not the key's own enter and leave, which a window that lets
-    /// clicks through never gets.
+    /// The mode key lets clicks through until the pointer has rested on its
+    /// disc as long as a hover card takes (App::delay); then the disc is lit
+    /// and takes them till the pointer leaves it, and the words of one with
+    /// nothing up come. The words never take one. By the pointer's place, not
+    /// the key's own enter and leave, which a window that lets clicks through
+    /// never gets.
     pub(super) fn mode_check(&mut self, at: Option<(i32, i32)>) {
+        let driven = self.drive.is_some();
+        self.mode_look(at, || !driven && win32::buttons() != (false, false));
+    }
+
+    /// `mode_check`, a button down or `pressed` since the last look. A click
+    /// that went through is work in the window under the key: the disc takes
+    /// none until the pointer has left it and come again.
+    fn mode_look(&mut self, at: Option<(i32, i32)>, pressed: impl FnOnce() -> bool) {
         let here = self.popup.is_none()
             && self.drag.is_none()
-            && at.is_some_and(|at| self.visible[MODE] && self.on_region(MODE, at));
+            && at.is_some_and(|at| self.on_mode_disc(at));
         let now = self.ms();
         if !here {
             self.mode_at = None;
-        } else if !self.mode_over && self.drive.is_none() && win32::buttons() != (false, false) {
-            self.mode_at = Some(now);
+        } else if !self.mode_over {
+            // asked on coming too, so that a click made elsewhere is not
+            // taken for one made here
+            let pressed = pressed();
+            if self.mode_at.is_some() && pressed {
+                self.mode_at = Some(i64::MAX);
+            }
         }
         let on = here
             && (self.mode_over || (now - *self.mode_at.get_or_insert(now)) as f64 >= self.delay());
@@ -72,18 +93,44 @@ impl App {
         }
     }
 
+    fn on_mode_disc(&self, at: (i32, i32)) -> bool {
+        self.visible[MODE] && modekey::on_disc(self.win_rect(MODE), at)
+    }
+
     /// The mode key's: a click goes to the next mode, a right click is the
     /// menu's, as elsewhere.
     pub(super) fn mode_hit(&mut self, kind: &str) {
         match kind {
             "right" => self.open_menu(false),
-            "up" if self.cursor().is_some_and(|at| self.on_region(MODE, at)) => self.mode_click(),
+            "up" if self.cursor().is_some_and(|at| self.on_mode_disc(at)) => self.mode_click(),
             _ => {}
         }
     }
 
-    /// The next mode; collapsed, the HUD back in the mode it had.
+    /// A click on the mode key: the next mode, and the key blinks as the hover
+    /// card's do (App::key_lit). Counted in steps, not timed from the click:
+    /// the HUD drawn anew for it may hold the UI for longer than the blink.
     fn mode_click(&mut self) {
+        self.mode_blink = 2 * KEY_BLINKS;
+        self.mode_next();
+        self.mode_timer.start(
+            TimerMode::Repeated,
+            Duration::from_millis(KEY_BLINK as u64),
+            || super::with_app(|a| a.mode_step()),
+        );
+    }
+
+    /// The next step of the mode key's blink.
+    fn mode_step(&mut self) {
+        self.mode_blink = (self.mode_blink - 1).max(0);
+        if self.mode_blink == 0 {
+            self.mode_timer.stop();
+        }
+        self.layout(self.pos[super::PANEL]);
+    }
+
+    /// The next mode; collapsed, the HUD back in the mode it had.
+    fn mode_next(&mut self) {
         if self.st.collapsed {
             self.set_collapsed(false);
             return;
@@ -257,9 +304,9 @@ mod tests {
 
     /// The pointer at `at` on the key, there long enough to be taken.
     fn rest(a: &mut App, at: (i32, i32)) {
-        a.mode_check(Some(at));
+        a.mode_look(Some(at), || false);
         a.mode_at = a.mode_at.map(|t| t - a.delay() as i64);
-        a.mode_check(Some(at));
+        a.mode_look(Some(at), || false);
     }
 
     /// A click on the mode key, the pointer on its disc.
@@ -324,6 +371,35 @@ mod tests {
         }
     }
 
+    /// Panel view's card is a whole window after Character view's, whose
+    /// keys stood beside it: the scale changes with the view, and the region
+    /// the window still had was not set again, so the card was cut to an L.
+    #[test]
+    fn panel_views_card_is_whole_after_character_views() {
+        let mut a = mode_app("mode-card-region");
+        let e = a.entries().into_iter().find(|e| e.key == "a");
+        a.chip.st.key = "a".into();
+        a.chip.entry = Some(e.expect("the chat's quest"));
+        a.card.key = "a".into();
+        a.card.open = true;
+        a.card.model = Some(json!({ "Label": "NOW", "Tone": "idle" }));
+        a.layout(a.pos[PANEL]);
+        let parts = a.regions[CARD].as_ref().map(Vec::len);
+        assert_eq!(parts, Some(2), "the card and its keys");
+        a.hud_shown = false;
+        a.rescale();
+        a.layout(a.pos[PANEL]);
+        let (right, bottom) = a.sizes[CARD];
+        let whole = crate::win32::RECT {
+            left: 0,
+            top: 0,
+            right,
+            bottom,
+        };
+        assert!(right > 1 && bottom > 1);
+        assert_eq!(a.regions[CARD], Some(vec![whole]));
+    }
+
     /// The strip takes a press as Panel view's does: let go unmoved on a
     /// gauge it asks for usage, and a drag of it moves the character.
     #[test]
@@ -368,10 +444,8 @@ mod tests {
         assert!(!words(&a));
         rest(&mut a, (r.right() - r.h / 2, r.y + r.h / 2));
         assert!(words(&a));
-        a.mode_check(Some((r.x + 4, r.y + r.h / 2)));
-        assert!(words(&a), "and stay over the words");
-        a.mode_check(None);
-        assert!(!words(&a));
+        a.mode_look(Some((r.x + 4, r.y + r.h / 2)), || false);
+        assert!(!words(&a), "off the disc they go");
     }
 
     /// A click goes through the key to what is under it until the pointer has
@@ -384,16 +458,70 @@ mod tests {
             draw(&mut a);
             let r = a.win_rect(MODE);
             let at = (r.right() - r.h / 2, r.y + r.h / 2);
-            a.mode_check(Some(at));
+            a.mode_look(Some(at), || false);
             assert!(!a.mode_over, "{mode:?}: just come");
             rest(&mut a, at);
             assert!(a.mode_over, "{mode:?}: rested");
-            a.mode_check(Some((10, 10)));
+            a.mode_look(Some((10, 10)), || false);
             assert!(!a.mode_over, "{mode:?}: left");
-            a.mode_check(Some(at));
+            a.mode_look(Some(at), || false);
             assert!(!a.mode_over, "{mode:?}: the next rest is its own");
-            a.mode_check(None);
+            a.mode_look(None, || false);
+            rest(&mut a, (r.x + 4, at.1));
+            assert!(!a.mode_over, "{mode:?}: the words never take one");
         }
+    }
+
+    /// Once a click went through the disc, the clicks after it do too, however
+    /// long the pointer stays; it takes them again after the pointer has left
+    /// and come back. A click made before the pointer came is none of its.
+    #[test]
+    fn a_click_through_the_key_keeps_it_through() {
+        let mut a = mode_app("mode-stays-through");
+        let r = a.win_rect(MODE);
+        let at = (r.right() - r.h / 2, r.y + r.h / 2);
+        a.mode_look(Some(at), || false);
+        a.mode_look(Some(at), || true);
+        for _ in 0..3 {
+            rest(&mut a, at);
+            assert!(!a.mode_over);
+        }
+        a.mode_look(None, || false);
+        a.mode_look(Some(at), || true);
+        rest(&mut a, at);
+        assert!(a.mode_over, "left and come again");
+    }
+
+    /// A click blinks the key three times, out first, and leaves it lit under
+    /// the pointer; a click during a blink starts it again.
+    #[test]
+    fn a_click_blinks_the_key() {
+        use slint::Model;
+        let mut a = mode_app("mode-blink");
+        let r = a.win_rect(MODE);
+        rest(&mut a, (r.right() - r.h / 2, r.y + r.h / 2));
+        // whether the disc is at its full cyan, not a tenth of it
+        let full = |a: &App| {
+            let cyan = crate::scene::color(modekey::CYAN);
+            let prims = a.scenes[MODE].get_prims();
+            let disc = prims.iter().find(|p| p.fill == cyan).expect("the disc");
+            f64::from(disc.opacity) > a.opacity() / 2.0
+        };
+        assert!(full(&a), "lit at rest");
+        click(&mut a);
+        for step in 0..2 * KEY_BLINKS {
+            assert_eq!(full(&a), step % 2 == 1, "{step}");
+            // a layout of its own moves no step
+            a.layout(a.pos[PANEL]);
+            assert_eq!(full(&a), step % 2 == 1, "{step}");
+            a.mode_step();
+        }
+        assert!(full(&a) && !a.mode_timer.running(), "at rest");
+        click(&mut a);
+        a.mode_step();
+        click(&mut a);
+        assert_eq!(a.mode_blink, 2 * KEY_BLINKS);
+        assert!(a.mode_timer.running());
     }
 
     /// Mini mode: one small gauge and the clocks, no rows to find; the

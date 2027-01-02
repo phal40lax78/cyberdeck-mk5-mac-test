@@ -39,7 +39,7 @@ constexpr uint32_t kBoxRgb = 0x0E0E17;  // the box's ground
 // the bubble of a question's choices: across the talk, and its lines
 constexpr float kAskX = 62, kAskW = 296, kAbout = 16, kWhyLine = 18;
 constexpr float kPinned = 23;  // the hint's strip at the view's top
-constexpr float kTypingW = 296, kTypingH = 27;  // the typing bubble, at most
+constexpr float kTypingW = 296, kTypingH = 27;  // the typing line, at most
 // DAEMONS over the talk (native/overlay/src/card/daemons.rs): its line, a row of it opened
 // out, the line that says how many more, and the gap under it
 constexpr float kRunX = 58, kRunW = 306, kRunH = 26, kRunRow = 24, kRunMore = 18, kRunGap = 5, kSlot = 18;
@@ -262,15 +262,7 @@ const phone::Typing& typingNow() {
 
 // a message of the chat's that is not written yet
 void typingLine(lv_layer_t* l, float y) {
-  const phone::Typing& t = typingNow();
-  pen::Pt p[8];
-  const int n = pen::cut(p, 62, y, t.w, kTypingH, 0, 2, 6, 0);
-  pen::poly(l, p, n, 0x081416, 217);
-  pen::loop(l, p, n, 1, kTheirs);
-  const float e = y + kTypingH;
-  const pen::Pt tail[3] = {{62, e - 7}, {56, e + 4}, {70, e}};
-  pen::poly(l, tail, 3, kTheirs);
-  phone::typingWords(l, t, 62, y + 19, 0xC4E6E2, 0x8FB3B0, 0x4CB4BD);
+  phone::typingWords(l, typingNow(), 62, y + 19, 0xC4E6E2, 0x8FB3B0, 0x4CB4BD);
 }
 
 void nowLine(lv_layer_t* l, float y) {

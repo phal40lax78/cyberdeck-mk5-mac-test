@@ -2215,14 +2215,16 @@ fn more_job(r: &Root, id: &str, seq: u32, provider: &str, cwd: &str, prompt: &st
 }
 
 /// A claude whose run lasts about nine seconds, and about two minutes where
-/// its prompt says HANG.
+/// its prompt says HANG. Like the real one it reads a line of its stdin, which
+/// stays open until it has answered.
 fn slow_or_hung(r: &Root) {
     let text = if cfg!(windows) {
         concat!(
             "@echo off\r\n",
             "if \"%~1\"==\"--version\" (echo 2.1.300& exit /b 0)\r\n",
             "echo ran>>\"%~dp0claude.ran\"\r\n",
-            "findstr /c:\"HANG\" >nul\r\n",
+            "set /p in=\r\n",
+            "echo(%in%| findstr /c:\"HANG\" >nul\r\n",
             "if errorlevel 1 goto quick\r\n",
             "ping -n 120 127.0.0.1 >nul\r\n",
             "exit /b 0\r\n",
@@ -2236,7 +2238,8 @@ fn slow_or_hung(r: &Root) {
             "d=$(dirname \"$0\")\n",
             "[ \"$1\" = \"--version\" ] && echo 2.1.300 && exit 0\n",
             "echo ran >> \"$d/claude.ran\"\n",
-            "grep -q HANG && sleep 120 && exit 0\n",
+            "read -r in\n",
+            "case \"$in\" in *HANG*) sleep 120; exit 0;; esac\n",
             "sleep 9\n",
             "cat \"$d/claude.out\"\n"
         )
@@ -2264,7 +2267,8 @@ fn each_its_own(r: &Root, jobs: usize) {
             ":slot\r\n",
             "set /a n+=1\r\n",
             "mkdir \"%~dp0slot-%n%\" 2>nul || goto slot\r\n",
-            "findstr \"^\" >\"%~dp0slot-%n%\\in\"\r\n",
+            "set /p in=\r\n",
+            ">\"%~dp0slot-%n%\\in\" echo(%in%\r\n",
             "ping -n 10 127.0.0.1 >nul\r\n",
             "set out=claude.out\r\n",
             "for %%i in (1 2 3 4) do ",
@@ -2277,7 +2281,7 @@ fn each_its_own(r: &Root, jobs: usize) {
             "d=$(dirname \"$0\")\n",
             "[ \"$1\" = \"--version\" ] && echo 2.1.300 && exit 0\n",
             "echo ran >> \"$d/claude.ran\"\n",
-            "in=$(cat)\n",
+            "read -r in\n",
             "sleep 9\n",
             "out=claude.out\n",
             "for i in 1 2 3 4; do\n",

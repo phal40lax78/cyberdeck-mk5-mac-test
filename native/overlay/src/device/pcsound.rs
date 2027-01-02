@@ -1,7 +1,7 @@
-// The lines said aloud on this PC instead of on the device
-// (docs/desk-device-spec.md 9.5, "On the PC"): what Windows plays sound on
-// now, and the player. Which of the two it is, is the link's to say
-// (link::Ctx::respeak); what is played and when, the speaker's (speaker.rs).
+// Lines said aloud on this PC (docs/desk-device-spec.md 9.5, "On the PC"): what
+// Windows plays sound on now, and the player. Whose lines, and when, is the
+// overlay's to say (app/voice.rs), or for the device's the link's
+// (link::Ctx::respeak); what is played, the speaker's (speaker.rs).
 
 use chatq_core::time::Flavour;
 use chatq_overlay_collect::paths::OverlayPaths;
@@ -24,13 +24,13 @@ pub trait Player {
     fn stop(&mut self);
 }
 
-/// This PC's sound, as the link uses it; a test's makes none.
+/// This PC's sound; a test's makes none.
 pub struct Pc {
     pub output: Box<dyn Fn() -> Output + Send>,
     pub player: Box<dyn Fn() -> Box<dyn Player> + Send>,
 }
 
-/// The real one. A Mac has no device link, so nothing is played there.
+/// The real one. Nothing is played on a Mac yet.
 pub fn real(paths: &OverlayPaths, fl: Flavour) -> Pc {
     let config = paths.core.config();
     #[cfg(windows)]
@@ -191,7 +191,7 @@ mod win {
                 } else if !std::mem::replace(&mut self.failed, true) {
                     // once, not at every line
                     selflog::line(&format!(
-                        "device: this PC did not play a line: waveOut {err}"
+                        "voice: this PC did not play a line: waveOut {err}"
                     ));
                 }
             }

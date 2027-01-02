@@ -39,7 +39,7 @@ constexpr char kDot[] = " \xC2\xB7 ";
 // the bubble of a question's choices, as wide as the PC's, and its lines
 constexpr float kAskW = 290, kAskX = kX + kW - kAskW, kAbout = 15, kWhyLine = 18;
 constexpr float kPinned = 23;  // the hint's strip at the view's top
-constexpr float kTypingH = kLine + 10;  // the typing bubble, a line in it
+constexpr float kTypingH = kLine + 10;  // the typing line, as high as a bubble of one line
 // RUNNING under the to-dos (plain() in native/overlay/src/card/daemons.rs): its line, and a row opened out
 constexpr float kRunH = 29, kRunRow = 22;
 constexpr int kRunRows = 4;
@@ -311,7 +311,7 @@ void layOut() {
     }
   } else if (phone::typing(c)) {
     g_labelY = y;
-    y += kTypingH - 9;  // its foot and tail are in the state line's place, under kFoot
+    y += kTypingH - 9;  // its foot is in the state line's place, under kFoot
   }
   g_high = y;
 }
@@ -508,9 +508,7 @@ const phone::Typing& typingNow() {
 
 // a message of the chat's that is not written yet
 void typingLine(lv_layer_t* l, float y) {
-  const phone::Typing& t = typingNow();
-  panel::bubble(l, kX, y, t.w, kTypingH, panel::Bubble::Theirs);
-  phone::typingWords(l, t, kX, y + 20, panel::hue.text, panel::hue.dim, panel::hue.dim);
+  phone::typingWords(l, typingNow(), kX, y + 20, panel::hue.text, panel::hue.dim, panel::hue.dim);
 }
 
 // RUNNING: how many of what runs beside the chat; opened out, a row for each
@@ -643,7 +641,7 @@ bool cardTick() {
   if (types && g.anim && phone::dotsMoved() && typesY + 20 < kGlassEnd) {
     glass::dirty(glass::Over, phone::dotsArea(typingNow(), kX, typesY + 20));
   }
-  // the seconds of what runs, and of the typing bubble
+  // the seconds of what runs, and of the typing line
   static uint32_t second = 0;
   if ((types || runsUp()) && g.m.utcMs / 1000 != second) {
     second = g.m.utcMs / 1000;

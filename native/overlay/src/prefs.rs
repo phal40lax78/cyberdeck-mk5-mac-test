@@ -44,6 +44,8 @@ pub(crate) enum Key {
     Volume,
     SoundPack,
     Toasts,
+    Voice,
+    VoiceHeadphones,
 }
 
 /// A setting's value: the kind each key reads and sends is in SPECS.
@@ -162,6 +164,20 @@ const ANIMATIONS: &[Choice] = &[
     ),
 ];
 const ON_OFF: &[Choice] = &[("on", "On", ""), ("off", "Off", "")];
+/// Which boxes the character says aloud on this PC (app/voice.rs).
+const VOICES: &[Choice] = &[
+    ("off", "Off", ""),
+    (
+        "urgent",
+        "Urgent",
+        "Only what is urgent: a chat that waits for you, a limit reached, an error.",
+    ),
+    (
+        "all",
+        "All",
+        "Every line, and its answers as you talk to it.",
+    ),
+];
 /// HUD_SIZES as choices (a test holds them together).
 const SIZES: &[Choice] = &[
     ("25", "25%", ""),
@@ -178,8 +194,12 @@ impl Spec {
     /// The value a choice's id means.
     pub(crate) fn val(&self, id: &str) -> Val {
         match self.key {
-            Key::Theme | Key::Auto | Key::Animations | Key::SoundPack => Val::Text(id.into()),
-            Key::Crash | Key::PanelLines | Key::Sounds | Key::Toasts => Val::Flag(id == "on"),
+            Key::Theme | Key::Auto | Key::Animations | Key::SoundPack | Key::Voice => {
+                Val::Text(id.into())
+            }
+            Key::Crash | Key::PanelLines | Key::Sounds | Key::Toasts | Key::VoiceHeadphones => {
+                Val::Flag(id == "on")
+            }
             Key::Opacity => Val::Num(id.parse().unwrap_or(94.0) / 100.0),
             Key::Recent | Key::MaxRows | Key::HudSize | Key::CharSize | Key::Volume => {
                 Val::Int(id.parse().unwrap_or(0))
@@ -277,7 +297,17 @@ fn read_sound_pack(c: &Value) -> Val {
     })
 }
 
-pub(crate) static SPECS: [Spec; 14] = [
+/// `voice` is off where the config has none or another word.
+fn read_voice(c: &Value) -> Val {
+    let v = s(c, "voice");
+    Val::Text(if ["urgent", "all"].contains(&v.as_str()) {
+        v
+    } else {
+        "off".into()
+    })
+}
+
+pub(crate) static SPECS: [Spec; 16] = [
     Spec {
         key: Key::Theme,
         read: read_theme,
@@ -380,6 +410,23 @@ pub(crate) static SPECS: [Spec; 14] = [
         read: |c| Val::Flag(s(c, "toasts") != "off"),
         agrees: |c, v| (s(c, "toasts") != "off") == v.flag(),
         verb: |v| format!("config toasts {}", if v.flag() { "on" } else { "off" }),
+        choices: ON_OFF,
+    },
+    Spec {
+        key: Key::Voice,
+        read: read_voice,
+        agrees: |c, v| read_voice(c) == *v,
+        verb: |v| format!("config voice {}", v.text()),
+        choices: VOICES,
+    },
+    Spec {
+        key: Key::VoiceHeadphones,
+        read: |c| Val::Flag(s(c, "voiceHeadphones") == "on"),
+        agrees: |c, v| (s(c, "voiceHeadphones") == "on") == v.flag(),
+        verb: |v| {
+            let to = if v.flag() { "on" } else { "off" };
+            format!("config voiceHeadphones {to}")
+        },
         choices: ON_OFF,
     },
 ];

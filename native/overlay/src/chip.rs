@@ -918,6 +918,26 @@ mod tests {
         assert_eq!(c.st.under, "s:2");
     }
 
+    /// A card under the list, as a gauge's is under the gauges: straight down
+    /// to it over the rows between.
+    #[test]
+    fn the_way_to_a_card_below_is_kept_too() {
+        let (mut c, es, _) = aim_app();
+        let card = Some(Rect::new(PANEL.x, PANEL.y + 180, 280, 200));
+        let from = (PANEL.x + 40, PANEL.y + 60);
+        for (at, now, under) in [
+            (from, 520, "s:1"),
+            ((from.0, from.1 + 20), 560, "s:2"),
+            ((from.0 + 5, from.1 + 65), 600, "s:3"),
+        ] {
+            let mut ck = check(&es, at, now);
+            ck.card = card;
+            assert_eq!(c.update(&ck), Up::Kept, "{now}");
+            assert_eq!(c.st.under, under, "{now}");
+            assert_eq!(c.key(), "s:1");
+        }
+    }
+
     /// The card's 500 ms: the pointer off the row and the card, the chip (and
     /// the card with it) is up until the 500th ms and gone at it; back on the
     /// row or the card before that, it is the same chip - kept, not shown

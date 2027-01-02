@@ -1,6 +1,6 @@
-// What the desk device's speech needs (docs/desk-device-spec.md 9.5), on the Desk
-// device page: the voice of the skin it wears ("Speech") and the words of what
-// the user says to it ("Listening"). Each is offered as a download, one at a
+// What speech needs (docs/desk-device-spec.md 9.5): on the Desk device page the
+// voice of the skin it wears ("Speech") and the words of what the user says to
+// it ("Listening"), and on Skin the voice of the overlay's own. Each is offered as a download, one at a
 // time, by the speech program beside this exe
 // (native/speech/README.md, "Fetch what it needs"). Its stdin is held here, so
 // it ends with the window; what came is carried on by the next one.
@@ -61,7 +61,7 @@ impl Voice {
         }
         let text = format!("Download {name}'s voice ({SIZE})");
         let tip = format!(
-            "{name} can say its lines aloud on the device. The voice is made on this PC, and nothing it says leaves it. It comes from Hugging Face and the Python package index, into data\\speech; delete that folder to be rid of it. Then turn on Voice in the device's Settings. The device's own speaker needs WiFi."
+            "{name} can say its lines aloud, on this PC and on the desk device. The voice is made on this PC, and nothing it says leaves it. It comes from Hugging Face and the Python package index, into data\\speech; delete that folder to be rid of it. Then pick what it says here under Voice on the Skin page, or turn on Voice in the device's Settings. The device's own speaker needs WiFi."
         );
         vec![Row::button("dev-voice-get", &text, getting.is_none()).tip(&tip)]
     }
@@ -126,7 +126,8 @@ impl Voices {
         self.skin = None;
     }
 
-    /// The voice of the skin the device wears by its `setting`.
+    /// The voice of the skin the device wears by its `setting`; the overlay's
+    /// own is `follow`.
     pub fn look(&mut self, data: &Path, setting: &str) -> Option<Voice> {
         speaker::real()?;
         let paths = OverlayPaths::from_data(&data.to_string_lossy());

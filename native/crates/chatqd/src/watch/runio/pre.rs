@@ -17,7 +17,7 @@ use chatq_core::handover::Handed;
 use chatq_core::hooklive::{self, At, Tool};
 use chatq_core::jobs::{self, Updated};
 use chatq_core::jobstore::new_guid;
-use chatq_core::json::{get, to_ps_string};
+use chatq_core::json::{eq_str, get, to_ps_string, truthy};
 use chatq_core::launch;
 use chatq_core::live::procs;
 use chatq_core::live::registry::registry_dir;
@@ -127,6 +127,64 @@ impl RunWorld<'_> {
             hooklive::takes(job, tool, &p, at)
                 && (tool != Tool::Copilot || at == Some(At::Work) || copilotbox::typable(&p))
         })
+    }
+
+    /// Whether a Claude run of the job's keeps its input open for the prompts
+    /// of other jobs. Not a `/command`'s, which runs as it did.
+    fn holds(&self, job: &Value, prompt: &str) -> bool {
+        eq_str(get(Some(job), "provider"), "claude")
+            && livesend::tab_on(&self.live.config())
+            && !prompt.trim_start().starts_with('/')
+    }
+
+    /// The pid that the input of the chat's process is held under, by a host
+    /// that lives: its own, or that of the cmd.exe an npm claude.cmd runs it
+    /// in, which is the process chatq started.
+    fn held_as(&self, pid: i32) -> Option<i32> {
+        let held = |pid: i32| {
+            let hold = std::fs::read(self.ctx.p.chat_in_hold(pid)).ok()?;
+            let hold: Value = serde_json::from_slice(&hold).ok()?;
+            let host = u32::try_from(get(Some(&hold), "host")?.as_u64()?).ok()?;
+            procs::alive(host).then_some(pid)
+        };
+        held(pid).or_else(|| {
+            let own = u32::try_from(pid).ok()?;
+            let all = procs::snapshot()?;
+            let by = all.iter().find(|p| p.pid == own)?.parent;
+            held(i32::try_from(by).ok()?)
+        })
+    }
+
+    /// The CLI's own launch ([runlaunch::launch]).
+    fn cli_launch(
+        &mut self,
+        job: &Value,
+        prompt: &str,
+        files: &[String],
+        permit: Option<&PermitRun>,
+        carry: &RunCarry,
+    ) -> Result<Launch, String> {
+        let ctx = self.ctx;
+        let parent = parent_env();
+        let args = permit.map(|p| PermitArgs {
+            mcp_path: p.mcp_path.to_string_lossy().into_owned(),
+            settings_path: p.settings_path.to_string_lossy().into_owned(),
+            timeout_ms: p.timeout_ms,
+        });
+        let mut io = LaunchAdapter { w: self, permit };
+        runlaunch::launch(
+            &mut io,
+            &runlaunch::Ctx {
+                paths: &ctx.p,
+                fl: ctx.fl,
+                parent: &parent,
+            },
+            job,
+            prompt,
+            files,
+            args.as_ref(),
+            &carry.into(),
+        )
     }
 
     /// The run's `ended` state with away judged again now (the start's
@@ -516,31 +574,18 @@ impl PreIo for RunWorld<'_> {
         permit: Option<&PermitRun>,
         carry: &RunCarry,
     ) -> Result<Launch, String> {
-        let ctx = self.ctx;
-        let parent = parent_env();
-        let args = permit.map(|p| PermitArgs {
-            mcp_path: p.mcp_path.to_string_lossy().into_owned(),
-            settings_path: p.settings_path.to_string_lossy().into_owned(),
-            timeout_ms: p.timeout_ms,
-        });
-        let mut io = LaunchAdapter { w: self, permit };
-        runlaunch::launch(
-            &mut io,
-            &runlaunch::Ctx {
-                paths: &ctx.p,
-                fl: ctx.fl,
-                parent: &parent,
-            },
-            job,
-            prompt,
-            files,
-            args.as_ref(),
-            &carry.into(),
-        )
+        let mut l = self.cli_launch(job, prompt, files, permit, carry)?;
+        if l.out.is_none() && self.holds(job, prompt) {
+            l.args.extend(livesend::HELD.map(String::from));
+            l.arg_line = arg_line_for(&l.args, &l.exe, self.ctx.fl)
+                .map_err(|no| String::from_utf16_lossy(&no))?;
+            l.cmd_line = format!("\"{}\" {}", l.exe, l.arg_line);
+        }
+        Ok(l)
     }
 
     fn live_into(&mut self, job: &Value, act: &LiveAction) -> Option<i32> {
-        if !livesend::on(&self.live.config()) {
+        if !livesend::message_on(&self.live.config()) {
             return None;
         }
         let e = livesend::holder(&act.live)?;
@@ -551,6 +596,40 @@ impl PreIo for RunWorld<'_> {
         livecli::name_of(&dir, e.pid, &text(job, "sessionId"))
             .ok()
             .map(|_| e.pid)
+    }
+
+    fn chat_input(&mut self, job: &Value, act: &LiveAction) -> Option<i32> {
+        if !livesend::tab_on(&self.live.config()) {
+            return None;
+        }
+        // a run of chatq's own is no chat to send into, unless asked to cut in
+        let e = livesend::holder(&act.live).or_else(|| {
+            let cut = truthy(get(Some(job), "cutIn"));
+            livesend::own_run(&act.live).filter(|_| cut)
+        })?;
+        let idle = e.status.eq_ignore_ascii_case("idle");
+        let prompt = PreIo::read_prompt(self, job).unwrap_or_default();
+        // a file would have to be let in by a question in the chat
+        if !livesend::types(job, &prompt, idle) || !PreIo::attachments(self, job).is_empty() {
+            return None;
+        }
+        self.held_as(e.pid).map(|_| e.pid)
+    }
+
+    fn run_ahead(&mut self, job: &Value) -> bool {
+        let ctx = self.ctx;
+        let all = jobs::get_jobs(&ctx.p.queue_dir(), ctx.fl, Zone::Local);
+        livesend::run_ahead(&all, job).is_some()
+    }
+
+    fn takes_more(&mut self, job: &Value, prompt: &str, into: Option<Way>) -> bool {
+        match Tool::of(&text(job, "provider")) {
+            Some(t) => hooklive::tools_on(&self.live.config()).contains(&t),
+            None => match into {
+                Some(way) => matches!(way, Way::Input(_)),
+                None => self.holds(job, prompt),
+            },
+        }
     }
 
     fn agy_terminal(&mut self, job: &Value) -> Option<u32> {
@@ -599,7 +678,7 @@ impl PreIo for RunWorld<'_> {
         files: &[String],
         way: Way,
     ) -> Result<Launch, String> {
-        let mut l = self.new_run_launch(job, prompt, files, None, &RunCarry::default())?;
+        let mut l = self.cli_launch(job, prompt, files, None, &RunCarry::default())?;
         if l.out.is_some() {
             return Ok(l);
         }
@@ -634,6 +713,19 @@ impl PreIo for RunWorld<'_> {
                     Some(msg.to_string_lossy().into_owned()),
                 ));
                 Some(msg)
+            }
+            Way::Input(pid) => {
+                let to = self.held_as(pid).unwrap_or(pid);
+                let ask = ctx.p.chat_in_ask(to, &new_guid());
+                l.args = livecli::input_args(
+                    &self.live.sessions_dir(&text(job, "home")),
+                    &sid,
+                    pid,
+                    &text(job, "path"),
+                    &ask,
+                );
+                // one left there by a killed run would go in after it
+                Some(ask)
             }
             Way::Server(port) => {
                 let store = agy_store(&text(job, "path")).ok_or("the chat has no folder")?;

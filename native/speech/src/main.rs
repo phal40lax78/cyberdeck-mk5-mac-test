@@ -10,6 +10,7 @@ mod hear;
 mod model;
 mod serve;
 mod text;
+mod turn;
 
 use std::io::{BufReader, Read, Write};
 use std::path::Path;
@@ -38,7 +39,10 @@ fn main() -> ExitCode {
             serve::serve(
                 BufReader::new(std::io::stdin()),
                 &mut std::io::stdout().lock(),
-                move || model::Kokoro::load(&dir),
+                move |closed| {
+                    turn::wait(&dir, closed).ok_or("Nobody waits for it any more.")?;
+                    model::Kokoro::load(&dir)
+                },
                 serve::IDLE,
             )
         }

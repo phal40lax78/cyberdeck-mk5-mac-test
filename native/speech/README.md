@@ -1,6 +1,6 @@
 # chatq-speech
 
-Makes a skin's spoken lines for the desk device: text in, sound out, part by
+Makes a skin's spoken lines for the overlay and the desk device: text in, sound out, part by
 part: a sentence, or what stands before a colon. A program of its own, so that
 its memory is held only while there is something to say, and so that only a user
 who switches speech on downloads any of it. The overlay starts it from its own
@@ -8,7 +8,7 @@ folder, with the parts in
 `data/speech` ([speaker.rs](../overlay/src/device/speaker.rs)). It ships in the
 Windows releases beside `chatq-overlay.exe`
 ([native/stage.ps1](../stage.ps1)), without the parts: the Settings window's
-Desk device page downloads them when the user asks
+Skin and Desk device pages download them when the user asks
 ([voice.rs](../overlay/src/settings/voice.rs)).
 
 The text becomes sounds with [loqui-g2p](https://crates.io/crates/loqui-g2p)
@@ -79,11 +79,39 @@ It ends by itself after five minutes with nothing to say
 then is lost, so the overlay closes it a minute before. A `say` with no words
 makes nothing and starts the five minutes anew.
 
+One runs at a time over a folder ([turn::wait](src/turn.rs)): the overlay and
+the desk device's link each start their own, and two would take the memory
+twice. It holds `<dir>/run.lock`. A second one waits for that before it loads
+the model, and while it waits there is a file `<dir>/run.want`; the overlay then
+closes the first as soon as it has nothing to make.
+
 Only English is said. What the converter has no sounds for, such as Korean, is
-left out. The words it says wrong are in [text::WORDS](src/text.rs), and
-[text::spell](src/text.rs) writes figures out as they are read aloud: `3.5B` as
-"3.5 billion", `3.5 GB` as "3.5 gigabytes", `14:05` as "14 oh 5", `main.rs` as
-"main dot rs".
+left out. The words it says wrong are in [words.tsv](src/words.tsv), one to a
+line: a wrong word is put right there, and its first lines say how. Most of its
+developer words are from
+[pronounce](https://github.com/anzy-renlab-ai/pronounce) (MIT).
+[text::spell](src/text.rs) puts them in, writes figures out as they are read
+aloud (`3.5B` as "3.5 billion", `3.5 GB` as "3.5 gigabytes", `14:05` as
+"14 oh 5"), and parts names into their words: `main.rs` is "main dot rs",
+`fix/snake_case` "fix snake case", `Ctrl+C` "control C".
+
+Some words the converter has right and the model says wrong: in some sentences it
+opens the "ee" of "needed" to "ay". [text::long_e](src/text.rs) gives the words of
+[text::LONG_E](src/text.rs) a long "ee" with no stress, which it does not open.
+And at a word's end it lets go of an "ah", so that "Ha ha ha." was
+"How how how.": a line that is only "ha"
+([text::laugh](src/text.rs)) is cut out of another word, where the "ah" stays
+open ([filter::laugh](src/filter.rs)).
+
+It says "Noooooo!" as a plain "no", however many o's, and slowed down it breaks
+the word up. [filter::cry](src/filter.rs) makes the cry of a plain "no": it takes
+single periods of the voice and sets them again at the pitch of `CRY`, measured
+of the one in the game (up past a high F, flat on it for 2.5 s, down at the
+end). `scream` then overdrives it and takes its lowest tones, as a small speaker
+would. What follows "Increasing volume by 33%." is raised by
+[text::louder](src/text.rs): 6 dB at 33%, as in the game. From 66% on it is
+nearly 10 dB, where the game has 12: there is no more room, and past that words
+break up.
 
 ## Make words of a recording
 

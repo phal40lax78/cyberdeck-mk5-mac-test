@@ -43,6 +43,7 @@ use std::time::{Duration, Instant};
 use chatq_core::attach;
 use chatq_core::attachsync::{Attach, Stop};
 use chatq_core::fsx;
+use chatq_core::jobedit;
 use chatq_core::jobs::get_jobs;
 use chatq_core::jobstore::{self, Created, Info, Kind, NewChat, NewChatErr, NewJob, NewRow};
 use chatq_core::json::ieq;
@@ -353,6 +354,15 @@ fn queued(c: &Created, env: &Env) -> Outcome {
     }
 }
 
+/// [queued]'s words for a job behind the run `#run`, which it can be cut into:
+/// a warning, as the choice is the user's. The button is the job's own
+/// ([super::details]), which a send picks; a hover card's line opens it.
+fn waits_behind(mut o: Outcome, run: &str) -> Outcome {
+    o.text += &format!(" - it waits for #{run}, running in this chat, unless you press Cut in");
+    o.tone = "warn";
+    o
+}
+
 /// What a Send into a chat with no row says: when a new
 /// chat of that id is made, or that the index has not seen it. None for a
 /// Codex, Antigravity or Copilot CLI chat whose `-Path` is there, which is
@@ -456,7 +466,13 @@ pub(super) fn native_send(c: &Ctx, env: &Env, req: &SendReq) -> Outcome {
         },
     };
     match write_native(c, &row, &info, req) {
-        Ok(made) => queued(&made, env),
+        Ok(made) => {
+            let o = queued(&made, env);
+            match jobedit::cuts_into(c.paths, &made.id, c.fl, c.zone) {
+                Ok(Some(run)) => waits_behind(o, &run),
+                _ => o,
+            }
+        }
         // the job's own refusals, and a copy that failed, in its words
         Err(Stop::Said(e)) => Outcome::refused(e),
         Err(Stop::Step(why)) => not_queued(why),

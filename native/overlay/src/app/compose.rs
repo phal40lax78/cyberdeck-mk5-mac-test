@@ -536,6 +536,8 @@ impl App {
         if on {
             // F, R, Z and X are letters now
             self.card_shortcuts(false);
+            // a click in the input is no hit of the card's (App::card_hit)
+            self.title_call();
         }
         self.layout(self.pos[PANEL]);
     }

@@ -544,6 +544,24 @@
       "expect": [true, true, false, false, false, true, true, false, false, false]
     },
     {
+      "name": "arg: config: voice off, urgent or all, voiceHeadphones on or off",
+      "input": {
+        "kind": "arg",
+        "verb": "config",
+        "args": [
+          "voice off",
+          "voice urgent",
+          "voice all",
+          "voice on",
+          "voice",
+          "voiceHeadphones on",
+          "voiceHeadphones off",
+          "voiceHeadphones all"
+        ]
+      },
+      "expect": [true, true, true, false, false, true, true, false]
+    },
+    {
       "name": "arg: config: soundPack a word or a pack's id",
       "input": {
         "kind": "arg",

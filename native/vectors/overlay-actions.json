@@ -874,6 +874,21 @@
       }
     },
     {
+      "name": "config voice 'urgent'",
+      "input": {"kind": "config", "op": "config", "verb": "config voice urgent"},
+      "expect": {
+        "done": true,
+        "say": [],
+        "request": null,
+        "config": {"overlay": {"voice": "urgent"}},
+        "auto": null,
+        "reload": {},
+        "jobs": {},
+        "jobsLog": [],
+        "log": [{"text": "settings: voice from the panel", "always": true}]
+      }
+    },
+    {
       "name": "config soundVolume '101'",
       "input": {"kind": "config", "op": "config", "verb": "config soundVolume 101"},
       "expect": {

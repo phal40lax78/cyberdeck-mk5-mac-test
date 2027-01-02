@@ -270,8 +270,10 @@ mod checkpoint {
 
         let (code, out) = t.checkpoint(json!({"LiveIn": ["all"]}));
         assert_eq!(code, 0, "{out}");
-        has(&out, "an open chat: Antigravity, Codex, Copilot CLI");
-        has(&out, "or the chat to be closed: Claude");
+        has(
+            &out,
+            "an open chat: Antigravity, Codex, Copilot CLI, Claude in a VS Code tab",
+        );
         has(&out, "Codex runs no new hook until you trust it");
         assert_eq!(t.json("config.json"), json!({"usage": {"warnAt": 80}}));
         for (file, word) in [
@@ -287,33 +289,36 @@ mod checkpoint {
 
         let (code, out) = t.checkpoint(json!({"LiveIn": ["copilotcli,Codex"]}));
         assert_eq!(code, 0, "{out}");
-        has(&out, "or the chat to be closed: Antigravity");
+        has(
+            &out,
+            "or the chat to be closed: Antigravity, Claude in a VS Code tab",
+        );
         assert_eq!(
             t.json("config.json")["live"],
-            json!({"chatsIn": ["codex", "copilotcli"]})
+            json!({"chatsIn": ["codex", "copilotcli"], "claude": false})
         );
         assert_eq!(fs::read_to_string(&agy).unwrap(), theirs);
         assert!(codex.exists() && copilot.exists());
 
-        // Claude's, only where it is named
-        let (code, out) = t.checkpoint(json!({"LiveIn": ["all,claude"]}));
+        // Claude's message, only where it is named
+        let (code, out) = t.checkpoint(json!({"LiveIn": ["all,claude-message"]}));
         assert_eq!(code, 0, "{out}");
-        has(
-            &out,
-            "an open chat: Antigravity, Codex, Copilot CLI, Claude",
-        );
         has(&out, "takes no approval from it");
-        assert_eq!(t.json("config.json")["live"], json!({"claude": true}));
-        let (code, out) = t.checkpoint(json!({"LiveIn": ["claude"]}));
-        assert_eq!(code, 0, "{out}");
         assert_eq!(
             t.json("config.json")["live"],
-            json!({"chatsIn": [], "claude": true})
+            json!({"claudeMessage": true})
         );
+        let (code, out) = t.checkpoint(json!({"LiveIn": ["claude"]}));
+        assert_eq!(code, 0, "{out}");
+        assert_eq!(t.json("config.json")["live"], json!({"chatsIn": []}));
 
         let (code, out) = t.checkpoint(json!({"LiveIn": ["none"]}));
         assert_eq!(code, 0, "{out}");
-        assert_eq!(t.json("config.json")["live"], json!({"chatsIn": []}));
+        has(&out, "or the chat to be closed: Antigravity, Codex");
+        assert_eq!(
+            t.json("config.json")["live"],
+            json!({"chatsIn": [], "claude": false})
+        );
         assert!(!codex.exists() && !copilot.exists());
     }
 

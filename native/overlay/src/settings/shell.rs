@@ -121,7 +121,8 @@ struct Shell {
     device: RefCell<Device>,
     device_packs: RefCell<Vec<(String, String)>>,
     device_ships: RefCell<[String; 2]>,
-    /// the voice of the skin the device wears, and its download
+    /// the voice of the skin the device wears, or on Skin the overlay, and its
+    /// download
     voices: RefCell<Voices>,
     /// General, Skin or Desk device, while it is the page shown
     in_prefs: Cell<Option<PageId>>,
@@ -530,18 +531,44 @@ impl Shell {
             Some(Press::Stop) => self.voices.borrow_mut().stop(),
             None => {}
         }
-        self.show_device();
+        self.show_voice();
     }
 
     fn voice_got(&self, got: Got) {
         let over = matches!(got, Got::End(_));
+        let came = got == Got::End(Ok(()));
         self.device.borrow_mut().voice_got(got);
         if over {
             self.read_device();
+            if self.in_prefs.get() == Some(PageId::Skin) {
+                self.read_prefs();
+                let mut p = self.prefs.borrow_mut();
+                p.status = if came && p.voice().is_some_and(|v| v.there) {
+                    "The voice is here. Pick what it says under Voice.".into()
+                } else {
+                    self.device.borrow().status.clone()
+                };
+            }
         }
+        self.show_voice();
+    }
+
+    /// The download on the page that shows it, Desk device or Skin.
+    fn show_voice(&self) {
         if self.in_device() {
             self.show_device();
+        } else if self.in_prefs.get() == Some(PageId::Skin) {
+            self.offer_voice();
+            self.show_device();
         }
+    }
+
+    /// Skin's rows of the download: the one offered, or how far it is.
+    fn offer_voice(&self) {
+        let device = self.device.borrow();
+        let mut p = self.prefs.borrow_mut();
+        let rows = p.voice().map(|v| v.rows(device.getting()));
+        p.voice_rows = rows.unwrap_or_default();
     }
 
     /// An icon of the Background row: the pack child, one at a time with
@@ -595,8 +622,8 @@ impl Shell {
         }
     }
 
-    /// Desk device shown again. A button that went (Forget's ask, a pairing
-    /// that came) may have had the keys, and Slint gives them to no one: the
+    /// Desk device, or Skin, shown again. A button that went (Forget's ask, a
+    /// pairing or a voice that came) may have had the keys, and Slint gives them to no one: the
     /// window takes them, or Esc and Ctrl+Tab would not be heard.
     fn show_device(&self) {
         let ids = || -> Vec<String> {
@@ -653,6 +680,11 @@ impl Shell {
             return;
         }
         if self.in_prefs.get().is_some() {
+            if id.starts_with("dev-voice-") {
+                self.prefs.borrow_mut().status.clear();
+                self.press_voice(id);
+                return;
+            }
             let slid = self.prefs.borrow().slid(id);
             let fx = self.prefs.borrow_mut().press(id, Instant::now());
             self.run_prefs(fx);
@@ -673,7 +705,7 @@ impl Shell {
         // the other state, and an on or off setting's picks what it now says
         if self.in_prefs.get().is_some() {
             match id {
-                "lines" | "sounds" | "toasts" => {
+                "lines" | "sounds" | "toasts" | "voiceHeadphones" => {
                     self.press(&format!("{id}:{}", if on { "on" } else { "off" }));
                 }
                 _ => self.press(id),
@@ -688,17 +720,21 @@ impl Shell {
     /// config.json, the worn pack, the skins and the overlay read again.
     fn read_prefs(&self) {
         self.stamp.set(Some(stamp(&self.data)));
-        let seen = prefs::read(&self.data);
+        let mut seen = prefs::read(&self.data);
         let mut p = self.prefs.borrow_mut();
         if self.in_prefs.get() == Some(PageId::Skin) {
             prefs::look(&self.data, &seen.packs, &mut p.faces);
+            seen.voice = self.voices.borrow_mut().look(&self.data, "follow");
         }
         p.take(seen, Instant::now());
+        drop(p);
+        self.offer_voice();
     }
 
     /// The same with the packs' faces made again, whose files may have changed.
     fn rescan(&self) {
         self.prefs.borrow_mut().faces.clear();
+        self.voices.borrow_mut().forget();
         self.read_prefs();
     }
 
@@ -732,8 +768,8 @@ impl Shell {
                     self.prefs.borrow_mut().wrote(says);
                     self.read_prefs();
                 }
-                prefs::Effect::LiveClaude(on) => {
-                    let says = prefs::live_claude(&self.data, on);
+                prefs::Effect::LiveClaude(key, on) => {
+                    let says = prefs::live_claude(&self.data, key, on);
                     self.prefs.borrow_mut().wrote(says);
                     self.read_prefs();
                 }
@@ -1764,7 +1800,7 @@ mod tests {
             key(Key::Escape.into());
             assert_eq!(said.borrow().as_slice(), ["theme:light", "key esc"]);
         };
-        let reached = (0..8).any(|_| {
+        let reached = (0..10).any(|_| {
             key(Key::Tab.into());
             pick_light();
             said.borrow().last().is_some_and(|id| id == "theme:light")

@@ -258,7 +258,14 @@ if ($argv -contains 'app-server') {
 # --version reads no stdin, as the real CLIs do: a caller that never closes
 # it (an STA check's pass asking codex) would otherwise hang the run for good
 $ms = New-Object System.IO.MemoryStream
-if ($argv -notcontains '--version') { [Console]::OpenStandardInput().CopyTo($ms) }
+if ($argv -contains '--input-format') {
+    # prompts as lines of JSON, on an input held open until the answer: the
+    # first one's text is the prompt, as another run's whole input is
+    $line = (New-Object System.IO.StreamReader([Console]::OpenStandardInput(), $utf8)).ReadLine()
+    $b = $utf8.GetBytes([string]($line | ConvertFrom-Json).message.content[0].text)
+    $ms.Write($b, 0, $b.Length)
+}
+elseif ($argv -notcontains '--version') { [Console]::OpenStandardInput().CopyTo($ms) }
 $bytes = $ms.ToArray()
 $prompt = $utf8.GetString($bytes)
 

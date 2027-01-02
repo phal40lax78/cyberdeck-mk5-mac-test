@@ -219,6 +219,7 @@ fn drive(
     ctx.relook();
     // no talk is open: nothing to send
     ctx.lines.wear(&ctx.skin, Utc::now().timestamp_millis());
+    ctx.revoice();
     ctx.respeak();
     ctx.rehear();
     let cfg = ctx.cfg_body();
@@ -369,6 +370,7 @@ fn housekeep(
             clock.next_skins = now + SKINS_EVERY;
             listed = ctx.rechoose();
         }
+        ctx.revoice();
         let (looks, speaks, hears) = (ctx.relook(), ctx.respeak(), ctx.rehear());
         if looks || speaks || hears || worn || listed {
             wire.send(&ctx.cfg_body())?;
@@ -760,7 +762,9 @@ fn handle(
                     // words of its own, which it numbers below 0
                     let until = Utc::now().timestamp_millis() + OWN_MS;
                     ctx.speaker.ask(id, until, how, &snap::cut(own, OWN_CHARS));
-                } else if let Some((text, end)) = ctx.lines.words(id) {
+                } else if ctx.says(id)
+                    && let Some((text, end)) = ctx.lines.words(id)
+                {
                     ctx.speaker.ask(id, end, how, text);
                     if let Some(text) = ctx.lines.ahead(id) {
                         ctx.speaker.ready(how, text);

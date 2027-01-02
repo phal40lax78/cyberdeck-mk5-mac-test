@@ -58,9 +58,24 @@ impl App {
     /// The slot's sound (sound::Player::play), the worn pack's where it has
     /// one. None while the overlay is
     /// hidden or the question is up, and it is not made up for later. The
-    /// first one heard has the question asked.
+    /// first one heard has the question asked. One of an event is not made
+    /// over the character's voice (voice.rs).
     pub(super) fn sound(&mut self, slot: Slot) {
         if !self.shown || self.sounds_until(ui::epoch_ms()).is_some() {
+            return;
+        }
+        let event = matches!(
+            slot,
+            Slot::Ask
+                | Slot::Sent
+                | Slot::Reset
+                | Slot::Complete
+                | Slot::QuestNew
+                | Slot::QuestFailed
+                | Slot::Flatlined
+                | Slot::LevelUp
+        );
+        if event && self.voice.says() {
             return;
         }
         self.sounds.wear(self.anim.skin().dir.as_deref());
@@ -118,6 +133,7 @@ impl App {
         Some(Content {
             key: KEY.into(),
             label: skin.voice().to_string(),
+            aloud: text.clone(),
             text,
             replies: vec![
                 Reply {

@@ -164,6 +164,21 @@ fn place(act: &ActEnv, j: &Value, at: Place) -> Option<Say> {
             });
         }
     };
+    let cut = match at {
+        Place::Now => {
+            let id = text(get(Some(j), "id"));
+            let set = jobedit::cut_in(&act.paths, &id, act.fl, act.zone);
+            wrote(act, j, "cut in", set).flatten()
+        }
+        _ => None,
+    };
+    if let Some(run) = cut {
+        let say = format!(
+            "#{} cuts in on #{run}, which is at work in this chat",
+            seq_text(j)
+        );
+        return Some(said(say, Some("now")));
+    }
     let (what, wake) = match at {
         Place::Now => ("tried now - it sends if nothing holds it", "now"),
         Place::First => ("is next in line", "poke"),

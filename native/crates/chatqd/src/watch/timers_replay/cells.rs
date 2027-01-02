@@ -129,6 +129,25 @@ fn no_pick_follows_the_last_finish_and_a_same_chat_job_waits_for_it() {
     }
 }
 
+/// A job that cuts in goes beside a run in its chat that takes more, and waits
+/// for any other run there.
+#[test]
+fn a_job_that_cuts_in_goes_beside_a_run_that_takes_more_alone() {
+    for more in [true, false] {
+        let (a, mut b) = (chat(1, "s-a"), chat(2, "s-a"));
+        b["cutIn"] = json!(true);
+        // job 1 as its run has it: the fake lists no job it has started
+        let mut run = a.clone();
+        run["id"] = json!("j1-run");
+        run["state"] = json!("running");
+        run["cutInto"] = json!(more);
+        let mut h = world(vec![a, b, run], 2, &[("j1", 30), ("j2", 10)], &[0, 100]);
+        go(&mut h);
+        let beside = at(&h, "start #2") < at(&h, "finish #1");
+        assert_eq!(beside, more, "{:?}", h.trail);
+    }
+}
+
 #[test]
 fn the_wait_at_full_slots_is_check() {
     let jobs = vec![chat(1, "s-1"), chat(2, "s-2")];

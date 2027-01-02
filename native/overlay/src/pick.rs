@@ -1343,17 +1343,30 @@ fn recent(hist: &[Said], t: &str, now: i64) -> bool {
 }
 
 /// A template filled; None when a slot has no value (the line is out of
-/// the draw - it never prints a brace).
+/// the draw - it never prints a brace). Lines are written for more than one:
+/// after a 1, "{minutes} minutes" is "1 minute".
 pub(crate) fn fill(t: &str, v: &BTreeMap<&'static str, String>) -> Option<String> {
     static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     let re = RE.get_or_init(|| Regex::new(r"\{(\w+)\}").unwrap());
+    static MANY: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let many = MANY.get_or_init(|| {
+        let of = "second|minute|hour|day|chat|task|turn|token|time|click|slide|test|error|problem|conflict|failure";
+        Regex::new(&format!(r"^ (?:\w+ )?(?:{of})(s)\b")).unwrap()
+    });
     let mut out = String::new();
     let mut last = 0;
     for c in re.captures_iter(t) {
         let m = c.get(0).unwrap();
         out.push_str(&t[last..m.start()]);
-        out.push_str(v.get(&c[1])?);
+        let val = v.get(&c[1])?;
+        out.push_str(val);
         last = m.end();
+        if val == "1"
+            && let Some(s) = many.captures(&t[last..]).and_then(|c| c.get(1))
+        {
+            out.push_str(&t[last..last + s.start()]);
+            last += s.end();
+        }
     }
     out.push_str(&t[last..]);
     Some(out.replace("\u{2026}.", "\u{2026}"))
@@ -1710,6 +1723,17 @@ mod tests {
         v.insert("chat", "x\u{2026}".to_string());
         assert_eq!(fill("{chat}. ok", &v).as_deref(), Some("x\u{2026} ok"));
         assert_eq!(fill("{nope} ok", &v), None);
+        for (n, t, said) in [
+            ("1", "{n} minutes ago.", "1 minute ago."),
+            ("1", "{n} new chats, {n} turns", "1 new chat, 1 turn"),
+            ("1", "{n} min. Times change", "1 min. Times change"),
+            ("1", "{n} timeshare", "1 timeshare"),
+            ("1", "{n}: minutes", "1: minutes"),
+            ("21", "{n} minutes ago.", "21 minutes ago."),
+        ] {
+            v.insert("n", n.to_string());
+            assert_eq!(fill(t, &v).as_deref(), Some(said));
+        }
         assert_eq!(
             cut24("abcdefghijklmnopqrstuvwxyz"),
             "abcdefghijklmnopqrstuvw\u{2026}"

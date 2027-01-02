@@ -211,6 +211,21 @@ pub trait PreIo {
     fn live_into(&mut self, _job: &Value, _act: &LiveAction) -> Option<i32> {
         None
     }
+    /// The chat's process, where a window holds its input and the job's prompt
+    /// can be typed there. Rust only, as [PreIo::live_into].
+    fn chat_input(&mut self, _job: &Value, _act: &LiveAction) -> Option<i32> {
+        None
+    }
+    /// Whether a run that takes more goes in the job's chat
+    /// ([crate::livesend::run_ahead]). Rust only, as [PreIo::live_into].
+    fn run_ahead(&mut self, _job: &Value) -> bool {
+        false
+    }
+    /// Whether the job's run will take the prompts of other jobs as it works
+    /// (`cutInto`). Rust only, as [PreIo::live_into].
+    fn takes_more(&mut self, _job: &Value, _prompt: &str, _into: Option<Way>) -> bool {
+        false
+    }
     /// The port of the server of the agy that has the chat open in a terminal
     /// ([agy_server]), where the job's prompt can go in through it. Rust only,
     /// as [PreIo::live_into].
@@ -222,7 +237,8 @@ pub trait PreIo {
     fn hook_live(&mut self, _job: &Value, _tool: Tool) -> bool {
         false
     }
-    /// The launch of any: `chatqd live-run`, `hub-run` or `offer-run`.
+    /// The launch of any: `chatqd live-run`, `input-run`, `hub-run` or
+    /// `offer-run`.
     fn live_launch(
         &mut self,
         _job: &Value,
@@ -265,6 +281,19 @@ fn alert(event: &'static str, text: String, priority: i32, loud: bool) -> PreAle
         text,
         priority,
         loud,
+    }
+}
+
+/// A job that was to cut into the run ahead and cannot after all: its mark
+/// goes, and it waits for that run as any other. Never beside it: two
+/// processes would write the one chat.
+fn no_cut(io: &mut dyn PreIo, job: &mut Value) {
+    set_prop(job, "cutIn", Value::Null);
+    if io.save_job(job, true) {
+        let seq = text(job, "seq");
+        io.watch_log(&format!(
+            "#{seq} could not cut in - it waits for the run in its chat"
+        ));
     }
 }
 
@@ -803,11 +832,19 @@ fn start(
         return Ok(None);
     }
     let mut act = io.live_action(&job, &live, now);
-    let mut into = if act.action == Act::Defer || act.beside {
-        io.live_into(&job, &act).map(Way::Claude)
-    } else {
+    let cut = has(&job, "cutIn") && io.run_ahead(&job);
+    let mut into = if act.action == Act::Run && !act.beside {
         None
+    } else {
+        io.chat_input(&job, &act).map(Way::Input)
     };
+    if cut && claude && into.is_none() {
+        no_cut(io, &mut job);
+        return Ok(None);
+    }
+    if into.is_none() && (act.action == Act::Defer || act.beside) {
+        into = io.live_into(&job, &act).map(Way::Claude);
+    }
     if into.is_some() {
         act.action = Act::Run;
         act.background = None;
@@ -846,12 +883,20 @@ fn start(
         let lock = agy_lock_path(&job, &home);
         let presence = io.agy_presence(&lock);
         if presence == Presence::Held {
-            into = match io.agy_terminal(&job) {
-                Some(port) => Some(Way::Server(port)),
-                None => io
-                    .hook_live(&job, Tool::Antigravity)
-                    .then_some(Way::Hook(Tool::Antigravity)),
+            let hook = Way::Hook(Tool::Antigravity);
+            // the hook first into a run of chatq's: it gives the prompt only to
+            // a turn that goes on, and the run's process ends with its turn
+            into = if cut && io.hook_live(&job, Tool::Antigravity) {
+                Some(hook)
+            } else if let Some(port) = io.agy_terminal(&job) {
+                Some(Way::Server(port))
+            } else {
+                io.hook_live(&job, Tool::Antigravity).then_some(hook)
             };
+        }
+        if cut && into.is_none() {
+            no_cut(io, &mut job);
+            return Ok(None);
         }
         match presence {
             Presence::Held if into.is_some() => {}
@@ -891,6 +936,9 @@ fn start(
         let held = io.copilot_held(&copilot_dir(&job, &home));
         if held && io.hook_live(&job, Tool::Copilot) {
             into = Some(Way::Hook(Tool::Copilot));
+        } else if cut {
+            no_cut(io, &mut job);
+            return Ok(None);
         } else if held {
             let why = Cli::CopilotCli.held_why();
             let already = eq_str(get(Some(&job), "deferWhy"), why);
@@ -917,6 +965,9 @@ fn start(
     // terminal's is tried again later.
     if ieq(&text(&job, "provider"), "codex") && !fresh && io.hook_live(&job, Tool::Codex) {
         into = Some(Way::Hook(Tool::Codex));
+    } else if cut && ieq(&text(&job, "provider"), "codex") {
+        no_cut(io, &mut job);
+        return Ok(None);
     }
     let was_live = matches!(act.action, Act::Stop | Act::Warn);
     if act.beside {
@@ -1016,6 +1067,21 @@ fn start(
     }
     for f in ["deferWhy", "deferSince", "deferNote", "deferTries"] {
         set_prop(&mut job, f, Value::Null);
+    }
+    // the windows show such a run in the chat's own tab: no view of it beside
+    let in_tab = matches!(into, Some(Way::Input(_)));
+    if in_tab || has(&job, "inTab") {
+        let v = if in_tab { json!(true) } else { Value::Null };
+        set_prop(&mut job, "inTab", v);
+    }
+    let more = io.takes_more(&job, &prompt, into);
+    if more || has(&job, "cutInto") {
+        let v = if more { json!(true) } else { Value::Null };
+        set_prop(&mut job, "cutInto", v);
+    }
+    // once: one that did not go in waits for the chat as any other
+    if has(&job, "cutIn") {
+        set_prop(&mut job, "cutIn", Value::Null);
     }
     set_prop(
         &mut job,
@@ -1332,6 +1398,7 @@ fn going(
             was_live: p.was_live,
             stale,
             into: p.into.is_some(),
+            relayed: matches!(p.into, Some(Way::Claude(_))),
             run: run.clone(),
             run_start: p.run_start,
             run_len,

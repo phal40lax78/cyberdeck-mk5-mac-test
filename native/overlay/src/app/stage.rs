@@ -74,6 +74,8 @@ pub(super) struct Content {
     pub(super) label: String,
     pub(super) status: bool,
     pub(super) text: String,
+    /// what the PC says aloud of it (voice.rs), empty for nothing
+    pub(super) aloud: String,
     /// a turn follows this one: the replies wait for the last
     pub(super) more: bool,
     pub(super) warn: bool,
@@ -128,6 +130,11 @@ pub(super) struct SayUp {
 }
 
 impl SayUp {
+    /// The box that is up.
+    pub(super) fn up(&self) -> Option<&Content> {
+        self.now.as_ref()
+    }
+
     /// The box cut at once, a pick's: no echo, no fade, its switch gone.
     pub(super) fn cut(&mut self) -> Option<Content> {
         self.switch = None;
@@ -961,6 +968,7 @@ impl App {
                     scale: qpx,
                     cap_h,
                     signs: &a.quest_signs,
+                    called: a.quest_call.as_ref().map(|(k, at)| (k.as_str(), *at)),
                     still: !a.motion,
                     new_at: a.quest_new_at.as_ref().map(|(k, sp)| (k.as_str(), *sp)),
                     opening: a.quest_wheel().map(|k| (k, super::spin_turn(spin))),
@@ -1303,6 +1311,7 @@ impl App {
                 key: format!("line:{}", self.said.as_ref().map_or("", |x| x.id.as_str())),
                 label: v.voice,
                 text: v.text,
+                aloud: sp.map_or(String::new(), |sp| sp.boxes().join(" ")),
                 more: sp.is_some_and(|sp| sp.more()),
                 warn: v.warn,
                 ..Content::default()
@@ -1317,6 +1326,7 @@ impl App {
                 label: voice,
                 // whole: the character speaks, a mark is for the strip (notes.rs)
                 text: x.said.text.clone(),
+                aloud: x.said.text.clone(),
                 warn: eq(&x.said.tone, "error"),
                 ..Content::default()
             });
@@ -1328,10 +1338,12 @@ impl App {
             .map(|p| model::permit_notice(p, &clock::local_wall))
             .find(|n| !self.say.seen.contains(&s(n, "key")));
         if let Some(notice) = permit {
+            let text = s(&notice, "text").lines().next().unwrap_or("").to_string();
             return Some(Content {
                 key: s(&notice, "key"),
                 label: voice,
-                text: s(&notice, "text").lines().next().unwrap_or("").to_string(),
+                aloud: text.clone(),
+                text,
                 replies: vec![Reply {
                     id: "permit-see".into(),
                     label: "See it".into(),
@@ -1364,6 +1376,7 @@ impl App {
         Some(Content {
             key,
             label: voice,
+            aloud: text.clone(),
             text,
             replies: vec![
                 Reply {
@@ -1506,8 +1519,10 @@ impl App {
     /// The say timer: a single shot to the replies' coming, the next step
     /// of the line's typing, the picker's appear, its switch or the reply
     /// timer's drain; else none. The box's own, whatever Windows' animations
-    /// setting says.
+    /// setting says. The box is said aloud from here too (App::voice_box).
     pub(super) fn say_wake(&mut self) {
+        // whatever changes the box ends here
+        self.voice_box();
         let now = ui::epoch_ms();
         let s = &self.say;
         // the replies come when the line is said

@@ -711,9 +711,11 @@ html:not([data-look="panel"]) .rs .ic + span { color: var(--c, var(--muted)); }
 }
 /* what was picked is on its way as a message: the choices go, their room kept */
 .talk[data-sending] > .more > * { visibility: hidden; }
-/* "Claude is typing", the last message of a chat at work: three dots that
-   rise one after the other, timed as the PC's (dot_lift there) */
-.typing { display: flex; align-items: baseline; gap: 2px; font-size: 13px; }
+/* "Claude is typing" under the talk of a chat at work, no bubble round it, as
+   in the game's phone: from the bubbles' left edge, where the next one's words
+   would be. Its three dots rise one after the other, timed as the PC's
+   (dot_lift there) */
+.typing { display: flex; align-items: baseline; gap: 2px; margin: 0 0 8px; padding: 7px 0 11px 2px; font-size: 13px; color: var(--m-ink); }
 .typing i { width: 3px; height: 3px; border-radius: 50%; background: currentColor; animation: dotup 1s ease-in-out infinite; }
 .typing i:nth-of-type(2) { animation-delay: .1s; }
 .typing i:nth-of-type(3) { animation-delay: .2s; }
@@ -1106,7 +1108,7 @@ html[data-look="panel"] .msg { padding-bottom: 7px; }
         <div id="ask" class="ask" hidden></div>
         <div id="answer" class="answer" hidden></div>
         <div id="aSent" class="sentbox" hidden></div>
-        <p id="aTyping" class="msg typing" hidden></p>
+        <p id="aTyping" class="typing" hidden></p>
         <div id="more" class="more" hidden></div>
     </div>
     <p id="about" class="about" hidden></p>
@@ -1206,7 +1208,7 @@ html[data-look="panel"] .msg { padding-bottom: 7px; }
         <div id="cAsk" class="ask" hidden></div>
         <div id="cAnswer" class="answer" hidden></div>
         <div id="cSent" class="sentbox" hidden></div>
-        <p id="cTyping" class="msg typing" hidden></p>
+        <p id="cTyping" class="typing" hidden></p>
         <div id="cActs" class="more" hidden></div>
     </div>
     <label for="cSearch" class="sr">Search folders</label>

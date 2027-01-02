@@ -511,10 +511,14 @@ pub fn prompt_landed(
         }
     }
     // A prompt chatqd sent into the open chat is a message from another
-    // session there, whose record holds it as `origin.body` (Rust only:
-    // PowerShell sends none, [crate::livesend])
+    // session there, whose record holds it as `origin.body`, or one typed
+    // while it worked, held as `prompt` (Rust only: PowerShell sends none,
+    // [crate::livesend])
     if cli == Cli::Claude {
-        for line in json_lines_back(&text, &["\"kind\":\"peer\""], 40, &[], fl) {
+        // each on its own: a search of both looks for the first one there alone
+        let marks = ["\"kind\":\"peer\"", "\"commandMode\":\"prompt\""];
+        let lines = marks.map(|m| json_lines_back(&text, &[m], 40, &[], fl));
+        for line in lines.concat() {
             let Some(rec) = Rec::parse(line.as_bytes(), fl, zone) else {
                 continue;
             };
@@ -522,7 +526,10 @@ pub fn prompt_landed(
             let late = since.is_none_or(|s| {
                 at.is_some_and(|a| zone.wall(a) >= zone.wall(s) - chrono::Duration::seconds(5))
             });
-            let body = crate::livesend::peer_body(&rec.v).map(squash);
+            let body = match crate::livesend::peer_body(&rec.v) {
+                Some(b) => Some(squash(b)),
+                None => crate::livesend::typed(&rec.v).map(|t| squash(&t)),
+            };
             if late
                 && body.is_some_and(|b| {
                     let b: Vec<u16> = net_trim(&b).encode_utf16().collect();
@@ -1148,6 +1155,7 @@ mod tests {
                 r#"{"type":"queue-operation","origin":{"kind":"peer","body":"not read yet"},"timestamp":"2026-12-24T15:31:40.000Z"}"#,
                 r#"{"type":"user","message":{"content":"typed"},"timestamp":"2026-12-24T15:31:40.000Z"}"#,
                 r#"{"type":"attachment","attachment":{"origin":{"kind":"peer","body":"fix  the\nbuild"}},"timestamp":"2026-12-24T15:31:48.000Z"}"#,
+                r#"{"type":"attachment","attachment":{"type":"queued_command","prompt":[{"type":"text","text":"typed\nmid-turn"}],"commandMode":"prompt"},"timestamp":"2026-12-24T15:31:49.000Z"}"#,
             ],
         );
         let at = |s: &str| {
@@ -1159,6 +1167,7 @@ mod tests {
         assert!(landed("fix the build", at("2026-12-24T15:31:30Z")));
         assert!(!landed("fix the build", at("2026-12-24T15:32:30Z")));
         assert!(!landed("not read yet", None));
+        assert!(landed("typed mid-turn", None));
     }
 
     #[test]

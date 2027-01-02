@@ -1,6 +1,15 @@
 # Changelog
 
-## 1.8.0 — a new chat can be any AI's, and the desk device hears you and speaks in your earbuds
+## 1.9.0 — the character speaks on your PC, and a prompt is typed into an open Claude chat
+
+**The character can speak on this PC**, and a prompt for an open Claude chat is
+typed into its VS Code tab as if by you: reload each VS Code window once after
+the update. Released with it is what 1.6.51 to 1.8.0 brought: a new chat can be
+any AI's, Codex, Antigravity and Copilot CLI chats are handled like Claude's,
+the overlay has sounds, and a cut-off chat is continued from its own card. In
+Character view the HUD can be shown, mini or hidden. The desk device's new
+firmware, 0.6.0, comes with this version: **Update firmware** on its page of the
+Settings window. The Mac parts are not yet tried by hand on one.
 
 ## 1.6.46 — A new GitHub home, cyberdeck-mk5
 

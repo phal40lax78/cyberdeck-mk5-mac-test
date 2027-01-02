@@ -359,6 +359,7 @@ mod tests {
                     scale: 1.0,
                     cap_h: 900.0,
                     signs: &Default::default(),
+                    called: None,
                     still: false,
                     new_at: None,
                     opening: None,
@@ -446,6 +447,7 @@ mod tests {
                 scale: 1.0,
                 cap_h: 1040.0 - hud::QUEST_TOP - crate::modekey::CLEAR,
                 signs: &Default::default(),
+                called: None,
                 still: true,
                 new_at: None,
                 opening: None,
@@ -527,11 +529,12 @@ mod tests {
         }
     }
 
-    /// A gauge's Ask key is level with its 5h reading, though the bent gauge
-    /// slants down to its right end and the key does not, and its card stands
-    /// by the key, from the key's top.
+    /// A gauge's card hangs under all the gauges, from their left. Where the
+    /// work area ends first it is beside them: its Ask key level with the
+    /// gauge's 5h reading, though the bent gauge slants down to its right end
+    /// and the key does not, and the card by the key, from the key's top.
     #[test]
-    fn the_ask_key_is_level_with_its_gauges_reading() {
+    fn a_gauges_card_hangs_under_the_gauges_or_beside_them() {
         let mut a = hud_app("ask-level", (700, 400));
         a.pos[GAUGE] = a.bent_at[GAUGE].unwrap();
         a.visible[GAUGE] = true;
@@ -539,7 +542,16 @@ mod tests {
         let e = a.entries().into_iter().find(usage).expect("the gauge");
         a.chip.st.key = e.key.clone();
         a.chip.entry = Some(e);
-        let c = a.card_target().expect("the key");
+        let c = a.card_target().expect("the card");
+        let gauges = a.win_rect(GAUGE);
+        let rects = a.gauge_items.iter().map(|it| a.gauge_rect(it.rect));
+        let foot = rects.map(|r| r.bottom()).max().unwrap();
+        assert_eq!(c.at.0, gauges.x);
+        assert!((1..12).contains(&(c.at.1 - foot)), "{:?} {foot}", c.at);
+        // a pixel short of its room
+        a.work.bottom = c.at.1 + c.size.1 - 1;
+        let c = a.card_target().expect("the card");
+        assert!(c.at.0 >= gauges.right(), "{:?}", c.at);
         let key_y = key_mid(&c, "key:ask");
         let key = c.prims.iter().find(|p| p.id == "key:ask").unwrap();
         let title = c.prims.iter().find(|p| p.kind == 1 && p.text == "USAGE");

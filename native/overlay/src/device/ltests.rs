@@ -28,7 +28,7 @@ use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
 use super::addr::OtherAddr;
-use super::config::{Carrier, DeviceCfg, Speaks};
+use super::config::{Carrier, DeviceCfg};
 use super::fake::{FIRMWARE, Fake, FakeCable, FakeOpts, small_skin};
 use super::link::{self, Opts, Timing};
 use super::pcsound::Output;
@@ -50,7 +50,6 @@ fn cfg(key: [u8; 32]) -> DeviceCfg {
         background: "none".into(),
         chatter: None,
         rest: 10,
-        speaks: Speaks::Device,
         addr: Vec::new(),
         logins: HashMap::new(),
     }
@@ -1709,7 +1708,9 @@ fn a_line_is_heard_in_the_pcs_headphones() {
     skin["device"] = json!({"voice": {"kind": "speech", "voice": "am_echo", "filter": "metal"}});
     std::fs::write(&file, skin.to_string()).unwrap();
     let mut c = cfg(KEY);
-    (c.skin, c.speaks) = ("talker".into(), Speaks::Auto);
+    c.skin = "talker".into();
+    let voice = json!({"overlay": {"voice": "all", "voiceHeadphones": "on"}}).to_string();
+    chatq_core::fsx::save_text(&paths.core.config(), &voice).expect("config.json");
     let pc = FakePc::new(Output::Other);
     let link = Running::heard(&paths, fake.addr(), c, None, Timing::REAL, &pc);
     let told = fake.wait_for("cfg", s(5)).expect("a cfg");
@@ -1736,6 +1737,57 @@ fn a_line_is_heard_in_the_pcs_headphones() {
     assert!(wait_until(s(5), || pc.bytes() > was));
     fake.send(&json!({"t": "speak", "id": 0}));
     assert!(wait_until(s(2), || pc.stops() == 2));
+    link.finish();
+}
+
+/// The overlay says its own boxes: a line the device asks for is not said twice,
+/// the device's own words are heard on the PC, and once the overlay is through
+/// the device speaks again.
+#[test]
+fn the_device_is_silent_while_the_overlay_speaks() {
+    let fake = Fake::start(FakeOpts::new(KEY));
+    let (data, paths) = folder("voice-screen");
+    testkit::quiet_clock(&data, chrono::Utc::now().timestamp_millis());
+    speaker::stand_in_parts(&data);
+    let put = |at: i64, status: &str| {
+        let mut r = row("A chat");
+        r["status"] = json!(status);
+        let snap = testkit::overlay(at, vec![r]).to_string();
+        chatq_core::fsx::save_text(&paths.overlay(), &snap).expect("overlay.json");
+    };
+    put(1, "busy");
+    small_skin(&data, "talker");
+    let file = data.join("skins/talker/skin.json");
+    let mut skin: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    skin["device"] = json!({"voice": {"kind": "speech", "voice": "am_echo", "filter": "metal"}});
+    std::fs::write(&file, skin.to_string()).unwrap();
+    let mut c = cfg(KEY);
+    c.skin = "talker".into();
+    let pc = FakePc::new(Output::Other);
+    let lock = speaker::screen_lock(&data.join("speech"));
+    let overlay = chatq_core::fsx::try_lock(&lock).expect("the overlay's lock");
+    let link = Running::heard(&paths, fake.addr(), c, None, Timing::REAL, &pc);
+    let told = fake.wait_for("cfg", s(5)).expect("a cfg");
+    let of = |b: &Value| (b["speech"] == true, b["pc"] == true);
+    assert_eq!(of(&told), (true, true));
+    // the lines' first look is at the first second
+    thread::sleep(Duration::from_millis(1500));
+    put(2, "waiting");
+    let say = fake.wait_for("say", s(5)).expect("a say");
+    fake.send(&json!({"t": "speak", "id": say["id"]}));
+    thread::sleep(Duration::from_millis(700));
+    assert_eq!(pc.bytes(), 0, "the overlay says it");
+    fake.send(&json!({"t": "speak", "id": -2, "text": "Hi."}));
+    assert!(wait_until(s(5), || pc.bytes() > 0));
+    assert!(bodies(&fake, "sound").is_empty());
+
+    drop(overlay);
+    let last = || of(&bodies(&fake, "cfg").pop().unwrap());
+    assert!(wait_until(s(5), || last() == (true, false)));
+    fake.send(&json!({"t": "speak", "id": say["id"]}));
+    // the words before it may have had some of theirs left
+    let said = || bodies(&fake, "sound").iter().any(|b| b["id"] == say["id"]);
+    assert!(wait_until(s(5), said));
     link.finish();
 }
 

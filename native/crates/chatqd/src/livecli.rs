@@ -7,9 +7,15 @@
 //! stdin, `claude`'s stream on stdout, why it gave up on stderr.
 //! `CHATQ_LIVE_MSG` names the file the hook's answer waits in, which the
 //! relay and its hook inherit.
+//!
+//! `chatqd input-run --sessions <dir> --session <id> --pid <n> --transcript
+//! <file> --ask <file>` is the run's process where a window holds the chat's
+//! input: it leaves the prompt at `--ask`, `<pid>-<id>.ask`, and follows the
+//! turn the same way.
 
 use crate::USAGE;
 use crate::cli::run::{self, Spec};
+use chatq_core::fsx;
 use chatq_core::json::{eq_str, get, ieq, to_ps_string};
 use chatq_core::live::procs;
 use chatq_core::livesend::{self, CUT, Follow, NOT_SENT, Sent, Turn, UNSURE};
@@ -39,6 +45,8 @@ struct Pace {
     settle: Duration,
     /// a chat idle this long reads nothing more
     idle: Duration,
+    /// a prompt the window has not taken by then is taken back
+    take: Duration,
 }
 
 const PACE: Pace = Pace {
@@ -46,9 +54,10 @@ const PACE: Pace = Pace {
     alive: Duration::from_secs(2),
     settle: Duration::from_secs(3),
     idle: Duration::from_secs(30),
+    take: Duration::from_secs(5),
 };
 
-/// `live-run`'s arguments.
+/// `live-run`'s arguments, and `input-run`'s.
 struct Ask {
     sessions: PathBuf,
     session: String,
@@ -56,6 +65,8 @@ struct Ask {
     transcript: PathBuf,
     settings: String,
     claude: String,
+    /// `input-run`'s alone
+    ask: PathBuf,
 }
 
 impl Ask {
@@ -69,8 +80,9 @@ impl Ask {
             session: of("--session")?,
             pid: of("--pid")?.parse().ok()?,
             transcript: of("--transcript")?.into(),
-            settings: of("--settings")?,
-            claude: of("--claude")?,
+            settings: of("--settings").unwrap_or_default(),
+            claude: of("--claude").unwrap_or_default(),
+            ask: of("--ask").unwrap_or_default().into(),
         })
     }
 }
@@ -101,6 +113,21 @@ pub fn args(
     ]
 }
 
+/// [args] of `input-run`.
+pub fn input_args(
+    sessions: &Path,
+    session: &str,
+    pid: i32,
+    transcript: &str,
+    ask: &Path,
+) -> Vec<String> {
+    let mut a = args(sessions, session, pid, transcript, ask, "");
+    a[0] = "input-run".into();
+    a.truncate(9);
+    a.extend(["--ask".into(), ask.to_string_lossy().into_owned()]);
+    a
+}
+
 /// [livesend::name_of] over the processes there are.
 pub fn name_of(sessions: &Path, pid: i32, session: &str) -> Result<String, String> {
     let list = procs::snapshot().ok_or("the processes could not be listed")?;
@@ -119,6 +146,21 @@ pub fn live_run(args: &[String]) -> ExitCode {
     let mut relay = |name: &str| relay(&ask, &msg, name, &body);
     let end = send(&ask, &body, &mut relay, PACE, &mut std::io::stdout());
     let _ = fs::remove_file(&msg);
+    exit(end)
+}
+
+/// `input-run`.
+pub fn input_run(args: &[String]) -> ExitCode {
+    let Some(ask) = Ask::parse(args) else {
+        return ExitCode::from(USAGE);
+    };
+    let mut prompt = Vec::new();
+    let _ = std::io::stdin().read_to_end(&mut prompt);
+    let prompt = String::from_utf8_lossy(&prompt);
+    exit(type_in(&ask, &prompt, PACE, &mut std::io::stdout()))
+}
+
+fn exit(end: Result<(), (u8, String)>) -> ExitCode {
     match end {
         Ok(()) => ExitCode::SUCCESS,
         Err((code, why)) => {
@@ -146,7 +188,7 @@ pub fn live_hook() -> ExitCode {
 
 /// The relay, to its end.
 fn relay(ask: &Ask, msg: &Path, name: &str, body: &str) -> Sent {
-    if let Err(e) = chatq_core::fsx::save_text(msg, &livesend::hook_answer(name, body)) {
+    if let Err(e) = fsx::save_text(msg, &livesend::hook_answer(name, body)) {
         return Sent::No(format!("its message was not written: {e}"));
     }
     let cwd = std::env::current_dir().unwrap_or_default();
@@ -200,7 +242,16 @@ pub(crate) struct Tail<'a> {
     pub part: Vec<u8>,
 }
 
-impl Tail<'_> {
+impl<'a> Tail<'a> {
+    /// What is written to `path` from now on.
+    fn end_of(path: &'a Path) -> Tail<'a> {
+        Tail {
+            path,
+            pos: fs::metadata(path).map_or(0, |m| m.len()),
+            part: Vec::new(),
+        }
+    }
+
     pub fn lines(&mut self) -> Vec<String> {
         let mut got = Vec::new();
         if let Ok(mut f) = File::open(self.path)
@@ -222,6 +273,38 @@ impl Tail<'_> {
     }
 }
 
+/// Leaves the prompt for the window that holds the chat's input, and follows
+/// the turn that reads it to its end. Err as [send]'s.
+fn type_in(ask: &Ask, prompt: &str, pace: Pace, out: &mut dyn Write) -> Result<(), (u8, String)> {
+    // `<pid>-<id>`: the prompt's record is under the id
+    let stem = ask.ask.file_stem().unwrap_or_default().to_string_lossy();
+    let Some((_, id)) = stem.split_once('-') else {
+        return Err((NOT_SENT, "its prompt has no id".into()));
+    };
+    if matches!(chat(ask), Chat::Gone) {
+        return Err((NOT_SENT, "the chat's process is gone".into()));
+    }
+    let tail = Tail::end_of(&ask.transcript);
+    let take = i64::try_from(pace.take.as_millis()).unwrap_or(i64::MAX);
+    let until = chrono::Utc::now().timestamp_millis().saturating_add(take);
+    fsx::save_text(&ask.ask, &livesend::input_request(prompt, until))
+        .map_err(|e| (NOT_SENT, format!("its prompt was not left: {e}")))?;
+    let left = Instant::now();
+    while ask.ask.exists() {
+        if left.elapsed() >= pace.take {
+            // a rename is one side's alone: the window takes it by one too
+            let back = ask.ask.with_extension("back");
+            if fs::rename(&ask.ask, &back).is_ok() {
+                let _ = fs::remove_file(&back);
+                return Err((NOT_SENT, "its window did not take the prompt".into()));
+            }
+            break;
+        }
+        std::thread::sleep(pace.look.min(Duration::from_millis(100)));
+    }
+    follow(ask, Follow::typed(prompt, id), tail, pace, out)
+}
+
 /// Sends the message and follows the turn that reads it to its end. Err is an
 /// exit code of [livesend] and why.
 fn send(
@@ -234,21 +317,28 @@ fn send(
     let not_sent = |why: String| (NOT_SENT, why);
     // looked at again: the chat may have ended since the watcher's look
     let name = name_of(&ask.sessions, ask.pid, &ask.session).map_err(not_sent)?;
-    let mut tail = Tail {
-        path: &ask.transcript,
-        pos: fs::metadata(&ask.transcript).map_or(0, |m| m.len()),
-        part: Vec::new(),
-    };
+    let tail = Tail::end_of(&ask.transcript);
     if let Sent::No(why) = relay(&name) {
         return Err(not_sent(why));
     }
+    follow(ask, Follow::new(body), tail, pace, out)
+}
+
+/// The turn that reads what was sent, to its end.
+fn follow(
+    ask: &Ask,
+    mut f: Follow,
+    mut tail: Tail,
+    pace: Pace,
+    out: &mut dyn Write,
+) -> Result<(), (u8, String)> {
+    let not_sent = |why: String| (NOT_SENT, why);
     let mut say = |line: &str| {
         // the watcher is gone: nothing reads the rest
         writeln!(out, "{line}")
             .and_then(|()| out.flush())
             .map_err(|e| (CUT, e.to_string()))
     };
-    let mut f = Follow::new(body);
     let mut begun = false;
     let mut wrote = Instant::now();
     let mut idle_from: Option<Instant> = None;
@@ -311,6 +401,7 @@ mod tests {
         alive: Duration::ZERO,
         settle: Duration::from_millis(500),
         idle: Duration::from_millis(400),
+        take: Duration::from_millis(300),
     };
 
     /// A chat of this test's own process, open and `status`.
@@ -327,6 +418,7 @@ mod tests {
             transcript: d.join("t.jsonl"),
             settings: String::new(),
             claude: String::new(),
+            ask: d.join("7-I.ask"),
         };
         fs::write(&ask.transcript, "{\"type\":\"user\"}\n").unwrap();
         set(&ask, "S1", status);
@@ -429,6 +521,56 @@ mod tests {
         assert_eq!(end.unwrap_err().0, 82);
     }
 
+    fn type_go(ask: &Ask) -> (Result<(), (u8, String)>, String) {
+        let mut out = Vec::new();
+        let end = type_in(ask, "do it\n", FAST, &mut out);
+        (end, String::from_utf8(out).unwrap())
+    }
+
+    #[test]
+    fn a_prompt_the_window_takes_is_followed_to_the_end_of_its_turn() {
+        let ask = open_chat("typed", "busy");
+        let (file, t) = (ask.ask.clone(), ask.transcript.clone());
+        let window = std::thread::spawn(move || {
+            while !file.exists() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let took = file.with_extension("took");
+            fs::rename(&file, &took).unwrap();
+            let req: Value = serde_json::from_slice(&fs::read(&took).unwrap()).unwrap();
+            let typed = json!({"type": "user", "uuid": "I",
+                "message": {"content": [{"type": "text", "text": req["text"]}]}});
+            add(&t, &format!("{typed}\n"));
+            add(&t, &reply("all done", "end_turn"));
+            req
+        });
+        let (end, out) = type_go(&ask);
+        let req = window.join().unwrap();
+        assert_eq!(end, Ok(()));
+        assert_eq!(req["text"], "do it\n");
+        assert!(req["until"].as_i64().unwrap() > 0);
+        assert!(
+            out.contains(r#""type":"result""#) && out.contains("all done"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn a_prompt_no_window_takes_is_taken_back() {
+        let ask = open_chat("untaken", "idle");
+        let (end, out) = type_go(&ask);
+        assert_eq!((end.unwrap_err().0, out.as_str()), (80, ""));
+        let left = fs::read_dir(&ask.sessions).unwrap().flatten();
+        assert!(
+            !left
+                .map(|f| f.file_name())
+                .any(|n| n.to_string_lossy().starts_with("7-"))
+        );
+        // another chat in that process: nothing is left for it
+        set(&ask, "S2", "idle");
+        assert_eq!(type_go(&ask).0.unwrap_err().0, 80);
+    }
+
     #[test]
     fn the_arguments_come_back_as_given() {
         let a = args(
@@ -448,5 +590,9 @@ mod tests {
             ("set", "c.exe")
         );
         assert!(Ask::parse(&a[1..5]).is_none());
+        let a = input_args(Path::new("s d"), "S1", 7, "t.jsonl", Path::new("7-I.ask"));
+        assert_eq!(a[0], "input-run");
+        let ask = Ask::parse(&a[1..]).unwrap();
+        assert_eq!((ask.pid, ask.ask.as_path()), (7, Path::new("7-I.ask")));
     }
 }

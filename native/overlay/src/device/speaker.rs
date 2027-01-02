@@ -6,7 +6,9 @@
 // (said.rs), and a line said again comes from there.
 //
 // With a [Player] the sound is played on this PC and none of it goes to the
-// device, which still does the asking (spec 9.5, "On the PC").
+// device, which still does the asking (spec 9.5, "On the PC"). The overlay has
+// one of its own for its boxes (app/voice.rs). The two programs take turns
+// (native/speech/src/turn.rs): one that is idle is let go as the other waits.
 //
 // The program is started at the first line, or as the menu opens, and let go
 // when idle; one that is gone is started again at the next. One that cannot work is not
@@ -63,6 +65,20 @@ const RUNTIME: &str = if cfg!(windows) {
     "libonnxruntime-1.32.0.dylib"
 };
 const MODEL: &str = "kokoro-q8f16.onnx";
+
+/// There as long as the other side's program waits for this one to end
+/// (native/speech/src/turn.rs, `WANT`).
+const WANT: &str = "run.want";
+
+/// The file in `parts` the overlay holds as long as it says its own boxes.
+pub(crate) fn screen_lock(parts: &Path) -> PathBuf {
+    parts.join("screen.lock")
+}
+
+/// Whether the overlay says its own boxes now.
+pub(super) fn screen_speaks(parts: &Path) -> bool {
+    chatq_core::fsx::lock_held(&screen_lock(parts))
+}
 
 /// Whether everything to say lines `how` is in the folder `parts`.
 pub fn there(parts: &Path, how: &Speech) -> bool {
@@ -264,6 +280,8 @@ impl Job {
 }
 
 pub struct Speaker {
+    /// whose it is, for the log: `device`, or the overlay's own `voice`
+    pub who: &'static str,
     start: Option<Start>,
     /// the program's parts, `data/speech`
     parts: PathBuf,
@@ -287,6 +305,7 @@ impl Speaker {
     pub fn new(start: Option<Start>, parts: PathBuf) -> Speaker {
         let exe = start.and_then(|_| exe());
         Speaker {
+            who: "device",
             start,
             said: Said::new(parts.join("said"), exe.as_deref()),
             parts,
@@ -328,8 +347,8 @@ impl Speaker {
     }
 
     /// Whether lines can be said in this voice: the program and its parts are
-    /// there. It fetches none itself: the user does, on the Desk device page
-    /// (settings/voice.rs).
+    /// there. It fetches none itself: the user does, on the Skin or the Desk
+    /// device page (settings/voice.rs).
     pub fn can(&self, how: Option<&Speech>) -> bool {
         self.start.is_some() && !self.broken && how.is_some_and(|h| there(&self.parts, h))
     }
@@ -412,9 +431,13 @@ impl Speaker {
         jobs.any(|j| !j.ended)
     }
 
-    /// The program let go, if it has had nothing to do for long.
+    /// The program let go, if it has had nothing to do for long, or the other
+    /// side's waits for it.
     fn rest(&mut self, now: Instant) {
-        if now.duration_since(self.used) >= REST && !self.makes() {
+        if self.program.is_some()
+            && !self.makes()
+            && (now.duration_since(self.used) >= REST || self.parts.join(WANT).exists())
+        {
             self.program = None;
         }
     }
@@ -504,7 +527,8 @@ impl Speaker {
             let took = j.asked.elapsed();
             if j.sent == 0 && took >= LAG {
                 let took = took.as_secs_f64();
-                selflog::line(&format!("device: line {} spoke after {took:.1} s", j.id));
+                let who = self.who;
+                selflog::line(&format!("{who}: line {} spoke after {took:.1} s", j.id));
             }
             let mut go = j.room(Instant::now()).min(waits).min(BURST * PIECE);
             // whole pieces, but for a sentence's last
@@ -529,7 +553,8 @@ impl Speaker {
             }
             if j.dry >= LAG {
                 let dry = j.dry.as_secs_f64();
-                selflog::line(&format!("device: line {} waited {dry:.1} s within", j.id));
+                let who = self.who;
+                selflog::line(&format!("{who}: line {} waited {dry:.1} s within", j.id));
             }
             let long = Duration::from_secs_f64(j.sent as f64 / PER_SECOND as f64);
             self.played = Some((j, began + long + LATE));
@@ -556,7 +581,7 @@ impl Speaker {
                         }
                     }
                     if let Some(why) = why {
-                        selflog::line(&format!("device: a line is not said: {why}"));
+                        selflog::line(&format!("{}: a line is not said: {why}", self.who));
                         // tried again when it is asked for
                         self.next.take_if(|j| j.n == n);
                     }
@@ -585,12 +610,13 @@ impl Speaker {
         if self.fails >= FAILS {
             self.give_up("the speech program ended by itself");
         } else {
-            selflog::line("device: the speech program ended by itself");
+            selflog::line(&format!("{}: the speech program ended by itself", self.who));
         }
     }
 
     fn give_up(&mut self, why: &str) {
-        selflog::line(&format!("device: no speech until the next start: {why}"));
+        let who = self.who;
+        selflog::line(&format!("{who}: no speech until the next start: {why}"));
         self.broken = true;
         self.program = None;
         for j in self.job.iter_mut().chain(&mut self.next) {
@@ -675,6 +701,8 @@ mod tests {
         for name in [RUNTIME, MODEL] {
             assert!(get.contains(&format!("\"{name}\"")), "{name}");
         }
+        let turn = include_str!("../../../speech/src/turn.rs");
+        assert!(turn.contains(&format!("WANT: &str = \"{WANT}\"")));
     }
 
     fn speaker(test: &str) -> Speaker {
@@ -888,6 +916,20 @@ mod tests {
         assert_eq!(s.n, n, "busy already");
         s.rest(Instant::now() + REST);
         assert_eq!(bytes(&steps(&mut s, 0, 0, over)), 6 * PER_SECOND / 4);
+    }
+
+    /// The other side's program waits for its turn: this one is let go at once,
+    /// but not under a line it makes.
+    #[test]
+    fn the_program_is_let_go_as_another_waits() {
+        let mut s = speaker("speaker-want");
+        s.ask(1, FAR, &how("am_echo"), "slow. Hi.");
+        std::fs::write(s.parts.join(WANT), "").unwrap();
+        s.step(0, 0);
+        assert!(s.program.is_some(), "it has a line to make");
+        steps(&mut s, 0, 0, over);
+        s.step(0, 0);
+        assert!(s.program.is_none());
     }
 
     /// This side lets the program go before it ends by itself.

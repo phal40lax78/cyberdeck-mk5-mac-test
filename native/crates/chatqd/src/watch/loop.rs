@@ -33,6 +33,7 @@ use chatq_core::journal::Disk;
 use chatq_core::json::{self, ieq, parse_tolerant_in, to_ps_string};
 use chatq_core::lane::{self, Alert, Gate, Verdict};
 use chatq_core::live::types::CiMap;
+use chatq_core::livesend;
 use chatq_core::log::add_log_line;
 use chatq_core::paths::Paths;
 use chatq_core::permittick::{self, Held, TickEnv};
@@ -1697,8 +1698,9 @@ fn hold(h: &mut dyn Host, w: &mut WatchState, d: &mut Duties, mut going: Vec<Goi
 fn no_walk(h: &mut dyn Host, w: &WatchState, aside: &mut Aside, going: &[Going], full: bool) {
     aside.asked = false;
     let (now, fl) = (h.now(), h.flavour());
-    for j in h.jobs().iter().filter(|j| state_in(j, &["queued"])) {
-        let why = if let Some(seq) = same_chat(going, j) {
+    let all = h.jobs();
+    for j in all.iter().filter(|j| state_in(j, &["queued"])) {
+        let why = if let Some(seq) = same_chat(going, &all, j) {
             WhyHeld::SameChat(seq)
         } else if let Some((_, why)) = timed(w, j, None, None, now, fl) {
             why
@@ -1711,10 +1713,15 @@ fn no_walk(h: &mut dyn Host, w: &WatchState, aside: &mut Aside, going: &[Going],
     }
 }
 
-/// The `seq` of the run going in `job`'s chat, if one is.
-fn same_chat(going: &[Going], job: &Value) -> Option<String> {
+/// The `seq` of the run going in `job`'s chat, if one is that holds it: one
+/// that takes more lets in a job that cuts in
+/// ([chatq_core::jobedit::cut_in]). `all` is the queue, running jobs and all.
+fn same_chat(going: &[Going], all: &[Value], job: &Value) -> Option<String> {
     let chat = chat_of(job)?;
     let run = going.iter().find(|g| g.chat.as_ref() == Some(&chat))?;
+    if json::truthy(json::get(Some(job), "cutIn")) && livesend::run_ahead(all, job).is_some() {
+        return None;
+    }
     Some(run.seq.clone())
 }
 
@@ -1783,7 +1790,7 @@ fn passed_over(
         walk.next_walk = walk.next_walk.min(until);
         return Some(WhyHeld::Unwritten);
     }
-    if let Some(seq) = same_chat(look.going, j) {
+    if let Some(seq) = same_chat(look.going, look.all, j) {
         return Some(WhyHeld::SameChat(seq));
     }
     let ln = lane(j);
@@ -1825,6 +1832,7 @@ fn walk_key(job: &Value) -> String {
         "notBefore",
         "deferUntil",
         "retryAt",
+        "cutIn",
     ] {
         key.push('\n');
         key.push_str(&text_of(job, k));

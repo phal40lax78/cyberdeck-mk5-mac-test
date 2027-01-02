@@ -164,6 +164,8 @@ pub struct Facts {
     pub now_asked: bool,
     /// the seq of the job running in its chat, which it goes after; "" for none
     pub behind: String,
+    /// that run takes this job's prompt now
+    pub cuts: bool,
 }
 
 /// The columns a character takes: two for what a terminal draws wide.
@@ -638,6 +640,16 @@ fn buttons<Tz: TimeZone>(job: &Value, f: &Facts, now: NaiveDateTime, zone: &Tz) 
     let state = s(job, "state").to_ascii_lowercase();
     let mut acts = Vec::new();
     match state.as_str() {
+        // beside the line that it waits: left alone, it does
+        "queued" if f.cuts => acts.push(step_btn(
+            "Cut in",
+            "now",
+            &id,
+            &format!(
+                "Put it in now: the chat reads it in the middle of #{}'s turn. Left alone, it waits for that to end",
+                f.behind
+            ),
+        )),
         "queued" => {}
         // a Claude chat's run, as the panel's watch chip has it
         "running" => {
@@ -680,7 +692,7 @@ fn buttons<Tz: TimeZone>(job: &Value, f: &Facts, now: NaiveDateTime, zone: &Tz) 
     let mut out = Vec::new();
     if !acts.is_empty() {
         out.push(Line {
-            more: text_for(job, f.chat_there).is_some(),
+            more: !f.cuts && text_for(job, f.chat_there).is_some(),
             ..row(acts)
         });
     }
@@ -1155,6 +1167,20 @@ mod tests {
             shut(&j, &behind),
             ["waits for #2, which is running in this chat"]
         );
+        // a run it can be cut into: the button beside the wait, gear or no gear
+        let cuts = Facts {
+            behind: "2".into(),
+            cuts: true,
+            ..Facts::default()
+        };
+        let lines = built(&j, &cuts);
+        let b = lines
+            .iter()
+            .flat_map(|l| l.btns.iter().map(move |b| (l, b)));
+        let b: Vec<_> = b.filter(|(_, b)| b.label == "Cut in").collect();
+        assert_eq!(b.len(), 1);
+        assert!(!b[0].0.more);
+        assert_eq!(b[0].1.id, "jobact:now:j1");
         let until = 1_795_914_000_000 + 17 * 60_000;
         let asks = Facts {
             asks: vec![crate::permit::drawn("j1", "r1", &["git push"], until)],

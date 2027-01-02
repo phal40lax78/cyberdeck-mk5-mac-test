@@ -65,7 +65,24 @@ pub fn run(r: &Request) -> i32 {
             out::error(&format!("  no job {reference}"));
             return 1;
         };
-        match again(&c, j, r.text("Mode"), r.text("Sandbox"), r.flag("First")) {
+        let plain = ["Mode", "Sandbox"].iter().all(|n| r.text(n).is_empty());
+        let cut = match r.flag("Now") && plain {
+            true => {
+                let id = to_ps_string(get(Some(j), "id"));
+                jobedit::cut_in(&c.p, &id, c.fl, c.zone).unwrap_or_default()
+            }
+            false => None,
+        };
+        let done = match cut {
+            Some(run) => {
+                let seq = to_ps_string(get(Some(j), "seq"));
+                let say = format!("  #{seq} cuts in on #{run}, which is at work in its chat");
+                out::say(&say, Colour::Green);
+                Again::Queued
+            }
+            None => again(&c, j, r.text("Mode"), r.text("Sandbox"), r.flag("First")),
+        };
+        match done {
             Again::Queued => {}
             Again::Moved => {
                 c.write_board();

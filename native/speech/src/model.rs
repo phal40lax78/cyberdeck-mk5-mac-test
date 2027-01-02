@@ -9,7 +9,7 @@ use ort::session::builder::GraphOptimizationLevel;
 use ort::value::Tensor;
 
 use crate::serve::Speaker;
-use crate::{get, text};
+use crate::{filter, get, text};
 
 /// Faster than the model's own pace: at 1.1 it was slow by ear.
 const SPEED: f32 = 1.2;
@@ -99,26 +99,44 @@ impl Speaker for Kokoro {
         }
         let voice = &self.voices[voice];
         let mut out = Vec::new();
-        for ids in text::ids(&self.sounds.phonemize(&text::spell(sentence))) {
+        let laugh = text::laugh(sentence);
+        let cries = text::cries(sentence);
+        let sounds = match laugh {
+            Some(_) => text::HA.into(),
+            None if cries => text::NO.into(),
+            None => text::long_e(&self.sounds.phonemize(&text::spell(sentence))),
+        };
+        let speed = match laugh {
+            // one alone is so short that it is a "huh"
+            Some(1) => 1.,
+            // there is more of a slower "o" to draw out
+            None if cries => 0.9,
+            _ => SPEED,
+        };
+        for ids in text::ids(&sounds) {
             let style = voice
                 .get(ids.len() * STYLE..(ids.len() + 1) * STYLE)
                 .ok_or("The voice file is too short.")?
                 .to_vec();
             let ids = [&[0], &ids[..], &[0]].concat();
             out.extend(
-                run(&mut self.session, ids, style)
+                run(&mut self.session, ids, style, speed)
                     .map_err(|e| format!("The speech model failed: {e}."))?,
             );
         }
-        Ok(out)
+        Ok(match laugh {
+            Some(n) => filter::laugh(out, n),
+            None if cries => filter::cry(out),
+            None => out,
+        })
     }
 }
 
-fn run(session: &mut Session, ids: Vec<i64>, style: Vec<f32>) -> ort::Result<Vec<f32>> {
+fn run(session: &mut Session, ids: Vec<i64>, style: Vec<f32>, speed: f32) -> ort::Result<Vec<f32>> {
     let out = session.run(ort::inputs![
         "input_ids" => Tensor::from_array(([1, ids.len()], ids))?,
         "style" => Tensor::from_array(([1, STYLE], style))?,
-        "speed" => Tensor::from_array(([1usize], vec![SPEED]))?,
+        "speed" => Tensor::from_array(([1usize], vec![speed]))?,
     ])?;
     Ok(out[0].try_extract_tensor::<f32>()?.1.to_vec())
 }
@@ -132,11 +150,21 @@ mod tests {
     #[test]
     fn the_converter_says_our_words() {
         let g = G2p::new(Dialect::American, OovFallback::Neural).unwrap();
-        let say = |s: &str| g.phonemize(&text::spell(s));
+        let say = |s: &str| text::long_e(&g.phonemize(&text::spell(s)));
         assert_eq!(say("VS Code restarted."), "vˌiˈɛs kˈOd ɹistˈɑɹTᵻd.");
         assert!(say("Mk.5").starts_with("mˈɑɹk fˈIv"), "{}", say("Mk.5"));
         assert!(say("2h 14m").contains("ˈWəɹz"), "{}", say("2h 14m"));
         assert_eq!(say("Please wait."), "pliːz wˈAt.");
+        assert_eq!(say("Reload needed."), "ɹilˈOd niːdᵻd.");
+        // as the converter has them, or the list would never match
+        let long = "need needs leave delete deleted deleting complete sleep week reason read \
+                    free dreams disagree";
+        for w in long.split(' ') {
+            assert!(say(w).contains("iː"), "{w}: {}", say(w));
+        }
+        // in a sentence; alone its stress is on the "re"
+        assert_eq!(say("Please reread it."), "pliːz ɹˌiɹiːd ɪt.");
+        assert!(!say("Keep it.").contains('ː'), "{}", say("Keep it."));
         assert!(say("3.5B").ends_with("bˈɪljən"), "{}", say("3.5B"));
         assert!(
             say("GPT-5.5").ends_with("fˈIv pYnt fˈIv"),

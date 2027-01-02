@@ -252,6 +252,19 @@ impl Paths {
             &format!("{tool}-{}.json", crate::hubrun::note_name(chat)),
         ))
     }
+    /// D/chat-in: the inputs of the open Claude chats this PC's windows hold,
+    /// and the prompts left for them ([crate::livesend])
+    pub fn chat_in_dir(&self) -> PathBuf {
+        self.d("chat-in")
+    }
+    /// D/chat-in/<pid>.json: the window that holds that Claude's input
+    pub fn chat_in_hold(&self, pid: i32) -> PathBuf {
+        self.chat_in_dir().join(format!("{pid}.json"))
+    }
+    /// D/chat-in/<pid>-<id>.ask: a prompt left for it
+    pub fn chat_in_ask(&self, pid: i32, id: &str) -> PathBuf {
+        self.chat_in_dir().join(format!("{pid}-{id}.ask"))
+    }
     /// R/Chat-Session-Agent-Mk5.ps1, where `chatqd version` reads the
     /// loader's version
     pub fn loader(&self) -> PathBuf {

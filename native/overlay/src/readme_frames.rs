@@ -360,6 +360,7 @@ fn character() -> Picture {
             scale: 1.0,
             cap_h: 10_000.0,
             signs: &Default::default(),
+            called: None,
             still: true,
             new_at: None,
             opening: None,

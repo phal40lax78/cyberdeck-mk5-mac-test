@@ -133,6 +133,8 @@ pub struct Kept {
     /// the prompt went into the open chat ([crate::livesend]): no run of the
     /// chat's own was made
     pub into: bool,
+    /// and as another session's message ([crate::livesend::Way::Claude])
+    pub relayed: bool,
     /// the record the run's start wrote to data/run-state, as the handover
     /// left it
     pub run: Run,

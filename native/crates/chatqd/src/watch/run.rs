@@ -21,13 +21,14 @@ use super::runio::world::Kept;
 #[cfg(test)]
 use crate::cli::run::{CHECK, Ev};
 use crate::cli::run::{
-    ERR_WAIT, EXIT_WAIT, Events, Line, Reader, RunKey, spool_stderr, write_stdin,
+    ERR_WAIT, EXIT_WAIT, Events, Held, Line, Reader, RunKey, hold_stdin, spool_stderr, write_stdin,
 };
 use crate::sys::{self, Piped, PipedChild};
 use chatq_core::jobs::state_in;
 use chatq_core::journal::{self, Ended, Env, Files, Out};
 use chatq_core::json::{get, to_ps_string};
 use chatq_core::lane::Alert;
+use chatq_core::livesend::HELD;
 use chatq_core::permitgate;
 use chatq_core::permittick::TickRun;
 use chatq_core::probe::{Proc, Stopped};
@@ -99,6 +100,8 @@ pub trait RunProc {
     /// cancel of a hub or sidebar run failed, in words for the log: no
     /// argument, prompt or token is in them.
     fn kill(&self) -> Option<String>;
+    /// its answer is there: a held stdin ([hold_stdin]) takes no more
+    fn answered(&mut self) {}
     /// the exit wait, the stderr wait and the reader's join
     fn wait(&mut self) -> Waited;
     /// what [RunGuard] ends the run with: [RunProc::kill], with nobody to
@@ -144,6 +147,8 @@ pub struct SpawnAt<'a> {
     pub stdin: &'a Path,
     /// `run-<id>.err`: where stderr is spooled; the journal deletes it
     pub spool: &'a Path,
+    /// where the prompts for a held stdin are left ([hold_stdin])
+    pub chat_in: &'a Path,
     pub fl: Flavour,
 }
 
@@ -157,6 +162,8 @@ pub struct LiveProc {
     err_end: Receiver<()>,
     spool: PathBuf,
     stdin: PathBuf,
+    /// its stdin, where it takes more prompts
+    held: Option<Held>,
     fl: Flavour,
     /// a hub or sidebar run: its exe and args with `--cancel`, run after the
     /// kill
@@ -256,7 +263,12 @@ pub fn spawn_live(at: &SpawnAt) -> io::Result<Box<dyn RunProc>> {
     let hub_cancel = hub_cancel_of(l);
     let cancel = hub_cancel.as_ref().map(|(_, args)| args.as_slice());
     let note = orphan::note(at.stdin, child.pid(), cancel);
-    write_stdin(stdin, Vec::new(), Some(at.stdin));
+    let held = if l.args.windows(2).any(|a| a == HELD) {
+        Some(hold_stdin(stdin, at.stdin, at.chat_in, child.pid()))
+    } else {
+        write_stdin(stdin, Vec::new(), Some(at.stdin));
+        None
+    };
     let err_end = spool_stderr(stderr, at.spool);
     let reader = Reader::start_on(at.events, stdout, fl, Some(&l.log));
     Ok(Box::new(LiveProc {
@@ -265,6 +277,7 @@ pub fn spawn_live(at: &SpawnAt) -> io::Result<Box<dyn RunProc>> {
         err_end,
         spool: at.spool.to_path_buf(),
         stdin: at.stdin.to_path_buf(),
+        held,
         fl,
         hub_cancel,
         note,
@@ -300,7 +313,12 @@ impl RunProc for LiveProc {
         })
     }
 
+    fn answered(&mut self) {
+        self.held = None;
+    }
+
     fn wait(&mut self) -> Waited {
+        self.held = None;
         let exit_code = self.child.wait(EXIT_WAIT).unwrap_or(-1);
         // the run is over: what its CLI left at work is the chat's
         if let Some(tie) = self.tie.take() {
@@ -694,6 +712,7 @@ fn launch(
         return Started::Done;
     }
     let fl = PreIo::flavour(io);
+    let chat_in = p.chat_in_dir();
     let spawned = if seams.spawn_fail {
         Err(io::Error::other(crate::seams::SPAWN_FAIL))
     } else {
@@ -702,6 +721,7 @@ fn launch(
             events,
             stdin: &stdin,
             spool: &spool,
+            chat_in: &chat_in,
             fl,
         })
     };
@@ -792,7 +812,13 @@ impl Cell {
             Cli::Codex => self.st.update_codex(&line.text, self.fl),
             Cli::Antigravity => self.st.update_agy(&line.text, self.fl),
             Cli::CopilotCli => self.st.update_copilot(&line.text, self.fl),
-            Cli::Claude => self.st.update_claude(&line.text, self.fl),
+            Cli::Claude => {
+                self.st.update_claude(&line.text, self.fl);
+                // by its text too: one too long is not read into `st`
+                if self.st.result.is_some() || line.text.starts_with(r#"{"type":"result""#) {
+                    self.proc.answered();
+                }
+            }
         }
         self.jsonl_to = line.end;
         self.lines += 1;

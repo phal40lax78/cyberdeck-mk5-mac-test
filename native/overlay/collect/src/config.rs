@@ -48,6 +48,10 @@ pub struct OverlayConfig {
     /// `soundPack`: a sound pack's id, or `character` (the default) for the
     /// worn pack's own sounds
     pub sound_pack: String,
+    /// `voice`: off, urgent or all - what the character says aloud on this PC
+    pub voice: String,
+    /// `voiceHeadphones`: on or off - only while headphones are its output
+    pub voice_headphones: String,
     /// `theme`: dark, light, system or vscode; vscode where none is set,
     /// dark for a word it does not know
     pub theme: String,
@@ -157,6 +161,7 @@ pub fn overlay_config(cfg: &Value, plat: Plat, fl: Flavour) -> Option<OverlayCon
     } else {
         "ps"
     };
+    let old_voice = old_voice(cfg);
     Some(OverlayConfig {
         width: int("width", 380, 260, 800)?,
         max_rows: int("maxRows", 8, 1, 30)?,
@@ -172,6 +177,10 @@ pub fn overlay_config(cfg: &Value, plat: Plat, fl: Flavour) -> Option<OverlayCon
         sound_pack: Some(text("soundPack", "character")?.to_lowercase())
             .filter(|id| pack_id(id))
             .unwrap_or_else(|| "character".into()),
+        voice: word("voice", old_voice.0, &["off", "urgent", "all"])?
+            .unwrap_or_else(|| "off".into()),
+        voice_headphones: word("voiceHeadphones", old_voice.1, &["on", "off"])?
+            .unwrap_or_else(|| "off".into()),
         theme: word("theme", "vscode", &["dark", "light", "system", "vscode"])?
             .unwrap_or_else(|| "dark".into()),
         prompts: flag("prompts", true),
@@ -199,6 +208,17 @@ pub fn overlay_config(cfg: &Value, plat: Plat, fl: Flavour) -> Option<OverlayCon
         host: word("host", d, &["ps", "shadow", "rust"])?.unwrap_or_else(|| d.into()),
         usage_at: crate::host::extras::thresholds(cfg),
     })
+}
+
+/// `voice` and `voiceHeadphones` where they are not set: what 1.8.0's
+/// `device.speaks` ("Voice plays on") said of this PC, else off.
+fn old_voice(cfg: &Value) -> (&'static str, &'static str) {
+    let speaks = json::get(Some(cfg), "device").and_then(|d| json::get(Some(d), "speaks"));
+    match speaks.and_then(Value::as_str) {
+        Some("pc") => ("all", "off"),
+        Some("auto") => ("all", "on"),
+        _ => ("off", "off"),
+    }
 }
 
 /// `$w = $text.ToLowerInvariant()` and `$w -in $words`: `$w` when it is one
@@ -340,6 +360,8 @@ pub fn config_value(c: &OverlayConfig) -> Value {
     m.insert("sounds".into(), c.sounds.clone().into());
     m.insert("soundVolume".into(), c.sound_volume.into());
     m.insert("soundPack".into(), c.sound_pack.clone().into());
+    m.insert("voice".into(), c.voice.clone().into());
+    m.insert("voiceHeadphones".into(), c.voice_headphones.clone().into());
     m.insert("theme".into(), c.theme.clone().into());
     m.insert("prompts".into(), c.prompts.into());
     m.insert("chipDelayMs".into(), c.chip_delay_ms.into());

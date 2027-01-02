@@ -45,6 +45,8 @@ pub const PORTABLE: &[&str] = &[
     "overlay.sounds",
     "overlay.soundVolume",
     "overlay.soundPack",
+    "overlay.voice",
+    "overlay.voiceHeadphones",
     "overlay.toasts",
     "overlay.theme",
     "overlay.prompts",

@@ -141,7 +141,10 @@ pub fn verb_arg(verb: &str, arg: &str) -> bool {
                 "25" | "50" | "75" | "100" | "125" | "150" | "175" | "200"
             ),
             "animations" => matches!(rest, "on" | "off" | "windows"),
-            "panelLines" | "toasts" | "sounds" => matches!(rest, "on" | "off"),
+            "panelLines" | "toasts" | "sounds" | "voiceHeadphones" => {
+                matches!(rest, "on" | "off")
+            }
+            "voice" => matches!(rest, "off" | "urgent" | "all"),
             "soundVolume" => digits(rest, 3),
             "soundPack" => crate::config::pack_id(rest),
             _ => false,

@@ -201,38 +201,61 @@ taken like any other.
   only a permission rule's deny still makes it `needs input`. That holds
   for a hook that exits 2 and for one that answers JSON
   `permissionDecision: "deny"` too.
-- <a id="into-a-chat-at-work"></a>**Into a chat at work.** A prompt for a
-  Claude chat that is open in VS Code or a terminal, and busy with a turn, an
-  agent or a background command, waits for the chat, as the next point says, and
-  runs as your own prompt: a "yes" to what the chat asked counts. With **Claude**
-  ticked under **Send queued prompts to open chats** (the Settings window's
-  General page), or `chatq -LiveIn all,claude`, it goes into the open chat at
-  once. It is off because Claude Code tells the chat that such a message is never
-  your consent, so a "yes" sent this way is refused. With it on, the chat
-  reads it between two of its steps, as a message from another session, and
-  does it in its own window: a permission it needs is asked there. The job
-  runs until that turn ends, which includes what the chat was doing already,
-  and its history says `sent into the open chat`. A small Haiku run passes
-  the prompt on, for well under a cent.
-  - **These wait for the chat all the same:** a continue; a
-    job with a mode, model or effort of its own; a `/command`; a prompt that
-    names `CLAUDE.md`, `.claude` or `settings.json`, which a chat will not
-    change for another session; a chat on Haiku, which often leaves such a
-    message undone; a chat that bypasses permissions; one that
-    waits for your answer; and one open twice, or with the name of another
-    open chat. Antigravity, Codex and Copilot CLI chats have [their own
-    rules](#into-another-chat-at-work).
-  - **A prompt that did not get in** goes back to waiting, once: the history
+- <a id="into-a-chat-at-work"></a>**Into an open Claude chat.** A prompt for a
+  Claude chat that is open in a VS Code tab on this PC goes into that tab, as if
+  you had typed it there. At rest, the chat starts on it at once. At work, it
+  reads it between two of its steps. You see the prompt and the answer in the
+  tab as they come, a permission it needs is asked there, and a "yes" to what
+  the chat asked counts as yours. The job runs until that turn ends, which
+  includes what the chat was doing already, and its history says `sent into the
+  open chat`.
+  - **These go another way,** the tab being closed for the run and opened again
+    after it, or the job waiting while the chat is at work, as the next point
+    says: a job with a mode, model or effort of its own; one with files; a
+    `/command`; a continue for a chat that is at work; a chat that waits for
+    your answer; and one open twice.
+  - **Only in a VS Code window of this PC,** and only for a tab that opened
+    after chatq's extension was loaded: reload the window once after the
+    update. A chat in a terminal, or in a WSL or SSH window, goes the other way.
+  - **A prompt that did not get in** goes the other way too, and the history
     says why. One that may have got in is never sent again: the job is `needs
     input`, or `failed` where the chat was closed or stopped in the turn.
-  - **The chat may still say no,** as it knows the prompt came through another
-    session. The job is `done` all the same: its reply says what it did. A
-    "yes" to something the chat asked in its text is the likeliest to be
-    refused, as Claude Code tells a chat that such a message is never your
-    consent. The `done` alert says so; type the yes in the chat itself.
-  - **Cancelling** the job stops the watching. The chat has the prompt and
-    goes on: stop it there.
-  - With `parallel` set to 1, other jobs wait until that turn ends.
+  - **Cancelling** the job stops the watching. The chat has the prompt and goes
+    on: stop it there.
+  - **To turn it off,** untick **Claude** under **Send queued prompts to open
+    chats** on the Settings window's General page, or name the others alone:
+    `chatq -LiveIn antigravity,codex,copilotcli`.
+  - <a id="cut-in"></a>**A queued job is running in the chat already:** the next
+    one waits for it, and chatq says so as you queue it. **Cut in**, on the
+    waiting job in the console, puts it in now, in the middle of that turn; so
+    do **Now**, **Send now** on the phone and `chatqrun <n> -Now`. Left alone,
+    it waits.
+    - A run whose tab is closed takes it too, and so does one in an
+      Antigravity, Codex or Copilot CLI chat.
+    - It is done with the mode, model and effort of the job it cuts into.
+      Cancelling that job ends both.
+    - One that comes as the turn ends is done right after it. One that did not
+      get in waits for the run, as if it had been left alone.
+    - **No Cut in** on a job with a mode, model or effort of its own, a
+      `/command` or a continue, nor for Claude on one with files. Nor is there
+      one where the program's tick under **Send queued prompts to open chats**
+      was off as the run started.
+  - With `parallel` set to 1, other jobs wait until that turn ends, one that
+    cuts in too.
+  - <a id="as-a-message"></a>**As a message from another session** is the one way
+    into a chat at work that is open elsewhere, such as a terminal: tick
+    **Claude, as a message**, or `chatq -LiveIn all,claude-message`. It is off
+    because Claude Code tells the chat that such a message is never your
+    consent, so a "yes" sent this way is refused; the `done` alert says so. A
+    small Haiku run passes the prompt on, for well under a cent. Off, or for
+    what it does not take, the job waits for the chat and runs as your own
+    prompt. Besides the ones above it does not take a prompt that names
+    `CLAUDE.md`, `.claude` or `settings.json`, which a chat will not change for
+    another session; a chat on Haiku, which often leaves such a message undone;
+    a chat that bypasses permissions; and one with the name of another open
+    chat.
+  - Antigravity, Codex and Copilot CLI chats have [their own
+    rules](#into-another-chat-at-work).
 - <a id="into-another-chat-at-work"></a>**Into an open Antigravity, Codex or
   Copilot CLI chat.** The chat does the prompt in its own window. The job runs
   until that is done, and its history says `sent into the open chat`.
@@ -266,7 +289,7 @@ taken like any other.
       chatq's hook does not run in it.
   - **Which programs** is `chatq -LiveIn all`, which it is until you change it,
     `chatq -LiveIn none`, or a list: `chatq -LiveIn antigravity,codex`. `all` is
-    these three; [Claude](#into-a-chat-at-work) is on only where it is named. The
+    these three and [Claude](#into-a-chat-at-work) in a VS Code tab. The
     hook of one left out is taken out of its file. The Settings window's
     General page has the same as ticks, **Send queued prompts to
     open chats**; what a tick could not do, and Codex's ask to trust the hook, are

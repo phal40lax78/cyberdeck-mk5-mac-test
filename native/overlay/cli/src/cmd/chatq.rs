@@ -1137,6 +1137,11 @@ fn queued(c: &Ctx, r: &Request, made: &jobstore::Created) {
         _ => " (not limited right now)".to_string(),
     };
     out::say(&format!("  queued #{seq}  sends {eta}{why}"), Colour::Green);
+    if let Ok(Some(run)) = jobedit::cuts_into(&c.p, id, c.fl, c.zone) {
+        warn(&format!(
+            "     it waits for #{run}, running in this chat - chatqrun {seq} -Now cuts in"
+        ));
+    }
     let files = attach::list_for(&c.p, id);
     if !files.is_empty() {
         dim(&format!(

@@ -1715,7 +1715,7 @@ sc('phone-motion.1', [], 'an open chat moves as the game\'s phone does: who is t
     await boardUp(pg);
     await tapText(pg, '#bList .row', 'Parser ' + HANGUL + ' rewrite');
     await pg.waitFor('document.getElementById("cAnswer").getAttribute("data-state") === "shown"', 8000, 'the answer');
-    t.eq([await vis(pg, 'cTyping'), await txt(pg, 'cTyping'), await cs(pg, '#cTyping i', 'animationName'), await pg.eval('document.getElementById("cTyping").classList.contains("msg")')], [true, 'Claude is typing', 'dotup', true], 'a chat at work: "Claude is typing" in a bubble, its dots moving');
+    t.eq([await vis(pg, 'cTyping'), await txt(pg, 'cTyping'), await cs(pg, '#cTyping i', 'animationName'), await pg.eval('document.getElementById("cTyping").classList.contains("msg")')], [true, 'Claude is typing', 'dotup', false], 'a chat at work: "Claude is typing" with no bubble, its dots moving');
     const dots = await pg.eval('new Promise((res) => { const seen = [0, 0, 0], ds = document.querySelectorAll("#cTyping i"), end = performance.now() + 1500; const step = () => { ds.forEach((d, i) => { const m = getComputedStyle(d).transform; if (m !== "none" && new DOMMatrix(m).m42 < -3) seen[i] = 1; }); if (performance.now() < end) requestAnimationFrame(step); else res(seen); }; step(); })');
     t.eq(dots, [1, 1, 1], 'each of the three rises');
     await pg.eval('document.getElementById("cTalk").scrollTop = 1e6');
@@ -1758,7 +1758,7 @@ sc('phone-motion.1', [], 'an open chat moves as the game\'s phone does: who is t
     t.noErrors();
 });
 
-sc('phone-motion.2', [], 'an alert\'s page follows its chat once something is sent from it: no one types before, then the sent message, "Claude is typing" in a bubble under it, and the new answer sliding in with what was sent over it - with screenshots', async (t) => {
+sc('phone-motion.2', [], 'an alert\'s page follows its chat once something is sent from it: no one types before, then the sent message, "Claude is typing" under it, and the new answer sliding in with what was sent over it - with screenshots', async (t) => {
     const pc = t.pc(), ph = await t.phone({ scheme: 'dark', time: { poll: 8, big: 10 } });
     await t.pair(ph, pc);
     const read = (text) => answerOf({ id8: '2b3c4d5e', from: 5000, parts: [{ t: 'text', s: text }] });
@@ -1774,8 +1774,8 @@ sc('phone-motion.2', [], 'an alert\'s page follows its chat once something is se
     await pg.tap('#send');
     await pc.after(n, (e) => e.act !== 'board');
     await pg.waitFor('!!document.querySelector("#aSent .sstate .ic-done")', 8000, 'the bubble sent');
-    await pg.waitFor('!document.getElementById("aTyping").hidden', 9000, 'the typing bubble');
-    t.eq([await txt(pg, 'aTyping'), await cs(pg, '#aTyping i', 'animationName'), await pg.eval('document.getElementById("aTyping").classList.contains("msg")')], ['Claude is typing', 'dotup', true], 'sent and at work: "Claude is typing", a bubble with its dots moving');
+    await pg.waitFor('!document.getElementById("aTyping").hidden', 9000, 'the typing line');
+    t.eq([await txt(pg, 'aTyping'), await cs(pg, '#aTyping i', 'animationName'), await pg.eval('document.getElementById("aTyping").classList.contains("msg")')], ['Claude is typing', 'dotup', false], 'sent and at work: "Claude is typing" with no bubble, its dots moving');
     t.ok(await pg.eval('document.getElementById("aTyping").getBoundingClientRect().top > document.getElementById("aSent").getBoundingClientRect().top'), 'under what was sent');
     await pg.eval('document.getElementById("aTalk").scrollTop = 1e6');
     await t.shot(pg, 'typing');

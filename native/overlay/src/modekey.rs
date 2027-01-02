@@ -81,18 +81,21 @@ const BUTTON: &str = "M-3.7,-0.8 V-2 A3.7,3.7 0 0 1 0,-5.7 V-0.8 Z";
 
 pub struct In {
     pub mode: HudMode,
-    /// nothing of the HUD is up: the disc alone, dim, until the pointer is on
+    /// nothing of the HUD is up: the disc alone until the pointer is on it
     pub lone: bool,
-    /// the pointer has rested on the key
+    /// the pointer has rested on the disc, which takes clicks: it is lit, as
+    /// the card's keys are under the pointer (card::keys)
     pub over: bool,
+    /// its strength, under 1 in a click's blink (App::mode_click)
+    pub lit: f64,
     pub opacity: f64,
 }
 
 pub struct ModeKey {
     pub prims: Vec<Prim>,
     pub w: f64,
-    /// what of the window a rest counts on, and then takes the pointer: what
-    /// is drawn
+    /// what of the window is drawn; the disc alone ever takes the pointer
+    /// (on_disc)
     pub on: [f64; 4],
 }
 
@@ -114,33 +117,25 @@ pub fn build(inp: &In, m: &dyn Measure) -> ModeKey {
     words.push(("UI", x, false));
     let disc = x + wide("UI") + GAP;
     let w = disc + DISC + PAD;
-    let lit = !inp.lone || inp.over;
-    let on = if lit {
+    let said = !inp.lone || inp.over;
+    let left = disc - PAD;
+    let on = if said {
         [0.0, 0.0, w, H]
     } else {
-        [disc - PAD, 0.0, DISC + 2.0 * PAD, H]
+        [left, 0.0, H, H]
     };
-    let mut d = Draw::new(inp.opacity);
-    d.add(scene::hit(
-        "mode",
-        on[0],
-        on[1],
-        on[2],
-        on[3],
-        0.0,
-        scene::HAND,
-        0,
-    ));
+    let mut d = Draw::new(inp.opacity * inp.lit);
+    d.add(scene::hit("mode", left, 0.0, H, H, 0.0, scene::HAND, 0));
     let mid = H / 2.0;
-    if lit {
+    if said {
         for (word, x, current) in words {
             let w = wide(word) + 2.0;
             key_word(&mut d, (x, mid), w, word, current, FONT, (1.0, 1.0));
         }
     }
     let (cx, cy) = (disc + DISC / 2.0, mid);
-    key_disc(&mut d, (cx, cy), DISC_R, lit, 1.0, 1.0);
-    let ink = if lit { INK } else { DIM_INK };
+    key_disc(&mut d, (cx, cy), DISC_R, inp.over, 1.0, 1.0);
+    let ink = if inp.over { INK } else { DIM_INK };
     let at = Xf::at(cx, cy);
     let mouse = Shape::parse(MOUSE).xf(at);
     d.add_opt(scene::path(&mouse, 0, ink, 1.3, false, true));
@@ -198,6 +193,15 @@ pub(crate) fn key_disc(d: &mut Draw, (cx, cy): (f64, f64), r: f64, lit: bool, s:
     ));
 }
 
+/// `at` is on the disc of a key whose window is `r`, or a hair round it
+/// (PAD): the disc is at the window's right end.
+pub fn on_disc(r: crate::model::Rect, at: (i32, i32)) -> bool {
+    let half = f64::from(r.h) / 2.0;
+    let dx = f64::from(at.0 - r.right()) + half;
+    let dy = f64::from(at.1 - r.y) - half;
+    dx.hypot(dy) <= half
+}
+
 /// The key's corner on a work area, screen pixels at `px` a unit, for a
 /// window `w` by `h` pixels.
 pub fn corner(work: crate::model::Rect, (w, h): (i32, i32), px: f64) -> (i32, i32) {
@@ -224,6 +228,7 @@ mod tests {
             mode,
             lone,
             over,
+            lit: 1.0,
             opacity: 1.0,
         };
         build(&inp, &Measurer::new(&sc))
@@ -262,9 +267,37 @@ mod tests {
         }
     }
 
-    /// With nothing of the HUD up it is the disc alone, and the disc alone
-    /// takes the pointer; the pointer on it brings the words, the disc and
-    /// the window's width where they were.
+    /// The disc alone takes the pointer, with the words up or not.
+    #[test]
+    fn its_disc_takes_the_pointer_and_its_words_do_not() {
+        for (lone, over) in [(false, false), (false, true), (true, false), (true, true)] {
+            let k = key(HudMode::Show, lone, over);
+            let hits: Vec<_> = k.prims.iter().filter(|p| p.id == "mode").collect();
+            assert_eq!(hits.len(), 1);
+            assert_eq!((hits[0].x, hits[0].w), ((k.w - H) as f32, H as f32));
+        }
+        let r = Rect::new(100, 50, 200, 30);
+        assert!(on_disc(r, (285, 65)) && on_disc(r, (273, 65)));
+        assert!(!on_disc(r, (265, 65)), "the words");
+        assert!(!on_disc(r, (299, 51)), "the corner");
+    }
+
+    /// The disc is lit only while it takes clicks, in any mode.
+    #[test]
+    fn the_disc_is_lit_under_the_pointer() {
+        for mode in HudMode::ALL {
+            for lone in [false, true] {
+                let cyan = |over| {
+                    let k = key(mode, lone, over);
+                    k.prims.iter().any(|p| p.fill == scene::color(CYAN))
+                };
+                assert!(cyan(true) && !cyan(false), "{mode:?} {lone}");
+            }
+        }
+    }
+
+    /// With nothing of the HUD up it is the disc alone; the pointer on it
+    /// brings the words, the disc and the window's width where they were.
     #[test]
     fn a_lone_key_is_its_disc_until_the_pointer_is_on_it() {
         let (full, lone, over) = (
@@ -301,6 +334,11 @@ mod tests {
     #[test]
     fn golden_mode_key() {
         golden_key("mode-key", &key(HudMode::Show, false, false));
+    }
+
+    #[test]
+    fn golden_mode_key_over() {
+        golden_key("mode-key-over", &key(HudMode::Show, false, true));
     }
 
     #[test]

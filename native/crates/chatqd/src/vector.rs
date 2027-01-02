@@ -221,6 +221,7 @@ fn cmdline(file: &Path) -> Result<(), String> {
         events: &events,
         stdin: &stdin,
         spool: &spool,
+        chat_in: &paths.chat_in_dir(),
         fl,
     })
     .map_err(|e| format!("did not start: {e}"))?;

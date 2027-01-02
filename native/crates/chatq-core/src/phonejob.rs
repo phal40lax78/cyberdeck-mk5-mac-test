@@ -24,7 +24,7 @@ use crate::board::read_prompt;
 use crate::codexinfo::{chat_info, sandbox_rank, sandbox_sticks};
 use crate::culture::Culture;
 use crate::fsx::{Folder, write_ascii_line};
-use crate::jobedit::{Stopped, set_first, stop_run};
+use crate::jobedit::{Stopped, cut_in, cuts_into, set_first, stop_run};
 use crate::jobs::{
     self, Updated, Written, find_exact, get_jobs, ps_int, read_jobs, set_prop, state_in,
 };
@@ -685,15 +685,22 @@ impl JobActPlan {
                 let n = to_ps_string(get(Some(&job), "seq"));
                 match set_first(p, &id, fl, now)? {
                     Updated::Saved(job) => {
+                        let cut = cut_in(p, &id, fl, zone)?;
                         // the watcher woken, with no throttle
                         let trouble = write_ascii_line(&p.wake(), "now")
                             .err()
                             .map(|e| format!("data/wake not written: {e}"));
-                        Ok(JobActed {
-                            ok: true,
-                            say: format!(
+                        let say = match cut {
+                            Some(run) => {
+                                format!("#{n} cuts in on #{run}, which is at work in its chat")
+                            }
+                            None => format!(
                                 "#{n} goes next - a probe first, so nothing is sent while the limit still holds"
                             ),
+                        };
+                        Ok(JobActed {
+                            ok: true,
+                            say,
                             job: Some(job),
                             trouble,
                         })
@@ -1252,6 +1259,9 @@ impl SendPlan {
             say = held_at_pc(p, &made.id, &mut new, note, fl, zone);
         } else if let Some(run) = first("running") {
             say.push_str(&format!(" - it goes after #{run}, running now"));
+            if let Ok(Some(_)) = cuts_into(p, &made.id, fl, zone) {
+                say.push_str("; Send now cuts in");
+            }
         }
         if let Some(input) = first("needs-input") {
             say.push_str(&format!(" - #{input} still needs input"));

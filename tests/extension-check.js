@@ -6065,6 +6065,61 @@ check('an old chatManagerReload setting is read where the new one is unset, and 
             JSON.stringify(pNone) === JSON.stringify({ at: 0, ultracode: false, effort: null }) &&
             JSON.stringify(vs) === JSON.stringify([{ at: 5, ultracode: true, effort: 'max' }, { at: 5, ultracode: false, effort: null }, null, null]),
             JSON.stringify([pX, pS, pNone, vs]));
+        // a queued prompt typed into the Claude of an open tab
+        {
+            const EventEmitter = require('events');
+            const inTool = path.join(__dirname, '.sandbox', 'ext-chat-in'), folderWas = cfgVals['chatManager.folder'];
+            fs.rmSync(inTool, { recursive: true, force: true });
+            cfgVals['chatManager.folder'] = inTool;
+            const inDir = ext._chatInDir(), at = n => path.join(inDir, n), there = () => fs.readdirSync(inDir).sort().join(' ');
+            const kid = (pid) => Object.assign(new EventEmitter(), { pid, got: [], stdin: { writable: true, write(s) { k[pid].got.push(s); } } });
+            const k = {};
+            for (const p of [71, 72, 73]) k[p] = kid(p);
+            const TAB = ['--output-format', 'stream-json', '--input-format', 'stream-json', '--replay-user-messages'];
+            const A = 'aaaaaaaa-1111-4111-8111-111111111111', B = 'bbbbbbbb-1111-4111-8111-111111111111';
+            const ask = (pid, id, text, until) => fs.writeFileSync(at(pid + '-' + id + '.ask'), JSON.stringify({ text, until }));
+            const soon = Date.now() + 60000;
+            try {
+                ext._removeSpawnHook();
+                const modK = { spawn(exe, argv) { return k[argv[argv.length - 1]]; } };
+                ext._installSpawnHook(modK);
+                const back = modK.spawn('claude.exe', TAB.concat([71]));
+                modK.spawn('claude.exe', TAB.concat([72]));
+                modK.spawn('claude.exe', ['-p', 73]);
+                const held = there(), hold = JSON.parse(fs.readFileSync(at('71.json'), 'utf8'));
+                check('chat input: a tab\'s Claude - held, its process given on, this window named in its file; another launch - not',
+                    back === k[71] && held === '71.json 72.json' && hold.host === process.pid && ext._chatInputs.size === 2, held + ' ' + JSON.stringify(hold));
+                ask(71, A, 'fix it\nnow', soon);
+                ask(99, A, 'another window\'s', soon);
+                const t1 = ext._lookInputs(), t2 = ext._lookInputs();
+                const sent = k[71].got.map(s => JSON.parse(s));
+                check('chat input: a prompt left for it - typed once, as one line, under its id; another window\'s left there',
+                    t1.join() === A && t2.length === 0 && sent.length === 1 && k[71].got[0].endsWith('\n') && k[71].got[0].trim().indexOf('\n') < 0 &&
+                    sent[0].type === 'user' && sent[0].uuid === A && sent[0].message.content[0].text === 'fix it\nnow' && k[72].got.length === 0 &&
+                    there() === '71.json 72.json 99-' + A + '.ask', JSON.stringify([t1, t2, sent]) + ' ' + there());
+                ask(71, B, 'too late', Date.now() - 1);
+                k[72].stdin.writable = false;
+                ask(72, B, 'closing', soon);
+                const t3 = ext._lookInputs();
+                check('chat input: one too old - dropped, not typed; one for a Claude that takes none - left, for chatq to take back',
+                    t3.length === 0 && k[71].got.length === 1 && !fs.existsSync(at('71-' + B + '.ask')) && fs.existsSync(at('72-' + B + '.ask')), there());
+                k[72].emit('exit', 0);
+                aliveSet.add(4242);
+                fs.writeFileSync(at('81.json'), JSON.stringify({ host: 4242 }));
+                fs.writeFileSync(at('82.json'), JSON.stringify({ host: 4343 }));
+                ext._sweepInputs();
+                aliveSet.delete(4242);
+                const swept = there();
+                ext._removeSpawnHook();
+                check('chat input: a Claude that ended, a window that is gone - their files taken away; a window\'s that is there kept; the hook out - its own gone',
+                    swept.startsWith('71.json ') && !swept.includes('72.json') && swept.includes('81.json') && !swept.includes('82.json') &&
+                    !there().includes('71.json') && ext._chatInputs.size === 0, swept + ' | ' + there());
+            } finally {
+                ext._removeSpawnHook();
+                ext._installSpawnHook();
+                if (folderWas === undefined) delete cfgVals['chatManager.folder']; else cfgVals['chatManager.folder'] = folderWas;
+            }
+        }
         // a launch naming either flag itself
         logged.length = 0;
         const c6 = ext._armCarry(SID, { ultracode: true, effort: 'max' });

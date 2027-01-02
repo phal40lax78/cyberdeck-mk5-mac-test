@@ -94,6 +94,7 @@ pub fn wants(exe: &std::path::Path, first: Option<&str>) -> bool {
                     | "sidebar-run"
                     | "live-run"
                     | "live-hook"
+                    | "input-run"
                     | "offer-run"
                     | "offer-hook"
                     | "console-box"
@@ -137,6 +138,7 @@ pub fn main() -> ExitCode {
         Some("permit-hook") => hooks::permit_hook(&args[1..]),
         Some("live-run") => livecli::live_run(&args[1..]),
         Some("live-hook") => livecli::live_hook(),
+        Some("input-run") => livecli::input_run(&args[1..]),
         Some("offer-run") => hooklivecli::offer_run(&args[1..]),
         Some("offer-hook") => hooklivecli::offer_hook(&args[1..]),
         Some("console-box") => copilotbox::run(&args[1..]),
@@ -286,6 +288,7 @@ mod tests {
             "sidebar-run",
             "live-run",
             "live-hook",
+            "input-run",
             "offer-run",
             "offer-hook",
             "console-box",

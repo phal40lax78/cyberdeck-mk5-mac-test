@@ -19,6 +19,7 @@ use chatq_core::hooklive::Tool;
 use chatq_core::jobs::{self, Written};
 use chatq_core::journal::{self, Disk};
 use chatq_core::lane::{Gate, Verdict};
+use chatq_core::livesend;
 use chatq_core::paths::Paths;
 use chatq_core::runlaunch::ExeFound;
 use chatq_core::runpre::PreAlert;
@@ -1543,13 +1544,7 @@ fn fake(c: &Ctx, script: &str) -> impl FnMut(&SpawnAt) -> io::Result<Box<dyn Run
             "FAKE_RECORD".into(),
             Some(rec.to_string_lossy().into_owned()),
         ));
-        spawn_live(&SpawnAt {
-            launch: &l,
-            events: at.events,
-            stdin: at.stdin,
-            spool: at.spool,
-            fl: at.fl,
-        })
+        spawn_live(&SpawnAt { launch: &l, ..*at })
     }
 }
 
@@ -1575,7 +1570,8 @@ fn pid_of(h: &StubHost) -> u32 {
 fn a_real_run_ends_with_its_exit() {
     let c = ctx("real-ok");
     queue_job(&c, "say hi");
-    let script = format!("wait-stdin\nout-text {INIT}\\n\nout-text {DONE}\\n\nexit 0\n");
+    // its input ends with its answer
+    let script = format!("out-text {INIT}\\n\nout-text {DONE}\\n\nwait-stdin\nexit 0\n");
     let mut spawn = fake(&c, &script);
     let mut h = StubHost::new(&c);
     go(&c, &mut h, &mut spawn, &[], None);
@@ -1587,13 +1583,164 @@ fn a_real_run_ends_with_its_exit() {
     assert!(String::from_utf8_lossy(&seen_in).contains("say hi"));
 }
 
+/// A Claude run with no window takes the prompts left for it until it has
+/// answered: each is a line of its input, as its own was.
+#[test]
+fn a_hidden_claude_run_takes_a_prompt_while_it_works() {
+    let c = ctx("held-cut");
+    queue_job(&c, "say hi");
+    let script = format!(
+        "out-text {INIT}\\n\nwait-line rec/stdin.bin 2\nout-text {DONE}\\n\nwait-stdin\nexit 0\n"
+    );
+    let dir = c.p.chat_in_dir();
+    let sender = std::thread::spawn(move || {
+        for _ in 0..600 {
+            let held = (fs::read_dir(&dir).into_iter().flatten().flatten())
+                .map(|e| e.path())
+                .find(|p| p.extension().is_some_and(|x| x == "json"));
+            if let Some(hold) = held {
+                let pid = hold.file_stem().unwrap().to_string_lossy().into_owned();
+                let until = Utc::now().timestamp_millis() + 60_000;
+                let ask = livesend::input_request("and bye", until);
+                fs::write(dir.join("new"), ask).unwrap();
+                fs::rename(dir.join("new"), dir.join(format!("{pid}-u-2.ask"))).unwrap();
+                return hold;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("its input was never held");
+    });
+    let mut spawn = fake(&c, &script);
+    let mut h = StubHost::new(&c);
+    go(&c, &mut h, &mut spawn, &[], None);
+    let hold = sender.join().unwrap();
+
+    let j = job_file(&c);
+    assert_eq!((&j["state"], &j["cutInto"]), (&json!("done"), &json!(true)));
+    assert!(!hold.exists(), "the run is over");
+    let started = (h.seen.sent.iter()).find(|(_, a, _)| a.event == "started");
+    let told = &started.expect("its alert").1.text;
+    assert!(told.ends_with("say hi"), "the prompt's own words: {told}");
+    let seen_in = fs::read(Path::new(&c.args.root).join("fake/rec/stdin.bin")).unwrap();
+    let lines: Vec<Value> = (String::from_utf8(seen_in).unwrap().lines())
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let said = |n: usize| lines[n]["message"]["content"][0]["text"].clone();
+    assert_eq!(
+        (lines.len(), said(0), said(1)),
+        (2, json!("say hi"), json!("and bye"))
+    );
+    assert_eq!(lines[1]["uuid"], "u-2");
+}
+
+/// With the tab's way off, and for a `/command`, a run is given its one prompt
+/// as it is.
+#[test]
+fn a_claude_run_that_takes_no_more_has_its_prompt_as_it_is() {
+    for (name, prompt, config) in [
+        ("off", "say hi", r#"{"live": {"claude": false}}"#),
+        ("command", "/compact", "{}"),
+    ] {
+        let c = ctx(&format!("not-held-{name}"));
+        fs::create_dir_all(Path::new(&c.p.config()).parent().unwrap()).unwrap();
+        fs::write(c.p.config(), config).unwrap();
+        queue_job(&c, prompt);
+        let script = format!("wait-stdin\nout-text {INIT}\\n\nout-text {DONE}\\n\nexit 0\n");
+        let mut spawn = fake(&c, &script);
+        let mut h = StubHost::new(&c);
+        go(&c, &mut h, &mut spawn, &[], None);
+        let j = job_file(&c);
+        assert_eq!((&j["state"], &j["cutInto"]), (&json!("done"), &Value::Null));
+        let seen_in = fs::read(Path::new(&c.args.root).join("fake/rec/stdin.bin")).unwrap();
+        assert_eq!(seen_in, prompt.as_bytes(), "{name}");
+    }
+}
+
+/// `j0`, running in the chat of `j1`, and `j1` marked to cut into it.
+fn cut_behind_a_run(c: &Ctx) {
+    queue_job_as(c, ("j0", "6"), "the first");
+    let j1 = job_file(c);
+    let mut j0 = j1.clone();
+    j0["id"] = json!("j0");
+    j0["seq"] = json!("6");
+    j0["promptFile"] = json!("j0.md");
+    j0["state"] = json!("running");
+    j0["cutInto"] = json!(true);
+    fs::write(c.p.queue_dir().join("j0.json"), j0.to_string()).unwrap();
+    edit_job(c, |j| j["cutIn"] = json!(true));
+}
+
+/// Claude of an npm claude.cmd is a child of the process chatq started, which
+/// its input is held under.
+#[test]
+fn a_prompt_cuts_into_a_hidden_claude_run_behind_a_cmd() {
+    let mut c = ctx("cut-cmd");
+    queue_for_open_chat(&mut c);
+    fs::write(c.p.config(), "{}").unwrap();
+    cut_behind_a_run(&c);
+    // it lives until its stdin ends
+    let mut claude = std::process::Command::new(fakecli::exe())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let (own, pid) = (std::process::id(), claude.id());
+    let sessions = Path::new(&c.args.root).join("home/sessions");
+    fs::remove_file(sessions.join(format!("{own}.json"))).unwrap();
+    let entry = json!({"pid": pid, "sessionId": CHAT, "status": "busy", "kind": "interactive",
+        "entrypoint": "sdk-cli"});
+    fs::write(sessions.join(format!("{pid}.json")), entry.to_string()).unwrap();
+    let hold = c.p.chat_in_hold(i32::try_from(own).unwrap());
+    fs::create_dir_all(hold.parent().unwrap()).unwrap();
+    fs::write(&hold, json!({"host": own}).to_string()).unwrap();
+    let mut h = StubHost::new(&c);
+    let script = format!("wait-stdin\nout-text {INIT}\\n\nout-text {DONE}\\n\nexit 0\n");
+    let args = live_go(&c, &mut h, &script);
+    drop(claude.stdin.take());
+    let _ = claude.wait();
+    assert_eq!(args[0], "input-run", "{args:?}");
+    assert!(args.contains(&pid.to_string()), "the chat's own: {args:?}");
+    let ask = Path::new(&args[10]).file_name().unwrap().to_string_lossy();
+    assert!(ask.starts_with(&format!("{own}-")), "{args:?}");
+    let j = job_file(&c);
+    assert_eq!((&j["state"], &j["cutIn"]), (&json!("done"), &Value::Null));
+}
+
+/// A run that cannot be got into after all is waited for: a second process
+/// beside it would write the one chat.
+#[test]
+fn a_cut_in_with_no_way_in_waits_and_starts_nothing() {
+    for cli in ["claude", "codex", "antigravity", "copilotcli"] {
+        let c = ctx(&format!("no-cut-{cli}"));
+        queue_job(&c, "do it");
+        let chat = Path::new(&c.args.root).join("chat.jsonl");
+        fs::write(&chat, "").unwrap();
+        edit_job(&c, |j| {
+            j["kind"] = json!("resume");
+            j["provider"] = json!(cli);
+            j["sessionId"] = json!(CHAT);
+            j["path"] = json!(chat.to_string_lossy());
+        });
+        cut_behind_a_run(&c);
+        let mut h = StubHost::new(&c);
+        let args = live_go(&c, &mut h, "exit 0\n");
+        assert!(args.is_empty(), "{cli}: {args:?}");
+        let j = job_file(&c);
+        assert_eq!(
+            (&j["state"], &j["cutIn"]),
+            (&json!("queued"), &Value::Null),
+            "{cli}"
+        );
+    }
+}
+
 const CHAT: &str = "11111111-2222-4333-8444-555555555555";
 
 /// `j1` as a prompt for a chat that is at work in this test's own process,
-/// under a config dir of its own, with `live.claude` on.
+/// under a config dir of its own, with `live.claudeMessage` on.
 fn queue_for_open_chat(c: &mut Ctx) {
     fs::create_dir_all(Path::new(&c.p.config()).parent().unwrap()).unwrap();
-    fs::write(c.p.config(), r#"{"live": {"claude": true}}"#).unwrap();
+    fs::write(c.p.config(), r#"{"live": {"claudeMessage": true}}"#).unwrap();
     // not a process named claude
     c.seams.alive = Some(true);
     queue_job(c, "do it");
@@ -1672,6 +1819,36 @@ fn a_prompt_for_a_chat_at_work_waits_where_its_way_in_is_off() {
     );
     assert!(j["deferUntil"].is_string(), "{j}");
     assert_eq!(j["liveOff"], Value::Null);
+}
+
+/// Where a window holds the chat's input, the prompt is the user's own there,
+/// whether the chat works or rests, and no other way is asked.
+#[test]
+fn a_prompt_is_typed_into_a_chat_whose_window_holds_its_input() {
+    for status in ["busy", "idle"] {
+        let mut c = ctx(&format!("typed-{status}"));
+        queue_for_open_chat(&mut c);
+        let pid = std::process::id();
+        let reg = Path::new(&c.args.root).join(format!("home/sessions/{pid}.json"));
+        let mut e: Value = serde_json::from_slice(&fs::read(&reg).unwrap()).unwrap();
+        e["status"] = json!(status);
+        fs::write(&reg, e.to_string()).unwrap();
+        let hold = c.p.chat_in_hold(i32::try_from(pid).unwrap());
+        fs::create_dir_all(hold.parent().unwrap()).unwrap();
+        fs::write(&hold, json!({"host": pid}).to_string()).unwrap();
+        let mut h = StubHost::new(&c);
+        let script = format!("wait-stdin\nout-text {INIT}\\n\nout-text {DONE}\\n\nexit 0\n");
+        let args = live_go(&c, &mut h, &script);
+        assert_eq!(args[0], "input-run", "{status}: {args:?}");
+        assert!(args[10].ends_with(".ask"), "{args:?}");
+        let j = job_file(&c);
+        assert_eq!((&j["state"], &j["inTab"]), (&json!("done"), &json!(true)));
+        assert!(
+            !(h.seen.sent.iter()).any(|(_, a, _)| a.text.contains("another session")),
+            "{:?}",
+            h.seen.sent
+        );
+    }
 }
 
 /// One try: the job is back as it was, and the next look waits for the chat.
@@ -1827,6 +2004,26 @@ fn a_prompt_for_another_clis_chat_at_work_goes_into_it() {
         );
         let seen_in = fs::read(Path::new(&c.args.root).join("fake/rec/stdin.bin")).unwrap();
         assert_eq!(seen_in, b"do it");
+    }
+}
+
+/// A run of chatq's in the chat is such a chat at work.
+#[cfg(windows)]
+#[test]
+fn a_prompt_cuts_into_another_clis_run() {
+    for tool in HELD {
+        let c = ctx(&format!("hook-cut-{}", tool.word()));
+        let _open = queue_for_hook_chat(&c, tool, true, &Value::Null);
+        cut_behind_a_run(&c);
+        let mut h = StubHost::new(&c);
+        let args = live_go(&c, &mut h, "wait-stdin\nexit 80\n");
+        assert_eq!(args[..3], ["offer-run", "--tool", tool.word()]);
+        // tried once
+        let j = job_file(&c);
+        assert_eq!(
+            (&j["state"], &j["cutIn"], &j["liveOff"]),
+            (&json!("queued"), &Value::Null, &json!(true))
+        );
     }
 }
 
@@ -2581,6 +2778,7 @@ fn hub_run_ended_by(name: &str, end: impl FnOnce(&dyn RunProc)) {
         events: &events,
         stdin: &dir.join("run.stdin"),
         spool: &dir.join("run.err"),
+        chat_in: &c.p.chat_in_dir(),
         fl: c.fl,
     })
     .unwrap();

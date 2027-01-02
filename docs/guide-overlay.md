@@ -750,8 +750,9 @@ bubble with its tail at the row's middle. It says:
   by a little and back, as in the game's phone. What was there stands still, and so does
   a card just opened, or one you scrolled back;
 - at the foot, the newest of it, what the chat does now. At work, a
-  queued prompt's run too, it is a message bubble that says `Claude is typing`
-  (`Codex`, `Copilot` or `Antigravity` for theirs) with three dots that bounce,
+  queued prompt's run too, it says `Claude is typing` (`Codex`, `Copilot` or
+  `Antigravity` for theirs) with three dots that bounce and no bubble, as the
+  game's phone does,
   then the tool call going, what it works on and how long it has run,
   `Bash  Run the tests · 0:42`, a file by its path from the chat's folder.
   Between calls it has only how long the chat has been at it. Else it is under a
@@ -1268,6 +1269,30 @@ These moments are silent until you, or the skin pack, give them a file:
 | `value-up`, `value-down` | you move a slider on its General page |
 | `installed` | a skin pack was imported, downloaded or updated |
 
+<a id="the-character-speaks"></a>**The character speaks (Windows).** A character
+that says its lines in words, such as Skippy, can say them aloud on this PC, with
+a desk device or without one. Wear it, press **Download ...'s voice** (103 MB) on
+the Settings window's Skin page, and pick under **Voice** what you want to hear:
+**Urgent** is a chat that waits for you, a limit reached or an error, and **All**
+is every line, and its answers as you talk to it. It is off until you choose.
+
+- You hear what its box in Character view says, in English. Put the box away, hide
+  the overlay, or let a new line come, and the voice stops. Panel view's own
+  lines are not said.
+- **Only in headphones** has it speak only while headphones or earbuds are the PC's
+  sound output. Some earbuds tell Windows they are speakers; for those leave it
+  unticked.
+- Its loudness is **Sound volume** on the General page. While it speaks, a chat's
+  sounds are left out.
+- With a desk device, the device is silent while the PC can speak: no line is
+  heard twice. With the overlay hidden or in Panel view the PC says what the
+  device would, by the device's own **Voice** setting. With no headphones on,
+  where you asked for them, the device speaks itself again.
+- The voice is made on this PC, and nothing it says leaves it. Making it takes
+  about 350 MB of memory, given back 4 minutes after the last new line, and the
+  first line after that waits about 4 seconds. What it has said before starts at
+  once.
+
 **The VS Code theme (Windows).** **Theme: VS Code** (`cyberdeck -Theme
 vscode`), the default, draws the panel, the Queue view and the Settings window in the
 colours of VS Code's colour theme, and changes them as it changes. The
@@ -1312,7 +1337,7 @@ the page shows:
   **Send again** icon beside it sends it even if the device has it (not in
   the panel-only build, which has the built-in skin alone);
 - <a id="desk-device-voice"></a>**Download ...'s voice (103 MB)**, only with a
-  skin that says its lines in words. Press it once, and a bar shows how far it
+  skin that says its lines in words; the Skin page has the same one. Press it once, and a bar shows how far it
   is; **Stop the download** keeps what came for the next time, and so does
   closing the window. The voice is made on this PC, from files of Hugging Face
   and the Python package index, and nothing it says leaves the PC. Then turn on
@@ -1320,15 +1345,6 @@ the page shows:
   Bluetooth such a skin has its chime alone there. What it has said is kept in `data/speech/said`, at
   most 20 MB, so that it starts at once the next time. To be rid of it all, close
   the overlay and delete `data/speech`;
-- <a id="desk-device-speaks"></a>**Voice plays on**, once that voice is here: **The
-  device** (the default), **This PC**, or **Headphones on this PC, else the
-  device**. Earbuds cannot connect to the device itself, so connect them to the PC
-  and pick the last one. While they are the PC's sound output you hear the voice in
-  them, and the device is silent, its chime too; its screen shows the words as
-  before. Take them off, and the device speaks again. **Voice** in the device's
-  Settings still says what is spoken, and with it off the device chimes as before.
-  The loudness is the overlay's sound volume. On the PC the voice is heard over
-  Bluetooth too. Sparky's own language always comes from the device;
 - <a id="desk-device-listen"></a>**Download speech to text (35 MB)**, with any
   skin. Then turn on **Listen** in the device's Settings: hold the BOOT button,
   speak English, and let go, and what you said comes up on the device. That is
@@ -1444,7 +1460,8 @@ question and an ask stay.
     **Urgent** ones or **All**; off until you choose. With **All** it says what it
     answers in its menu too, and a tap there cuts it short. A skin that says them in
     words has the row once its voice is [downloaded](#desk-device-voice) and the
-    device is on WiFi, or the voice [plays on the PC](#desk-device-speaks).
+    device is on WiFi, or [the PC speaks](#the-character-speaks). While it does
+    the device is silent, its chime too, and its screen shows the words as before.
     **Voice volume** is apart
     from the chime's, and each step lets you hear it. When the character says
     an alert, the chime stays quiet. Mute for the phone alerts, where they are
@@ -2057,8 +2074,9 @@ keyboard while the pointer is on the card or on what brought it up. A
 gauge's card is laid out as the game's weapon stats: the provider in the
 title band, `USAGE` and when the figures are from, a row per window with its
 percent and a bar in five parts, and the next reset (`Resets at 10:53`, or
-`WEEK resets Sat 10:53`; red for a window at its limit). Its Ask key (F) is at
-its left, level with the gauge's `5H` line. **The gauge** is at the top left: one card, for the provider
+`WEEK resets Sat 10:53`; red for a window at its limit). It opens under the
+gauges, or beside them where the screen has no room there. Its Ask key (F) is at
+its left. **The gauge** is at the top left: one card, for the provider
 nearest its limit. Rest the pointer on it and the other providers' cards open
 under it, nearest their limit first, edge to edge; the first stays where it
 is. They go when the pointer leaves the cards and their keys. A
@@ -2117,16 +2135,18 @@ project first.
 
 **How much of the HUD shows.** At the screen's bottom right stands
 `Show/Mini/Hide UI`, as in the game's photo mode, the one in use lit. Rest
-the pointer on it, as long as a hover card takes, and a click goes to the
-next. Before that a click lands on the window under it. The mode is kept
-over a restart:
+the pointer on the disc, as long as a hover card takes: it lights, as the
+hover card's keys do, and a click goes to the next, the key blinking. Until it is lit a click
+lands on the window under it, and after such a click it stays unlit until the
+pointer has left the disc. The words never take a click. The mode is kept over
+a restart:
 - **Show**: all of it.
 - **Mini**: one small gauge and a clock for each chat. Rest the pointer on the
   gauge for all the gauges, or on the clocks for the whole quest list; each
   goes back when the pointer leaves.
 - **Hide**: no gauges, quests, pickup log or banners; a banner waits until
-  the HUD is back. The character stays and still talks. The key is a dim
-  disc, and its words come as the pointer rests on it.
+  the HUD is back. The character stays and still talks. The key is the
+  disc alone, and its words come as the pointer rests on it.
 
 **Collapse** (the bar's first button, the menu and `cyberdeck -Collapse`)
 puts the whole HUD away and leaves the character, with Panel view's collapsed
@@ -2155,6 +2175,8 @@ colours whatever the theme. A chat's card and a gauge's appear as the speech
 box's dialog does, from the left, with Windows' animations on or off: the
 titles play the line's appear, and a card that expands (or a gauge's
 bars) plays the reply picker's entrance; a strip line's card slides in.
+As a chat's card opens, its title in the quest list glows once, and again at
+each click on the card, but not with Windows' animations off.
 In Character view a chat's card heads like a quest tracker in the style
 of Cyberpunk 2077's: the project as the quest title in yellow capitals,
 the chat's title under it as the objective, in up to two lines. No word
@@ -2612,6 +2634,8 @@ cyberdeck -Recent 10            # ten chats not open, in -Print and on the phone
 | `soundPack` | `character` | a sound pack's id, or `character` for the worn skin's own sounds; the **Sound pack** dropdown |
 | `soundVolume` | 50 | 5–100 (%); the **Sound volume** slider |
 | `toasts` | `on` | `on` or `off`; **Show a message when a chat finishes** on the Settings window's Skin page: [the message](#a-message-when-a-chat-finishes) in Character view. Panel view has none |
+| `voice` | `off` | `off`, `urgent` or `all`; **Voice** on the Skin page: what [the character says aloud](#the-character-speaks) on this PC |
+| `voiceHeadphones` | `off` | `on` or `off`; **Only in headphones** under it |
 | `theme` | `vscode` | `vscode` follows VS Code's colour theme ("The VS Code theme", above); a theme already picked stays, and a word not known draws `dark`. `dark` is the cyber look: blue-black with cyan lines, project names and accent (a faint cyan under the pointer), warm white text, gold for what waits on you and warns, red for cut off and errors, mint green for work in Panel view (cyan in Character view), the chats' titles in a condensed face (Bahnschrift) in the console; `light` is the plain one and `system` follows the OS; `cyberdeck -Theme system` |
 | `prompts` | `true` | `false`: compact rows - in `-Print` no prompt lines, one line a chat, good for screen sharing. The panel's row is its tile alone either way. `cyberdeck -Compact on` |
 | `chipDelayMs` | 400 | 100–3000; how long the pointer rests on a row before its open chip and card come (the short card; it expands when the pointer moves onto it); `cyberdeck -ChipDelay 250` |

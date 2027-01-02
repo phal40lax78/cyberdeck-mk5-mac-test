@@ -3959,6 +3959,9 @@ pub struct QuestsIn<'a> {
     /// each chat row's sign and since when it was this (`signs_after`):
     /// a row blinks for COMPLETE_MS from it
     pub signs: &'a Signs,
+    /// the chat whose card has just come up or been pressed, by its key, and
+    /// when, epoch ms: its title flares once (`called_k`)
+    pub called: Option<(&'a str, i64)>,
     /// Windows' animations off: nothing blinks
     pub still: bool,
     /// the project's "(new chat)" row to show, as `App::hover` found the
@@ -4145,7 +4148,8 @@ pub struct Quests {
 /// objective's `lines` as `quest` sets them, and on the first line the clock
 /// at the right, smaller than the objective and on its baseline. `since` is
 /// the ms its sign has been this one, None for a sign at rest: the done
-/// blink plays for the first COMPLETE_MS of it. `still`: animations are off.
+/// blink plays for the first COMPLETE_MS of it. `called` is how far the title
+/// is in its flare, 0 at rest. `still`: animations are off.
 #[allow(clippy::too_many_arguments)]
 fn quest_chat(
     d: &mut Draw,
@@ -4157,6 +4161,7 @@ fn quest_chat(
     now_ms: i64,
     scale: f64,
     since: Option<i64>,
+    called: f64,
     still: bool,
 ) {
     let dev = |v: f64| hud::dev(v, scale);
@@ -4179,6 +4184,15 @@ fn quest_chat(
     } else {
         (HAZE_C, glow)
     };
+    // called, it glows in its own colour over what it has, its ink toward white
+    let flare = hud::Haze {
+        tint: ink,
+        glow: called,
+        shade: 0,
+        under: &[],
+        reach: &CALLED_HAZE,
+    };
+    let ink = hud::mix(ink, 0xFFFF_FFFF, CALLED_WHITE * called);
     let ink = tone(lit_toward_bar(ink, LIT_TEAL * wp.bar), wp.pale, wp.alpha);
     for (i, l) in lines.iter().enumerate() {
         let top = dev(y + i as f64 * q.line);
@@ -4187,11 +4201,15 @@ fn quest_chat(
             let x = dev(q.text_x) + wide(l) - wide(NO_RESPONSE) / 2.0;
             hourglass(d, x, top + lh / 2.0, ink, q);
         }
+        let room = LIST_INNER - q.text_x - TIMER_W;
+        if called > 0.0 {
+            hud::haze_text(d, dev(q.text_x), top, room, lh, l, 0, &flare, bf, 0);
+        }
         quest_text_in(
             d,
             dev(q.text_x),
             top,
-            LIST_INNER - q.text_x - TIMER_W,
+            room,
             lh,
             l,
             ink,
@@ -4259,6 +4277,39 @@ fn blink_since(inp: &QuestsIn, row: &Value, wake: &mut Option<i64>) -> Option<i6
     let next = inp.now_ms + (COMPLETE_MS - t).min(16);
     *wake = Some(wake.map_or(next, |w| w.min(next)));
     Some(t)
+}
+
+/// A called title's flare: how long it lasts and rises, ms, and how far its
+/// ink goes to white at the top.
+const CALLED_MS: i64 = 900;
+const CALLED_RISE: i64 = 90;
+const CALLED_WHITE: f64 = 0.5;
+/// Its glow's rings, (radius, alpha): close together, for as strong as this
+/// the copies of wider ones show apart as grain.
+const CALLED_HAZE: [(f64, f64); 5] = [
+    (1.5, 0.12),
+    (3.0, 0.10),
+    (5.0, 0.07),
+    (7.0, 0.045),
+    (9.5, 0.02),
+];
+
+/// How far `row`'s title is in its flare, 0 to 1, if its card has just come up
+/// or been pressed; its next frame asked for in `wake`. None held still.
+fn called_k(inp: &QuestsIn, row: &Value, wake: &mut Option<i64>) -> f64 {
+    let t = inp
+        .called
+        .filter(|(key, _)| !inp.still && model::eq(key, &s(row, "key")))
+        .map(|(_, at)| inp.now_ms - at)
+        .filter(|t| (0..CALLED_MS).contains(t));
+    let Some(t) = t else { return 0.0 };
+    let next = inp.now_ms + (CALLED_MS - t).min(16);
+    *wake = Some(wake.map_or(next, |w| w.min(next)));
+    if t < CALLED_RISE {
+        return t as f64 / CALLED_RISE as f64;
+    }
+    let gone = (t - CALLED_RISE) as f64 / (CALLED_MS - CALLED_RISE) as f64;
+    1.0 - gone * gone
 }
 
 /// The sign a folded project's need is drawn as, that of the rows it counts:
@@ -4751,9 +4802,10 @@ pub fn quest_list(inp: &QuestsIn, m: &dyn Measure) -> Quests {
             let key = s(row, "key");
             let rect = [0.0, LIST_PAD_TOP + y - 5.0, w, *advance];
             let since = blink_since(inp, row, &mut out.wake);
+            let called = called_k(inp, row, &mut out.wake);
             let mut r = Draw::new(inp.opacity);
             quest_chat(
-                &mut r, m, face, row, lines, y, inp.now_ms, inp.scale, since, inp.still,
+                &mut r, m, face, row, lines, y, inp.now_ms, inp.scale, since, called, inp.still,
             );
             for p in &mut r.prims {
                 p.x += px;
@@ -8051,8 +8103,8 @@ mod tests {
         inp.look = crate::look::hud_card();
         let hud = build(&inp, &Fixed).unwrap();
         for (c, hud_view) in [(&panel, false), (&hud, true)] {
-            // two messages, the two calls in a row as one chip and the typing,
-            // a bubble each: Claude's three, yours one
+            // two messages and the two calls in a row as one chip, a bubble
+            // each: Claude's two, yours one. The typing has none
             let (claude, yours) = if hud_view {
                 (MSG_FILL, MSG_SENT_FILL)
             } else {
@@ -8064,7 +8116,7 @@ mod tests {
                     .filter(|p| p.kind == 2 && p.fill == col(fill))
                     .count()
             };
-            assert_eq!((of(claude), of(yours)), (3, 1), "hud {hud_view}");
+            assert_eq!((of(claude), of(yours)), (2, 1), "hud {hud_view}");
             // no word over the turns, no time before them
             for p in c.prims.iter().filter(|p| p.kind == 1) {
                 assert!(
@@ -8233,13 +8285,13 @@ mod tests {
         assert!(f64::from(foot.y + foot.h) < bare.height - TALK_VIEW / 2.0);
     }
 
-    /// At work the foot is a message's bubble that says who is typing: with
-    /// the call it makes and that one's clock, its long words cut and never
-    /// the clock, or between two with the row's own words if it has any and
-    /// the time the chat has been at it. Nothing moves from one to the other,
-    /// and a wait keeps its own bubble.
+    /// At work the foot says who is typing, with no bubble and from the
+    /// bubbles' left edge: with the call it makes and that one's clock, its
+    /// long words cut and never the clock, or between two with the row's own
+    /// words if it has any and the time the chat has been at it. Nothing
+    /// moves from one to the other, and a wait keeps its own bubble.
     #[test]
-    fn a_chat_at_work_is_typing_and_its_call_is_in_that_bubble() {
+    fn a_chat_at_work_is_typing_and_its_call_is_after_that() {
         let wall = |ms| utc(ms);
         let made = |row: &Value, md: &Value, hud: bool| {
             let mut inp = input(row, Some(md), &wall);
@@ -8271,8 +8323,8 @@ mod tests {
             assert!((rests.height - calls.height).abs() < 0.01, "hud {hud}");
             let talk = |c: &Card| text_of(c, typing).y;
             assert!((talk(&rests) - talk(&calls)).abs() < 0.01, "hud {hud}");
-            // three dots after the words, in a bubble as wide as what it says
-            let bubble = |c: &Card| {
+            // three dots after the words, and nothing round them
+            let plain = |c: &Card| {
                 let words = text_of(c, typing);
                 let dots: Vec<_> = c
                     .prims
@@ -8287,18 +8339,22 @@ mod tests {
                         && p.y + p.h > words.y + words.h
                         && p.h < 2.0 * words.h + 20.0
                 };
-                let b = c.prims.iter().rfind(round).expect("its bubble");
-                assert!(dots.iter().all(|p| p.x + p.w < b.x + b.w));
-                f64::from(b.x + b.w)
+                assert!(!c.prims.iter().any(|p| round(&p)), "hud {hud}");
+                let end = f64::from(words.x) + width(&Fixed, typing, Font::new(12.0));
+                assert!(dots.iter().all(|p| f64::from(p.x) >= end), "hud {hud}");
+                let said = text_of(c, "The card is in");
+                assert!((f64::from(said.x - words.x) - MSG_PAD_X).abs() < 0.01);
             };
-            assert!(bubble(&rests) < bubble(&calls), "hud {hud}");
+            plain(&rests);
+            plain(&calls);
             let mut long = chat_model();
             long["What"] = json!("w".repeat(200));
             let c = made(&row, &long, hud);
             let words = c.prims.iter().find(|p| p.text.contains("www")).unwrap();
             let clock = text_of(&c, " \u{B7} 1:05");
             assert!(words.x + words.w <= clock.x + 1.5, "cut short of the clock");
-            assert!(bubble(&c) <= PAD_X + INNER + TAIL + 1.0, "hud {hud}");
+            let right = f64::from(clock.x + clock.w);
+            assert!(right <= PAD_X + INNER + TAIL + 1.0, "hud {hud}");
         }
         md["What"] = json!("compacting");
         let c = made(&row, &md, false);
@@ -12924,6 +12980,7 @@ mod tests {
                 scale: 1.0,
                 cap_h,
                 signs: &Default::default(),
+                called: None,
                 still: true,
                 new_at: None,
                 opening: None,
@@ -13115,6 +13172,7 @@ mod tests {
                         scale: 1.0,
                         cap_h: 10_000.0,
                         signs: &Default::default(),
+                        called: None,
                         still: true,
                         new_at: Some(("c:/w/forge", spot)),
                         opening: None,
@@ -13579,22 +13637,25 @@ mod tests {
         (now_ms, still): (i64, bool),
         folded: &BTreeSet<String>,
     ) {
+        let inp = QuestsIn {
+            snap,
+            now_ms,
+            opacity: 1.0,
+            scale: 1.0,
+            cap_h,
+            signs,
+            called: None,
+            still,
+            new_at: None,
+            opening: None,
+            folded,
+        };
+        golden_quests_in(list, name, &inp);
+    }
+
+    fn golden_quests_in(list: List, name: &str, inp: &QuestsIn) {
         let (sc, win) = scene::golden::scene();
-        let q = list(
-            &QuestsIn {
-                snap,
-                now_ms,
-                opacity: 1.0,
-                scale: 1.0,
-                cap_h,
-                signs,
-                still,
-                new_at: None,
-                opening: None,
-                folded,
-            },
-            &scene::Measurer::new(&sc),
-        );
+        let q = list(inp, &scene::Measurer::new(&sc));
         let (gw, gh) = (q.w.ceil() as u32 + 16, q.h.ceil() as u32 + 16);
         let mut prims = vec![scene::rect(
             0.0,
@@ -13625,6 +13686,57 @@ mod tests {
                 "cwd": "C:/w/ledger", "project": "Ledger", "title": "Balance the books",
                 "since": NOW - 4_000_000, "resetsAt": NOW + 1_260_000 },
         ] })
+    }
+
+    /// The list with `b`'s card come up at NOW, `t` ms on.
+    fn called_at<'a>(snap: &'a Value, folded: &'a BTreeSet<String>, t: i64) -> QuestsIn<'a> {
+        static NONE: std::sync::LazyLock<Signs> = std::sync::LazyLock::new(Signs::default);
+        QuestsIn {
+            snap,
+            now_ms: NOW + t,
+            opacity: 1.0,
+            scale: 1.0,
+            cap_h: 10_000.0,
+            signs: &NONE,
+            called: Some(("b", NOW)),
+            still: false,
+            new_at: None,
+            opening: None,
+            folded,
+        }
+    }
+
+    /// The title of the chat whose card comes up flares once, its row alone,
+    /// and the list asks for no frame once it is over, nor held still.
+    #[test]
+    fn a_called_title_flares_once() {
+        let (snap, folded) = (golden_quest_snap(), BTreeSet::new());
+        let row = |key: &str| quest_row(key, "busy", "C:/w/forge", "Forge", "Cast the blade");
+        let k = |t: i64, key: &str| called_k(&called_at(&snap, &folded, t), &row(key), &mut None);
+        assert_eq!(k(0, "b"), 0.0);
+        assert_eq!(k(CALLED_RISE, "b"), 1.0);
+        let falls: Vec<f64> = (CALLED_RISE..CALLED_MS)
+            .step_by(30)
+            .map(|t| k(t, "b"))
+            .collect();
+        assert!(falls.windows(2).all(|w| w[1] < w[0]), "{falls:?}");
+        assert_eq!(k(CALLED_MS, "b"), 0.0);
+        assert_eq!(k(CALLED_RISE, "c"), 0.0, "another's");
+        let wake = |inp: &QuestsIn| quest_list(inp, &Fixed).wake;
+        assert!(wake(&called_at(&snap, &folded, 0)).is_some());
+        assert_eq!(wake(&called_at(&snap, &folded, CALLED_MS)), None);
+        let held = QuestsIn {
+            still: true,
+            ..called_at(&snap, &folded, CALLED_RISE)
+        };
+        assert_eq!(wake(&held), None);
+    }
+
+    #[test]
+    fn golden_hud_quests_called() {
+        let (snap, folded) = (golden_quest_snap(), BTreeSet::new());
+        let inp = called_at(&snap, &folded, CALLED_RISE);
+        golden_quests_in(quest_list, "hud-quests-called", &inp);
     }
 
     fn gone_quiet(mut row: Value, call: &str) -> Value {
@@ -13848,6 +13960,7 @@ mod tests {
                 scale: 1.0,
                 cap_h,
                 signs: &Default::default(),
+                called: None,
                 still: true,
                 new_at: Some((key, spot)),
                 opening: None,
@@ -14248,6 +14361,7 @@ mod tests {
                     scale: 1.0,
                     cap_h: 10_000.0,
                     signs: &Default::default(),
+                    called: None,
                     still: true,
                     new_at: Some(("c:/w/atlas", Spot::Top)),
                     opening,
@@ -14284,6 +14398,7 @@ mod tests {
                 scale: 1.0,
                 cap_h: 10_000.0,
                 signs: &Default::default(),
+                called: None,
                 still: true,
                 new_at: None,
                 opening: Some((&key, 0.25)),
@@ -14311,6 +14426,7 @@ mod tests {
                 scale: 1.0,
                 cap_h: 10_000.0,
                 signs: &Default::default(),
+                called: None,
                 still: true,
                 new_at: Some((key, spot)),
                 opening,
@@ -14481,6 +14597,7 @@ mod tests {
                     scale: 1.0,
                     cap_h: 10_000.0,
                     signs: m,
+                    called: None,
                     still,
                     new_at: None,
                     opening: None,

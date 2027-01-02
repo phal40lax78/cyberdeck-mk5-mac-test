@@ -219,13 +219,13 @@ to share. An overlay that does not know the folder leaves it out at an import.
   With `{ "kind": "speech", "voice": "am_echo", "filter": "metal" }` the lines are
   spoken in words instead, by a program on the PC
   ([native/speech](../native/speech/README.md), which has this one voice and this
-  one filter today), and only while the device is on WiFi. The pauses are made
+  one filter today), on the device while it is on WiFi, and on the PC itself. The pauses are made
   after `.`, `!`, `?` and `:`, a shorter one after the colon, so write a line with
   those where a speaker would take breath. `voice` is required, `filter` is
   not; both are 32 characters of `a-z`, `0-9` and `_` at most, or the pack does
   not load. The program is in the Windows releases; what it needs, about 103 MB, the
-  user downloads on the Settings window's Desk device page, which offers it only for such a
-  skin. Until then, and without `voice`, the device
+  user downloads on the Settings window's Skin or Desk device page, which offer it only for
+  such a skin. Until then, and without `voice`, the device
   has only its chime. An overlay older than the voice ignores it, and
   does not load a pack whose `device` has no `crop`; one older than `solid`
   is the same with `solid`.

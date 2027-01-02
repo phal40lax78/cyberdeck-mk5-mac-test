@@ -40,6 +40,7 @@ use chatq_core::fsx::read_json;
 use chatq_core::joblog;
 use chatq_core::jobs::{find_exact, get_jobs, is_continue, state_in};
 use chatq_core::jobstore::{Removed, remove_job};
+use chatq_core::livesend;
 use chatq_core::permitlive::LIVE;
 use chatq_core::time::Flavour;
 use chatq_overlay_collect::actions::ActEnv;
@@ -1709,6 +1710,9 @@ impl Shell {
                 .to_string(),
             now_asked: st.now_asked.contains(&st.sel),
             behind: running_beside(&f.jobs, job),
+            cuts: state_in(job, &["queued"])
+                && livesend::run_ahead(&f.jobs, job).is_some()
+                && p.is_some_and(|p| livesend::cuts(job, &p.prompt, !p.files.is_empty())),
         };
         let (status, short) = asks_status(&f.asks, &st.sel, &Local).unwrap_or_else(|| {
             (

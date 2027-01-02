@@ -1,0 +1,194 @@
+# Words the converter gets wrong, and how each is said: a word, a tab, then
+# other words or, between slashes, the converter's own sounds.
+# A word in small letters here is found in any case ("redis" is "Redis" too); one
+# with a capital only as it is written. What is right without this is not here.
+# Most of the developer words are from the pronunciation dictionary of
+# https://github.com/anzy-renlab-ai/pronounce (MIT, its notice is in ../about.hbs), each tried on
+# the converter; its entries that are names of people, disputed, or also
+# everyday words are left out.
+
+# ours and the chats'
+VS	/vˌiˈɛs/
+vs	versus
+vs.	versus
+mk	/mˈɑɹk/
+ME	/mˌi/
+NOOOOO	/nˈO/
+Noooooo	/nˈO/
+e.g.	for example
+i.e.	that is
+vscode	/vˌiˈɛs kˈOd/
+chatq	/ʧˈæt kjˈu/
+readme	/ɹˈidmˌi/
+todo	/tədˈu/
+changelog	/ʧˈAnʤlˌɔɡ/
+gitignore	git ignore
+KakaoTalk	/kəkˈWtˌɔk/
+TodoWrite	/tədˈu ɹˈIt/
+
+# keys
+ctrl	control
+cmd	command
+Esc	escape
+Del	delete
+PgUp	page up
+PgDn	page down
+
+# languages, files and code
+c#	C sharp
+f#	F sharp
+.net	dot net
+asp.net	/ˌAˌɛspˈi dˌɑt nˈɛt/
+async	/ˈAsˌɪŋk/
+json	/ʤˈAsən/
+jsonl	/ʤˈAsən ˈɛl/
+yaml	/jˈæmᵊl/
+yml	/jˈæmᵊl/
+toml	/tˈɑmᵊl/
+exe	/ˌiˌɛksˈi/
+csproj	/sˌiˌɛs pɹˈɑʤ/
+webp	/wˌɛb pˈi/
+avif	/ˈAvɪf/
+heic	/ˌAʧˌiˌIsˈi/
+src	source
+api	/ˌApˌiˈI/
+cli	/sˌiˌɛlˈI/
+ui	/jˌuˈI/
+uuid	/jˌujˌuˌIdˈi/
+enum	/ˈinˌʌm/
+deque	/dˈɛk/
+stdin	standard in
+stdout	standard out
+stderr	standard error
+asyncio	/ˈAsˌɪŋk ˌIˈO/
+malloc	/mˈælˌɑk/
+NaN	/nˈæn/
+LaTeX	/lˈAtɛk/
+YAGNI	/jˈæɡni/
+POJO	/pˈOʤˌO/
+
+# programs, libraries and services
+aws	/ˌAdˌʌbᵊljuˈɛs/
+nginx	engine X
+kubectl	cube control
+kubeadm	/kjˈub ˈædmˌɪn/
+kubernetes	/kˌubəɹnˈɛtiz/
+k8s	/kˌubəɹnˈɛtiz/
+k3s	/kˌA θɹˈi ˈɛs/
+etcd	/ˌɛtsˌidˈi/
+ffmpeg	F F M peg
+ffprobe	F F probe
+rustfmt	rust format
+rustc	/ɹˈʌst sˈi/
+runc	/ɹˌʌn sˈi/
+serde	/sˈɜɹdi/
+tokei	/tOkˈA/
+maturin	/mˈætəɹɪn/
+redis	/ɹˈɛdɪs/
+valkey	/vˈælki/
+sqlite	/ˌɛskjˌuˈɛl ˌIt/
+mysql	/mˌI ˌɛskjˌuˈɛl/
+libsql	/lˌɪb ˌɛskjˌuˈɛl/
+postgres	/pˈOstɡɹˌɛs/
+postgresql	/pˈOstɡɹˌɛs kjˌuˈɛl/
+pgvector	/pˌiʤˌi vˈɛktəɹ/
+mariadb	/məɹˈiə dˌibˈi/
+lancedb	/lˈæns dˌibˈi/
+keydb	/kˈi dˌibˈi/
+yugabytedb	/jˈuɡəbˌIt dˌibˈi/
+qdrant	/kwˈɑdɹənt/
+solr	/sˈɑləɹ/
+memcached	/mˈɛm kˌæʃt/
+vite	/vˈit/
+vitest	/vˈitˌɛst/
+Vue	/vjˈu/
+pixijs	/pˈɪksi ʤˌAˈɛs/
+threejs	/θɹˈi ʤˌAˈɛs/
+Zustand	/tsˈuʃtˌɑnt/
+shadcn	/ʃˌæd sˌiˈɛn/
+tldraw	/tˌiˌɛl dɹˈɔ/
+excalidraw	/ɛkskˈælɪdɹˌɔ/
+knex	/kənˈɛks/
+numpy	/nˈʌmpˌI/
+scipy	/sˈIpˌI/
+mypy	/mˈIpˌI/
+pypi	/pˌI pˌiˈI/
+pytorch	/pˈItˌɔɹʧ/
+sklearn	/ˌɛskˌA lˈɜɹn/
+xgboost	/ˌɛksʤˌi bˈust/
+lightgbm	/lˈIt ʤˌibˌiˈɛm/
+django	/ʤˈæŋɡO/
+jinja	/ʤˈɪnʤə/
+gunicorn	/ɡˈʌnikˌɔɹn/
+werkzeug	/vˈɛɹktsˌYk/
+mkdocs	/ˌɛmkˈA dˌɑks/
+asciidoc	/ˈæski dˌɑk/
+wandb	weights and biases
+mlflow	/ˌɛmˌɛl flˈO/
+MLOps	/ˌɛmˌɛl ˈɑps/
+LLMOps	/ˌɛlˌɛlˌɛm ˈɑps/
+JAX	/ʤˈæks/
+ONNX	/ˈɑnɪks/
+CUDA	/kˈudə/
+cudnn	/kˈu dˌiˌɛnˈɛn/
+gguf	/ʤˌiʤˌijˌuˈɛf/
+LoRA	/lˈɔɹə/
+QLoRA	/kjˈu lˈɔɹə/
+LLaMA	/lˈɑmə/
+LLaVA	/lˈɑvə/
+ReLU	/ɹˈAlu/
+sglang	/ˌɛsʤˌi lˈæŋ/
+coreml	/kˈɔɹ ˌɛmˈɛl/
+langchain	/lˈæŋʧˌAn/
+xai	/ˌɛksˌAˈI/
+ollama	/Olˈɑmə/
+comfyui	/kˈʌmfi jˌuˈI/
+midjourney	/mˈɪdʤˌɜɹni/
+opengl	/ˈOpən ʤˌiˈɛl/
+directx	/dəɹˈɛkt ˈɛks/
+knative	/kˈAnˌATɪv/
+godot	/ɡˈɑdˌO/
+MATLAB	/mˈætlˌæb/
+xcode	/ˈɛks kˌOd/
+intellij	/ɪntˈɛli ʤˈA/
+laravel	/lˈɛɹəvˌɛl/
+tauri	/tˈWɹi/
+LINQ	/lˈɪŋk/
+GORM	/ɡˈɔɹm/
+jOOQ	/ʤˈuk/
+WASI	/wˈɑzi/
+WASM	/wˈɑzəm/
+IaaS	/ˈIˌæs/
+PaaS	/pˈæs/
+Datadog	/dˈATədˌɔɡ/
+OTEL	/ˈOtˌɛl/
+OWASP	/ˈOwˌɑsp/
+SAML	/sˈæmᵊl/
+NATS	/nˈæts/
+DMARC	/dˈimˌɑɹk/
+CIDR	/sˈIdəɹ/
+QUIC	/kwˈɪk/
+webauthn	/wˈɛb ˈɔθˌɛn/
+2FA	/tˌu ˌɛfˈA/
+AES	/ˌAˌiˈɛs/
+NVMe	/ˌɛnvˌiˌɛmˈi/
+SOC2	/sˈɑk tˈu/
+RHEL	/ɹˈɛl/
+SUSE	/sˈuzə/
+nixos	/nˈɪks ˌOˈɛs/
+ngrok	/ˈɛnɡɹˌɑk/
+haproxy	/ˌAʧˌA pɹˈɑksi/
+hyprland	/hˈIpəɹlˌænd/
+nushell	/nˈu ʃˌɛl/
+htop	/ˈAʧ tˌɑp/
+uv	/jˌuvˈi/
+wget	/dˈʌbᵊlju ɡˌɛt/
+yq	/wˌIkjˈu/
+rsync	/ˈɑɹ sˌɪŋk/
+tmux	/tˈi mˌʌks/
+cmake	/sˈi mˌAk/
+strace	/ˈɛs tɹˌAs/
+initrd	/ɪnˈɪt ˌɑɹdˈi/
+io_uring	/ˌIˌO jˈʊɹɪŋ/
+forgejo	/fɔɹʤˈAjO/
+bazel	/bˈAzᵊl/

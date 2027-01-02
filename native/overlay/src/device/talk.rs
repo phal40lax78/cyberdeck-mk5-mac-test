@@ -169,6 +169,13 @@ impl Lines {
         Some((&l.text, l.end))
     }
 
+    /// Whether line `id`, on show, is one that cannot wait.
+    pub fn urgent(&self, id: i64) -> bool {
+        let line = self.live.as_ref().filter(|l| l.id == id);
+        line.and_then(|l| l.line.as_ref())
+            .is_some_and(|l| l.pri == Pri::P1)
+    }
+
     fn say(&self) -> Option<&Aloud> {
         self.open.as_ref()?.say.as_ref()
     }

@@ -67,8 +67,6 @@ pub(crate) struct Seen {
     pub background: String,
     /// `normal`, `low`, `off`, or empty for the overlay's own
     pub chatter: String,
-    /// where the skin's voice is heard: device, pc or auto
-    pub speaks: String,
     /// minutes, 0 never
     pub rest: u32,
     /// `auto`, `wifi` or `ble`
@@ -146,7 +144,6 @@ impl Device {
             seen.skin.clone_from(&self.seen.skin);
             seen.background.clone_from(&self.seen.background);
             seen.chatter.clone_from(&self.seen.chatter);
-            seen.speaks.clone_from(&self.seen.speaks);
             seen.rest = self.seen.rest;
             seen.carrier.clone_from(&self.seen.carrier);
         }
@@ -443,9 +440,6 @@ impl Device {
             }
             if let Some(voice) = &self.seen.voice {
                 out.extend(voice.rows(self.getting.as_ref()));
-                if voice.there {
-                    out.push(self.speaks_row(&voice.name));
-                }
             }
         }
         if let Some(there) = self.seen.hears {
@@ -503,30 +497,6 @@ impl Device {
                 })
                 .collect(),
             ..Row::new(Kind::Choice, "Chatter").tip("Chatter on the device")
-        }
-    }
-
-    fn speaks_row(&self, name: &str) -> Row {
-        let choices = [
-            ("device", "The device"),
-            ("pc", "This PC"),
-            ("auto", "Headphones on this PC, else the device"),
-        ];
-        let tip = format!(
-            "Where {name}'s voice is heard. While it is heard on this PC the device is silent, its chime too. The voice has to be on in the device's Settings. Its loudness here is the overlay's sound volume."
-        );
-        Row {
-            id: "dev-speaks".into(),
-            choices: choices
-                .into_iter()
-                .map(|(id, text)| Choice {
-                    id: format!("dev-speaks:{id}"),
-                    text: text.into(),
-                    on: id == self.seen.speaks,
-                    ..Choice::default()
-                })
-                .collect(),
-            ..Row::new(Kind::Choice, "Voice plays on").tip(&tip)
         }
     }
 
@@ -867,6 +837,10 @@ impl Device {
         Some(ask)
     }
 
+    pub fn getting(&self) -> Option<&Getting> {
+        self.getting.as_ref()
+    }
+
     /// A download's button pressed. An op that is out is not in its way.
     pub fn press_voice(&mut self, id: &str) -> Option<Press> {
         let press = match (id, &mut self.getting) {
@@ -941,10 +915,6 @@ impl Device {
             ("dev-chatter", level) => {
                 self.seen.chatter = level.into();
                 Some(json!({"op": "set", "chatter": level}))
-            }
-            ("dev-speaks", speaks) => {
-                self.seen.speaks = speaks.into();
-                Some(json!({"op": "set", "speaks": speaks}))
             }
             ("dev-carrier", carrier) => {
                 self.seen.carrier = carrier.into();
@@ -1116,10 +1086,6 @@ pub(crate) fn read(
             Some(c @ ("normal" | "low" | "off")) => c.into(),
             _ => String::new(),
         },
-        speaks: match block["speaks"].as_str() {
-            Some(s @ ("pc" | "auto")) => s.into(),
-            _ => "device".into(),
-        },
         rest: block["rest"]
             .as_u64()
             .and_then(|r| u32::try_from(r).ok())
@@ -1224,7 +1190,6 @@ pub(crate) mod tests {
             skin: "follow".into(),
             background: "none".into(),
             chatter: String::new(),
-            speaks: "device".into(),
             rest: 10,
             carrier: "auto".into(),
             addr: String::new(),
@@ -1809,16 +1774,9 @@ pub(crate) mod tests {
         assert_eq!(d.status, "No room.");
         d.press_voice("dev-voice-get");
         d.voice_got(Got::End(Ok(())));
-        assert!(!d.rows().iter().any(|r| r.id == "dev-speaks"));
         d.seen.voice = voice(true);
         assert!(ids(&d).is_empty());
         assert!(d.status.starts_with("The voice is here."));
-        // and where it is heard can be picked
-        assert!(row(&d, "dev-speaks").choices[0].on);
-        d.busy = false;
-        let set = d.press("dev-speaks:auto");
-        assert_eq!(set, Some(json!({"op": "set", "speaks": "auto"})));
-        assert!(row(&d, "dev-speaks").choices[2].on);
     }
 
     /// Speech to text: offered with any skin, in a panel-only build too, and

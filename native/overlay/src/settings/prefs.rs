@@ -25,6 +25,7 @@ use chatq_overlay_collect::types::Env;
 use serde_json::{Map, Value, json};
 
 use super::pages::PageId;
+use super::voice::Voice;
 use crate::maint::pages::{Act, Choice, Kind, Row, Tone};
 use crate::packcli::{Overlay, overlay_state};
 use crate::packget::{self, OFFERS, Offer, offer, size_words};
@@ -43,7 +44,7 @@ const NO_DEMO: &str = "Windows only";
 const VS_UNSENT: &str = "No colours from VS Code yet: run Developer: Reload Window there.";
 
 /// A row's name in its choices' ids (`theme:light`), and its key.
-const ROWS: [(&str, Key); 14] = [
+const ROWS: [(&str, Key); 16] = [
     ("theme", Key::Theme),
     ("recent", Key::Recent),
     ("cut", Key::Auto),
@@ -58,6 +59,8 @@ const ROWS: [(&str, Key); 14] = [
     ("volume", Key::Volume),
     ("soundPack", Key::SoundPack),
     ("toasts", Key::Toasts),
+    ("voice", Key::Voice),
+    ("voiceHeadphones", Key::VoiceHeadphones),
 ];
 
 /// What the two pages read.
@@ -81,8 +84,11 @@ pub(crate) struct Seen {
     pub vs_unsent: bool,
     /// `live.chatsIn`: the CLIs whose open chats take a queued prompt
     pub live: Vec<Tool>,
-    /// Claude's own of it ([livesend::on])
+    /// Claude's own two of it ([livesend::tab_on], [livesend::message_on])
     pub live_claude: bool,
+    pub live_message: bool,
+    /// the voice of the pack worn, None for one that does not speak
+    pub voice: Option<Voice>,
 }
 
 /// The packs' faces by id, and the offers'.
@@ -98,8 +104,9 @@ pub(crate) enum Effect {
     /// a CLI's tick: `chatq -LiveIn`'s work, done here ([live]) with an
     /// overlay or without, which has no verb for it
     Live(Tool, bool),
-    /// Claude's tick of the same ([live_claude])
-    LiveClaude(bool),
+    /// Claude's ticks of the same ([live_claude]): the key under `live`, its
+    /// new value
+    LiveClaude(&'static str, bool),
     /// a sound at this volume, %, played by the window itself
     Play(i32),
     /// data/skins/ read again
@@ -125,6 +132,9 @@ pub(crate) struct Prefs {
     pub out: Option<PackKind>,
     /// the last pack child brought a pack in, or a newer one
     pub came: bool,
+    /// the voice's download on Skin, offered or under way: the shell's, as
+    /// Desk device has the same one
+    pub voice_rows: Vec<Row>,
     /// kept through a read ([look]); one that is not here has no picture
     pub faces: Faces,
 }
@@ -161,6 +171,10 @@ impl Prefs {
         }
         self.holds.release(&self.seen.cfg, now);
         lost
+    }
+
+    pub fn voice(&self) -> Option<&Voice> {
+        self.seen.voice.as_ref()
     }
 
     fn down(&self) -> bool {
@@ -220,11 +234,17 @@ impl Prefs {
                 ..Row::new(Kind::Tick, name).tip(&tip)
             });
         }
-        let tip = "A queued prompt goes into a Claude chat at work, as a message from another session: the chat takes no approval from it. Unticked, it waits for the chat and runs as your own prompt.";
+        let tip = "A queued prompt goes into a Claude chat that is open in a VS Code tab as if you typed it there. Unticked, it waits for the turn to end.";
         out.push(Row {
             id: "live:claude".into(),
             on: self.seen.live_claude,
             ..Row::new(Kind::Tick, "Claude").tip(tip)
+        });
+        let tip = "For a Claude chat at work that is open elsewhere, such as a terminal: a queued prompt goes in as a message from another session, and the chat takes no approval from it. Unticked, it waits for the chat and runs as your own prompt.";
+        out.push(Row {
+            id: "live:claude-message".into(),
+            on: self.seen.live_message,
+            ..Row::new(Kind::Tick, "Claude, as a message").tip(tip)
         });
         out.push(Row::gap());
         out.push(Row::head("Appearance"));
@@ -385,6 +405,12 @@ impl Prefs {
         out.push(self.choice("charSize", "Character size"));
         out.push(self.choice("hudSize", "HUD size"));
         out.push(self.on_off("toasts", Key::Toasts, "Show a message when a chat finishes"));
+        if let Some(voice) = &self.seen.voice {
+            out.extend(self.voice_rows.iter().cloned());
+            if voice.there {
+                self.voice_settings(&voice.name, out);
+            }
+        }
         out.push(Row::gap());
         let demo = Row::button("demo", "Demo mode", self.seen.demo && !down && !other);
         out.push(if !self.seen.demo {
@@ -395,6 +421,25 @@ impl Prefs {
             demo.detail(OTHER)
         } else {
             demo
+        });
+    }
+
+    /// What the character `name` says aloud on this PC.
+    fn voice_settings(&self, name: &str, out: &mut Vec<Row>) {
+        let tip = format!(
+            "{name} says aloud what its box in Character view says. While it speaks on this PC, the desk device is silent. Its loudness is General's Sound volume."
+        );
+        out.push(self.choice("voice", "Voice").tip(&tip));
+        let tip = "With none on, nothing is said on this PC, and the desk device may speak.";
+        out.push(Row {
+            enabled: self.holds.get(Key::Voice, &self.seen.cfg).text() != "off",
+            ..self
+                .on_off(
+                    "voiceHeadphones",
+                    Key::VoiceHeadphones,
+                    "Only in headphones",
+                )
+                .tip(tip)
         });
     }
 
@@ -546,7 +591,12 @@ impl Prefs {
                     self.picked = Some((pack.to_string(), now));
                     vec![Effect::Send(format!("skin {pack}"))]
                 }
-                Some(("live", "claude")) => vec![Effect::LiveClaude(!self.seen.live_claude)],
+                Some(("live", "claude")) => {
+                    vec![Effect::LiveClaude("claude", !self.seen.live_claude)]
+                }
+                Some(("live", "claude-message")) => {
+                    vec![Effect::LiveClaude("claudeMessage", !self.seen.live_message)]
+                }
                 Some(("live", word)) => Tool::of(word)
                     .map(|t| Effect::Live(t, !self.seen.live.contains(&t)))
                     .into_iter()
@@ -775,7 +825,9 @@ pub(crate) fn read(data: &Path) -> Seen {
         demo: cfg!(windows),
         vs_unsent: !data.join("vscode-theme.json").exists(),
         live: hooklive::tools_on(&live),
-        live_claude: livesend::on(&live),
+        live_claude: livesend::tab_on(&live),
+        live_message: livesend::message_on(&live),
+        voice: None,
     }
 }
 
@@ -794,18 +846,20 @@ pub(crate) fn live(data: &Path, tool: Tool, on: bool) -> Vec<String> {
     live_in(&p, &homes, &exe, tool, on)
 }
 
-/// Claude's tick, `live.claude`: no hook goes with it.
-pub(crate) fn live_claude(data: &Path, on: bool) -> Vec<String> {
+/// Claude's ticks, `live.claude` and `live.claudeMessage`: no hook goes with
+/// them. Kept only where it is not what it is unset.
+pub(crate) fn live_claude(data: &Path, key: &str, on: bool) -> Vec<String> {
     let p = OverlayPaths::from_data(&data.to_string_lossy()).core;
     let saved = configfile::change(&p, Flavour::Desktop, |map| {
         let Some(block) = live_block(map) else {
             return Ok(false);
         };
-        let key = named(block, "claude");
-        if on {
-            block.insert(key, json!(true));
-        } else {
+        let unset = key == "claude";
+        let key = named(block, key);
+        if on == unset {
             block.remove(&key);
+        } else {
+            block.insert(key, json!(on));
         }
         Ok(true)
     });
@@ -962,7 +1016,9 @@ mod tests {
             demo: true,
             vs_unsent: false,
             live: Tool::ALL.to_vec(),
-            live_claude: false,
+            live_claude: true,
+            live_message: false,
+            voice: None,
             sound_packs: Vec::new(),
         }
     }
@@ -1037,6 +1093,7 @@ mod tests {
                 (Kind::Tick, "live:codex"),
                 (Kind::Tick, "live:copilotcli"),
                 (Kind::Tick, "live:claude"),
+                (Kind::Tick, "live:claude-message"),
                 (Kind::Gap, ""),
                 (Kind::Head, ""),
                 (Kind::Choice, "theme"),
@@ -1148,6 +1205,50 @@ mod tests {
         assert!(!row(&p.rows(PageId::General), "lines").on);
     }
 
+    /// A character that speaks: its voice's download, and once that is here
+    /// what it says aloud. One that does not speak has neither.
+    #[test]
+    fn a_character_that_speaks_has_its_voice_on_skin() {
+        let mut p = prefs(Overlay::On, cfg());
+        let now = Instant::now();
+        p.voice_rows = vec![Row::button("dev-voice-get", "Download", true)];
+        let has = |p: &Prefs, id: &str| p.rows(PageId::Skin).iter().any(|r| r.id == id);
+        assert!(!has(&p, "dev-voice-get") && !has(&p, "voice"));
+        let speaks = |there| {
+            let mut s = seen(Overlay::On, cfg());
+            s.voice = Some(Voice {
+                name: "Zed".into(),
+                there,
+            });
+            s
+        };
+        p.take(speaks(false), now);
+        assert!(has(&p, "dev-voice-get") && !has(&p, "voice"));
+        p.voice_rows.clear();
+        p.take(speaks(true), now);
+        let rows = p.rows(PageId::Skin);
+        assert_eq!(
+            choices(&rows, "voice"),
+            (vec!["Off", "Urgent", "All"], "Off")
+        );
+        assert!(row(&rows, "voice").tip.starts_with("Zed says aloud"));
+        let ears = row(&rows, "voiceHeadphones");
+        assert_eq!(
+            (ears.kind, ears.enabled, ears.on),
+            (Kind::Tick, false, false)
+        );
+        assert_eq!(
+            p.press("voice:all", now),
+            [Effect::Send("config voice all".into())]
+        );
+        assert!(row(&p.rows(PageId::Skin), "voiceHeadphones").enabled);
+        assert_eq!(
+            p.press("voiceHeadphones:on", now),
+            [Effect::Send("config voiceHeadphones on".into())]
+        );
+        assert!(row(&p.rows(PageId::Skin), "voiceHeadphones").on);
+    }
+
     /// `ask` shows as ticked, and off is the answer to it. Play has the
     /// volume the slider shows, sent or not, with the sounds off too.
     #[test]
@@ -1211,6 +1312,8 @@ mod tests {
             ("charSize:75", "config characterSize 75"),
             ("hudSize:200", "config hudSize 200"),
             ("toasts:off", "config toasts off"),
+            ("voice:urgent", "config voice urgent"),
+            ("voiceHeadphones:on", "config voiceHeadphones on"),
             ("pack:zed", "skin zed"),
         ] {
             assert_eq!(p.press(id, now), [Effect::Send(verb.into())], "{id}");
@@ -1271,6 +1374,8 @@ mod tests {
             "charSize:50",
             "hudSize:125",
             "toasts:off",
+            "voice:all",
+            "voiceHeadphones:on",
         ];
         let mut down = Prefs::new(false);
         let mut up = prefs(Overlay::On, json!({"autoContinueCrash": true}));
@@ -1381,27 +1486,29 @@ mod tests {
     }
 
     #[test]
-    fn claudes_tick_is_off_until_it_is_set_and_leaves_the_others() {
+    fn claudes_ticks_are_kept_apart_and_leave_the_others() {
         let d = data(
             "live-claude",
             r#"{"live": {"chatsIn": ["codex"]}, "keep": 1}"#,
         );
         let mut p = Prefs::new(false);
-        let mut press = |want: bool| {
+        let mut press = |id: &str, key: &'static str, want: bool| {
             p.take(read(&d), Instant::now());
-            assert_eq!(row(&p.rows(PageId::General), "live:claude").on, !want);
-            let fx = p.press("live:claude", Instant::now());
-            assert_eq!(fx, [Effect::LiveClaude(want)]);
-            assert!(live_claude(&d, want).is_empty());
+            assert_eq!(row(&p.rows(PageId::General), id).on, !want);
+            let fx = p.press(id, Instant::now());
+            assert_eq!(fx, [Effect::LiveClaude(key, want)]);
+            assert!(live_claude(&d, key, want).is_empty());
         };
-        press(true);
-        let on = json!({"chatsIn": ["codex"], "claude": true});
-        assert_eq!(config(&d)["live"], on);
-        press(false);
-        let off = json!({"live": {"chatsIn": ["codex"]}, "keep": 1});
-        assert_eq!(config(&d), off);
+        press("live:claude", "claude", false);
+        press("live:claude-message", "claudeMessage", true);
+        let set = json!({"chatsIn": ["codex"], "claude": false, "claudeMessage": true});
+        assert_eq!(config(&d)["live"], set);
+        press("live:claude", "claude", true);
+        press("live:claude-message", "claudeMessage", false);
+        let unset = json!({"live": {"chatsIn": ["codex"]}, "keep": 1});
+        assert_eq!(config(&d), unset);
         fs::write(d.join("config.json"), "{not json").unwrap();
-        assert!(live_claude(&d, true)[0].starts_with("Not saved:"));
+        assert!(live_claude(&d, "claude", false)[0].starts_with("Not saved:"));
     }
 
     #[test]

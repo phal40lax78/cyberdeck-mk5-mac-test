@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::{filter, text};
+use crate::filter::{self, Loud};
+use crate::text;
 
 /// With nothing to say for this long the program ends, and its 300 MB of
 /// memory with it. Starting again takes about 3 s.
@@ -33,7 +34,7 @@ struct Say {
 pub fn serve<S: Speaker>(
     input: impl BufRead + Send + 'static,
     out: &mut impl Write,
-    load: impl FnOnce() -> Result<S, String>,
+    load: impl FnOnce(&dyn Fn() -> bool) -> Result<S, String>,
     idle: Duration,
 ) -> Result<(), String> {
     let (to, says) = channel();
@@ -61,7 +62,8 @@ pub fn serve<S: Speaker>(
         *close.lock().unwrap() = true;
     });
 
-    let mut speaker = load()?;
+    // it may have to wait its turn, and is told when nobody waits for it
+    let mut speaker = load(&|| *closed.lock().unwrap())?;
     loop {
         let say = match says.recv_timeout(idle) {
             Ok(s) => s,
@@ -83,6 +85,7 @@ pub fn serve<S: Speaker>(
         }
         let mut wrong = None;
         let parts = text::parts(&say.text);
+        let loud = louds(&parts);
         for (i, s) in parts.iter().enumerate() {
             if *closed.lock().unwrap() {
                 return Ok(());
@@ -92,7 +95,7 @@ pub fn serve<S: Speaker>(
             }
             match speaker.speak(s, &say.voice) {
                 Ok(x) => {
-                    let mut sound = filter::finish(filter::trim(x), &say.filter);
+                    let mut sound = filter::finish(filter::trim(x), &say.filter, loud[i]);
                     if i + 1 < parts.len() {
                         sound.extend(filter::pause(s));
                     }
@@ -116,12 +119,49 @@ pub fn serve<S: Speaker>(
     }
 }
 
+/// How each of a line's `parts` is said. "Increasing volume by 33%." is said as
+/// any other and holds for what comes after it; where nothing does, it gets
+/// louder itself.
+fn louds(parts: &[String]) -> Vec<Loud> {
+    let mut now = Loud::Even;
+    let one = |(i, s): (usize, &String)| {
+        let up = text::louder(s);
+        let loud = match up {
+            _ if text::cries(s) => Loud::Scream,
+            Some(gain) if i + 1 == parts.len() => Loud::Climb(gain),
+            _ => now,
+        };
+        now = up.map_or(now, Loud::Up);
+        loud
+    };
+    parts.iter().enumerate().map(one).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::{BufReader, PipeWriter, Read, pipe};
     use std::time::Instant;
 
     use super::*;
+
+    #[test]
+    fn a_line_gets_louder_where_it_says_so() {
+        let of = |s: &str| louds(&text::parts(s));
+        let (even, up, top) = (Loud::Even, Loud::Up(2.5), Loud::Up(6.));
+        assert_eq!(
+            of("Hi. Increasing volume by 33%. Ho. Ha."),
+            [even, even, up, up]
+        );
+        assert_eq!(
+            of("Hi. Increasing volume by 33%."),
+            [even, Loud::Climb(2.5)]
+        );
+        assert_eq!(
+            of("Increasing volume by 300%. Noooooo! Again!"),
+            [even, Loud::Scream, top]
+        );
+        assert_eq!(of("NOOOOO!"), [Loud::Scream]);
+    }
 
     /// Says each part as a tenth of a second of sound; "slow" takes a
     /// while, "bad" fails.
@@ -153,7 +193,7 @@ mod tests {
         let (hear, to) = pipe().unwrap();
         let (from, mut say) = pipe().unwrap();
         let t =
-            std::thread::spawn(move || serve(BufReader::new(hear), &mut say, || Ok(Fake), idle));
+            std::thread::spawn(move || serve(BufReader::new(hear), &mut say, |_| Ok(Fake), idle));
         (to, BufReader::new(from), t)
     }
 
@@ -261,7 +301,7 @@ mod tests {
         let e = serve(
             &b""[..],
             &mut Vec::new(),
-            || Err::<Fake, _>("No model.".into()),
+            |_| Err::<Fake, _>("No model.".into()),
             LONG,
         )
         .unwrap_err();

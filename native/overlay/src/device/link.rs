@@ -47,7 +47,7 @@ use chrono::Utc;
 
 use super::act::Rate;
 use super::addr::{self, DialFail, Lookup, OtherAddr, Pace, Resolver};
-use super::config::{Carrier, DeviceCfg, Speaks};
+use super::config::{Carrier, DeviceCfg, PcVoice};
 use super::conn::Conn;
 use super::frame::{End, STALL};
 use super::hearer::Hearer;
@@ -220,9 +220,11 @@ pub struct Ctx<'a> {
     pub speaker: Speaker,
     /// the lines can be said aloud, as `cfg` says it
     pub speech: bool,
-    /// where, as set
-    pub speaks: Speaks,
-    /// and as it is now: on this PC, as `cfg` says it
+    /// what this PC is set to say
+    pub voice: PcVoice,
+    /// the overlay says its own boxes now (app/voice.rs)
+    pub screen: bool,
+    /// the sound is this PC's now, as `cfg` says it
     pub on_pc: bool,
     pub hearer: Hearer,
     /// a recording can be made words of, as `cfg` says it
@@ -369,24 +371,44 @@ impl Ctx<'_> {
         }
     }
 
+    /// What this PC is set to say looked at again; [Ctx::respeak] goes by it.
+    pub fn revoice(&mut self) {
+        if let Some(voice) = config::pc_voice(&self.opts.paths, self.opts.fl) {
+            self.voice = voice;
+        }
+    }
+
     /// Whether the worn skin's lines can be said aloud, and where, looked at
     /// again: true when that changed. Bluetooth does not carry sound this fast,
-    /// so over it they are said on this PC or not at all.
+    /// so over it they are said on this PC or not at all. While the overlay
+    /// says its own, the device is silent, also in a skin with no speech.
     pub fn respeak(&mut self) -> bool {
+        self.screen = speaker::screen_speaks(&self.opts.paths.data().join("speech"));
         let can = self.speaker.can(self.lines.speech());
-        let on_pc = can
-            && match self.speaks {
-                Speaks::Device => false,
-                Speaks::Pc => (self.opts.pc.output)() != Output::None,
-                Speaks::Auto => (self.opts.pc.output)() == Output::Worn,
+        let here = can
+            && self.voice.on
+            && match (self.opts.pc.output)() {
+                Output::None => false,
+                Output::Worn => true,
+                Output::Other => !self.voice.worn,
             };
-        let can = can && (on_pc || !self.on_ble);
+        let on_pc = self.screen || here;
+        // the firmware asks `pc` only of one that has `speech`
+        let can = self.screen || can && (on_pc || !self.on_ble);
         if on_pc != self.on_pc {
             self.speaker.route(on_pc.then(|| (self.opts.pc.player)()));
         }
         let was = (self.speech, self.on_pc);
         (self.speech, self.on_pc) = (can, on_pc);
         was != (can, on_pc)
+    }
+
+    /// Whether line or box `id` is this side's to say. The menu's always is;
+    /// the overlay says the lines itself as long as it is on show, and this PC
+    /// no more of them than it is set to.
+    pub fn says(&self, id: i64) -> bool {
+        self.lines.box_id() == Some(id)
+            || !self.screen && (!self.on_pc || !self.voice.urgent || self.lines.urgent(id))
     }
 
     /// The same for the user's voice made words of.
@@ -448,8 +470,6 @@ impl Ctx<'_> {
         self.background = background;
         self.lines.set_chatter(new.chatter);
         (self.carrier, self.setting, self.rest) = (new.carrier, new.skin, new.rest);
-        // the next look at it (respeak) tells the device
-        self.speaks = new.speaks;
         (self.addr, self.logins) = (new.addr, new.logins);
         // what kept a computer from being tried may be what was changed
         self.left.clear();
@@ -503,6 +523,8 @@ fn nap(ctx: &mut Ctx, dur: Duration, stop: &Stop) -> bool {
         requests(ctx);
         let now = Instant::now();
         ctx.state.write_due(&ctx.opts.paths.device_json(), now);
+        // the speech program is let go with no session too
+        ctx.speaker.step(0, 0);
         if stop.fired() {
             return false;
         }
@@ -559,7 +581,8 @@ pub fn run(opts: Opts, stop: &Stop) -> State {
         lines,
         speaker: Speaker::new(opts.speech, opts.paths.data().join("speech")),
         speech: false,
-        speaks: opts.cfg.speaks,
+        voice: PcVoice::default(),
+        screen: false,
         on_pc: false,
         hearer: Hearer::new(opts.hearing, opts.paths.data().join("speech")),
         hear: false,

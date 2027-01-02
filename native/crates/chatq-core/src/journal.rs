@@ -364,6 +364,7 @@ fn kept_json(k: &Kept) -> Value {
         "wasLive": k.was_live,
         "stale": k.stale,
         "into": k.into,
+        "relayed": k.relayed,
         "run": run_json(&k.run),
         "runStart": t_enc(k.run_start),
         "runLen": k.run_len,
@@ -430,6 +431,7 @@ fn kept_of(v: &Value, job: &Value) -> Option<Kept> {
         stale: gb(v, "stale")?,
         // a journal of an older build has none
         into: gb(v, "into").unwrap_or(false),
+        relayed: gb(v, "relayed").unwrap_or(false),
         run: run_of(v.get("run")?)?,
         run_start: t_dec(v.get("runStart")?)?,
         run_len: match v.get("runLen")? {

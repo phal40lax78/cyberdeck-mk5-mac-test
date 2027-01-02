@@ -64,6 +64,7 @@ mod popup;
 mod sounds;
 mod stage;
 mod tasks;
+mod voice;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -698,6 +699,8 @@ pub(crate) struct App {
     sounds: sound::Player,
     /// the question whether to keep them (sounds.rs)
     keep: sounds::Keep,
+    /// the character's box said aloud on this PC (voice.rs)
+    voice: voice::Voice,
     /// the chat whose open card was heard to open (App::card_sound)
     card_heard: String,
     /// the line events' memory between snapshots (events::Watch)
@@ -763,10 +766,15 @@ pub(crate) struct App {
     gauges_open: bool,
     /// Mini mode's clocks opened out to the quest list (App::quests_check)
     quests_open: bool,
-    /// the pointer has rested on the mode key, which takes clicks; and since
-    /// when it is there, `ms` (App::mode_check)
+    /// the pointer has rested on the mode key's disc, which takes clicks; and
+    /// since when it is there, `ms`, or i64::MAX once a click went through
+    /// (App::mode_look)
     mode_over: bool,
     mode_at: Option<i64>,
+    /// the steps left of the mode key's blink after a click on it, 0 at rest,
+    /// and its timer (App::mode_step)
+    mode_blink: i64,
+    mode_timer: slint::Timer,
     /// the strip's gauges beside the character, in its window's units
     strip_items: Vec<panel::Item>,
     /// the gauge window has something drawn: cards or status boxes
@@ -854,6 +862,9 @@ pub(crate) struct App {
     /// each chat row's sign and since when (card::signs_after), for the
     /// quest list's blink
     quest_signs: crate::card::Signs,
+    /// the chat whose title in the quest list flares, and since when, epoch
+    /// ms (App::title_call)
+    quest_call: Option<(String, i64)>,
     /// a new face's swap on the stage under way (hud::SWAP, or the pack's
     /// own atlas, Anim::swap), since when, epoch ms
     swap_at: Option<i64>,
@@ -1247,6 +1258,10 @@ impl App {
         let phrases = mood::Phrases::of(&skin);
         let dialog = talk::dialog(&skin);
         let anim = anim::Anim::new(skin, skin::Mood::Idle);
+        // a test's panel makes no sound on this PC
+        let quiet = ["CHATQ_PANEL_DRIVE", "CHATQ_CLOAK"]
+            .iter()
+            .any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()));
         let at = ui::epoch_ms();
         let lines = pick::Engine::new(pick::State::read(&data.join(LINES_STATE)), at as u64, at);
         App {
@@ -1353,14 +1368,9 @@ impl App {
             mood: mood::State::default(),
             phrases,
             speaker: None,
-            // a test's panel makes no sound on this PC
-            sounds: sound::Player::new(
-                &data,
-                ["CHATQ_PANEL_DRIVE", "CHATQ_CLOAK"]
-                    .iter()
-                    .any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty())),
-            ),
+            sounds: sound::Player::new(&data, quiet),
             keep: sounds::Keep::default(),
+            voice: voice::Voice::real(&data, quiet),
             card_heard: String::new(),
             watch: events::Watch::default(),
             look: events::Look::default(),
@@ -1390,6 +1400,8 @@ impl App {
             quests_open: false,
             mode_over: false,
             mode_at: None,
+            mode_blink: 0,
+            mode_timer: slint::Timer::default(),
             strip_items: Vec::new(),
             gauge_drawn: false,
             quest_items: Vec::new(),
@@ -1426,6 +1438,7 @@ impl App {
             glitch_at: None,
             seen_primed: false,
             quest_signs: crate::card::Signs::new(),
+            quest_call: None,
             swap_at: None,
             banner: None,
             banners: Vec::new(),
@@ -1802,7 +1815,10 @@ impl App {
         if !std::ptr::eq(was, self.vs) && eq(&self.theme_name(), "vscode") {
             self.relook();
         }
-        said_through(&mut self.said, &mut self.hold.seen, now);
+        // what the box says stays until it is said aloud; a talk has no slot
+        if self.talk.is_some() || !self.voice.says() {
+            said_through(&mut self.said, &mut self.hold.seen, now);
+        }
         if self.hold.last.is_some() {
             self.clock_lines();
             self.lines_tick(now);
@@ -1822,6 +1838,7 @@ impl App {
                 self.redraw();
             }
             self.sync_shown();
+            self.voice_sync();
             self.queue_stray();
             self.write_tick();
         }
@@ -2317,8 +2334,14 @@ impl App {
     /// A step of the box: a new turn drawn anew. A new turn under a move or
     /// size drag waits, the timer stopped, for the drag's end to draw it.
     fn speech_step(&mut self) {
-        if self.talk.is_some() {
-            self.talk_tick();
+        if let Some(t) = self.talk.as_mut() {
+            // a turn stays until it is said aloud
+            if self.voice.says() && !t.blank() && !t.picking() {
+                t.stay(ui::epoch_ms() + voice::STAY_MS);
+                self.sync_speech();
+            } else {
+                self.talk_tick();
+            }
             return;
         }
         // a held line's time on the side card is up: the card fades, the
@@ -2902,6 +2925,7 @@ impl App {
         }
         self.sync_mascot();
         self.sync_speech();
+        self.voice_sync();
         self.queue_sync();
     }
 
@@ -3076,6 +3100,7 @@ impl App {
         self.bar_art = None;
         // an open dialog was in the old skin's voice
         self.talk_close();
+        self.voice_sync();
         self.redraw();
         // the view may have changed with it: folded, only Panel view's strip
         // takes the queue's column
@@ -3549,10 +3574,10 @@ impl App {
         });
         if let Some(c) = card {
             self.size_px(CARD, c.size.0, c.size.1);
-            // Panel view's has none until Character view's left it one
-            if self.hud_shown || self.regions[CARD].is_some() {
-                self.region(CARD, &c.on);
-            }
+            // in Panel view too, where it is the whole card: the window may
+            // still have the region Character view gave it, forgotten here
+            // since (App::rescale)
+            self.region(CARD, &c.on);
             let keys = c
                 .prims
                 .iter()
@@ -3895,6 +3920,17 @@ impl App {
                 .any(|it| eq(&it.key, &e.key) && self.gauge_rect(it.rect) == e.rect)
     }
 
+    /// Where a gauge's card `size` pixels big hangs: `gap` under the last of
+    /// the gauges, which are all up with it (App::gauges_check), so it covers
+    /// none, and from their left. None where the work area ends first.
+    fn under_gauges(&self, size: (i32, i32), gap: i32) -> Option<(i32, i32)> {
+        let rects = self.gauge_items.iter().map(|it| self.gauge_rect(it.rect));
+        let y = rects.map(|r| r.bottom()).max()? + gap;
+        let work = rect_of(self.work);
+        let x = self.win_rect(GAUGE).x.min(work.right() - size.0);
+        (y + size.1 <= work.bottom()).then_some((x.max(work.x), y))
+    }
+
     /// The chip's entry is a line of the notes' strip, by key and rect.
     fn in_notes(&self, e: &chip::Entry) -> bool {
         !self.hud_shown
@@ -4114,20 +4150,30 @@ impl App {
         } else {
             (0, 0)
         };
+        let gap = (f64::from(model::CARD_GAP) * at_px).round() as i32;
         // e.rect is the row as it is drawn: in Character view the bent row
         let mut at = model::card_placement_pulled(
             self.entry_frame(e),
             e.rect,
             size,
             rect_of(self.work),
-            (f64::from(model::CARD_GAP) * at_px).round() as i32,
+            gap,
             (0, 0),
             pull,
         );
-        // the New chat key is level with its row's box, and a gauge's Ask with
-        // the gauge's 5h reading, their cards with them: the bent row slants, so
-        // its rect, taken at its middle column, is not where its near end is
-        let level = if model::row_new(&e.row) {
+        // a gauge's card hangs under the gauges, or stands beside them where
+        // the work area ends first
+        let under = gauge.then(|| self.under_gauges(size, gap)).flatten();
+        if let Some(to) = under {
+            (at.x, at.y) = to;
+        }
+        // the New chat key is level with its row's box, and the Ask of a gauge's
+        // card beside it with the gauge's 5h reading, their cards with them: the
+        // bent row slants, so its rect, taken at its middle column, is not where
+        // its near end is
+        let level = if under.is_some() {
+            None
+        } else if model::row_new(&e.row) {
             self.quest_new_mark
                 .map(|y| self.quest_rect([0.0, y, 0.0, 0.0]).y)
         } else if gauge {
@@ -4319,7 +4365,24 @@ impl App {
         } else {
             Slot::CardOpen
         });
+        if !now.is_empty() {
+            self.title_call();
+        }
         self.card_heard = now;
+    }
+
+    /// The title of the chat the card is of flares once in the quest list: as
+    /// the card opens, and anew at each press on it. By the HUD's timer, for
+    /// this is called in the middle of a layout too.
+    fn title_call(&mut self) {
+        if !self.hud_shown || self.chip.key().is_empty() {
+            return;
+        }
+        self.quest_call = Some((self.chip.key().to_string(), ui::epoch_ms()));
+        self.hud_timer
+            .start(TimerMode::SingleShot, Duration::from_millis(16), || {
+                with_app(|a| a.redraw())
+            });
     }
 
     /// The pointer come onto the card: it opens, for the chip's row. The

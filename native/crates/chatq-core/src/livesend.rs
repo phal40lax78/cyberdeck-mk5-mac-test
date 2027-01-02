@@ -16,11 +16,18 @@
 //! transcript ([Follow]), so the watcher and the post-run read it as any run.
 //! What a stream cannot say goes by its exit code ([verdict]).
 //!
+//! Another way has none of this: whoever started the chat's Claude writes the
+//! prompt to its input, as its own tab does, so it is the user's own prompt
+//! there ([Way::Input]). `chatqd input-run` leaves it in `data/chat-in` and
+//! follows the turn likewise; the window's extension takes it from there
+//! (`lookInputs` in extension.js). A run of chatq's own, whose tab is closed,
+//! is held so by the watcher ([take_asks]).
+//!
 //! Codex and Copilot CLI take one through a hook of theirs
 //! ([crate::hooklive]), Antigravity through its language server
 //! ([crate::hubrun]).
 
-use crate::hooklive::Tool;
+use crate::hooklive::{self, At, Tool};
 use crate::json::{eq_str, get, ieq, to_ps_string, truthy};
 use crate::live::background::SDK_ENTRYPOINTS;
 use crate::live::types::Entry;
@@ -34,12 +41,19 @@ pub const UNSURE: u8 = 81;
 /// Exit code: it reached the chat, whose turn did not end.
 pub const CUT: u8 = 82;
 
-/// `live.claude` in config.json, which `chatq -LiveIn` and the Settings window
-/// set: a prompt goes into a Claude chat at work. Off until it is set, as the
-/// chat is told that the prompt is another session's, so it takes no approval
-/// from it. Off, the job waits for the chat and runs as the user's own prompt.
-pub fn on(cfg: &Value) -> bool {
-    get(get(Some(cfg), "live"), "claude") == Some(&Value::Bool(true))
+/// `live.claudeMessage` in config.json, which `chatq -LiveIn` and the Settings
+/// window set: a prompt goes into a Claude chat at work as a message from
+/// another session. Off until it is set, as the chat takes no approval from
+/// one. Off, the job waits for the chat and runs as the user's own prompt.
+pub fn message_on(cfg: &Value) -> bool {
+    get(get(Some(cfg), "live"), "claudeMessage") == Some(&Value::Bool(true))
+}
+
+/// `live.claude` in config.json, set likewise: a prompt goes into a Claude chat
+/// that is open in a VS Code window of this PC through its tab's own Claude, at
+/// work or not. On until it is turned off.
+pub fn tab_on(cfg: &Value) -> bool {
+    get(get(Some(cfg), "live"), "claude") != Some(&Value::Bool(false))
 }
 
 /// The way into an open chat.
@@ -47,6 +61,9 @@ pub fn on(cfg: &Value) -> bool {
 pub enum Way {
     /// Claude's, through the inbox of the process of this pid
     Claude(i32),
+    /// Claude's, through the input of the process of this pid, which a window
+    /// of VS Code holds
+    Input(i32),
     /// one of agy's in a terminal, through its own server at this port
     /// ([crate::hubrun])
     Server(u32),
@@ -104,13 +121,119 @@ pub fn takes(job: &Value, prompt: &str) -> bool {
             .any(|w| low.contains(w))
 }
 
+/// Whether a job's prompt can be typed into its open chat. Not:
+/// - a mode, model or effort of the job's own: the chat has its own;
+/// - a `/command`: its record is not the text that was sent, so its turn could
+///   not be followed;
+/// - a continue for a chat at work, which goes on by itself;
+/// - a job whose one try did not go (`liveOff`).
+pub fn types(job: &Value, prompt: &str, idle: bool) -> bool {
+    let set = |n: &str| truthy(get(Some(job), n));
+    let goes_on = ieq(&text(job, "kind"), "continue") || ieq(&text(job, "retryAs"), "continue");
+    eq_str(get(Some(job), "provider"), "claude")
+        && !["mode", "runModel", "effort", "liveOff"]
+            .into_iter()
+            .any(set)
+        && if goes_on {
+            idle
+        } else {
+            let p = prompt.trim_start();
+            !p.is_empty() && !p.starts_with('/')
+        }
+}
+
+/// The run going in `job`'s chat that a prompt can be cut into, of `jobs`: its
+/// start found the chat's process to take more while it works (`cutInto`). Any
+/// other run has the chat to itself, and a job waits for it.
+pub fn run_ahead<'a>(jobs: &'a [Value], job: &Value) -> Option<&'a Value> {
+    let sid = text(job, "sessionId");
+    jobs.iter().find(|r| {
+        !sid.is_empty()
+            && ieq(&text(r, "state"), "running")
+            && truthy(get(Some(r), "cutInto"))
+            && ieq(&text(r, "sessionId"), &sid)
+            && ieq(&crate::jobs::lane(r), &crate::jobs::lane(job))
+    })
+}
+
+/// Whether a job's prompt can go into the turn of a run ahead of it in its
+/// chat: typed there for Claude, which would ask before it read a file
+/// (`files`), by the program's hook or server for the others.
+pub fn cuts(job: &Value, prompt: &str, files: bool) -> bool {
+    match Tool::of(&text(job, "provider")) {
+        Some(t) => hooklive::takes(job, t, prompt, Some(At::Work)),
+        None => !files && types(job, prompt, false),
+    }
+}
+
+/// The arguments that have `claude -p` read its prompts as lines of JSON until
+/// its input ends, in place of one prompt.
+pub const HELD: [&str; 2] = ["--input-format", "stream-json"];
+
+/// A prompt as a line of that input. `uuid` is the id its record gets.
+pub fn typed_line(prompt: &str, uuid: &str) -> String {
+    let content = json!([{"type": "text", "text": prompt}]);
+    let message = json!({"role": "user", "content": content});
+    let line = json!({"type": "user", "uuid": uuid, "session_id": "",
+        "parent_tool_use_id": null, "message": message});
+    format!("{line}\n")
+}
+
+/// Takes the prompts left in `dir` for the Claude of `pid`, as lines of its
+/// input ([typed_line]). As `lookInputs` in extension.js: a take is a rename,
+/// so a prompt its sender took back is not here, and one past its time was
+/// left by a killed run.
+pub fn take_asks(dir: &Path, pid: u32, now_ms: i64) -> Vec<String> {
+    let mut lines = Vec::new();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let id = (name.strip_suffix(".ask"))
+            .and_then(|n| n.split_once('-'))
+            .filter(|(p, _)| *p == pid.to_string())
+            .map(|(_, id)| id);
+        let Some(id) = id else {
+            continue;
+        };
+        let took = e.path().with_extension("took");
+        if std::fs::rename(e.path(), &took).is_err() {
+            continue;
+        }
+        let ask = std::fs::read(&took).ok();
+        let _ = std::fs::remove_file(&took);
+        let ask: Option<Value> = ask.and_then(|b| serde_json::from_slice(&b).ok());
+        if let Some(a) = ask
+            && let (Some(t), Some(until)) = (a["text"].as_str(), a["until"].as_i64())
+            && now_ms <= until
+        {
+            lines.push(typed_line(t, id));
+        }
+    }
+    lines
+}
+
+/// The request `input-run` leaves for whoever holds the chat's input: the
+/// prompt, and when it is too old to take.
+pub fn input_request(prompt: &str, until_ms: i64) -> String {
+    json!({"text": prompt, "until": until_ms}).to_string()
+}
+
 /// The one process that has the chat, of its live entries: a window's or a
 /// terminal's, and not one that waits on the user (a permission or a
 /// question: a message would sit behind it).
 pub fn holder(live: &[Entry]) -> Option<&Entry> {
+    of_user(live, true)
+}
+
+/// The one process that has the chat where it is a run with no window, as
+/// chatq's own are.
+pub fn own_run(live: &[Entry]) -> Option<&Entry> {
+    of_user(live, false)
+}
+
+fn of_user(live: &[Entry], user: bool) -> Option<&Entry> {
     match live {
         [e] if (e.kind.is_empty() || ieq(&e.kind, "interactive"))
-            && !SDK_ENTRYPOINTS.contains(&e.entrypoint.as_str())
+            && SDK_ENTRYPOINTS.contains(&e.entrypoint.as_str()) != user
             && !ieq(&e.status, "waiting") =>
         {
             Some(e)
@@ -293,6 +416,20 @@ pub fn peer_body(rec: &Value) -> Option<&str> {
         .as_str()
 }
 
+/// The text of a prompt of the user's own: a `user` record's (it started a
+/// turn), or a `queued_command` attachment's (read mid-turn).
+pub fn typed(rec: &Value) -> Option<String> {
+    let a = &rec["attachment"];
+    let content = if rec["type"] == "user" {
+        &rec["message"]["content"]
+    } else if a["type"] == "queued_command" && a["commandMode"] == "prompt" {
+        &a["prompt"]
+    } else {
+        return None;
+    };
+    Some(words(content)).filter(|s| !s.is_empty())
+}
+
 /// How the turn that read the prompt stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Turn {
@@ -310,6 +447,8 @@ pub enum Turn {
 /// The chat's transcript, read on from where it was before the send.
 pub struct Follow {
     want: String,
+    /// the id it was typed under; None for a message from another session
+    id: Option<String>,
     pub turn: Turn,
     last: String,
     status: Value,
@@ -323,17 +462,40 @@ impl Follow {
     pub fn new(prompt: &str) -> Follow {
         Follow {
             want: same(prompt),
+            id: None,
             turn: Turn::Unread,
             last: String::new(),
             status: Value::Null,
         }
     }
 
+    /// For a prompt typed into the chat under `id`.
+    pub fn typed(prompt: &str, id: &str) -> Follow {
+        Follow {
+            id: Some(id.into()),
+            ..Follow::new(prompt)
+        }
+    }
+
+    /// Whether the record is the prompt. One that waited beside another is
+    /// read with it as one prompt, its lines in theirs.
+    fn is_it(&self, rec: &Value) -> bool {
+        let Some(id) = &self.id else {
+            return peer_body(rec).is_some_and(|b| same(b) == self.want);
+        };
+        rec["isSidechain"] != true
+            && typed(rec).is_some_and(|t| {
+                rec["uuid"] == id.as_str()
+                    || rec["attachment"]["source_uuid"] == id.as_str()
+                    || format!("\n{}\n", same(&t)).contains(&format!("\n{}\n", self.want))
+            })
+    }
+
     /// One whole line of the transcript: the stream line it makes, if any.
     pub fn line(&mut self, line: &str) -> Option<String> {
         let rec: Value = serde_json::from_str(line).ok()?;
         if self.turn == Turn::Unread {
-            if peer_body(&rec).is_some_and(|b| same(b) == self.want) {
+            if self.is_it(&rec) {
                 self.turn = Turn::Going;
             }
             return None;
@@ -394,7 +556,11 @@ impl Follow {
 /// A record's text: its `content` where that is a string, else its `text`
 /// parts.
 fn said(rec: &Value) -> String {
-    match &rec["message"]["content"] {
+    words(&rec["message"]["content"])
+}
+
+fn words(content: &Value) -> String {
+    match content {
         Value::String(s) => s.clone(),
         Value::Array(a) => a
             .iter()
@@ -414,17 +580,18 @@ mod tests {
     use crate::time::Flavour;
 
     #[test]
-    fn claudes_way_is_off_until_it_is_set() {
+    fn the_message_is_off_until_it_is_set_and_the_tab_on() {
         for off in [
             json!({}),
             json!({"live": {}}),
-            json!({"live": {"claude": null}}),
-            json!({"live": {"claude": false}}),
+            json!({"live": {"claude": true}}),
+            json!({"live": {"claudeMessage": false}}),
             json!({"live": {"chatsIn": ["claude"]}}),
         ] {
-            assert!(!on(&off), "{off}");
+            assert!(!message_on(&off) && tab_on(&off), "{off}");
         }
-        assert!(on(&json!({"live": {"claude": true, "chatsIn": []}})));
+        let other = json!({"live": {"claude": false, "claudeMessage": true}});
+        assert!(message_on(&other) && !tab_on(&other));
     }
 
     #[test]
@@ -481,7 +648,38 @@ mod tests {
         assert!(holder(&[busy.clone(), busy]).is_none(), "two have it open");
         assert!(holder(&[e("waiting", "interactive", "claude-vscode")]).is_none());
         assert!(holder(&[e("busy", "print", "cli")]).is_none());
-        assert!(holder(&[e("busy", "interactive", "sdk-cli")]).is_none());
+        let run = e("busy", "interactive", "sdk-cli");
+        assert!(holder(std::slice::from_ref(&run)).is_none());
+        assert!(own_run(std::slice::from_ref(&run)).is_some());
+        assert!(own_run(&[run.clone(), run]).is_none(), "two have it open");
+        assert!(own_run(&[e("busy", "interactive", "claude-vscode")]).is_none());
+    }
+
+    /// Each prompt once and in time, for this process alone; the sender's ask
+    /// and the line that is typed of it are one prompt.
+    #[test]
+    fn the_prompts_left_for_a_run_are_taken_once() {
+        let d = std::env::temp_dir().join(format!("core-asks-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let put = |name: &str, text: &str| std::fs::write(d.join(name), text).unwrap();
+        put("7-a-b.ask", &input_request("say \"hi\"\nnow", 100));
+        put("7-old.ask", &input_request("late", 99));
+        put("7-bad.ask", "{");
+        put("70-c.ask", &input_request("another's", 100));
+        put("7.json", "{}");
+        let got = take_asks(&d, 7, 100);
+        assert_eq!(got, [typed_line("say \"hi\"\nnow", "a-b")]);
+        assert!(got[0].ends_with('\n') && got[0].trim_end().lines().count() == 1);
+        let v: Value = serde_json::from_str(&got[0]).unwrap();
+        assert_eq!((&v["type"], &v["uuid"]), (&json!("user"), &json!("a-b")));
+        assert_eq!(v["message"]["content"][0]["text"], "say \"hi\"\nnow");
+        assert!(take_asks(&d, 7, 100).is_empty());
+        let mut left: Vec<_> = (std::fs::read_dir(&d).unwrap())
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["7.json", "70-c.ask"]);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
@@ -576,6 +774,64 @@ mod tests {
         let o = outcome_of(&out);
         assert_eq!(o["kind"], "done", "{o}");
         assert_eq!(o["excerpt"], "fixed");
+    }
+
+    #[test]
+    fn a_plain_prompt_is_typed_and_a_continue_only_at_rest() {
+        let job = json!({"provider": "claude", "kind": "resume", "modeAtQueue": "bypassPermissions",
+            "model": "claude-haiku-5-5"});
+        for idle in [true, false] {
+            assert!(types(&job, "add it to CLAUDE.md", idle));
+            assert!(!types(&job, " \n", idle));
+            assert!(!types(&job, " /compact", idle));
+        }
+        for (k, v) in [
+            ("provider", json!("codex")),
+            ("mode", json!("plan")),
+            ("runModel", json!("opus")),
+            ("effort", json!("high")),
+            ("liveOff", json!(true)),
+        ] {
+            let mut j = job.clone();
+            j[k] = v;
+            assert!(!types(&j, "fix the build", true), "{k}");
+        }
+        for k in ["kind", "retryAs"] {
+            let mut j = job.clone();
+            j[k] = json!("continue");
+            assert!(types(&j, "", true) && !types(&j, "go", false), "{k}");
+        }
+    }
+
+    #[test]
+    fn a_typed_prompt_is_found_by_its_id_or_its_lines() {
+        let user = |uuid: &str, text: &str| json!({"type": "user", "uuid": uuid, "message": {"content": [{"type": "text", "text": text}]}});
+        let mid = |t: &str| {
+            json!({"type": "attachment", "uuid": "a", "attachment": {"type": "queued_command",
+                "prompt": [{"type": "text", "text": t}], "source_uuid": "x", "commandMode": "prompt"}})
+        };
+        let lands = |rec: Value| {
+            let mut f = Follow::typed("fix it\r\nnow\n", "I");
+            f.line(&rec.to_string());
+            f.turn == Turn::Going
+        };
+        assert!(lands(user("I", "other words")), "its id");
+        assert!(lands(user("J", "fix it\nnow")), "its words");
+        assert!(lands(mid("fix it\nnow")), "read mid-turn");
+        assert!(
+            lands(user("J", "first\nfix it\nnow\nlast")),
+            "read with others"
+        );
+        assert!(!lands(user("J", "fix it\nnowhere")));
+        let tool =
+            json!({"type": "user", "uuid": "I", "message": {"content": [{"type": "tool_result"}]}});
+        assert!(!lands(tool));
+        let note = json!({"type": "attachment", "attachment": {"type": "queued_command",
+            "prompt": "fix it\nnow", "commandMode": "task-notification"}});
+        assert!(!lands(note));
+        let peer = json!({"type": "attachment", "attachment": {"type": "queued_command",
+            "origin": {"kind": "peer", "body": "fix it\nnow"}}});
+        assert!(!lands(peer));
     }
 
     #[test]

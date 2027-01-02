@@ -110,6 +110,12 @@ impl App {
             } else {
                 t.turn().to_string()
             },
+            // the user's own character is not spoken for
+            aloud: if blank || t.speaker().is_some() {
+                String::new()
+            } else {
+                t.turn().to_string()
+            },
             replies: if t.rows_up() {
                 t.replies.clone()
             } else {

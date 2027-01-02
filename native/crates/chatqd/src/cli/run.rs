@@ -15,10 +15,13 @@
 //! and `chatqd version`'s [run_ended] keep a private channel and bound.
 
 use crate::sys::{self, Piped};
+use chatq_core::jobstore::new_guid;
 use chatq_core::jsonl::{LineReader, log_line};
+use chatq_core::livesend;
 use chatq_core::probe::{Proc, Ran, Stopped};
 use chatq_core::time::Flavour;
 use chatq_core::utf8::read_text;
+use serde_json::json;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, PipeReader, PipeWriter, Read, Write};
 use std::path::{Path, PathBuf};
@@ -558,6 +561,60 @@ pub fn write_stdin(mut stdin: PipeWriter, bytes: Vec<u8>, file: Option<&Path>) {
             let _ = fs::remove_file(p);
         }
     });
+}
+
+/// A run's stdin, held open past its prompt ([hold_stdin]) until [Held::shut]
+/// or the drop.
+pub struct Held {
+    shut: Arc<AtomicBool>,
+    hold: PathBuf,
+}
+
+impl Held {
+    /// No more prompts: the CLI ends once it has answered those it has.
+    pub fn shut(&self) {
+        let _ = fs::remove_file(&self.hold);
+        self.shut.store(true, Ordering::SeqCst);
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.shut();
+    }
+}
+
+/// How often a held stdin's prompts are looked for.
+const ASKS: Duration = Duration::from_millis(100);
+
+/// [write_stdin] of `file` for a CLI that reads prompts until its stdin ends
+/// ([livesend::HELD]), as the first of them: stdin stays open, `<pid>.json` in `dir` says so, and the
+/// prompts left there for `pid` are written to it ([livesend::take_asks]).
+pub fn hold_stdin(mut stdin: PipeWriter, file: &Path, dir: &Path, pid: u32) -> Held {
+    let hold = dir.join(format!("{pid}.json"));
+    let shut = Arc::new(AtomicBool::new(false));
+    let (file, dir, over) = (file.to_path_buf(), dir.to_path_buf(), Arc::clone(&shut));
+    let now = chrono::Utc::now;
+    let held = json!({"host": std::process::id(), "at": now().to_rfc3339()});
+    let _ = chatq_core::fsx::save_text(&hold, &held.to_string());
+    // a stack of the usual size: it reads JSON and lists a folder
+    thread::spawn(move || {
+        let mut write = |line: String| {
+            let sent = stdin.write_all(line.as_bytes());
+            sent.and_then(|()| stdin.flush()).is_ok()
+        };
+        let prompt = fs::read(&file).unwrap_or_default();
+        let _ = fs::remove_file(&file);
+        let prompt = String::from_utf8_lossy(&prompt);
+        let mut ok = write(livesend::typed_line(&prompt, &new_guid()));
+        while ok && !over.load(Ordering::SeqCst) {
+            for line in livesend::take_asks(&dir, pid, now().timestamp_millis()) {
+                ok &= write(line);
+            }
+            thread::sleep(ASKS);
+        }
+    });
+    Held { shut, hold }
 }
 
 /// A reader thread over `stdout`: each line, split as [LineReader] splits

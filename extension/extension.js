@@ -1485,7 +1485,9 @@ function installSpawnHook(mod) {
         const wrapper = function spawn() {
             let a = arguments;
             try { a = carryArgs(arguments) || arguments; } catch (e) { a = arguments; log('spawn hook: ' + (e && e.message) + ' - the launch left as it came'); }
-            return original.apply(this, a);
+            const child = original.apply(this, a);
+            try { holdInput(child, a[1]); } catch (e) { log('chat input: ' + (e && e.message) + ' - not held'); }
+            return child;
         };
         m.spawn = wrapper;
         if (m.spawn !== wrapper) { log('spawn hook: child_process.spawn could not be replaced - nothing carried into a reopen'); return false; }
@@ -1503,6 +1505,7 @@ function installSpawnHook(mod) {
 function removeSpawnHook() {
     for (const a of carryArms.values()) clearTimeout(a.timer);
     carryArms.clear();
+    for (const pid of [...chatInputs.keys()]) dropInput(pid);
     const h = spawnHook;
     spawnHook = null;
     if (!h) return 'none';
@@ -1512,6 +1515,72 @@ function removeSpawnHook() {
         log('spawn hook out');
         return 'removed';
     } catch (e) { return 'failed'; }
+}
+
+// --- a queued prompt typed into an open chat --------------------------------
+// The same hook sees each Claude a tab here starts, and so its input, where
+// the tab writes what you type, a line of JSON each (the Agent SDK's
+// SDKUserMessage). A queued prompt written there too is a prompt of yours: the
+// chat works on it in its tab, and one written while it works is read in the
+// middle of the turn. --replay-user-messages is what makes it show there.
+// For each such Claude, data/chat-in/<pid>.json says to chatq that this window
+// holds its input. chatq leaves a prompt beside it, <pid>-<id>.ask, and takes
+// it back by a rename where no window did within seconds; the window takes it
+// by a rename too, so it goes in once or not at all. Whether it did, chatq
+// reads in the chat's transcript, where the prompt is under that id.
+const chatInputs = new Map();   // pid -> the Claude's child process
+function chatInDir() { return path.join(dataDir(), 'chat-in'); }
+function inputHoldFile(pid) { return path.join(chatInDir(), pid + '.json'); }
+
+function holdInput(child, argv) {
+    if (!child || !Number.isInteger(child.pid) || !child.stdin || !Array.isArray(argv) || !argv.includes('--replay-user-messages')) return false;
+    const pid = child.pid;
+    fs.mkdirSync(chatInDir(), { recursive: true });
+    fs.writeFileSync(inputHoldFile(pid), JSON.stringify({ host: process.pid, at: new Date().toISOString() }));
+    chatInputs.set(pid, child);
+    child.once('exit', () => dropInput(pid));
+    return true;
+}
+
+function dropInput(pid) {
+    if (!chatInputs.delete(pid)) return;
+    try { fs.unlinkSync(inputHoldFile(pid)); } catch (e) { }
+}
+
+// The holds left by windows that are gone: one that crashed took none with it.
+function sweepInputs() {
+    let names;
+    try { names = fs.readdirSync(chatInDir()); } catch (e) { return; }
+    for (const n of names) {
+        const pid = Number((/^(\d+)\.json$/.exec(n) || [])[1]);
+        if (!pid || chatInputs.has(pid)) continue;
+        const hold = readRequest(path.join(chatInDir(), n));
+        if (hold && Number.isInteger(hold.host) && hold.host !== process.pid && module.exports._alive(hold.host)) continue;
+        try { fs.unlinkSync(path.join(chatInDir(), n)); } catch (e) { }
+    }
+}
+
+// The prompts left for the Claudes held here, typed. Returns their ids.
+function lookInputs() {
+    const typed = [];
+    let names;
+    try { names = fs.readdirSync(chatInDir()); } catch (e) { return typed; }
+    for (const n of names) {
+        const m = /^(\d+)-([\da-f-]+)\.ask$/i.exec(n);
+        const child = m && chatInputs.get(Number(m[1]));
+        if (!child || !child.stdin.writable) continue;
+        const file = path.join(chatInDir(), n), took = file.slice(0, -4) + '.took';
+        try { fs.renameSync(file, took); } catch (e) { continue; }    // taken back
+        const req = readRequest(took);
+        try { fs.unlinkSync(took); } catch (e) { }
+        // one a killed run left: chatq no longer waits for it
+        if (!req || typeof req.text !== 'string' || !(Date.now() <= req.until)) { log('chat input ' + m[1] + ': a prompt too old or unreadable - left out'); continue; }
+        child.stdin.write(JSON.stringify({ type: 'user', uuid: m[2], session_id: '', parent_tool_use_id: null,
+            message: { role: 'user', content: [{ type: 'text', text: req.text }] } }) + '\n');
+        typed.push(m[2]);
+        log('chat input ' + m[1] + ': a queued prompt typed');
+    }
+    return typed;
 }
 
 // A launch's arguments (spawn's own arguments object) with what is armed
@@ -4002,7 +4071,8 @@ function readJob(id) { return validJobId(id) ? readRequest(jobFileOf(id)) : null
 function runIsLive(rs) {
     if (!rs || (rs.phase !== 'handover' && rs.phase !== 'running')) return false;
     const job = readJob(rs.jobId);
-    if (!job || job.state !== 'running') return false;
+    // inTab: it runs in the chat's own tab, which is its view
+    if (!job || job.state !== 'running' || job.inTab === true) return false;
     const pid = Number.isInteger(rs.runnerPid) && rs.runnerPid > 0 ? rs.runnerPid : Number.isInteger(job.runnerPid) ? job.runnerPid : 0;
     return pid > 0 ? module.exports._alive(pid) : true;
 }
@@ -4020,7 +4090,7 @@ function runningJobFor(sid, states) {
         if (!n.endsWith('.json')) continue;
         const id = n.slice(0, -5);
         const job = readJob(id);
-        if (!job || job.state !== 'running' || String(job.sessionId || '').toLowerCase() !== want) continue;
+        if (!job || job.state !== 'running' || job.inTab === true || String(job.sessionId || '').toLowerCase() !== want) continue;
         if (Number.isInteger(job.runnerPid) && job.runnerPid > 0 && !module.exports._alive(job.runnerPid)) continue;
         // the job's own run-state saying it ended after it started: the file
         // is behind; one started after that end is a new try of the job
@@ -4560,12 +4630,11 @@ function watchRunJob(context, ids) {
     }
 }
 
-// The runs' own files, data/run-states/, looked at through `look`: the
-// folder watched where it fires, and its names, sizes and write times looked
+// The runs' own files, data/run-states/, or the files of another folder of
+// data/, looked at through `look`: the folder watched where it fires, and its names, sizes and write times looked
 // at every timing.runPoll besides, where it does not (or the folder is not
 // there yet: the first run makes it). Returns what stops both.
-function watchRunStates(look) {
-    const dir = runStatesDir();
+function watchRunStates(look, dir = runStatesDir()) {
     let dirWatch = null;
     const sigOf = () => {
         try {
@@ -6323,7 +6392,8 @@ function activate(context) {
     // the spawn hook in before Claude Code brings its tabs back, so it sees
     // when each chat's process began (processStart)
     preferTab(context).catch(e => log('setting claudeCode.preferredLocation failed: ' + (e && e.message)));
-    if (keepSettings() && carryReaches()) installSpawnHook();
+    // ... and holds each one's input (holdInput), whatever the setting says
+    if (carryReaches()) installSpawnHook();
     // a watch panel open as the window reloaded comes back - whoever
     // handles the requests
     runClock.activatedAt = Date.now();
@@ -6397,13 +6467,15 @@ function activate(context) {
     look();
     fs.watchFile(rsFile, { interval: timing.runPoll }, look);
     const stopRunStates = watchRunStates(look);
+    sweepInputs();
+    const stopInputs = watchRunStates(() => { try { lookInputs(); } catch (e) { log('chat input: ' + ((e && e.stack) || e)); } }, chatInDir());
     // the queue's status bar item, on the same timer
     const lookQueue = () => { try { updateQueueItem(); } catch (e) { log('the queue item: ' + ((e && e.stack) || e)); } };
     lookQueue();
     const timer = setInterval(() => { look(); lookQueue(); }, timing.runCheck);
     if (timer && timer.unref) timer.unref();
     context.subscriptions.push({ dispose: () => {
-        fs.unwatchFile(rsFile); clearInterval(timer); stopRunStates(); watchRunJob(context, null);
+        fs.unwatchFile(rsFile); clearInterval(timer); stopRunStates(); stopInputs(); watchRunJob(context, null);
         if (runItem) { runItem.dispose(); runItem = null; }
         if (setupItem) { setupItem.dispose(); setupItem = null; }
         if (queueItem) { queueItem.dispose(); queueItem = null; }
@@ -6487,6 +6559,8 @@ Object.assign(module.exports, { _carryIo: carryIo, _installSpawnHook: installSpa
     _carryArgs: carryArgs, _armCarry: armCarry, _carryFor: carryFor, _reportCarry: reportCarry, _keepSettings: keepSettings,
     _carryReaches: carryReaches, _carryArms: carryArms, _launches: launches, _processStart: processStart, _validStart: validStart,
     _putBackLast: () => putBackLast });
+// a queued prompt typed into an open chat
+Object.assign(module.exports, { _chatInputs: chatInputs, _holdInput: holdInput, _dropInput: dropInput, _sweepInputs: sweepInputs, _lookInputs: lookInputs, _chatInDir: chatInDir });
 // the picker's look at each process - _procIo is replaced by the tests, so
 // PowerShell is never started there - and the queue's status bar item
 Object.assign(module.exports, { _procIo: procIo, _parseProcs: parseProcs, _procFacts: procFacts,

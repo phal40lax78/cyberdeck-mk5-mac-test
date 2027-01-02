@@ -194,6 +194,8 @@ pub struct Ctx<'a> {
     pub was: &'a Was,
     /// [crate::run::Kept::into]
     pub into: bool,
+    /// and as another session's message
+    pub relayed: bool,
 }
 
 /// `$text` as a `[string]` of the field, "" for none.
@@ -521,7 +523,7 @@ pub fn policy(
         }
         // Claude Code tells a chat that another session's message is never
         // its user's consent ([crate::livesend]): a "yes" may be refused
-        if ctx.into && is_claude(job) {
+        if ctx.relayed {
             x = format!(" {DOT} {INTO_SAID}{x}");
         }
         alerts.push(alert(
@@ -949,6 +951,7 @@ fn complete(
         run_start: k.run_start,
         was: &k.was,
         into: k.into,
+        relayed: k.relayed,
     };
     if policy(io, w, job, out, &ctx, alerts)? {
         io.write_job(job, "");
